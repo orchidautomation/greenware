@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { spawnSync } from "node:child_process";
 import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
-import { refreshWorkspace } from "../core/workspace.ts";
+import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { decideGate, hasPendingRulings, pendingRulings } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -237,7 +237,8 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     console.log(bold(`\nOnboarded ${client.id}.`));
     console.log(`  ${join(clientDir(f, id), res.installed)}`);
     console.log(`  ${res.briefPath}`);
-    await refreshWorkspace(f, id);
+    const note = audiencesNote(await refreshWorkspace(f, id));
+    if (note) console.log(dim(`  ${note}`));
     const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
     console.log(`  ${fns.path} (${fns.functions} functions)`);
     const { proposedStandards, recommendedIdeas } = await import("../cli/client-setup.ts");

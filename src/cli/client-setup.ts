@@ -57,9 +57,10 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
   );
   log(`  Research brief: ${r.briefPath}`);
   log(`  Evidence:       ${r.workDir}`);
-  const { refreshWorkspace } = await import("../core/workspace.ts");
-  await refreshWorkspace(f, id);
+  const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
+  const note = audiencesNote(await refreshWorkspace(f, id));
   log(`  Workspace facts: ${join(dir, "workspace.json")}`);
+  if (note) log(`  ! ${note}`);
   if (!opts.skipFunctions) {
     log("");
     await runShortlist(f, id, opts.model, false, log);

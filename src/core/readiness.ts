@@ -22,6 +22,15 @@ export interface ReadinessItem {
 /** The standards every client should have; plays stop mid-build when these are left to chance. */
 export const CORE_STANDARDS = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
 
+/** "Audiences unavailable on this Clay plan" when the last refresh recorded it; unreadable files say nothing. */
+function workspaceNote(path: string): string | null {
+  try {
+    return (JSON.parse(readFileSync(path, "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable === false ? "Audiences unavailable on this Clay plan" : null;
+  } catch {
+    return null;
+  }
+}
+
 function ageDays(path: string): number {
   return Math.floor((Date.now() - statSync(path).mtimeMs) / 86_400_000);
 }
@@ -55,12 +64,13 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
   add({ key: "brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
+  const note = has("workspace.json") ? workspaceNote(join(dir, "workspace.json")) : null;
   add({
     key: "workspace",
     title: "Workspace facts (audiences, record counts, field ids)",
     required: true,
     state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
-    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old` : "none",
+    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}` : "none",
     next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
   add({

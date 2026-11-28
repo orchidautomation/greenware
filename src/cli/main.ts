@@ -292,9 +292,14 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "refresh") {
-        const { refreshWorkspace } = await import("../core/workspace.ts");
+        const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
         const w = await refreshWorkspace(f, need(id, "client id"));
         const n = (o: Record<string, unknown[]>) => Object.values(o).reduce((a, x) => a + x.length, 0);
+        const note = audiencesNote(w);
+        if (note) {
+          console.log(`${id}: ${note} → ${join(f.root, "clients", id!, "workspace.json")}`);
+          return 0;
+        }
         console.log(
           `${id}: ${Object.entries(w.recordCounts).map(([k, v]) => `${k} ${v ?? "?"}`).join(", ")}; ${n(w.audiences)} saved audiences; ${n(w.fields)} fields → ${join(f.root, "clients", id!, "workspace.json")}`,
         );
