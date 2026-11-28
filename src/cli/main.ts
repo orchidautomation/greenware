@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { advance, resetForRetry, stopPlay } from "../core/engine.ts";
-import { addClient, type Factory, FactoryError, initFactory, listClients, loadClient, loadFactory } from "../core/factory.ts";
+import { addClient, type Factory, FactoryError, initFactory, listClients, loadClient, loadFactory, rememberFactory } from "../core/factory.ts";
 import { decideGate, hasPendingRulings, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -15,17 +15,21 @@ import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { renderBoard } from "./board.ts";
+import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
 Usage:
-  gw doctor                         check bun, Claude Code, the Clay CLI and logins, Herdr, the factory
+  gw doctor [--fix]                 check bun, Claude Code, the Clay CLI and logins, Herdr, the factory (--fix installs the Clay CLI)
   gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main
-  gw init [--runner headless|herdr|scripted] [--clay live|twin]
+  gw start                          guided setup: tools, a demo, your factory, your first client and play
+  gw demo                           a full play on a simulated Clay (no account, no cost, about a minute)
+  gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin]
   gw client add <id> [--name <name>] [--domain <company.com>] [--workspace-id <id>] [--clay-config-home <path>]
   gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
                                     onboard: read the workspace (read-only) and research the company,
                                     then write CLAUDE.md (or CLAUDE.proposed.md) and research/brief.md
+  gw client login <id>              sign the client in to its Clay workspace and pin it
   gw client pin <id>                pin the workspace the client's Clay login resolves to
   gw client functions <id> [--model <m>] [--force]
                                     shortlist the workspace's Clay functions: which to reuse for
@@ -101,23 +105,6 @@ function parseArgs(argv: string[]): Parsed {
     } else positional.push(a);
   }
   return { positional, flags };
-}
-
-async function runShortlist(f: Factory, clientId: string, model?: string, force = false): Promise<void> {
-  const { shortlistFunctions } = await import("../core/functions.ts");
-  const r = await shortlistFunctions(f, clientId, {
-    model,
-    force,
-    log: (l) => console.log(l),
-    onEvent: (type, data) => {
-      if (type !== "agent.tool") return;
-      const input = (data.input ?? {}) as Record<string, unknown>;
-      console.log(`  · ${String(data.name)} ${String(input.file_path ?? input.pattern ?? "").slice(0, 110)}`);
-    },
-  });
-  console.log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${r.path}`);
-  if (r.installed === "functions.proposed.md") console.log("  Your functions.md was edited by hand, so it was left alone; diff and merge the proposal.");
-  console.log(`  ${r.functions} functions placed. Plans read it and must say which they reuse.`);
 }
 
 function str(v: string | true | undefined): string | undefined {
@@ -197,7 +184,30 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "doctor") {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
+    if (rest.includes("--fix")) {
+      // The one fix that needs no decision: the Clay CLI (Bun install into ~/.greenware, no sudo).
+      const { clayVersion, installClayCli, launcherDir } = await import("./claycli.ts");
+      if (!clayVersion()) {
+        console.log(`✓ Clay CLI installed → ${installClayCli((l) => console.log(l))}`);
+        process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
+      }
+    }
     return printDoctor(runDoctor());
+  }
+  if (cmd === "start") {
+    if (!process.stdin.isTTY) {
+      console.log("gw start asks you a few questions, so run it in a terminal. The same steps by hand:");
+      console.log("  gw demo · gw init ~/factory · gw client add <id> --domain <company.com> · gw client login <id> · gw client research <id> · gw client standards <id> --accept · gw idea <id> \"<ask>\"");
+      return 0;
+    }
+    const { runStart } = await import("./start.ts");
+    return runStart();
+  }
+  if (cmd === "demo") {
+    const { runDemo } = await import("./demo.ts");
+    await runDemo();
+    console.log("\nReady for the real thing? gw start");
+    return 0;
   }
   if (cmd === "update") {
     const { runUpdate } = await import("./update.ts");
@@ -228,9 +238,13 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "init") {
     const runner = str(flags.runner) as "headless" | "herdr" | "scripted" | undefined;
     const clay = str(flags.clay) as "live" | "twin" | undefined;
-    const f = initFactory(process.env.GW_HOME ?? process.cwd(), { runner, clay });
+    const root = resolve(positional[0] ?? process.env.GW_HOME ?? process.cwd());
+    mkdirSync(root, { recursive: true });
+    const f = initFactory(root, { runner, clay });
+    rememberFactory(f.root);
     console.log(`Initialized a Greenware factory in ${f.root} (runner=${f.config.runner}, clay=${f.config.clay})`);
-    console.log("Next: gw client add <id> --workspace-id <clay-workspace-id>");
+    console.log("gw now uses it from any folder.");
+    console.log("Next: gw client add <id> --domain <company.com>   (or run `gw start` for a guided setup)");
     return 0;
   }
 
@@ -247,13 +261,8 @@ async function main(argv: string[]): Promise<number> {
           clayWorkspaceId: str(flags["workspace-id"]) ?? null,
           clayConfigHome: str(flags["clay-config-home"]),
         });
-        console.log(`Added client ${c.id}. Sign in to the client's Clay workspace:`);
-        console.log(`  CLAY_CONFIG_HOME=${join(f.root, "clients", c.id, c.clayConfigHome)} clay login --device`);
-        console.log(
-          c.domain
-            ? `Then onboard it: gw client research ${c.id}   (writes CLAUDE.md and a research brief)`
-            : `Then onboard it: gw client research ${c.id} --domain <company.com>   (or fill in clients/${c.id}/CLAUDE.md by hand)`,
-        );
+        console.log(`Added client ${c.id}.`);
+        console.log(c.clayWorkspaceId ? `Next: gw client research ${c.id}${c.domain ? "" : " --domain <company.com>"}` : `Next: gw client login ${c.id}   (signs in to its Clay workspace and pins it)`);
         return 0;
       }
       if (sub === "pin") {
@@ -262,34 +271,13 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "research") {
-        const r = await onboardClient(f, need(id, "client id"), {
-          domain: str(flags.domain),
-          model: str(flags.model),
-          log: (l) => console.log(l),
-          onEvent: (type, data) => {
-            if (type !== "agent.tool") return;
-            const input = (data.input ?? {}) as Record<string, unknown>;
-            const what = input.url ?? input.query ?? input.file_path ?? input.pattern ?? "";
-            console.log(`  · ${String(data.name)} ${String(what).slice(0, 110)}`);
-          },
-        });
-        const dir = join(f.root, "clients", id!);
-        console.log(`\nDone${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}.`);
-        console.log(
-          r.installed === "CLAUDE.md"
-            ? `  Client context: ${join(dir, "CLAUDE.md")}`
-            : `  Proposed context: ${join(dir, "CLAUDE.proposed.md")} (your CLAUDE.md was edited by hand, so it was left alone; diff and merge)`,
-        );
-        console.log(`  Research brief: ${r.briefPath}`);
-        console.log(`  Evidence:       ${r.workDir}`);
-        const { refreshWorkspace } = await import("../core/workspace.ts");
-        await refreshWorkspace(f, id!);
-        console.log(`  Workspace facts: ${join(dir, "workspace.json")}`);
-        if (flags["skip-functions"] !== true) {
-          console.log("");
-          await runShortlist(f, id!, str(flags.model));
-        }
-        console.log("Resolve the (confirm) items, add gold/ data, then: gw idea <client> \"<idea>\" (the brief has paste-ready ideas).");
+        await researchClient(f, need(id, "client id"), { domain: str(flags.domain), model: str(flags.model), skipFunctions: flags["skip-functions"] === true });
+        console.log(`Next: gw client status ${id}   (accept the proposed standards, then start a play)`);
+        return 0;
+      }
+      if (sub === "login") {
+        clientLogin(f, need(id, "client id"));
+        console.log(`Next: gw client research ${id}`);
         return 0;
       }
       if (sub === "status") {
@@ -373,7 +361,7 @@ async function main(argv: string[]): Promise<number> {
         }
         return 0;
       }
-      throw new FactoryError("Usage: gw client add <id> | gw client research <id> | gw client pin <id> | gw client functions <id> | gw client gold <id> <name> --audience <id> | gw client list");
+      throw new FactoryError("Usage: gw client add <id> | gw client login <id> | gw client research <id> | gw client pin <id> | gw client functions <id> | gw client gold <id> <name> --audience <id> | gw client list");
     }
     case "idea": {
       const client = need(positional[0], "client");
@@ -382,6 +370,11 @@ async function main(argv: string[]): Promise<number> {
       console.log(`Created ${refString(play)}`);
       if (flags["no-run"]) return 0;
       if (usingHerdr(f)) {
+        const { herdrFor } = await import("../herdr/layout.ts");
+        if (!herdrFor(f).available()) {
+          console.log("Herdr isn't running. Open Herdr and the play appears in its own tab, ready to go (or run `gw run` once it's up).");
+          return 0;
+        }
         openPlay(f, play);
         return 0;
       }

@@ -50,10 +50,11 @@ export class HerdrRunner implements Runner {
         }
       }
 
-      // Under the maestro when the play has one (it keeps the top half), else right of the viewer.
+      // With a maestro (left), the right column is what's moving: the viewer on top, the stage agent under it.
+      // Without one, the stage opens right of the viewer.
       const maestro = ctx.factory.config.herdr.maestro ? maestroPane(h, ctx.play) : null;
       const pane = maestro
-        ? h.paneSplit(maestro, { direction: "down", ratio: 0.5, cwd: ctx.dir, env: ctx.env })
+        ? h.paneSplit(viewer, { direction: "down", ratio: 0.35, cwd: ctx.dir, env: ctx.env })
         : h.paneSplit(viewer, { direction: "right", ratio: 0.62, cwd: ctx.dir, env: ctx.env });
       // ≤32 chars: "gw-<play prefix>-<stage><attempt>-<4 random>", unique among live agents.
       const name = agentName(["gw", ctx.play.id.slice(0, 14), `${ctx.stage.slice(0, 3)}${ctx.attempt}`, Math.random().toString(36).slice(2, 6)]);

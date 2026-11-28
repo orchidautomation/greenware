@@ -115,7 +115,7 @@ export function pinWorkspace(f: Factory, clientId: string): { client: ClientConf
   }
   if (r.exitCode !== 0 || ws?.id === undefined) {
     throw new FactoryError(
-      `Clay is not signed in for ${clientId} (${errMsg(r.stderr)}). Sign in first:\n  CLAY_CONFIG_HOME=${join(clientDir(f, clientId), client.clayConfigHome)} clay login --device`,
+      `Clay is not signed in for ${clientId} (${errMsg(r.stderr)}). Sign in first: gw client login ${clientId}`,
     );
   }
   const id = String(ws.id);

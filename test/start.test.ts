@@ -1,0 +1,159 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { clientLogin, recommendedIdeas } from "../src/cli/client-setup.ts";
+import { runDemo } from "../src/cli/demo.ts";
+import { runStart } from "../src/cli/start.ts";
+import { clientDir, findFactoryRoot, type Factory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
+import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
+import type { Asker } from "../src/herdr/interactive.ts";
+import { tempFactory } from "./helpers.ts";
+
+let dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  dirs = [];
+  delete process.env.GW_CLAY;
+  rmSync(join(stateDir(), "factory"), { force: true });
+});
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "gw-start-"));
+  dirs.push(d);
+  return d;
+};
+
+function answers(lines: string[]): Asker & { asked: string[] } {
+  const asked: string[] = [];
+  return {
+    asked,
+    question: async (p) => {
+      asked.push(p);
+      return lines.shift() ?? null;
+    },
+    close: () => {},
+  };
+}
+
+/** What `gw client research` leaves behind, so the wizard can be driven without agents. */
+function fakeResearch(f: Factory, id: string): Promise<void> {
+  const dir = clientDir(f, id);
+  writeFileSync(join(dir, "CLAUDE.md"), "# Acme: client context\n\nResearched.\n");
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiences: {}, fields: {}, recordCounts: {} }));
+  writeFileSync(join(dir, "functions.md"), "# Functions\n");
+  writeFileSync(join(dir, "standards.proposed.json"), JSON.stringify({ standards: CORE_STANDARDS.map((key) => ({ key, rule: `rule for ${key}` })) }));
+  mkdirSync(join(dir, "research"), { recursive: true });
+  writeFileSync(join(dir, "research", "brief.md"), '# Acme: onboarding brief\n\n## Recommended plays\n1. Lookalikes. `gw idea acme "lookalikes off last 45 days of closed-won"`\n2. Routing. `gw idea acme "route inbound demo requests to the right AE"`\n\n## Sources\n- x\n');
+  return Promise.resolve();
+}
+
+test("gw start: a first run goes from nothing to a ready client and a first play, and remembers the factory", async () => {
+  process.env.GW_CLAY = "twin"; // the Clay twin answers whoami with ws_demo, so the real login path pins it
+  const home = tmp();
+  const started: string[] = [];
+  let demos = 0;
+  const log: string[] = [];
+  const code = await runStart({
+    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "1"]),
+    log: (l) => log.push(l),
+    hasClaude: () => true,
+    hasClay: () => true,
+    hasHerdr: () => false,
+    demo: async () => void demos++,
+    research: fakeResearch,
+    startPlay: (_f, client, idea) => void started.push(`${client}: ${idea}`),
+  });
+  expect(code).toBe(0);
+  expect(demos).toBe(1); // offered on a first run, and taken with Enter
+  const root = join(home, "factory");
+  expect(existsSync(join(root, "factory.yaml"))).toBe(true);
+  expect(findFactoryRoot(tmp())).toBe(root); // gw works from any folder now
+  const f = { root, config: { clay: "twin" } } as Factory;
+  expect(loadClient(f, "acme")).toMatchObject({ domain: "acme.com", clayWorkspaceId: "ws_demo" });
+  expect(clientReadiness({ ...f, config: { ...f.config } } as Factory, "acme").ready).toBe(true); // standards accepted
+  expect(started).toEqual(["acme: lookalikes off last 45 days of closed-won"]);
+});
+
+test("gw start: run again, it skips what's done and stops cleanly where the person declines", async () => {
+  process.env.GW_CLAY = "twin";
+  const home = tmp();
+  const first = await runStart({
+    asker: answers(["n", join(home, "f"), "globex.com", "", "n"]), // no demo; decline the Clay sign-in
+    log: () => {},
+    hasClaude: () => true,
+    hasClay: () => true,
+    hasHerdr: () => false,
+  });
+  expect(first).toBe(0);
+  const log: string[] = [];
+  const asker = answers(["", "n"]); // sign in now (twin pins), then decline research
+  await runStart({ asker, log: (l) => log.push(l), hasClaude: () => true, hasClay: () => true, hasHerdr: () => false });
+  expect(asker.asked.some((q) => q.includes("demo"))).toBe(false); // the factory exists: no demo, no folder question
+  expect(log.join("\n")).toContain("Continuing with globex");
+  expect(log.join("\n")).toContain("Next:\x1b[0m gw client research globex");
+});
+
+test("gw start: without the Clay CLI it offers to install it", async () => {
+  process.env.GW_CLAY = "twin";
+  const home = tmp();
+  let installed = 0;
+  await runStart({
+    asker: answers(["", "n", join(home, "f"), ""]),
+    log: () => {},
+    hasClaude: () => true,
+    hasClay: () => false,
+    hasHerdr: () => false,
+    installClay: () => {
+      installed++;
+      return "/x/clay";
+    },
+  });
+  expect(installed).toBe(1);
+});
+
+test("gw demo: a whole play on the twin, in the state folder, ends done", async () => {
+  const r = await runDemo(() => {});
+  expect(r.play.status).toBe("done");
+  expect(r.dir.startsWith(join(stateDir(), "demo"))).toBe(true);
+  expect(existsSync(join(r.dir, "contract.json"))).toBe(true);
+}, 60_000);
+
+test("client login in twin mode pins the twin workspace; the readiness hint names gw client login", () => {
+  const t = tempFactory();
+  try {
+    t.f.config.clay = "twin";
+    const { addClient } = require("../src/core/factory.ts");
+    addClient(t.f, { id: "initech", domain: "initech.com" });
+    expect(clientReadiness(t.f, "initech").items.find((i) => i.key === "login")?.next).toBe("gw client login initech");
+    expect(clientLogin(t.f, "initech", () => {}).id).toBe("ws_demo");
+    expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_demo");
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("the remembered factory is the fallback, and only while it exists", () => {
+  const t = tempFactory();
+  try {
+    const elsewhere = tmp();
+    expect(findFactoryRoot(elsewhere)).toBeNull();
+    rememberFactory(t.f.root);
+    expect(findFactoryRoot(elsewhere)).toBe(t.f.root);
+    expect(readFileSync(join(stateDir(), "factory"), "utf8").trim()).toBe(t.f.root);
+  } finally {
+    t.cleanup();
+  }
+  expect(findFactoryRoot(tmp())).toBeNull(); // the folder is gone
+});
+
+test("recommended ideas come from the brief's Recommended plays", () => {
+  const t = tempFactory();
+  try {
+    const { addClient } = require("../src/core/factory.ts");
+    addClient(t.f, { id: "hooli", domain: "hooli.com" });
+    void fakeResearch(t.f, "hooli");
+    expect(recommendedIdeas(t.f, "hooli")).toEqual(["lookalikes off last 45 days of closed-won", "route inbound demo requests to the right AE"]);
+  } finally {
+    t.cleanup();
+  }
+});

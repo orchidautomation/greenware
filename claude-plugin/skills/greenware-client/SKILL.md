@@ -8,9 +8,9 @@ allowed-tools: Bash(gw client *), Bash(gw doctor), Read, Edit
 # Onboard a client
 
 1. Pick a short id (lowercase, dashes), for example `acme` for acme.com. If `gw client list` already shows it, skip to step 3.
-2. Run `gw client add <id> --name "<Company>" --domain <domain>`. It prints a `clay login --device` command. **The user must run that command themselves**, because it opens a browser sign-in for the client's Clay workspace. Show it and wait until they say they're signed in. Never run `clay login` yourself.
+2. Run `gw client add <id> --name "<Company>" --domain <domain>`. Then run `gw client login <id>` **in the background**: it opens a browser sign-in for the client's Clay workspace and waits. Read its output for the sign-in URL (the code is pre-filled), give it to the user, and wait for the command to finish; it pins the workspace. Never run raw `clay login`.
 3. Run `gw client research <id>`. This takes a few minutes. First it reads the workspace through the guarded CLI (business context, connections, workflows, audiences and record counts, budgets; read-only, and it pins the workspace). Then one research agent studies the company's site and the web.
-   - If it says Clay isn't signed in, go back to step 2's login command.
+   - If it says Clay isn't signed in, run `gw client login <id>` again as in step 2.
    - If it says the client is pinned to a different workspace, stop and tell the user. One client is one Clay login is one workspace.
 4. Read the outputs and summarize them for the user:
    - `clients/<id>/CLAUDE.md`. If the user had already edited it, it's left alone and the new version is `CLAUDE.proposed.md` instead. In that case, offer to merge: keep the human's facts, and add the new evidence and **(confirm)** marks.

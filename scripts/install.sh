@@ -13,9 +13,12 @@
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
 #   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
 #      (prefix+i idea, prefix+a questions, prefix+y gates, prefix+m board) if your config has none.
+#   5. The Clay CLI, if it's missing: installed with Bun into ~/.greenware/clay-cli (no Node, no sudo).
+#   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers to run `gw start`.
 #
 # Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
 # fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1, GREENWARE_SKIP_HERDR=1,
+# GREENWARE_SKIP_CLAY=1, GREENWARE_NO_START=1 (don't offer gw start), GREENWARE_NO_PROFILE=1 (leave PATH alone),
 # GREENWARE_TARBALL (install a local greenware.tar.gz instead of downloading).
 set -eu
 REPO="${GREENWARE_REPO:-orchidautomation/greenware}"
@@ -63,17 +66,27 @@ VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/gw" <<EOS
 #!/bin/sh
-export PATH="\$PATH:\$HOME/.bun/bin"
+export PATH="$BIN_DIR:\$PATH:\$HOME/.bun/bin"
 exec bun "$DEST/src/cli/main.ts" "\$@"
 EOS
 chmod +x "$BIN_DIR/gw"
 say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
+NEW_PATH=""
 case ":$PATH:" in
   *":$BIN_DIR:"*)
     found="$(command -v gw || true)"
     [ "$found" = "$BIN_DIR/gw" ] || note "'gw' on your PATH is $found, not this install. Remove it or put $BIN_DIR first."
     ;;
-  *) note "Add $BIN_DIR to your PATH: echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.zshrc (or ~/.bashrc)";;
+  *)
+    case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc";; */bash) rc="$HOME/.bashrc";; */fish) rc="";; *) rc="$HOME/.profile";; esac
+    if [ -n "${GREENWARE_NO_PROFILE:-}" ] || [ -z "$rc" ]; then
+      note "Add $BIN_DIR to your PATH (for example in your shell's startup file)."
+    else
+      grep -qs "# greenware PATH" "$rc" || printf '\nexport PATH="%s:$PATH" # greenware PATH\n' "$BIN_DIR" >> "$rc"
+      say "✓ Added $BIN_DIR to your PATH in $rc (new terminals pick it up)"
+    fi
+    NEW_PATH=1
+    ;;
 esac
 
 # 3. Claude Code skills
@@ -124,9 +137,27 @@ else
   fi
 fi
 
+# 5. The Clay CLI (runs under Bun)
+if [ -z "${GREENWARE_SKIP_CLAY:-}" ] && ! command -v clay >/dev/null 2>&1 && [ ! -x "$BIN_DIR/clay" ]; then
+  CLAY_DIR="$HOME/.greenware/clay-cli"
+  mkdir -p "$CLAY_DIR"
+  [ -f "$CLAY_DIR/package.json" ] || printf '{ "private": true }\n' > "$CLAY_DIR/package.json"
+  if (cd "$CLAY_DIR" && bun add @clay-run/cli >/dev/null 2>&1); then
+    printf '#!/bin/sh\nexec bun --bun "%s" "$@"\n' "$CLAY_DIR/node_modules/@clay-run/cli/dist/index.js" > "$BIN_DIR/clay"
+    chmod +x "$BIN_DIR/clay"
+    say "✓ Clay CLI → $BIN_DIR/clay"
+  else
+    note "Couldn't install the Clay CLI; gw start offers again."
+  fi
+fi
+
 say ""
-say "Next:"
-say "  gw doctor"
-say "  mkdir -p ~/factory && cd ~/factory && gw init      # your factory folder (plays, clients)"
-command -v herdr >/dev/null 2>&1 && say "  gw herdr setup                                    # inside the factory, with Herdr running"
+command -v claude >/dev/null 2>&1 && say "Easiest: open Claude Code anywhere and say \"set up Greenware\". It runs everything for you."
+if [ -z "${GREENWARE_NO_START:-}" ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+  printf 'Or set up here in the terminal now (gw start)? [Y/n] '
+  read -r ans </dev/tty || ans=n
+  case "$ans" in [nN]*) ;; *) "$BIN_DIR/gw" start </dev/tty; exit 0;; esac
+fi
+say "Or in a terminal: gw start   (the same guided setup)"
+[ -n "$NEW_PATH" ] && say "      In this terminal first: export PATH=\"$BIN_DIR:\$PATH\""
 say "Update later with: gw update"

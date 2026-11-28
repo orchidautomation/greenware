@@ -4,6 +4,20 @@
 
 **From raw idea to verified Clay workflow.**
 
+```bash
+curl -fsSL greenware.sh | sh
+```
+
+Then open Claude Code and say **"set up Greenware"**. From there you talk and it runs `gw` for you. The installer puts `gw`, the Clay CLI, the Claude Code skills and the Herdr plugin in place. Setup walks you through:
+1. a one-minute demo of a full play on a simulated Clay (no account, no cost);
+2. your factory folder;
+3. your first client: Clay sign-in, research of the company and its workspace, and its standards;
+4. your first play, picked from the research's recommendations or in your own words.
+
+You click one link (the Clay sign-in) and make the decisions: answers to a play's questions, and the two approvals. Everything else is the agent's job. Prefer a terminal? `gw start` runs the same setup there, and every step is a plain `gw` command underneath.
+
+You need macOS or Linux and [Claude Code](https://code.claude.com) signed in (the agents run on it). Real workspaces need a Clay account. [Herdr](https://herdr.dev) is optional and gives each play its own tab.
+
 Greenware is an open-source, local-first factory for GTM engineers. You drop in a raw idea:
 
 ```bash
@@ -35,24 +49,18 @@ Publish (never launches sequences) → Document
 
 > Status: early. Everything above runs end to end on the twin, and with real Claude Code agents in Herdr. Live Clay builds need your Clay CLI sign-in (`gw doctor` tells you what's missing).
 
-## Install
+## What the installer does
 
-One command installs the `gw` CLI, the Claude Code skills and the Herdr plugin:
-
-```bash
-curl -fsSL greenware.sh | sh
-gw doctor
-```
-
-- **CLI:** the newest release goes in `~/.greenware/app`, with a `gw` launcher in `~/.local/bin`. Bun is installed first if it's missing.
+- **CLI:** the newest release goes in `~/.greenware/app`, with a `gw` launcher in `~/.local/bin` (added to your shell's PATH if needed). Bun is installed first if it's missing.
+- **Clay CLI:** installed with Bun into `~/.greenware/clay-cli` if `clay` isn't already there (no Node, no sudo).
 - **Claude Code** (if installed): adds the `greenware` plugin marketplace from the install folder and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins`.
 - **Herdr** (if installed): links the Greenware plugin and adds its keys when your Herdr config has none: `prefix+i` idea, `prefix+a` questions, `prefix+y` gates, `prefix+m` board.
 
-`gw update` moves everything to the newest release; `gw update v0.5.0` (or `curl -fsSL greenware.sh | sh -s -- v0.5.0`) pins one. Skip a part with `GREENWARE_SKIP_CLAUDE=1` or `GREENWARE_SKIP_HERDR=1`. Read the script first if you like: [scripts/install.sh](scripts/install.sh).
+`gw update` moves everything to the newest release; `gw update v0.5.0` (or `curl -fsSL greenware.sh | sh -s -- v0.5.0`) pins one. Skip a part with `GREENWARE_SKIP_CLAUDE=1`, `GREENWARE_SKIP_HERDR=1` or `GREENWARE_SKIP_CLAY=1`; `GREENWARE_NO_START=1` skips the `gw start` offer. `gw doctor` checks everything later. Read the script first if you like: [scripts/install.sh](scripts/install.sh).
 
 ## From a raw ask to a live workflow
 
-1. **Onboard the client once:** `gw client add <id> --domain <company.com>`, sign in to Clay, `gw client research <id>`. Then work through `gw client status <id>` until it says ready: the context file, workspace facts, the function shortlist and the standards (`gw client standards <id> --accept`), plus golden records and decisions.
+1. **Onboard the client once:** `gw start` does it, or by hand: `gw client add <id> --domain <company.com>`, `gw client login <id>`, `gw client research <id>`, `gw client standards <id> --accept`. `gw client status <id>` shows what's left; golden records and decisions are optional extras.
 2. **After a call:** `gw idea <id> "<the raw ask, as they said it>"`. Clarify answers what it can from the client's context, standards, decisions and functions, and asks you only what blocks the plan.
 3. **Gate A:** approve the plan, contract, prerequisites and budget. If the planner asks for rulings, approve with them: `gw approve <play> --gate A --comment "…"`. If a later stage needs a ruling, `gw reopen <play> --gate A --comment "…" --approve` replans with your ruling as the approval, and `gw accept <play> --comment "…"` accepts a Verify or Audit finding.
 4. **Gate B:** approve publishing the exact production version (the go-live edits are applied and read back before this gate).
@@ -62,6 +70,8 @@ gw doctor
 Keep your factory folder in its own private repo, separate from this one. `gw init` writes a factory `.gitignore` that keeps Clay logins, holdouts, ledgers and the engine's secret out. Commit the rest as your audit trail. See [docs/git.md](docs/git.md).
 
 ## Try it in 60 seconds (twin mode: no Clay account, no model calls)
+
+`gw demo` runs a whole play on the Clay twin with scripted agents. Step by step, from a clone:
 
 ```bash
 git clone https://github.com/orchidautomation/greenware greenware && cd greenware && bun install
@@ -92,9 +102,9 @@ To use real agents, run `gw init --runner headless` (each stage is a `claude -p`
 | Greenware | In [Herdr](https://herdr.dev) |
 |---|---|
 | Client | A workspace, `gw:<client>`, whose first tab shows a live board |
-| Play | A tab. Its left pane is the viewer and driver: it renders the play, reports to Herdr and runs the engine. |
-| Maestro | The tab's right pane: a Claude Code session you talk to about the play. It tells you where the play stands, asks you its questions and records your answers, summarises each gate and explains failures. Approving or rejecting through it always asks you to confirm. Turn it off with `herdr.maestro: false`. |
-| Stage | A live Claude Code pane under the maestro, open only while its stage runs. Watch it, or type in it to steer that stage. |
+| Play | A tab: the maestro on the left; on the right, what's moving: the viewer on top (it renders the play, reports to Herdr and runs the engine) and the working stage agent under it. |
+| Maestro | The tab's left pane: a Claude Code session you talk to about the play. It tells you where the play stands, asks you its questions and records your answers, summarises each gate and explains failures. Approving or rejecting through it always asks you to confirm. Turn it off with `herdr.maestro: false`. |
+| Stage | A live Claude Code pane under the viewer, open only while its stage runs. Watch it, or type in it to steer that stage. |
 | Questions, gates, failures | The play shows as **blocked** in Herdr's Agents sidebar with the reason, plus a notification |
 | Decisions | The maestro, popups from the Greenware plugin (idea, inbox, gates), the board, or `gw answer` / `gw approve` |
 
@@ -116,6 +126,8 @@ The installer sets this up. Without it (skills only; they call `gw`, so install 
 ```
 
 Skills:
+- `greenware-setup` (sets everything up for you: factory, first client, first play)
+- `greenware-client` (onboard another client)
 - `greenware-guide` (how to use gw end to end, and what's next)
 - `greenware` (status)
 - `greenware-idea`
@@ -124,12 +136,15 @@ Skills:
 
 ## Set up a real client
 
+Ask Claude Code to "onboard acme.com", or run `gw start`. By hand:
+
 ```bash
-gw doctor                                            # checks bun, Claude Code, the Clay CLI, Herdr, logins
-gw init                                              # in your factory folder
+gw doctor --fix                                      # checks everything; installs the Clay CLI if missing
+gw init ~/factory                                    # once; gw uses it from any folder afterwards
 gw client add acme --domain acme.com
-CLAY_CONFIG_HOME=$PWD/clients/acme/.clay clay login --device   # one isolated Clay login per client
+gw client login acme                                 # one isolated Clay login per client; pins its workspace
 gw client research acme                              # onboard from the domain (a few minutes)
+gw client standards acme --accept                    # after you've read the proposed standards
 ```
 
 `gw client research` does the onboarding a GTM engineer would do on day one. First the engine reads the client's Clay workspace (read-only, and it pins the workspace): the Knowledge Hub business context, which integrations are connected, the existing workflows and their graphs, and the budgets. Then one research agent with web access but no shell and no Clay access reads those facts, studies the company's site, customers, pricing, competitors and news, and checks all of it against the factory's playbooks. It writes:
@@ -173,6 +188,10 @@ Only the stages listed in `agents.mcpStages` (default: Research) get these tools
 
 | Command | What it does |
 |---|---|
+| `gw start` | Guided setup: tools, a demo, your factory, your first client and play (run again to continue) |
+| `gw demo` | A whole play on a simulated Clay: no account, no cost |
+| `gw init [folder]` | Create a factory (gw then uses it from any folder) |
+| `gw client login <client>` | Sign the client in to its Clay workspace and pin it |
 | `gw client research <client>` | Onboard a client from its domain: CLAUDE.md and a research brief |
 | `gw client refresh <client>` | Re-read workspace facts into `workspace.json` |
 | `gw client decide <client> <key> "<value>"` | Record a client decision (latest per key wins) |

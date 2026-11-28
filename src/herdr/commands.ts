@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { writeYaml } from "../core/fsutil.ts";
@@ -62,42 +62,78 @@ async function setFactoryView(f: Factory, source: string): Promise<string> {
   }
 }
 
+/** Herdr's per-plugin config folder; the same path `herdr plugin config-dir greenware` prints. */
+function pluginConfigDir(h: ReturnType<typeof herdrFor>): string {
+  if (h.available()) {
+    try {
+      const cfg = h.call(["plugin", "config-dir", PLUGIN_ID]) as { path?: string; config_dir?: string; text?: string };
+      const dir = String(cfg.path ?? cfg.config_dir ?? cfg.text ?? "").trim();
+      if (dir) return dir;
+    } catch {
+      /* fall through to the default location */
+    }
+  }
+  return join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "plugins", "config", PLUGIN_ID);
+}
+
+/**
+ * Point Herdr at this factory: link the plugin (when Herdr is running), record the factory for plugin
+ * actions, install the Factory view, and run stages as live panes. Works with Herdr stopped; the view is
+ * installed by the plugin's startup hook the next time Herdr starts. Returns the lines to show.
+ */
+export async function setupHerdr(f: Factory): Promise<string[]> {
+  const h = herdrFor(f);
+  const running = h.available();
+  const out: string[] = [];
+  if (running) {
+    try {
+      h.call(["plugin", "link", PLUGIN_DIR]);
+      out.push(`✓ Linked the Greenware plugin from ${PLUGIN_DIR}`);
+    } catch (e) {
+      if (e instanceof HerdrError && /already|exists/i.test(e.message)) out.push("✓ Greenware plugin already linked");
+      else throw e;
+    }
+  }
+  const dir = pluginConfigDir(h);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "factory-root"), f.root);
+  out.push(`✓ Herdr's Greenware actions open this factory (${f.root})`);
+  if (running) out.push(`✓ ${await setFactoryView(f, `plugin:${PLUGIN_ID}`)}`);
+  if (f.config.runner !== "herdr") {
+    writeYaml(join(f.root, "factory.yaml"), { ...f.config, runner: "herdr" });
+    out.push("✓ Stages now run as live Claude Code panes in Herdr (runner: herdr)");
+  }
+  const cfg = join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "config.toml");
+  const hasKeys = existsSync(cfg) && readFileSync(cfg, "utf8").includes(`${PLUGIN_ID}.`);
+  if (!hasKeys) out.push(`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${KEYS_SNIPPET}`);
+  if (!running) out.push("\nHerdr isn't running. Start it with `herdr`: the Greenware board and your plays appear there.");
+  out.push("The first time a stage runs, Claude Code asks you to trust the factory folder; trusting it once covers every play.");
+  return out;
+}
+
 export async function herdrCommand(f: Factory, positional: string[], flags: Record<string, string | true>): Promise<number> {
   const [sub, arg] = positional;
   const h = herdrFor(f);
   switch (sub) {
     case "setup": {
-      if (!h.available()) throw new FactoryError("Herdr is not running. Start `herdr` first, then re-run `gw herdr setup`.");
-      const steps: string[] = [];
-      try {
-        h.call(["plugin", "link", PLUGIN_DIR]);
-        steps.push(`Linked the Greenware plugin from ${PLUGIN_DIR}`);
-      } catch (e) {
-        if (e instanceof HerdrError && /already|exists/i.test(e.message)) steps.push("Greenware plugin already linked");
-        else throw e;
-      }
-      const cfg = h.call(["plugin", "config-dir", PLUGIN_ID]);
-      const dir = String((cfg as { path?: string; config_dir?: string; text?: string }).path ?? (cfg as { config_dir?: string }).config_dir ?? (cfg as { text?: string }).text ?? "").trim();
-      if (dir) {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, "factory-root"), f.root);
-        steps.push(`Plugin actions now open this factory (${f.root})`);
-      }
-      steps.push(await setFactoryView(f, `plugin:${PLUGIN_ID}`));
-      if (f.config.runner !== "herdr") {
-        writeYaml(join(f.root, "factory.yaml"), { ...f.config, runner: "herdr" });
-        steps.push("Switched factory.yaml to runner: herdr (stages now run as live Claude Code panes)");
-      }
-      for (const s of steps) console.log(`✓ ${s}`);
-      console.log("\nOne-time: Claude Code asks you to trust a folder the first time. Trusting the factory folder covers every play.");
-      console.log("Optional: `herdr integration install claude` lets Herdr resume stage sessions after a restart.");
-      console.log(`Optional: phone approvals via Herdr plugins such as eliasstravik/shepherdr or 0cv/herdr-mobile-relay.\n\n${KEYS_SNIPPET}`);
+      for (const line of await setupHerdr(f)) console.log(line);
       return 0;
     }
     case "view": {
       // Startup hook: runs inside the plugin (source must be plugin:<id>) or from a terminal.
       const source = process.env.HERDR_PLUGIN_ID ? `plugin:${process.env.HERDR_PLUGIN_ID}` : "greenware";
       console.log(await setFactoryView(f, source));
+      // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening
+      // Herdr is all it takes to see and drive your plays.
+      if (h.available()) {
+        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped")) {
+          try {
+            ensurePlayTab(f, h, p);
+          } catch {
+            /* one play's tab failing must not stop the others */
+          }
+        }
+      }
       return 0;
     }
     case "open": {

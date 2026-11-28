@@ -14,7 +14,29 @@ export interface Factory {
   config: FactoryConfig;
 }
 
-/** Walk up from `start` to the nearest directory with factory.yaml. GW_HOME overrides. */
+/** Per-user Greenware state (the remembered factory, the Clay CLI install). GREENWARE_STATE_DIR overrides. */
+export function stateDir(): string {
+  return process.env.GREENWARE_STATE_DIR ?? join(process.env.HOME ?? "~", ".greenware");
+}
+
+/** Remember `root` as the user's factory, so gw works from any folder. */
+export function rememberFactory(root: string): void {
+  mkdirSync(stateDir(), { recursive: true });
+  writeAtomic(join(stateDir(), "factory"), `${resolve(root)}\n`);
+}
+
+/** The factory `gw init` or `gw start` last set up, if it still exists. */
+export function rememberedFactory(): string | null {
+  const p = join(stateDir(), "factory");
+  if (!existsSync(p)) return null;
+  const root = readFileSync(p, "utf8").trim();
+  return root && existsSync(join(root, "factory.yaml")) ? root : null;
+}
+
+/**
+ * The factory to use: GW_HOME if set; else the nearest directory above `start` with factory.yaml;
+ * else the remembered factory (so `gw status` works from anywhere once one exists).
+ */
 export function findFactoryRoot(start = process.cwd()): string | null {
   if (process.env.GW_HOME) {
     const home = resolve(process.env.GW_HOME);
@@ -24,14 +46,14 @@ export function findFactoryRoot(start = process.cwd()): string | null {
   for (;;) {
     if (existsSync(join(dir, "factory.yaml"))) return dir;
     const parent = dirname(dir);
-    if (parent === dir) return null;
+    if (parent === dir) return rememberedFactory();
     dir = parent;
   }
 }
 
 export function loadFactory(start?: string): Factory {
   const root = findFactoryRoot(start);
-  if (!root) throw new FactoryError("No factory.yaml found. Run `gw init` first.");
+  if (!root) throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
   let config: FactoryConfig;
   try {
     config = readYaml(join(root, "factory.yaml"), FactoryConfig);

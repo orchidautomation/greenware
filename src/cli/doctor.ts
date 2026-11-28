@@ -61,11 +61,11 @@ export function runDoctor(): Check[] {
     name: "clay (official Clay CLI)",
     ok: clay ? true : null,
     detail: clay ?? "not installed (fine for twin mode)",
-    fix: "In Claude Code: /plugin marketplace add clay-run/agent-plugins, then /plugin install clay@clay-plugins (or npm i -g @clay-run/cli)",
+    fix: "gw start installs it (or: bun add -g @clay-run/cli)",
   });
   const h = new Herdr();
   const herdr = version(h.bin);
-  checks.push({ name: "herdr", ok: herdr ? (h.available() ? true : null) : null, detail: herdr ? `${herdr}${h.available() ? " · server running" : " · server not running"}` : "not installed (optional)", fix: "https://herdr.dev, then `gw herdr setup` inside your factory" });
+  checks.push({ name: "herdr", ok: herdr ? (h.available() ? true : null) : null, detail: herdr ? `${herdr}${h.available() ? " · server running" : " · server not running"}` : "not installed (optional)", fix: "https://herdr.dev, then `gw herdr setup`" });
 
   const root = findFactoryRoot();
   if (!root) {
@@ -112,7 +112,7 @@ export function runDoctor(): Check[] {
             name: `client ${id}`,
             ok: false,
             detail: ws ? `signed in to ${ws}, expected ${c.clayWorkspaceId}` : `not signed in (${existsSync(home) ? "login expired?" : "no login yet"})`,
-            fix: `CLAY_CONFIG_HOME=${home} clay login --device`,
+            fix: `gw client login ${id}`,
           },
     );
   }

@@ -51,7 +51,7 @@ test("gw reports user errors without a stack trace", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   const r = gw("status");
   expect(r.code).toBe(1);
-  expect(r.err).toContain("No factory.yaml found");
+  expect(r.err).toContain("No factory yet. Run `gw start`");
   expect(r.err).not.toContain("    at ");
 });
 

@@ -40,7 +40,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: c.clayWorkspaceId ? "done" : "missing",
     detail: c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}` : "not pinned",
-    next: c.clayWorkspaceId ? undefined : `CLAY_CONFIG_HOME=${join(dir, c.clayConfigHome)} clay login --device, then gw client pin ${clientId}`,
+    next: c.clayWorkspaceId ? undefined : `gw client login ${clientId}`,
   });
   const claude = has("CLAUDE.md") ? readFileSync(join(dir, "CLAUDE.md"), "utf8") : "";
   const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);
@@ -52,6 +52,8 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     detail: template ? "still the blank template" : has("CLAUDE.proposed.md") ? "a newer research proposal is waiting (CLAUDE.proposed.md)" : "written",
     next: template ? `gw client research ${clientId}` : has("CLAUDE.proposed.md") ? `diff clients/${clientId}/CLAUDE.md clients/${clientId}/CLAUDE.proposed.md, then merge` : undefined,
   });
+  // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
+  const first = template ? `gw client research ${clientId}` : undefined;
   add({ key: "brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
   add({
     key: "workspace",
@@ -59,7 +61,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
     detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old` : "none",
-    next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? `gw client refresh ${clientId}` : undefined,
+    next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
   add({
     key: "functions",
@@ -67,7 +69,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: has("functions.md") ? (has("functions.proposed.md") ? "pending" : "done") : "missing",
     detail: has("functions.md") ? (has("functions.proposed.md") ? "a refreshed proposal is waiting (functions.proposed.md)" : `${ageDays(join(dir, "functions.md"))} days old`) : "none",
-    next: !has("functions.md") ? `gw client functions ${clientId}` : has("functions.proposed.md") ? `diff and merge clients/${clientId}/functions.proposed.md` : undefined,
+    next: !has("functions.md") ? (first ?? `gw client functions ${clientId}`) : has("functions.proposed.md") ? `diff and merge clients/${clientId}/functions.proposed.md` : undefined,
   });
   const standards = loadStandards(f, clientId);
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
@@ -81,7 +83,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
       : missingCore.length
         ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
         : `${standards.length} set`,
-    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? `gw client standard ${clientId} ${missingCore[0]} --rule "…"` : undefined,
+    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
   });
   const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
   add({

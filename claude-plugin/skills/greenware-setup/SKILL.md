@@ -1,0 +1,45 @@
+---
+name: greenware-setup
+description: Set up Greenware for the user, or continue setting it up, by running gw for them. Covers the tools, an optional one-minute demo, the factory folder (and a private git repo for it), Herdr, the first client (Clay sign-in, research, standards) and the first play. Use when the user says "set up greenware", "get me started", "onboard my first client", or asks to build something for a client ("I want to build X for acme") while Greenware isn't set up or the client isn't onboarded yet, or when gw says there's no factory yet.
+allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw demo), Bash(gw init *), Bash(gw herdr setup), Bash(gw client *), Bash(gw status), Bash(gw idea *), Bash(git -C *), Bash(gh auth status), Bash(gh repo create *), Read
+---
+
+# Set up Greenware for the user
+
+The user talks; you run `gw`. Never ask them to type a command. If they opened with something to build ("lookalikes for acme"), keep it: set up only what that needs, then start exactly that play. Keep each message short: what you did, what you need from them. Every step can be skipped once it's done, so start by finding out where they are.
+
+## 1. Tools
+Run `gw doctor`.
+- **Clay CLI missing:** run `gw doctor --fix`. It installs the Clay CLI with Bun into `~/.greenware` (no sudo).
+- **Claude Code missing:** you are Claude Code, so this can't happen here.
+- **Herdr missing:** that's fine. It's optional; plays then run in the background and you report on them.
+- If doctor shows a factory and clients, skip to the first step that isn't done (`gw client status <id>` tells you).
+
+## 2. Demo (first time only)
+Offer: "Want to see a whole play run on a simulated Clay first? It takes about a minute and costs nothing." If yes, run `gw demo` and explain the output in four lines: the questions, Gate A, the build and checks, Gate B. Say where a person decides.
+
+## 3. The factory
+If `gw doctor` says there's no factory, ask where it should live (default `~/factory`), then run `gw init <folder>`. gw uses it from any folder from then on.
+- **Git:** offer to keep the factory in a private GitHub repo (it's the audit trail of what was approved and why). If yes: `git -C <folder> init`, `git -C <folder> add -A`, `git -C <folder> commit -m "factory: initial"`, then, if `gh auth status` works, `gh repo create <name> --private --source <folder> --push`. The factory's `.gitignore` already keeps Clay logins, holdouts, ledgers and secrets out. Never make it public: it holds client context.
+- **Herdr:** if `gw doctor` shows Herdr, or you're running inside it (the `HERDR_ENV` variable is set), run `gw herdr setup`. Each play then opens in its own tab: the maestro (a Claude you talk to about that play) on the left; the play's live status top right; the working stage agent bottom right, while a stage runs.
+
+## 4. The first client
+1. Ask for the client's company domain, for example acme.com. Pick a short lowercase id (`acme`). Run `gw client add <id> --domain <domain>`.
+2. **Clay sign-in.** Run `gw client login <id>` **in the background** (it waits for the user). Read its output until it shows a URL and a code. Give both to the user: "Open this link and enter this code to sign in to <Company>'s Clay workspace." Wait for the command to finish. It pins the workspace when it does. If it fails, run it again.
+3. **Research.** Tell the user it takes about 5–10 minutes. Agents read the company's website and the Clay workspace (read-only). Then run `gw client research <id>` in the background. When it finishes, summarize `clients/<id>/research/brief.md` in five lines: who they are, the opportunity, the risk and the recommended plays.
+4. **Standards.** Read `clients/<id>/standards.proposed.json`. Show each standard in plain words, one line each, and flag the ones marked **(confirm)**. Ask: "Should every play for <Company> follow these?" If yes, run `gw client standards <id> --accept`. If they want a change, set it with `gw client standard <id> <key> --rule "<their words>"`.
+5. Run `gw client status <id>`. Required items should all be ✓. Mention the optional ones (golden records, decisions) as things you can add later, and only if they ask.
+
+## 5. The first play
+If they already told you what to build, use that. Otherwise list the research brief's recommended plays (under `## Recommended plays`), numbered, and ask which one or what they want in their own words. Then run `gw idea <id> "<their words>"`.
+- With Herdr running, the play opens in its own tab: tell them to switch to it (the `gw:<client>` workspace) and talk to its maestro there.
+- If gw says Herdr isn't running, tell them to open Herdr; the play appears there on its own.
+- Without Herdr, run `gw idea …` in the background (stages take minutes); report where it stops and what it needs.
+
+## Afterwards, tell them how it works
+- "Ask me what's waiting on you any time." That's the greenware skill.
+- "When a play has questions, I'll ask you them." That's the greenware-inbox skill.
+- "Approving a plan or a release is your call: say /greenware-gates and I'll walk you through it." Gates always ask the user to confirm.
+- In Herdr, each play has its own tab with a maestro pane you can talk to.
+
+Never paste client employees' emails or phone numbers into chat. Never touch `clients/<id>/.clay/`.

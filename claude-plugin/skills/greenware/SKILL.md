@@ -8,7 +8,7 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw logs
 
 Greenware is a local factory: a raw GTM idea becomes a play. A play moves through Decompose, Clarify, Research, Spec + Contract and Plan, then **Gate A**, then Build, Verify and Audit on Clay, then **Gate B**, then Publish and Document. Every play is a folder of files, and the `gw` CLI reads them.
 
-1. Run `gw status` (the plays × stages board). If it fails with "No factory.yaml", tell the user to run `gw init` in their factory folder, or to set `GW_HOME`.
+1. Run `gw status` (the plays × stages board). If it says there's no factory yet, offer to set Greenware up (the greenware-setup skill).
 2. For any play the user asks about, run `gw show <client>/<play>`. For recent activity, run `gw logs <client>/<play> -n 30`.
 3. Summarize in plain language, starting with what needs the user:
    - questions waiting (`waiting_human`): offer the `greenware-inbox` skill

@@ -27,6 +27,7 @@ else if (a === "workspace" && b === "get") out({ workspace: { workspace_id: args
 else if (a === "tab" && b === "create") out({ tab: { tab_id: `w1:t${next()}` }, root_pane: pane(`w1:p${next()}`) });
 else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
 else if (a === "pane" && b === "split") out({ pane: pane(`w1:p${next()}`) });
+else if (a === "pane" && b === "swap") out({ type: "ok" });
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];
   if (p) out({ agent: { name: args[2], agent_status: "idle", pane_id: p } });

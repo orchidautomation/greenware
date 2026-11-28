@@ -15,8 +15,13 @@ test("a fresh client isn't ready, and each missing item names its next command",
   expect(r.ready).toBe(false);
   const byKey = Object.fromEntries(r.items.map((i) => [i.key, i]));
   expect(byKey.standards!.state).toBe("missing");
-  expect(byKey.standards!.next).toContain("gw client standard acme customer.definition");
-  expect(byKey.functions!.next).toBe("gw client functions acme");
+  // Never researched: one command fills context, workspace facts, functions and proposed standards.
+  for (const k of ["context", "workspace", "functions", "standards"]) expect(byKey[k]!.next).toBe("gw client research acme");
+  // After research, each gap names its own command.
+  writeFileSync(join(clientDir(t.f, "acme"), "CLAUDE.md"), "# Acme: client context\n\nResearched.\n");
+  const after = Object.fromEntries(clientReadiness(t.f, "acme").items.map((i) => [i.key, i]));
+  expect(after.standards!.next).toContain("gw client standard acme customer.definition");
+  expect(after.functions!.next).toBe("gw client functions acme");
 });
 
 test("onboarding's proposed standards are pending until accepted, then versioned and authored", () => {

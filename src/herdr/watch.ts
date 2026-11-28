@@ -220,7 +220,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
   try {
     for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
-      // The first tick only renders; the maestro starts before any stage, so stage panes open under it.
+      // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
       await tick(n > 0 || !wantMaestro);
       if (n === 0 && wantMaestro) {
         try {

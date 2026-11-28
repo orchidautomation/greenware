@@ -1,6 +1,6 @@
 {
   "name": "greenware",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Drive the Greenware factory from Claude Code: drop in a raw GTM idea, answer its questions, review its gates, and watch it build a verified Clay workflow.",
   "keywords": ["gtm-engineering", "clay", "clay-workflows", "software-factory", "herdr"]
 }

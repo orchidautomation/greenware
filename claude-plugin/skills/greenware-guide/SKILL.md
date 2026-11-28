@@ -9,11 +9,10 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bas
 Greenware turns a raw GTM ask into a verified, documented Clay Workflow. Agents do the work. The person makes two decisions (Gate A and Gate B) and the occasional one-line ruling. Always ground your guidance in the user's actual state: run `gw status` and, for a client, `gw client status <id>` before you advise.
 
 ## 0. Is the factory set up?
-`gw doctor`. If there's no factory: `mkdir ~/factory && cd ~/factory && gw init`. Install gw (with these skills and the Herdr plugin):
-`curl -fsSL greenware.sh | sh`; update with `gw update`.
+`gw doctor`. If there's no factory, or a client isn't ready, use the greenware-setup skill: you run every step for the user (they only click the Clay sign-in link and make decisions). In a terminal they can also run `gw start` for the same guided setup. Install gw (with these skills, the Clay CLI and the Herdr plugin): `curl -fsSL greenware.sh | sh`; update with `gw update`. To show someone the flow with no account: `gw demo`.
 
 ## 1. Onboard a client once (`gw client status <id>` is the checklist)
-1. `gw client add <id> --domain <company.com>`. **The user** signs in to Clay with the printed `clay login --device` command; never run it yourself.
+1. `gw client add <id> --domain <company.com>`, then **the user** runs `gw client login <id>` (a browser sign-in to that client's Clay workspace, then the workspace is pinned); never run it yourself.
 2. `gw client research <id>` writes CLAUDE.md, the research brief, workspace facts, the function shortlist and *proposed* standards (a few minutes).
 3. `gw client standards <id> --accept` adopts the proposed standards after the user reviews them. These are always-on rules: what a customer is (including sub-brands), who's off-limits, default personas, ICP, the sequencer, the budget.
 4. Golden records: real companies every play must handle right. `gw client standard <id> customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"`.

@@ -155,6 +155,11 @@ export class Herdr {
     return r.pane.pane_id;
   }
 
+  /** Swap two panes' places (Herdr splits only right or down; a swap puts a new pane on the left). */
+  paneSwap(source: string, target: string): void {
+    this.call(["pane", "swap", "--source-pane", source, "--target-pane", target]);
+  }
+
   paneClose(id: string): void {
     try {
       this.call(["pane", "close", id]);

@@ -10,7 +10,7 @@ import { agentName, type Herdr, HerdrError } from "./cli.ts";
 /**
  * The maestro: one Claude Code pane per play tab that the user talks to. It explains the play, puts
  * Clarify's questions to the user and records the answers with `gw answer`, summarises gates and explains
- * failures. Stage panes open under it while a stage runs. It never decides a gate: approve and the other
+ * failures. It sits on the left; the play's viewer is top right, and stage panes open under the viewer while a stage runs. It never decides a gate: approve and the other
  * gate commands always stop at Claude Code's permission prompt for the user.
  */
 
@@ -29,7 +29,7 @@ export function maestroBrief(f: Factory, play: PlayState): string {
   const ref = refString(play);
   return [
     `You are the maestro for the Greenware play ${ref}, in a Herdr tab next to its viewer.`,
-    `The user talks to you about this play. Greenware's engine runs the stages; each stage's agent appears in a pane below you while it works and closes when it is done.`,
+    `The user talks to you about this play. Greenware's engine runs the stages; the play's live status is to your right, and each stage's agent appears under it while it works and closes when it is done.`,
     `Play folder: ${playDir(f, play)}. Client notes: ${join(f.root, "clients", play.client, "CLAUDE.md")}.`,
     "",
     "Your job:",
@@ -143,7 +143,14 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
-  const paneId = h.paneSplit(viewerPaneId, { direction: "right", ratio: 0.4, cwd: playDir(f, play), env: { GW_HOME: f.root, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
+  // The maestro takes the left 45% (the conversation the user lives in); the viewer moves to the right,
+  // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
+  const paneId = h.paneSplit(viewerPaneId, { direction: "right", ratio: 0.45, cwd: playDir(f, play), env: { GW_HOME: f.root, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
+  try {
+    h.paneSwap(viewerPaneId, paneId);
+  } catch {
+    /* cosmetic: the maestro stays on the right */
+  }
   try {
     h.paneRename(paneId, "maestro");
   } catch {

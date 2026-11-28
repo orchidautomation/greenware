@@ -249,7 +249,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(maestroMessage({ ...p, status: "ready" }, 0)).toBeNull();
   });
 
-  test("a driving viewer starts the maestro right of itself before any stage, then tells it once when questions arrive", async () => {
+  test("a driving viewer starts the maestro on the left before any stage, then tells it once when questions arrive", async () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     const { herdr, calls } = fake();
@@ -261,7 +261,9 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(starts).toHaveLength(1);
     expect(starts[0]![2]).toBe(name);
     const split = c.find((x) => x[0] === "pane" && x[1] === "split")!;
-    expect(split).toEqual(expect.arrayContaining(["w1:p1", "--direction", "right", "--ratio", "0.4"]));
+    expect(split).toEqual(expect.arrayContaining(["w1:p1", "--direction", "right", "--ratio", "0.45"]));
+    const maestroPaneId = starts[0]![starts[0]!.indexOf("--pane") + 1]!;
+    expect(c).toContainEqual(["pane", "swap", "--source-pane", "w1:p1", "--target-pane", maestroPaneId]); // maestro moved to the left
     const sent = c.filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === name).map((x) => x[3]!);
     expect(sent[0]).toContain("Introduce yourself");
     expect(sent.filter((x) => x.includes(`gw questions acme/${play.id}`))).toHaveLength(1); // told once, not every tick
@@ -307,7 +309,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(calls().some((x) => x[0] === "agent" && x[1] === "start")).toBe(false);
   });
 
-  test("a stage pane opens under a live maestro and closes when its agent finishes", async () => {
+  test("with a maestro, a stage pane opens under the viewer (right column) and closes when its agent finishes", async () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
@@ -317,7 +319,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(next.stage).toBe("clarify");
     const c = calls();
     const split = c.filter((x) => x[0] === "pane" && x[1] === "split").at(-1)!;
-    expect(split).toEqual(expect.arrayContaining(["w1:pM", "--direction", "down"]));
+    expect(split).toEqual(expect.arrayContaining([loadPlay(t.f, play).herdr.viewerPaneId!, "--direction", "down", "--ratio", "0.35"]));
     const stagePane = loadPlay(t.f, play).herdr.stagePaneId;
     expect(stagePane).toBeUndefined(); // cleared once closed
     const closes = c.filter((x) => x[0] === "pane" && x[1] === "close");

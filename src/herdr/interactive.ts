@@ -240,7 +240,21 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     await refreshWorkspace(f, id);
     const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
     console.log(`  ${fns.path} (${fns.functions} functions)`);
-    console.log(dim("Resolve the (confirm) items, add gold/ data, then start a play from the brief's recommended ideas."));
+    const { proposedStandards, recommendedIdeas } = await import("../cli/client-setup.ts");
+    const proposed = proposedStandards(f, id);
+    if (proposed.length) {
+      console.log(bold("\nProposed standards (rules every play for this client follows):"));
+      for (const s of proposed) console.log(`  · ${s}`);
+      const ok = ((await r.question("Accept them? [Y/n] › ")) ?? "n").trim().toLowerCase();
+      if (ok === "" || ok.startsWith("y")) {
+        const { acceptProposedStandards } = await import("../core/standards.ts");
+        acceptProposedStandards(f, id);
+        console.log("✓ Standards accepted");
+      }
+    }
+    const ideas = recommendedIdeas(f, id);
+    if (ideas.length) console.log(`\nRecommended first plays (prefix+i to start one):\n${ideas.map((x, n) => `  ${n + 1}. ${x}`).join("\n")}`);
+    await r.question(dim("Enter to close › "));
     return 0;
   } finally {
     r.close();
