@@ -1,0 +1,57 @@
+{
+  "_note": "Synthetic Clay twin catalog. Shapes follow `clay workflows actions schema`; keys and parameters are illustrative, not Clay's real catalog. Live mode always uses the workspace's real catalog.",
+  "actions": [
+    { "packageId": "pkg_clay", "actionKey": "find-similar-companies", "displayName": "Find similar companies", "category": "search",
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } },
+        { "schemaVersion": 2, "name": "limit", "displayName": "Max results", "type": "number", "required": false, "typeSettings": { "type": "number", "min": 1, "max": 50, "defaultValue": 25 } } ],
+      "outputParameters": [ { "outputPath": "companies", "type": "array" }, { "outputPath": "companies[].domain", "type": "string", "semanticType": "domain" }, { "outputPath": "companies[].name", "type": "string" }, { "outputPath": "companies[].similarity", "type": "number" } ],
+      "creditsPerRun": 2 },
+    { "packageId": "pkg_clay", "actionKey": "enrich-company", "displayName": "Enrich company", "category": "enrichment",
+      "inputParameters": [ { "schemaVersion": 2, "name": "domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } } ],
+      "outputParameters": [ { "outputPath": "name", "type": "string" }, { "outputPath": "employee_count", "type": "number" }, { "outputPath": "country", "type": "string" }, { "outputPath": "industry", "type": "string" }, { "outputPath": "linkedin_company_id", "type": "string" } ],
+      "creditsPerRun": 1 },
+    { "packageId": "pkg_clay", "actionKey": "find-people", "displayName": "Find people at company", "category": "search",
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "company_domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } },
+        { "schemaVersion": 2, "name": "job_titles", "displayName": "Job titles", "type": "list", "required": true, "typeSettings": { "type": "list" } },
+        { "schemaVersion": 2, "name": "seniority", "displayName": "Seniority", "type": "select", "required": false, "typeSettings": { "type": "select", "isMultiSelect": true, "options": [ { "value": "vp", "displayName": "VP" }, { "value": "director", "displayName": "Director" }, { "value": "head", "displayName": "Head" } ] } },
+        { "schemaVersion": 2, "name": "limit", "displayName": "Max people", "type": "number", "required": false, "typeSettings": { "type": "number", "min": 1, "max": 25, "defaultValue": 10 } } ],
+      "outputParameters": [ { "outputPath": "people", "type": "array" }, { "outputPath": "people[].full_name", "type": "string" }, { "outputPath": "people[].title", "type": "string" }, { "outputPath": "people[].linkedin_url", "type": "string" } ],
+      "creditsPerRun": 2 },
+    { "packageId": "pkg_clay", "actionKey": "lookup-audiences-record", "displayName": "Look up record in Audiences", "category": "audiences",
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
+        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": true, "typeSettings": { "type": "text" } } ],
+      "outputParameters": [ { "outputPath": "found", "type": "boolean" }, { "outputPath": "record.fields", "type": "object" } ],
+      "creditsPerRun": 0 },
+    { "packageId": "pkg_clay", "actionKey": "upsert-audiences-record", "displayName": "Write to Audiences", "category": "audiences",
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
+        { "schemaVersion": 2, "name": "match_key", "displayName": "Match on", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "recordFields", "displayName": "Fields to write", "type": "dynamic-fields", "typeSettings": { "type": "dynamic-fields" } } ],
+      "outputParameters": [ { "outputPath": "recordId", "type": "string" }, { "outputPath": "created", "type": "boolean" } ],
+      "creditsPerRun": 0 },
+    { "packageId": "pkg_clay", "actionKey": "use-ai", "displayName": "Use AI (Classify)", "category": "ai",
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "useCase", "displayName": "Use case", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "decision", "displayName": "Classify" } ] } },
+        { "schemaVersion": 2, "name": "prompt", "displayName": "Input", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "categories", "displayName": "Categories", "type": "list", "required": true, "typeSettings": { "type": "list", "maxItems": 255 } } ],
+      "outputParameters": [ { "outputPath": "categoryId", "type": "string" }, { "outputPath": "reasoning", "type": "string" } ],
+      "creditsPerRun": 1 },
+    { "packageId": "pkg_salesforce", "actionKey": "create-task", "displayName": "Salesforce: create Task", "category": "crm", "requiresAppAccount": "salesforce", "writesOutsideClay": true,
+      "inputParameters": [
+        { "schemaVersion": 2, "name": "OwnerId", "displayName": "Assigned to (User Id)", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "WhatId", "displayName": "Related to (Account Id)", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "Subject", "displayName": "Subject", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "Description", "displayName": "Description", "type": "longtext", "required": false, "typeSettings": { "type": "longtext" } } ],
+      "outputParameters": [ { "outputPath": "id", "type": "string" }, { "outputPath": "success", "type": "boolean" } ],
+      "creditsPerRun": 0 }
+  ],
+  "functions": [
+    { "id": "function:t_suppress", "kind": "table_function", "name": "suppression_check", "description": "Is this company a customer, open opportunity, partner or competitor? Fails closed.", "source": "custom",
+      "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
+      "outputSchema": { "type": "object", "properties": { "suppressed": { "type": "boolean" }, "reason": { "type": "string", "enum": ["customer", "open_opportunity", "partner", "competitor", "none"] } } } }
+  ],
+  "appAccounts": [ { "id": "aa_salesforce_demo", "app": "salesforce", "name": "Salesforce (twin)", "abilities": { "canAccess": true } } ]
+}

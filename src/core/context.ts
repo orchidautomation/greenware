@@ -1,0 +1,61 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { BLUEPRINTS_DIR, KNOWLEDGE_DIR } from "../runner/prompt.ts";
+import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
+import { playDir } from "./play.ts";
+import type { PlayState } from "./schemas.ts";
+
+export interface StageContextDirs {
+  root: string;
+  client: string;
+  knowledge: string;
+  blueprints: string;
+}
+
+/** Client files a stage may never read: holdouts (Verify only), Clay credentials, the spend ledger. */
+const CLIENT_EXCLUDE = new Set(["gold", ".clay", "ledger.jsonl"]);
+
+/** The top-level entry of the client folder that holds its Clay login, when the login lives inside it. */
+function loginEntry(f: Factory, clientId: string, src: string): string | null {
+  let home: string;
+  try {
+    home = realOrSelf(clayConfigHome(f, loadClient(f, clientId)));
+  } catch {
+    return null;
+  }
+  const rel = relative(realOrSelf(src), home);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  return rel.split(sep)[0] ?? null;
+}
+
+function realOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/**
+ * Snapshot everything a stage may read into the play folder (.greenware/context/).
+ * Plays become hermetic and auditable (the context each stage saw is on disk), interactive agents
+ * need no extra directories (one folder-trust prompt, ever), and holdout data stays out of reach.
+ */
+export function prepareStageContext(f: Factory, play: PlayState, opts: { includeGold?: boolean } = {}): StageContextDirs {
+  const root = join(playDir(f, play), ".greenware", "context");
+  const dirs = { root, client: join(root, "client"), knowledge: join(root, "knowledge"), blueprints: join(root, "blueprints") };
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(dirs.client, { recursive: true });
+  const src = clientDir(f, play.client);
+  // The client's Clay login may live under a custom folder (`--clay-config-home`); never copy it.
+  const login = loginEntry(f, play.client, src);
+  for (const name of readdirSync(src)) {
+    // Holdouts are copied for the Verify stage only: the builder never sees them.
+    if (CLIENT_EXCLUDE.has(name) && !(name === "gold" && opts.includeGold)) continue;
+    if (login && name === login) continue;
+    cpSync(join(src, name), join(dirs.client, name), { recursive: true });
+  }
+  cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
+  if (existsSync(BLUEPRINTS_DIR)) cpSync(BLUEPRINTS_DIR, dirs.blueprints, { recursive: true });
+  return dirs;
+}

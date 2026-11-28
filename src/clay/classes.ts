@@ -1,0 +1,227 @@
+import type { ClayClass } from "../core/pipeline.ts";
+import known from "./commands.json" with { type: "json" };
+
+const KNOWN = new Set<string>(known.commands);
+
+/**
+ * Classify a `clay` CLI invocation. Fails closed: anything not recognised is `gated`.
+ * Sources: `clay --help` tree (knowledge/clay-official/cli-reference.md) and Clay's own
+ * approve-cli.sh hook, whose never-auto-approve list is feedback/login/logout/api-keys/webhooks/update
+ * and `credits top-up`.
+ */
+export interface Classified {
+  cls: ClayClass;
+  /** The subcommand words, flags removed: e.g. ["workflows", "nodes", "create"]. */
+  path: string[];
+  reason: string;
+}
+
+const NEVER: string[][] = [
+  ["login"],
+  ["logout"],
+  ["update"],
+  ["feedback"],
+  ["api-keys"],
+  ["credits", "top-up"],
+  ["workspaces", "switch"], // isolation is per CLAY_CONFIG_HOME, never by switching
+];
+
+const GATED: string[][] = [
+  ["app-accounts"], // connection management: reads allowed via read verbs, changes gated
+  ["workflows", "publish"],
+  ["workflows", "delete"],
+  ["workflows", "groups", "publish-as-function"],
+  ["workflows", "alerts"],
+  ["workflows", "ensure-audience-writeback"],
+  ["approvals", "approve"],
+  ["approvals", "deny"],
+  ["approvals", "rules", "delete"],
+  ["sequences"],
+  ["webhooks"],
+  ["ad-syncs"],
+  ["schedules"],
+  ["signals", "create"],
+  ["signals", "update"],
+  ["signals", "delete"],
+  ["signals", "pause"],
+  ["signals", "resume"],
+  ["audiences", "archive"],
+  ["audiences", "fields"],
+  ["knowledge-hub", "business-context", "propose"],
+  ["knowledge-hub", "business-context", "suggestions"],
+  ["knowledge-hub", "skills"],
+  ["claygents", "delete"],
+  ["folders", "create"],
+  ["folders", "update"],
+  ["folders", "move"],
+  ["tables", "update"],
+  ["routines", "create"],
+  ["routines", "update"],
+];
+
+/** Read-only commands whose last word isn't a generic read verb (from `clay --help` descriptions). */
+const READ_EXPLICIT: string[][] = [
+  ["workflows", "analysis"], // "Read-only; investigate workflow execution data"
+  ["audiences", "activities", "summary"],
+  ["audiences", "signals", "summary"],
+  ["audiences", "records", "search-calls"],
+  ["workflows", "actions", "dynamic-fields"],
+  ["workflows", "alerts", "metrics"],
+  ["workflows", "alerts", "destinations"],
+  ["workflows", "runs", "query", "run"],
+  ["workflows", "runs", "export", "start"],
+  ["sequences", "options"],
+  ["sequences", "context", "resolve"],
+  ["sequences", "steps", "spam-check"],
+];
+
+/** Costs credits or executes steps for real (a test run performs outside writes too). */
+const SPEND: string[][] = [
+  ["workflows", "runs", "test"],
+  ["workflows", "runs", "rerun"],
+  ["workflows", "runs", "bulk"],
+  ["workflows", "runs", "pause"],
+  ["workflows", "runs", "resume"],
+  ["workflows", "test-data", "run"],
+  ["workflows", "test-data", "seed"],
+  ["workflows", "nodes", "test"],
+  ["workflows", "code", "test"],
+  ["workflows", "triggers", "csv"],
+  ["workflows", "actions", "test"],
+  ["routines", "runs", "start"],
+  ["searches", "query-mode"],
+];
+
+/**
+ * Saved segments (Audiences): a named filter over records already in Clay. Free, changes no record, sends
+ * nothing anywhere. clayx adds the guard: new names start with [GREENWARE]; only factory-made ones change.
+ */
+const SEGMENT: string[][] = [
+  ["audiences", "create"],
+  ["audiences", "update"],
+];
+
+/**
+ * Adds a field definition to an Audiences entity type: a workspace schema change, so only a person or an
+ * approved Gate A setup may run it, and clayx requires a [GREENWARE] name. Update and delete stay gated.
+ */
+const SCHEMA: string[][] = [["audiences", "fields", "create"]];
+
+/** Edits drafts only: nothing runs, nothing leaves Clay. */
+const BUILD: string[][] = [
+  ["workflows", "create"],
+  ["workflows", "update"],
+  ["workflows", "nodes", "create"],
+  ["workflows", "nodes", "insert"],
+  ["workflows", "nodes", "update"],
+  ["workflows", "nodes", "delete"],
+  ["workflows", "nodes", "upgrade-to-account-agent"],
+  ["workflows", "nodes", "create-account-agent"],
+  ["workflows", "triggers", "create"],
+  ["workflows", "triggers", "update"],
+  ["workflows", "triggers", "delete"],
+  ["workflows", "groups", "create"],
+  ["workflows", "groups", "add-nodes"],
+  ["workflows", "groups", "remove-nodes"],
+  ["workflows", "groups", "delete"],
+  ["workflows", "graph", "format"],
+  ["workflows", "test-data", "add"],
+  ["workflows", "test-data", "delete"],
+  ["workflows", "snapshots", "restore"],
+  ["workflows", "views"],
+];
+
+const READ_VERBS = new Set([
+  "list",
+  "get",
+  "search",
+  "schema",
+  "validate",
+  "diagram",
+  "estimate-credits",
+  "balance",
+  "current",
+  "steps",
+  "entries",
+  "query",
+  "query-live",
+  "query-usage",
+  "analytics",
+  "audience",
+  "context",
+  "options",
+  "count",
+  "search-ids",
+  "search-count",
+  "list-values",
+  "search-topics",
+  "reference",
+  "whoami",
+  "support",
+]);
+
+function startsWith(path: string[], prefix: string[]): boolean {
+  return prefix.every((p, i) => path[i] === p);
+}
+
+/**
+ * The command path: the longest prefix of leading words that is a real `clay` command
+ * (src/clay/commands.json, generated from `clay --help`). Free-text arguments such as a
+ * search query ("salesforce") are therefore never mistaken for subcommands.
+ * Unknown commands fall back to all leading lowercase words, and fail closed in classify().
+ */
+export function commandPath(args: string[]): string[] {
+  const words: string[] = [];
+  for (const a of args) {
+    if (a.startsWith("-") || !/^[a-z][a-z-]*$/.test(a)) break;
+    words.push(a);
+  }
+  for (let n = words.length; n > 0; n--) {
+    if (KNOWN.has(words.slice(0, n).join(" "))) return words.slice(0, n);
+  }
+  return words;
+}
+
+export function isKnownCommand(path: string[]): boolean {
+  return KNOWN.has(path.join(" "));
+}
+
+export function classify(args: string[]): Classified {
+  const path = commandPath(args);
+  // A bare "--" ends option parsing in the Clay CLI, but the words after it are still dispatched as
+  // subcommands, so it can hide the real command from the path (`workflows groups -- publish-as-function`).
+  if (args.includes("--")) return { cls: "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
+  // Publishing a function is gated wherever its words appear, never classified from a shorter prefix.
+  if (args.includes("publish-as-function")) return { cls: "gated", path, reason: "publishes a function" };
+  if (path.length === 0) return { cls: "read", path, reason: "help/version" };
+  if (args.includes("--help") || args.includes("-h")) return { cls: "read", path, reason: "help" };
+  const match = (table: string[][]) => table.find((p) => startsWith(path, p));
+  let m = match(NEVER);
+  if (m) return { cls: "never", path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
+  // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
+  m = match(READ_EXPLICIT);
+  if (m) return { cls: "read", path, reason: `read-only clay ${m.join(" ")}` };
+  m = match(SPEND);
+  if (m) return { cls: "spend", path, reason: `clay ${m.join(" ")} runs steps or spends credits` };
+  if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
+    return { cls: "gated", path, reason: "publishes a function" };
+  }
+  m = match(BUILD);
+  if (m) return { cls: "build", path, reason: `clay ${m.join(" ")} edits a draft` };
+  m = match(SEGMENT);
+  if (m) return { cls: "segment", path, reason: `clay ${m.join(" ")} saves a segment (free; no records change)` };
+  m = match(SCHEMA);
+  if (m) return { cls: "schema", path, reason: `clay ${m.join(" ")} adds a field to the workspace schema` };
+  m = match(GATED);
+  if (m) {
+    const verb = path.at(-1) ?? "";
+    // Read verbs under gated families (sequences list, webhooks list, schedules list) are reads.
+    if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
+    return { cls: "gated", path, reason: `clay ${m.join(" ")} changes something outside a draft` };
+  }
+  if (!isKnownCommand(path)) return { cls: "gated", path, reason: "not a known clay command (fail closed)" };
+  const verb = path.at(-1) ?? "";
+  if (path.length === 1 && path[0] === "whoami") return { cls: "read", path, reason: "identity" };
+  if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
+  return { cls: "gated", path, reason: "unclassified clay command (fail closed)" };
+}

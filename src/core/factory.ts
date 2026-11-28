@@ -1,0 +1,193 @@
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
+import { ClientConfig, FactoryConfig } from "./schemas.ts";
+
+/** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
+export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+export class FactoryError extends Error {}
+
+export interface Factory {
+  root: string;
+  config: FactoryConfig;
+}
+
+/** Walk up from `start` to the nearest directory with factory.yaml. GW_HOME overrides. */
+export function findFactoryRoot(start = process.cwd()): string | null {
+  if (process.env.GW_HOME) {
+    const home = resolve(process.env.GW_HOME);
+    return existsSync(join(home, "factory.yaml")) ? home : null;
+  }
+  let dir = resolve(start);
+  for (;;) {
+    if (existsSync(join(dir, "factory.yaml"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+export function loadFactory(start?: string): Factory {
+  const root = findFactoryRoot(start);
+  if (!root) throw new FactoryError("No factory.yaml found. Run `gw init` first.");
+  let config: FactoryConfig;
+  try {
+    config = readYaml(join(root, "factory.yaml"), FactoryConfig);
+  } catch (e) {
+    throw new FactoryError(`factory.yaml in ${root} is invalid: ${(e as Error).message.split("\n")[0]}`);
+  }
+  // Environment overrides make tests and twin demos easy without editing files.
+  const runner = process.env.GW_RUNNER;
+  if (runner === "headless" || runner === "herdr" || runner === "scripted") config.runner = runner;
+  const clay = process.env.GW_CLAY;
+  if (clay === "live" || clay === "twin") config.clay = clay;
+  return { root, config };
+}
+
+/**
+ * What a factory repo must never commit. Commit client context, standards, decisions and play artifacts
+ * (they're the audit trail); keep logins, holdouts (often personal data), spend ledgers, the engine's
+ * signing secret and per-stage context copies out.
+ */
+export const FACTORY_GITIGNORE = `# Greenware factory. See the README's "Git" section.
+# Clay logins (one per client)
+clients/*/.clay/
+# Holdout data: often personal data, and only Verify may see it
+clients/*/gold/
+# Spend ledgers and run records (large, operational)
+clients/*/ledger.jsonl
+# The engine's signing secret, cache and gw shim
+.greenware/
+# Per-stage context snapshots (copies of client files and knowledge)
+plays/*/*/.greenware/
+# Onboarding and shortlist work folders (raw web pages and Clay facts)
+onboarding/
+# Hand-written setup scripts, if any
+prereqs/
+.env
+.env.*
+`;
+
+export function initFactory(root: string, opts: { runner?: FactoryConfig["runner"]; clay?: FactoryConfig["clay"] } = {}): Factory {
+  const path = join(root, "factory.yaml");
+  if (existsSync(path)) throw new FactoryError(`factory.yaml already exists in ${root}`);
+  const config = FactoryConfig.parse({ schema: "greenware.factory/v1", ...opts });
+  mkdirSync(join(root, "clients"), { recursive: true });
+  mkdirSync(join(root, "plays"), { recursive: true });
+  writeYaml(path, config);
+  writeAtomic(join(root, ".gitignore"), FACTORY_GITIGNORE);
+  return { root, config };
+}
+
+export function clientDir(f: Factory, id: string): string {
+  return join(f.root, "clients", id);
+}
+
+export function loadClient(f: Factory, id: string): ClientConfig {
+  const path = join(clientDir(f, id), "client.yaml");
+  if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
+  return readYaml(path, ClientConfig);
+}
+
+export function listClients(f: Factory): string[] {
+  const dir = join(f.root, "clients");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((d) => existsSync(join(dir, d, "client.yaml"))).sort();
+}
+
+export function clayConfigHome(f: Factory, client: ClientConfig): string {
+  const p = client.clayConfigHome.replace(/^~(?=$|\/)/, process.env.HOME ?? "~");
+  return isAbsolute(p) ? p : join(clientDir(f, client.id), p);
+}
+
+/** The blank client context written by `gw client add`. Onboarding replaces it only while it is untouched. */
+export const CLIENT_CLAUDE_MD = (name: string) => `# ${name}: client context
+
+Agents read this file before every stage. Keep it short and factual. Mark unknowns as unknown.
+
+## Company
+- What they sell:
+- Who buys it:
+
+## ICP
+- Firmographics (industry, headcount, geography, revenue):
+- Disqualifiers:
+
+## Personas
+- Buyer titles and seniority:
+
+## Systems
+- CRM:
+- Sequencer:
+- Key CRM fields and owners:
+
+## Suppression
+- Existing customers, open opportunities, partners, competitors:
+
+## Existing work in this workspace
+- Workflows agents must not touch, and conventions to follow:
+
+## Budget
+- Monthly Clay credit allowance for factory plays:
+
+## Sources
+- Where each fact came from:
+`;
+
+export function addClient(
+  f: Factory,
+  input: { id: string; name?: string; domain?: string; clayWorkspaceId?: string | null; clayConfigHome?: string },
+): ClientConfig {
+  const dir = clientDir(f, input.id);
+  if (existsSync(join(dir, "client.yaml"))) throw new FactoryError(`Client "${input.id}" already exists.`);
+  const client = ClientConfig.parse({
+    schema: "greenware.client/v1",
+    id: input.id,
+    name: input.name ?? input.id,
+    ...(input.domain ? { domain: normalizeDomain(input.domain) } : {}),
+    clayWorkspaceId: input.clayWorkspaceId ?? null,
+    ...(input.clayConfigHome ? { clayConfigHome: input.clayConfigHome } : {}),
+  });
+  mkdirSync(join(dir, "gold"), { recursive: true });
+  writeYaml(join(dir, "client.yaml"), client);
+  writeAtomic(join(dir, "CLAUDE.md"), CLIENT_CLAUDE_MD(client.name));
+  writeAtomic(
+    join(dir, "gold", "README.md"),
+    "# Gold sets (holdouts)\n\nLabeled records the Verify stage scores against. The Build stage cannot read this folder.\n\n- `closed_won.csv`: domain, close_date\n- `known_bad.csv`: domain, reason\n- `good_contacts.csv`: domain, title, linkedin_url\n",
+  );
+  return client;
+}
+
+/** "https://www.Acme.com/pricing" -> "acme.com". */
+export function normalizeDomain(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^www\./, "");
+}
+
+export function saveClient(f: Factory, client: ClientConfig): ClientConfig {
+  const next = ClientConfig.parse(client);
+  writeYaml(join(clientDir(f, next.id), "client.yaml"), next);
+  return next;
+}
+
+/** A tiny `gw` shim on PATH so stage agents can call `gw clay …` wherever greenware is installed. */
+export function ensureShim(f: Factory): string {
+  const bin = join(f.root, ".greenware", "bin");
+  const shim = join(bin, "gw");
+  // Agents call gw through this shim: it must run the same copy of Greenware as the engine running them,
+  // so it follows whichever copy runs the factory now (after an update or a move), not the first one.
+  const body = `#!/bin/sh\nexec bun "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`;
+  if (!existsSync(shim) || readFileSync(shim, "utf8") !== body) {
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(shim, body);
+    chmodSync(shim, 0o755);
+  }
+  return bin;
+}
+

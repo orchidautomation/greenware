@@ -1,0 +1,364 @@
+import { z } from "zod";
+
+/** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
+export const STAGES = [
+  "decompose",
+  "clarify",
+  "research",
+  "spec",
+  "plan",
+  "gate_a",
+  "build",
+  "verify",
+  "audit",
+  "gate_b",
+  "publish",
+  "document",
+] as const;
+export const StageId = z.enum(STAGES);
+export type StageId = z.infer<typeof StageId>;
+
+/**
+ * Play status.
+ * - ready: the engine may run the current stage
+ * - running: a runner is executing the current stage
+ * - waiting_human: the stage needs answers (Clarify) before it can finish
+ * - gate: waiting on a human approval (Gate A / Gate B)
+ * - manual: the engine gave up after retries; a human must intervene
+ * - blocked: an external prerequisite is missing (auth, wrong workspace, unimplemented stage)
+ * - done: the pipeline finished
+ */
+export const PlayStatus = z.enum(["ready", "running", "waiting_human", "gate", "manual", "blocked", "done", "stopped"]);
+export type PlayStatus = z.infer<typeof PlayStatus>;
+
+/** Outcome of one stage attempt (Vercel software-factory outcomes plus needs_clarification). */
+export const Outcome = z.enum(["success", "flawed", "blocked", "manual", "needs_clarification"]);
+export type Outcome = z.infer<typeof Outcome>;
+
+export const StageAttempt = z.object({
+  stage: StageId,
+  attempt: z.number().int().positive(),
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+  outcome: Outcome.optional(),
+  errors: z.array(z.string()).default([]),
+  runner: z.string(),
+  sessionId: z.string().optional(),
+});
+export type StageAttempt = z.infer<typeof StageAttempt>;
+
+export const PlayState = z.object({
+  schema: z.literal("greenware.play/v1"),
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+  /** Same rule as ClientConfig.id: it becomes part of paths and Herdr commands. */
+  client: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+  idea: z.string().min(1),
+  blueprint: z.string().nullable().default(null),
+  stage: StageId,
+  status: PlayStatus,
+  statusMessage: z.string().optional(),
+  /** Set while a running stage's agent needs a human in its pane (e.g. a trust or permission prompt). */
+  attention: z.string().optional(),
+  attempts: z.array(StageAttempt).default([]),
+  clarifyRounds: z.number().int().nonnegative().default(0),
+  buildLoops: z.number().int().nonnegative().default(0),
+  /**
+   * Set by `gw reopen --approve`: the person's ruling doubles as the approval of the replan, unless the
+   * planner writes needs-ruling.md (something the ruling didn't cover). Engine-owned; agents can't set it.
+   */
+  /**
+   * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
+   * test-mode constant to production), Verify reads them back, and the play goes to Gate B.
+   */
+  goLive: z.enum(["applying", "done"]).optional(),
+  /** Findings a person accepted with `gw accept` (shown at Gate B). */
+  accepted: z.array(z.string()).optional(),
+  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string() }).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  spend: z
+    .object({
+      estimatedCredits: z.number().nullable().default(null),
+      /** Metered data credits from finished runs (each run counted once). */
+      actualCredits: z.number().default(0),
+      countedRuns: z.array(z.string()).default([]),
+    })
+    .default({ estimatedCredits: null, actualCredits: 0, countedRuns: [] }),
+  herdr: z
+    .object({
+      workspaceId: z.string().optional(),
+      tabId: z.string().optional(),
+      viewerPaneId: z.string().optional(),
+      stagePaneId: z.string().optional(),
+      stageAgent: z.string().optional(),
+    })
+    .default({}),
+  /** Engine signature (src/core/integrity.ts). */
+  mac: z.string().optional(),
+});
+export type PlayState = z.infer<typeof PlayState>;
+
+export const PlayEvent = z.object({
+  ts: z.string(),
+  play: z.string(),
+  stage: StageId.optional(),
+  type: z.enum([
+    "play.created",
+    "stage.started",
+    "stage.ended",
+    "stage.retry",
+    "status.changed",
+    "agent.text",
+    "agent.tool",
+    "agent.result",
+    "clay.call",
+    "question.answered",
+    "gate.decided",
+    "gate.reopened",
+    "note",
+  ]),
+  data: z.record(z.string(), z.unknown()).default({}),
+});
+export type PlayEvent = z.infer<typeof PlayEvent>;
+
+/** Decompose output, machine-readable half (breakdown.json). */
+export const Breakdown = z.object({
+  requestType: z.enum(["workflow", "one_off_search", "function", "segment"]),
+  blueprint: z.string().nullable(),
+  blueprintConfidence: z.enum(["high", "medium", "low"]),
+  job: z.string().min(1),
+  trigger: z.string().min(1),
+  destinations: z.array(z.string()).min(1),
+  unknowns: z.array(z.string()),
+});
+export type Breakdown = z.infer<typeof Breakdown>;
+
+export const Question = z.object({
+  id: z.string().regex(/^Q\d+$/),
+  question: z.string().min(1),
+  why: z.string().min(1),
+  /** Recommended default: the answer used if the human accepts defaults. */
+  default: z.string().min(1),
+  /** auto: answered from client context/Clay; human: must be asked. */
+  source: z.enum(["auto", "human"]),
+  priority: z.enum(["P0", "P1", "P2"]),
+  status: z.enum(["open", "answered", "assumed"]),
+  answer: z.string().optional(),
+  answeredBy: z.enum(["agent", "human", "default"]).optional(),
+});
+export type Question = z.infer<typeof Question>;
+
+export const QuestionsFile = z.object({
+  round: z.number().int().positive(),
+  questions: z.array(Question),
+});
+export type QuestionsFile = z.infer<typeof QuestionsFile>;
+
+export const Assertion = z.object({
+  id: z.string().regex(/^A\d+$/),
+  statement: z.string().min(1),
+  kind: z.enum(["deterministic", "holdout", "judgment"]),
+  evidence: z.string().min(1),
+  tool: z.string().min(1),
+  threshold: z.string().optional(),
+  status: z.enum(["pending", "claimed", "passed", "failed", "unverified"]).default("pending"),
+  /** Set only by the engine from the Verify stage's verdicts. */
+  verdictEvidence: z.string().optional(),
+});
+export type Assertion = z.infer<typeof Assertion>;
+
+export const Contract = z.object({
+  schema: z.literal("greenware.contract/v1"),
+  play: z.string(),
+  assertions: z.array(Assertion).min(3),
+});
+export type Contract = z.infer<typeof Contract>;
+
+/** Build stage output (build.json): what was built, so later stages and humans can find it. */
+export const BuildRecord = z.object({
+  workflowId: z.string().min(1),
+  workflowName: z.string().min(1),
+  triggerIds: z.array(z.string()).min(1),
+  nodes: z.array(z.object({ id: z.string(), name: z.string(), nodeType: z.string() })).min(1),
+  /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
+  claims: z.array(z.string()).default([]),
+  notes: z.string().optional(),
+});
+export type BuildRecord = z.infer<typeof BuildRecord>;
+
+/** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
+export const SnapshotRecord = z.object({
+  workflowId: z.string(),
+  snapshotId: z.string(),
+  hash: z.string().optional(),
+  takenAt: z.string(),
+  estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
+  mac: z.string().optional(),
+});
+export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
+
+/**
+ * What a play needs to exist in the client's workspace before Build (prereqs.json, written by Plan and
+ * approved at Gate A). On approval the engine creates the fields and audiences (never an agent) and records
+ * their ids in setup.json. External items (a sequencer campaign, a Slack channel) are for people.
+ */
+const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[GREENWARE] \"");
+export const Prereqs = z.object({
+  fields: z
+    .array(
+      z.object({
+        entityType: z.enum(["people", "companies"]),
+        name: GreenwareName,
+        dataType: z.enum(["text", "number", "date", "boolean", "url", "email", "currency"]).default("text"),
+        purpose: z.string().min(1),
+      }),
+    )
+    .default([]),
+  audiences: z
+    .array(
+      z.object({
+        entityType: z.enum(["people", "companies"]),
+        name: GreenwareName,
+        description: z.string().min(1),
+        /** Its role in the play's audience plan (plan.md ## Audiences). */
+        role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
+        /** What Plan expects it to hold; setup.json records the real count next to it. */
+        expectedCount: z.string().optional(),
+        /** A filter AST, or "field:<prereq field name>=<value>" for a filter on a field created above. */
+        filter: z.union([z.record(z.string(), z.unknown()), z.string().regex(/^field:.+=.*$/)]),
+      }),
+    )
+    .default([]),
+  records: z
+    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
+    .default([]),
+  external: z
+    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: z.enum(["build", "verify", "gate_b", "launch"]) }))
+    .default([]),
+});
+export type Prereqs = z.infer<typeof Prereqs>;
+
+/** The engine's record of an applied prereqs.json (setup.json). */
+export const SetupRecord = z.object({
+  appliedAt: z.string(),
+  fields: z.record(z.string(), z.string()),
+  audiences: z.record(z.string(), z.string()),
+  /** Member count of each audience right after setup (null when Clay couldn't count it). */
+  audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
+  records: z.record(z.string(), z.number()),
+  external: z.array(z.object({ key: z.string(), what: z.string(), neededBy: z.string(), status: z.enum(["pending", "done"]), value: z.string().nullable() })),
+});
+export type SetupRecord = z.infer<typeof SetupRecord>;
+
+/** Verify stage output (verification.json): one verdict per contract assertion. */
+export const Verification = z.object({
+  snapshotId: z.string().min(1),
+  verdicts: z
+    .array(
+      z.object({
+        id: z.string().regex(/^A\d+$/),
+        status: z.enum(["passed", "failed", "unverified"]),
+        evidence: z.string().min(1),
+        fix: z.string().optional(),
+        /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
+        needsHuman: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+  creditsUsed: z.number().nonnegative().default(0),
+  realRecordsTested: z.number().int().nonnegative(),
+});
+export type Verification = z.infer<typeof Verification>;
+
+/** Audit stage output (audit.json). */
+export const AuditRecord = z.object({
+  verdict: z.enum(["pass", "changes_requested"]),
+  findings: z.array(
+    z.object({
+      area: z.enum(["credits", "simplify", "prompts", "style", "safety"]),
+      /** needs_human: only a person can resolve it (access, a budget, a decision); another build loop won't help. */
+      severity: z.enum(["blocker", "needs_human", "suggestion"]),
+      finding: z.string(),
+      fix: z.string().optional(),
+    }),
+  ),
+});
+export type AuditRecord = z.infer<typeof AuditRecord>;
+
+export const Approval = z.object({
+  gate: z.enum(["A", "B"]),
+  decision: z.enum(["approved", "rejected"]),
+  by: z.string(),
+  at: z.string(),
+  comment: z.string().optional(),
+  /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
+  artifactHash: z.string(),
+  mac: z.string().optional(),
+});
+export type Approval = z.infer<typeof Approval>;
+
+export const ClientConfig = z.object({
+  schema: z.literal("greenware.client/v1"),
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+  name: z.string(),
+  /** The client's primary web domain (e.g. acme.com); onboarding research starts from it. */
+  domain: z
+    .string()
+    .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/)
+    .optional(),
+  /** Clay workspace id this client maps to (one client = one login = one workspace). */
+  clayWorkspaceId: z.string().nullable().default(null),
+  /** CLAY_CONFIG_HOME for this client's isolated Clay login. Relative paths resolve from the client dir. */
+  clayConfigHome: z.string().default(".clay"),
+});
+export type ClientConfig = z.infer<typeof ClientConfig>;
+
+export const FactoryConfig = z.object({
+  schema: z.literal("greenware.factory/v1"),
+  runner: z.enum(["headless", "herdr", "scripted"]).default("headless"),
+  clay: z.enum(["live", "twin"]).default("live"),
+  maxClarifyRounds: z.number().int().positive().default(2),
+  maxQuestionsPerRound: z.number().int().positive().default(5),
+  maxStageAttempts: z.number().int().positive().default(2),
+  /** Build → Verify/Audit → Build loops before the play stops for a human. */
+  maxBuildLoops: z.number().int().positive().default(3),
+  /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
+  maxCreditsPerPlay: z.number().nonnegative().default(500),
+  models: z
+    .object({ strong: z.string().default("opus"), mid: z.string().default("sonnet") })
+    .default({ strong: "opus", mid: "sonnet" }),
+  agents: z
+    .object({
+      /**
+       * MCP tools agents may call, as Claude Code permission rules ("mcp__<server>" allows a whole server).
+       * Agents load your MCP servers, but only these run. Web-reading agents get them only in stages that
+       * cannot build or spend in Clay. Leave out connectors that send or write (mail, LinkedIn, CRM).
+       */
+      mcpAllow: z.array(z.string().regex(/^mcp__[A-Za-z0-9_-]+$/)).default(["mcp__firecrawl"]),
+      /**
+       * Claude Code --effort per model tier (strong, mid) or per stage id (build, verify, …); a stage key
+       * wins over its tier. Lower effort thinks less per turn: faster, cheaper. Default: medium everywhere.
+       */
+      effort: z.record(z.string(), z.enum(["low", "medium", "high", "xhigh", "max"])).default({ strong: "medium", mid: "medium" }),
+      /**
+       * Stages that get the MCP tools above. Default: Research only. A stage with web tools can't read
+       * record contents from Clay (it could send them out); it sizes cuts with counts instead.
+       */
+      mcpStages: z.array(z.string()).default(["research"]),
+    })
+    .default({ mcpAllow: ["mcp__firecrawl"], effort: { strong: "medium", mid: "medium" }, mcpStages: ["research"] }),
+  herdr: z
+    .object({
+      /** Named Herdr session; empty means the default session (or HERDR_SESSION). */
+      session: z.string().optional(),
+      /** How long a stage agent may run before the runner gives up (ms). */
+      stageTimeoutMs: z.number().int().positive().default(45 * 60_000),
+      /**
+       * A maestro pane in every play tab: a Claude Code session you talk to about the play. It asks you the
+       * play's questions, summarises gates and explains failures; stage panes open under it while they run.
+       */
+      maestro: z.boolean().default(true),
+    })
+    .default({ stageTimeoutMs: 45 * 60_000, maestro: true }),
+});
+export type FactoryConfig = z.infer<typeof FactoryConfig>;

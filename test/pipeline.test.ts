@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
+import { acceptFindings, advance } from "../src/core/engine.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { Contract } from "../src/core/schemas.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const scripted = new ScriptedRunner("lookalikes");
+
+async function toGateA() {
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  return ref;
+}
+
+/** Use the scripted runner, but swap in a custom implementation for selected stages. */
+function withOverrides(over: Partial<Record<string, (ctx: StageContext) => Promise<{ ok: boolean; error?: string }>>>): Runner {
+  return {
+    name: "scripted+",
+    runStage: (ctx) => (over[ctx.stage] ? over[ctx.stage]!(ctx) : scripted.runStage(ctx)),
+  };
+}
+
+describe("the full factory on the Clay twin", () => {
+  test("idea → Gate A → Build → Verify → Audit → Gate B → Publish → Document → done", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    let play = await advance(t.f, ref, { runner: scripted });
+    expect(play.stage).toBe("gate_b");
+    expect(play.status).toBe("gate");
+    expect(play.statusMessage).toContain("1 assertion unverified"); // no gold data, so the backtest is unverified, shown at Gate B
+    const dir = playDir(t.f, ref);
+    const snap = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
+    expect(snap.workflowId).toStartWith("wf_");
+    expect(existsSync(join(dir, "workflow.built.mmd"))).toBe(true);
+    const contract = Contract.parse(JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")));
+    expect(contract.assertions.map((a) => a.status)).toEqual(["passed", "unverified", "passed", "passed"]);
+    expect(play.spend.actualCredits).toBeGreaterThan(0); // metered from Verify's test runs
+    expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
+
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    play = await advance(t.f, ref, { runner: scripted });
+    expect(play.status).toBe("done");
+    const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
+    expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+    expect(published.sequencesLaunched).toBe(false);
+    expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("--no-launch-sequences");
+    expect(existsSync(join(dir, "deliverables", "README.md"))).toBe(true);
+  }, 30_000);
+
+  test("the builder never sees holdouts; the verifier does", async () => {
+    t = tempFactory();
+    writeFileSync(join(t.f.root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthbeam.io,2026-11-01\n");
+    const ref = await toGateA();
+    const seen: Record<string, boolean> = {};
+    const runner = withOverrides({});
+    const spy: Runner = {
+      name: "spy",
+      runStage: async (ctx) => {
+        seen[ctx.stage] = existsSync(join(ctx.dir, ".greenware", "context", "client", "gold", "closed_won.csv"));
+        return runner.runStage(ctx);
+      },
+    };
+    const play = await advance(t.f, ref, { runner: spy });
+    expect(seen.build).toBe(false);
+    expect(seen.verify).toBe(true);
+    expect(play.statusMessage).not.toContain("unverified"); // with gold, the backtest got a verdict
+  }, 30_000);
+
+  test("an invalid graph makes Build flawed with the validator's messages (the engine checks, not the agent)", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const runner = withOverrides({
+      build: async (ctx) => {
+        const r = clayx(["workflows", "create", "--name", "x"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ctx.play, mode: "twin" });
+        const wf = (r.json as { id: string }).id;
+        writeFileSync(join(ctx.dir, "build.json"), JSON.stringify({ workflowId: wf, workflowName: "x", triggerIds: ["t"], nodes: [{ id: "n", name: "n", nodeType: "tool" }] }));
+        writeFileSync(join(ctx.dir, "build.md"), "## Built\nx\n## Deviations from plan\nnone\n## Open issues\nnone\n");
+        return { ok: true };
+      },
+    });
+    const play = await advance(t.f, ref, { runner });
+    expect(play.status).toBe("manual");
+    const errs = play.attempts.filter((a) => a.stage === "build").flatMap((a) => a.errors);
+    expect(errs.some((e) => e.includes("graph validate: Workflow has no trigger"))).toBe(true);
+  }, 30_000);
+
+  test("a node update that is never read back fails Build (incomingEdges is replaced wholesale)", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const runner = withOverrides({
+      build: async (ctx) => {
+        const r = await scripted.runStage(ctx);
+        const b = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8"));
+        // An extra update with no read-back afterwards.
+        clayx(["workflows", "nodes", "update", b.workflowId, b.nodes[0].id, "--input", '{"name":"renamed"}'], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ctx.play, mode: "twin" });
+        return r;
+      },
+    });
+    const play = await advance(t.f, ref, { runner, maxSteps: 1 });
+    expect(play.status).toBe("ready"); // flawed → retry
+    expect(play.attempts.at(-1)!.errors.join(" ")).toContain("never read back");
+  }, 30_000);
+
+  test("a failed verification sends the play back to Build with the fix list, then stops after the loop budget", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const failingVerify = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      const p = join(ctx.dir, "verification.json");
+      const v = JSON.parse(readFileSync(p, "utf8"));
+      v.verdicts[2] = { id: "A3", status: "failed", evidence: "customer acme.com surfaced", fix: "suppress CRM customers before fit" };
+      writeFileSync(p, JSON.stringify(v));
+      return r;
+    };
+    const play = await advance(t.f, ref, { runner: withOverrides({ verify: failingVerify }), maxSteps: 30 });
+    expect(play.status).toBe("manual");
+    expect(play.buildLoops).toBe(3);
+    const fb = readFileSync(join(playDir(t.f, ref), "feedback", "verify-1.md"), "utf8");
+    expect(fb).toContain("suppress CRM customers before fit");
+    expect(play.attempts.filter((a) => a.stage === "build").length).toBe(3);
+  }, 30_000);
+
+  test("an audit with blockers loops to Build; suggestions alone do not", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    let audits = 0;
+    const audit = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      audits++;
+      if (audits === 1) {
+        writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "credits", severity: "blocker", finding: "email waterfall runs before suppression", fix: "move it after" }] }));
+      }
+      return r;
+    };
+    const play = await advance(t.f, ref, { runner: withOverrides({ audit }), maxSteps: 30 });
+    expect(play.stage).toBe("gate_b");
+    expect(play.buildLoops).toBe(1);
+    expect(readFileSync(join(playDir(t.f, ref), "feedback", "audit-1.md"), "utf8")).toContain("email waterfall runs before suppression");
+  }, 30_000);
+
+  test("a workspace that requires approval to publish: Gate B consent approves exactly that publish", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    await advance(t.f, ref, { runner: scripted });
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    try {
+      const play = await advance(t.f, ref, { runner: scripted });
+      expect(play.statusMessage ?? "").toBe("");
+      expect(play.status).toBe("done");
+      const published = JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8"));
+      const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
+      expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+      const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8");
+      expect(ledger).toContain('"approvals","approve"');
+    } finally {
+      delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    }
+  }, 30_000);
+
+  test("only the Publish stage, with Gate B approved, may approve a publish request", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    await advance(t.f, ref, { runner: scripted });
+    const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
+    const req = `aar_twinpub${snap.workflowId.slice(3)}`;
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const };
+    // Before Gate B: refused even for the Publish stage; Verify can never approve a publish.
+    const r0 = clayx(["approvals", "approve", req], { ...o, stage: "publish" });
+    expect(r0.stderr).toContain("Gate B is not approved");
+    expect(clayx(["approvals", "approve", req], { ...o, stage: "verify" }).stderr).toContain("not a test run");
+    expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
+  }, 30_000);
+
+  test("go-live pass: after Audit, Build applies golive.md once (not a build loop), Verify reads back, Audit is skipped", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+    await advance(t.f, ref, { runner: scripted });
+    acceptAllDefaults(t.f, ref);
+    const planWithGolive = withOverrides({
+      plan: async (ctx) => {
+        const r = await scripted.runStage(ctx);
+        writeFileSync(join(ctx.dir, "golive.md"), "- node 01: RUN_MODE 'test' → 'production'\n");
+        return r;
+      },
+    });
+    await advance(t.f, ref, { runner: planWithGolive });
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    const seen: string[] = [];
+    const prompts: Record<string, string> = {};
+    const tracking = withOverrides(
+      Object.fromEntries(
+        ["build", "verify", "audit"].map((st) => [
+          st,
+          async (ctx: StageContext) => {
+            seen.push(st);
+            prompts[`${st}${seen.filter((x) => x === st).length}`] = ctx.prompt;
+            return scripted.runStage(ctx);
+          },
+        ]),
+      ),
+    );
+    const play = await advance(t.f, ref, { runner: tracking, maxSteps: 20 });
+    expect(seen).toEqual(["build", "verify", "audit", "build", "verify"]);
+    expect(play.stage).toBe("gate_b");
+    expect(play.goLive).toBe("done");
+    expect(play.buildLoops).toBe(0);
+    expect(prompts.build2).toContain("This is the go-live pass");
+    expect(prompts.verify2).toContain("Run no test runs and no node tests");
+    expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((x) => x.startsWith("golive-"))).toBe(true);
+  }, 30_000);
+
+  test("gw accept: a person accepts what Audit stopped on and the play goes to Gate B, noted there", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const audit = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "pass", findings: [{ area: "credits", severity: "needs_human", finding: "budget counts data credits only" }] }));
+      return r;
+    };
+    let play = await advance(t.f, ref, { runner: withOverrides({ audit }), maxSteps: 20 });
+    expect(play.status).toBe("manual");
+    expect(() => acceptFindings(t.f, ref, { comment: " " })).toThrow(/needs a comment/);
+    acceptFindings(t.f, ref, { comment: "Data plus action is fine at batch 10.", by: "sam" });
+    play = loadPlay(t.f, ref);
+    expect(play.stage).toBe("gate_b");
+    expect(play.statusMessage).toContain("1 finding accepted by a person");
+    expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((x) => x.startsWith("accepted-audit-"))).toBe(true);
+    // Not stopped: refused.
+    expect(() => acceptFindings(t.f, ref, { comment: "x" })).toThrow(/accept applies to a play that Verify or Audit stopped/);
+  }, 30_000);
+
+  test("AC9: publish is refused when the draft changed after Gate B", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    await advance(t.f, ref, { runner: scripted });
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
+    // Someone edits the draft after approval (in the Clay UI, say).
+    const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));
+    clayx(["workflows", "nodes", "update", snap.workflowId, b.nodes[0].id, "--input", '{"name":"edited after approval"}'], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" });
+    const play = await advance(t.f, ref, { runner: scripted });
+    expect(play.stage).toBe("publish");
+    expect(play.status).toBe("blocked");
+    expect(play.statusMessage).toContain("the draft changed after Gate B");
+  }, 30_000);
+
+  test("spend commands stop at the play's credit budget", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes");
+    savePlay(t.f, { ...loadPlay(t.f, ref), spend: { estimatedCredits: null, actualCredits: 500, countedRuns: [] } });
+    const r = clayx(["workflows", "test-data", "run", "wf_x"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", play: ref, mode: "twin" });
+    expect(r.exitCode).toBe(EXIT_BUDGET);
+    expect(r.stderr).toContain("budget_exhausted");
+  }, 30_000);
+});
+
+test("gw retry --from build restarts a manual play after Gate A with a fresh loop budget, but never before an approved gate", async () => {
+  t = tempFactory();
+  const { resetForRetry } = await import("../src/core/engine.ts");
+  const ref = await toGateA();
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "verify", status: "manual", buildLoops: 3 });
+  expect(() => resetForRetry(t.f, ref, "plan")).toThrow(/undo an approved gate/);
+  const p = resetForRetry(t.f, ref, "build");
+  expect(p.stage).toBe("build");
+  expect(p.status).toBe("ready");
+  expect(p.buildLoops).toBe(0);
+}, 30_000);

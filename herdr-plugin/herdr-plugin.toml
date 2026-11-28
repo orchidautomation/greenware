@@ -1,0 +1,88 @@
+id = "greenware"
+name = "Greenware"
+version = "0.5.0"
+min_herdr_version = "0.9.0"
+description = "From raw idea to verified Clay workflow: plays as tabs, stages as live Claude Code panes, questions and gates in popups."
+platforms = ["linux", "macos"]
+
+# `herdr plugin install <owner>/<repo>/herdr-plugin` clones the whole repository; install its dependencies once.
+[[build]]
+command = ["sh", "-c", "cd .. && bun install --frozen-lockfile"]
+
+# Every command goes through bin/gw-plugin, which finds the Greenware CLI next to this plugin
+# and the factory recorded by `gw herdr setup` (HERDR_PLUGIN_CONFIG_DIR/factory-root).
+
+[[startup]]
+command = ["sh", "bin/gw-plugin", "herdr", "view"]
+
+[[actions]]
+id = "idea"
+title = "Greenware: new idea"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "open-pane", "idea"]
+
+[[actions]]
+id = "inbox"
+title = "Greenware: answer questions"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "open-pane", "inbox"]
+
+[[actions]]
+id = "gates"
+title = "Greenware: review gates"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "open-pane", "gates"]
+
+[[actions]]
+id = "board"
+title = "Greenware: board"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "open-pane", "board"]
+
+[[actions]]
+id = "client"
+title = "Greenware: onboard a client from its domain"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "open-pane", "client"]
+
+[[actions]]
+id = "resume"
+title = "Greenware: reopen every active play"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "run"]
+
+[[panes]]
+id = "idea"
+title = "New idea"
+placement = "popup"
+width = "70%"
+height = 14
+command = ["sh", "bin/gw-plugin", "herdr", "idea"]
+
+[[panes]]
+id = "inbox"
+title = "Questions"
+placement = "popup"
+width = "80%"
+height = "70%"
+command = ["sh", "bin/gw-plugin", "herdr", "inbox"]
+
+[[panes]]
+id = "gates"
+title = "Gates"
+placement = "popup"
+width = "85%"
+height = "80%"
+command = ["sh", "bin/gw-plugin", "herdr", "gates"]
+
+[[panes]]
+id = "client"
+title = "Onboard client"
+placement = "tab"
+command = ["sh", "bin/gw-plugin", "herdr", "client"]
+
+[[panes]]
+id = "board"
+title = "Greenware board"
+placement = "tab"
+command = ["sh", "bin/gw-plugin", "status", "--watch"]

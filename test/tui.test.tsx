@@ -1,0 +1,99 @@
+import { afterEach, expect, test } from "bun:test";
+import { testRender } from "@opentui/solid";
+import { advance } from "../src/core/engine.ts";
+import { createPlay, loadPlay } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { App } from "../src/tui/App.tsx";
+import { detailLines, graphAscii, loadBoard } from "../src/tui/model.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+let setup: Awaited<ReturnType<typeof testRender>> | undefined;
+afterEach(() => {
+  setup?.renderer.destroy();
+  setup = undefined;
+  t?.cleanup();
+});
+
+const runner = new ScriptedRunner("lookalikes");
+
+async function render(kicked: string[] = []) {
+  setup = await testRender(
+    () => <App factory={t.f} refreshMs={50} actions={{ kick: (r) => kicked.push(`${r.client}/${r.id}`), retry: () => {}, quit: () => {} }} />,
+    { width: 150, height: 34 },
+  );
+  await setup.renderOnce();
+  return setup;
+}
+
+test("the board model counts questions and gates across plays", async () => {
+  t = tempFactory();
+  const a = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, a, { runner }); // waits at Clarify with 2 questions
+  const b = createPlay(t.f, "acme", "another lookalikes play", { id: "b-01" });
+  await advance(t.f, b, { runner });
+  acceptAllDefaults(t.f, b);
+  await advance(t.f, b, { runner }); // at Gate A
+  const m = loadBoard(t.f);
+  expect(m.rows.map((r) => r.ref)).toEqual(["acme/a-01", "acme/b-01"]);
+  expect(m.counts.questions).toBe(2);
+  expect(m.counts.gates).toBe(1);
+  expect(m.oldestWaitMin).not.toBeNull();
+});
+
+test("the board renders plays × stages, and approving a gate with `a` advances the play and kicks it", async () => {
+  t = tempFactory();
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
+  await advance(t.f, p, { runner });
+  acceptAllDefaults(t.f, p);
+  await advance(t.f, p, { runner });
+  const kicked: string[] = [];
+  const s = await render(kicked);
+  let frame = s.captureCharFrame();
+  expect(frame).toContain("greenware");
+  expect(frame).toContain("acme/lookalikes-01");
+  expect(frame).toContain("⛨ 1 gates");
+  expect(frame).toContain("DE CL RE SP PL A");
+  s.mockInput.pressKey("a");
+  await Bun.sleep(80);
+  await s.renderOnce();
+  frame = s.captureCharFrame();
+  expect(loadPlay(t.f, p).stage).toBe("build");
+  expect(kicked).toEqual(["acme/lookalikes-01"]);
+  expect(frame).toContain("Approved Gate A");
+});
+
+test("the inbox answers questions inline: d accepts the default", async () => {
+  t = tempFactory();
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
+  await advance(t.f, p, { runner });
+  const kicked: string[] = [];
+  const s = await render(kicked);
+  s.mockInput.pressKey("2");
+  await s.renderOnce();
+  expect(s.captureCharFrame()).toContain("Inbox (2)");
+  s.mockInput.pressKey("d");
+  await Bun.sleep(80);
+  await s.renderOnce();
+  s.mockInput.pressKey("d");
+  await Bun.sleep(80);
+  await s.renderOnce();
+  expect(loadPlay(t.f, p).status).toBe("ready");
+  expect(kicked.length).toBe(2);
+});
+
+test("detail tabs: the graph renders as box drawing and the contract shows verdict marks", async () => {
+  t = tempFactory();
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
+  await advance(t.f, p, { runner });
+  acceptAllDefaults(t.f, p);
+  await advance(t.f, p, { runner });
+  const graph = detailLines(t.f, loadPlay(t.f, p), "Graph").map((l) => l.text).join("\n");
+  expect(graph).toContain("Planned graph");
+  expect(graph).toMatch(/[╭┌│►]/);
+  const contract = detailLines(t.f, loadPlay(t.f, p), "Contract");
+  expect(contract[0]!.text).toStartWith("· A1");
+  expect(graphAscii("flowchart LR\n A --> B")).toContain("A");
+  expect(graphAscii("flowchart TD\n A --> B")).not.toContain("\x1b"); // regression: ANSI codes leaked into a real terminal
+});

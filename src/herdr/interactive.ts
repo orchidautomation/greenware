@@ -1,0 +1,248 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { spawnSync } from "node:child_process";
+import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
+import { shortlistFunctions } from "../core/functions.ts";
+import { refreshWorkspace } from "../core/workspace.ts";
+import { onboardClient, pinWorkspace } from "../core/onboard.ts";
+import { decideGate, hasPendingRulings, pendingRulings } from "../core/gates.ts";
+import { stageDef } from "../core/pipeline.ts";
+import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
+import { answerQuestion, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
+import type { PlayState } from "../core/schemas.ts";
+
+/** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). */
+
+const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+
+export interface Asker {
+  /** Ask one question; resolves to the typed line, or null at end of input. */
+  question(prompt: string): Promise<string | null>;
+  close(): void;
+}
+
+/**
+ * One line iterator for the whole popup. Calling readline's question() per prompt drops lines that
+ * are already buffered (piped input, phone relays), so every answer is pulled from a single iterator.
+ */
+export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Asker {
+  const iface = createInterface({ input, terminal: false });
+  const it = iface[Symbol.asyncIterator]();
+  return {
+    async question(prompt: string) {
+      output.write(prompt);
+      const next = await it.next();
+      if (next.done) {
+        output.write("\n");
+        return null;
+      }
+      return next.value;
+    },
+    close: () => iface.close(),
+  };
+}
+
+/** Answer every open question across plays. Enter accepts the default, "s" skips. */
+export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Promise<number> {
+  const plays = listPlays(f).filter((p) => p.status === "waiting_human");
+  if (!plays.length) {
+    console.log("Inbox zero: no play is waiting on a question.");
+    await Bun.sleep(1200);
+    return 0;
+  }
+  const r = opts.asker ?? rl();
+  let answered = 0;
+  try {
+    for (const play of plays) {
+      // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
+      const reading = loadReading(f, play);
+      if (reading) {
+        console.log(`\n${bold(refString(play))}  ${dim(play.idea)}`);
+        console.log(bold("How the agent read your idea"));
+        for (const l of readingLines(reading)) console.log(`  ${l}`);
+        const fix = await r.question("right? (enter = yes, or type what's wrong) › ");
+        if (fix === null) return 0;
+        if (fix.trim()) {
+          correctReading(f, play, fix.trim());
+          console.log(dim("Recorded: Research, Spec and Plan will work from your correction."));
+        }
+      }
+      for (const q of openQuestions(loadQuestions(f, play))) {
+        console.log(`\n${bold(refString(play))}  ${dim(play.idea)}`);
+        console.log(`${bold(q.id)} [${q.priority}] ${q.question}`);
+        console.log(dim(`why: ${q.why}`));
+        console.log(dim(`default: ${q.default}`));
+        const line = await r.question("answer (enter = default, s = skip) › ");
+        if (line === null) return 0; // input closed: leave the rest open
+        const a = line.trim();
+        if (a.toLowerCase() === "s") continue;
+        answerQuestion(f, play, q.id, a ? a : null);
+        answered++;
+      }
+    }
+  } finally {
+    r.close();
+  }
+  console.log(`\n${answered} answered. Drivers pick the plays up automatically.`);
+  await Bun.sleep(800);
+  return 0;
+}
+
+function section(text: string, heading: string, maxLines = 12): string {
+  const m = new RegExp(`^${heading}\\s*$([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(text);
+  return (m?.[1] ?? "").trim().split("\n").slice(0, maxLines).join("\n");
+}
+
+/** Review and decide every play waiting at a gate. */
+export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Promise<number> {
+  const plays = listPlays(f).filter((p) => p.status === "gate");
+  if (!plays.length) {
+    console.log("No play is waiting at a gate.");
+    await Bun.sleep(1200);
+    return 0;
+  }
+  const r = opts.asker ?? rl();
+  try {
+    for (const play of plays) {
+      const gate = stageDef(play.stage).gate!;
+      const dir = playDir(f, play);
+      const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
+      console.log(`\n${bold(`Gate ${gate} · ${refString(play)}`)}  ${dim(play.idea)}`);
+      const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
+      if (gate === "A") {
+        console.log(`${bold("Goal")}\n${section(read("spec.md"), "## Goal", 6)}`);
+        console.log(`${bold("Cost estimate")}\n${section(read("plan.md"), "## Cost estimate", 8)}`);
+        if (pending.needsRuling) console.log(`${bold("The planner needs your ruling")}\n${pending.needsRuling.split("\n").slice(0, 24).join("\n")}`);
+        if (pending.blocked.length) {
+          console.log(bold("Blocked requirements (only you can answer)"));
+          for (const b of pending.blocked) console.log(`  ${b.key}: ${b.need}${b.recommendation ? dim(`  recommended: ${b.recommendation}`) : ""}`);
+        }
+        console.log(dim(`full review: ${dir}/spec.md · plan.md · workflow.mmd · contract.json${pending.needsRuling ? " · needs-ruling.md" : ""}`));
+      } else {
+        console.log(play.statusMessage ?? "");
+        console.log(`${bold("Verification")}\n${section(read("verification.md"), "## Summary", 6)}\n${section(read("verification.md"), "## Assertions", 14)}`);
+        console.log(`${bold("Audit")}\n${section(read("audit.md"), "## Verdict", 6)}`);
+        console.log(dim(`full review: ${dir}/verification.md · audit.md · workflow.built.mmd · snapshot.json`));
+        console.log(dim("approving publishes exactly this snapshot (draft sequences are never launched)"));
+      }
+      const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
+      if (d === "a") {
+        if (hasPendingRulings(pending)) {
+          // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
+          const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
+          const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment });
+          else console.log("No ruling, so nothing was approved.");
+        } else decideGate(f, play, { gate, decision: "approved" });
+      }
+      if (d === "r") {
+        const comment = ((await r.question("what should change? › ")) ?? "").trim();
+        if (!comment) console.log("No comment, so nothing was rejected.");
+        else {
+          const auto = gate === "A" && ((await r.question("approve the replan for you if it raises nothing new? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
+          decideGate(f, play, { gate, decision: "rejected", comment, approveReplan: auto });
+        }
+      }
+    }
+  } finally {
+    r.close();
+  }
+  return 0;
+}
+
+/** Capture a raw idea: pick a client, type the idea, the play opens in its own tab. */
+export async function ideaPopup(f: Factory, open: (play: PlayState) => void): Promise<number> {
+  const clients = listClients(f);
+  if (!clients.length) {
+    console.log("No clients yet. Run: gw client add <id> --workspace-id <clay-workspace-id>");
+    await Bun.sleep(2000);
+    return 1;
+  }
+  const r = rl();
+  try {
+    let client = clients[0]!;
+    if (clients.length > 1) {
+      clients.forEach((c, i) => console.log(`  ${i + 1}. ${c}`));
+      const pick = ((await r.question(`client [1-${clients.length}] › `)) ?? "").trim();
+      client = clients[Number(pick) - 1] ?? clients.find((c) => c === pick) ?? client;
+    }
+    console.log(dim(`client: ${client}`));
+    const idea = ((await r.question("raw idea › ")) ?? "").trim();
+    if (!idea) return 0;
+    let play: PlayState;
+    try {
+      play = createPlay(f, client, idea);
+    } catch (e) {
+      console.log((e as Error).message);
+      await Bun.sleep(4000);
+      return 1;
+    }
+    open(play);
+    console.log(`Created ${refString(play)}. It is running in its own tab.`);
+    await Bun.sleep(900);
+    return 0;
+  } finally {
+    r.close();
+  }
+}
+
+/** Sign in to a client's isolated Clay login, in this pane, by the person at the keyboard. */
+function clayLogin(configHome: string): boolean {
+  const r = spawnSync(process.env.GW_CLAY_BIN ?? "clay", ["login", "--device"], { stdio: "inherit", env: { ...process.env, CLAY_CONFIG_HOME: configHome } });
+  return r.status === 0;
+}
+
+/**
+ * Onboard a client from a domain (Herdr tab): add it if needed, sign in to its Clay workspace here,
+ * then run `gw client research` with live progress.
+ */
+export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (configHome: string) => boolean } = {}): Promise<number> {
+  const r = opts.asker ?? rl();
+  const login = opts.login ?? clayLogin;
+  try {
+    const domainIn = ((await r.question("company domain (e.g. acme.com) › ")) ?? "").trim();
+    if (!domainIn) return 0;
+    const domain = normalizeDomain(domainIn);
+    const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
+    const id = ((await r.question(`client id [${suggested}] › `)) ?? "").trim() || suggested;
+    if (!listClients(f).includes(id)) {
+      const name = ((await r.question(`company name [${suggested}] › `)) ?? "").trim() || suggested;
+      addClient(f, { id, name, domain });
+      console.log(`Added client ${id}.`);
+    }
+    let client = loadClient(f, id);
+    try {
+      pinWorkspace(f, id);
+    } catch (e) {
+      console.log(dim((e as Error).message.split("\n")[0]!));
+      const go = ((await r.question("Sign in to this client's Clay workspace now? [Y/n] › ")) ?? "n").trim().toLowerCase();
+      if (go === "n" || go === "no") return 1;
+      if (!login(clayConfigHome(f, client))) {
+        console.log("Clay sign-in did not finish. Run gw client research later.");
+        return 1;
+      }
+    }
+    client = loadClient(f, id);
+    const res = await onboardClient(f, id, {
+      domain,
+      log: (l) => console.log(l),
+      onEvent: (type, data) => {
+        if (type !== "agent.tool") return;
+        const input = (data.input ?? {}) as Record<string, unknown>;
+        console.log(dim(`  · ${String(data.name)} ${String(input.url ?? input.query ?? input.file_path ?? "").slice(0, 100)}`));
+      },
+    });
+    console.log(bold(`\nOnboarded ${client.id}.`));
+    console.log(`  ${join(clientDir(f, id), res.installed)}`);
+    console.log(`  ${res.briefPath}`);
+    await refreshWorkspace(f, id);
+    const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
+    console.log(`  ${fns.path} (${fns.functions} functions)`);
+    console.log(dim("Resolve the (confirm) items, add gold/ data, then start a play from the brief's recommended ideas."));
+    return 0;
+  } finally {
+    r.close();
+  }
+}

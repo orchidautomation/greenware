@@ -1,0 +1,180 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { clayx } from "../clay/clayx.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
+import { isGateApproved, loadApproval } from "./gates.ts";
+import { type PlayRef, playDir, refString } from "./play.ts";
+import { clientDir } from "./factory.ts";
+import { signRecord, verifyRecord } from "./integrity.ts";
+import { readFileSync } from "node:fs";
+import { AuditRecord, BuildRecord, Contract, type PlayState, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+
+/**
+ * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
+ */
+
+function clay(f: Factory, play: PlayState, stage: StageId, args: string[]) {
+  return clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+}
+
+/** The approval request id in a Clay `approval_required` error, if that's what this is. */
+function approvalRequestId(stderr: string): string | null {
+  try {
+    const e = (JSON.parse(stderr.trim()) as { error?: { code?: string; details?: { actionApprovalRequestId?: string } } }).error;
+    return e?.code === "approval_required" && e.details?.actionApprovalRequestId ? e.details.actionApprovalRequestId : null;
+  } catch {
+    const m = /"actionApprovalRequestId"\s*:\s*"(aar_[A-Za-z0-9]+)"/.exec(stderr);
+    return stderr.includes("approval_required") && m ? m[1]! : null;
+  }
+}
+
+function errorMessage(stderr: string): string {
+  try {
+    return (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error: { message: string } }).error.message;
+  } catch {
+    return stderr.trim().slice(0, 200);
+  }
+}
+
+/**
+ * After Build: the graph must validate, every `nodes update` must have been read back, and the engine
+ * records the exact draft (snapshot id, credit estimate, diagram) that Verify, Audit and Gate B review.
+ */
+export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: string): string[] {
+  const dir = playDir(f, play);
+  const build = readJson(join(dir, "build.json"), BuildRecord);
+  const errors: string[] = [];
+  const wf = build.workflowId;
+
+  const v = clay(f, play, "build", ["workflows", "graph", "validate", wf]);
+  if (v.exitCode !== 0) {
+    const issues = ((v.json as { errors?: Array<{ message: string }> } | undefined)?.errors ?? []).map((e) => e.message);
+    errors.push(...(issues.length ? issues.map((m) => `graph validate: ${m}`) : [`graph validate failed: ${errorMessage(v.stderr)}`]));
+  }
+
+  // Read-back discipline: `nodes update` replaces incomingEdges wholesale, so every update must be followed
+  // by a read of that node (or the graph) before the stage ends. Read from the client's ledger, which clayx
+  // writes outside the play folder (the play's events.jsonl is agent-writable).
+  const ledgerPath = join(clientDir(f, play.client), "ledger.jsonl");
+  const calls = (existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean) : [])
+    .map((l) => JSON.parse(l) as { ts: string; play: string | null; stage: string; args: string[]; exitCode: number })
+    .filter((e) => e.play === refString(play) && e.stage === "build" && e.ts >= attemptStartedAt);
+  calls.forEach((e, i) => {
+    const args = e.args ?? [];
+    // A help call (`nodes update --help`) edits nothing; only a real update with a node id needs a read-back.
+    const isHelp = args.includes("--help") || args.includes("-h");
+    if (args[0] === "workflows" && args[1] === "nodes" && args[2] === "update" && e.exitCode === 0 && !isHelp && args[4]) {
+      const node = args[4];
+      const readBack = calls.slice(i + 1).some((later) => {
+        const a = later.args ?? [];
+        return (a[1] === "nodes" && a[2] === "get" && a[4] === node) || (a[1] === "graph" && a[2] === "get");
+      });
+      if (!readBack) errors.push(`node ${node} was updated but never read back (nodes update replaces incomingEdges wholesale)`);
+    }
+  });
+  if (errors.length) return errors;
+
+  const snaps = clay(f, play, "build", ["workflows", "snapshots", "list", wf]);
+  const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
+  if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
+  const est = clay(f, play, "build", ["workflows", "estimate-credits", wf]);
+  const ec = (est.json as { estimatedCredits?: { data: number; action: number | null; hasFanOut: boolean } | null } | undefined)?.estimatedCredits;
+  writeJson(
+    join(dir, "snapshot.json"),
+    signSnapshot(f, {
+      workflowId: wf,
+      snapshotId: latest.id,
+      hash: latest.hash,
+      takenAt: nowIso(),
+      estimatedCredits: ec ? { data: ec.data ?? null, action: ec.action ?? null, hasFanOut: ec.hasFanOut } : null,
+    }),
+  );
+  const d = clay(f, play, "build", ["workflows", "diagram", wf]);
+  const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
+  if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), `${diagram}\n`);
+  return [];
+}
+
+export interface VerificationOutcome {
+  failed: Verification["verdicts"];
+  unverified: Verification["verdicts"];
+}
+
+/** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
+export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
+  const dir = playDir(f, play);
+  const v = readJson(join(dir, "verification.json"), Verification);
+  const contract = readJson(join(dir, "contract.json"), Contract);
+  for (const a of contract.assertions) {
+    const verdict = v.verdicts.find((x) => x.id === a.id)!;
+    a.status = verdict.status;
+    a.verdictEvidence = verdict.evidence;
+  }
+  writeJson(join(dir, "contract.json"), contract);
+  return { failed: v.verdicts.filter((x) => x.status === "failed"), unverified: v.verdicts.filter((x) => x.status === "unverified") };
+}
+
+export function readAudit(f: Factory, play: PlayState): AuditRecord {
+  return readJson(join(playDir(f, play), "audit.json"), AuditRecord);
+}
+
+function signSnapshot(f: Factory, s: Record<string, unknown>) {
+  return signRecord(f.root, SnapshotRecord.parse(s) as unknown as Record<string, unknown>);
+}
+
+/** The engine-recorded draft under review; an unsigned or edited snapshot.json is ignored. */
+export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
+  const p = join(playDir(f, ref), "snapshot.json");
+  if (!existsSync(p)) return null;
+  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+  return verifyRecord(f.root, raw) ? SnapshotRecord.parse(raw) : null;
+}
+
+/**
+ * Publish (a system stage, no agent): only with a Gate B approval of the current artifacts, only if the
+ * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
+ */
+export function runPublish(f: Factory, play: PlayState): { ok: true; versionNumber: number | null } | { ok: false; error: string } {
+  if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
+  const snap = snapshotOf(f, play);
+  if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
+  const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+  const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
+  if (latest !== snap.snapshotId) {
+    return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); re-verify and re-approve` };
+  }
+  let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
+  let out = r.json as { workflow?: { publishedSnapshotId?: string; url?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
+  // Workspaces that require approval for publishing answer with an approval request. Gate B is the
+  // person's consent to publish this exact draft, so approve it (clayx checks action, workflow and Gate B).
+  const pending = approvalRequestId(r.stderr);
+  if (r.exitCode !== 0 && pending) {
+    r = clay(f, play, "publish", ["approvals", "approve", pending]);
+    if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
+    const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
+    out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
+    if (!out?.workflow?.publishedSnapshotId) {
+      const wf = clay(f, play, "publish", ["workflows", "get", snap.workflowId]).json as { publishedSnapshotId?: string | null; url?: string } | undefined;
+      if (!wf?.publishedSnapshotId) return { ok: false, error: `approved ${pending}, but ${snap.workflowId} still shows no published version` };
+      out = { ...out, workflow: { publishedSnapshotId: wf.publishedSnapshotId, url: wf.url } };
+    }
+  } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
+  out = out ?? {};
+  const dir = playDir(f, play);
+  const approval = loadApproval(f, play, "B");
+  writeJson(join(dir, "published.json"), {
+    workflowId: snap.workflowId,
+    publishedSnapshotId: out.workflow?.publishedSnapshotId ?? snap.snapshotId,
+    version: out.publishedVersion ?? null,
+    url: out.workflow?.url ?? null,
+    publishedAt: nowIso(),
+    approvedBy: approval?.by ?? null,
+    sequencesLaunched: false,
+  });
+  writeAtomic(
+    join(dir, "ops.md"),
+    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n`,
+  );
+  return { ok: true, versionNumber: out.publishedVersion?.number ?? null };
+}

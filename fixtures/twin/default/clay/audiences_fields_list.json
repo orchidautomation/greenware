@@ -1,0 +1,1 @@
+{"stdout":{"workspace":{"id":"ws_demo","name":"Demo Workspace (twin)"},"data":[{"id":"audf_customer","name":"Active Customer","entityType":"companies","dataType":"boolean"},{"id":"domain","name":"Domain","entityType":"companies","dataType":"url"}]}}

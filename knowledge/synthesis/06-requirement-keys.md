@@ -1,0 +1,36 @@
+# 06 · Requirement keys: the questions every play turns into
+
+Research breaks each decision into requirements under these keys, so an answer found once (a standard, a decision, an earlier play) is found again by the next play. Use the closest key; add a new dotted key only when none fits. Each entry: what it means → what usually answers it → the gotcha.
+
+## Who counts as a customer, and who's off-limits
+- `crm.customer.flag`: which accounts are customers → a custom account checkbox or `Account.Type`, mirrored in Audiences (`audf_…`) → **sub-brands and acquired products** often have their own flags; the client standard `customer.definition` says which count.
+- `crm.customer.definition`: churned, paused, trial: customer or not? → a client standard → never assume; ask once, then it's a standard.
+- `crm.open_opp`: an open opportunity on the account → `# Open Oppty` in Audiences, or live SOQL on `Opportunity.IsClosed` → the Audiences mirror can be stale; blank ≠ 0 (fail closed).
+- `crm.opp.type`: new vs renewal vs expansion → `Opportunity_Type__c` in Salesforce → Audiences may hold the record type id, not the label.
+- `reach.company.exclude`: competitors, partners, do-not-prospect, reservations → standard + a competitor list + `Do_Not_Prospect__c` + reservation audiences → check **every account sharing the domain or company LinkedIn**; resolvers can return a stale or acquired account (05 §11).
+- `reach.company.cooldown`: recently worked accounts → Salesforce Tasks/Events by BDR/ADR owners within N days → system tasks must be excluded; the field marking them is client-specific.
+- `reach.person.exclude`: opt-outs, recent contact, prior replies, ESG → an eligibility function plus `HasOptedOutOfEmail` → fail closed when the check is unavailable.
+
+## Who we target
+- `icp.company.default`: size, geography, company type → standard → the lower bound is often disputed; geography often means "approved countries", which is a list somebody must give.
+- `geo.region.<name>`: a named region (`geo.region.emea`) → a country list from the client → always ambiguous; which field (billing country vs person location) is a separate key, `geo.field_precedence`.
+- `persona.default` / `persona.<play>`: buyer titles and seniority → standard, or a Knowledge Hub persona → exec assistants and RevOps are often buyers too.
+- `persona.decision_maker`: who decides → opportunity contact roles, else title rules → contact-role coverage is usually thin.
+- `identity.person_linkedin`: can we trace the person → `linkedin_url` fill rate → measure it; rows without it are skipped before any paid step.
+
+## Lists and data
+- `audience.source.<play>`: the cut the workflow runs on → an existing audience, or a `[GREENWARE]` filter over CRM data → size it first with `search-count`; prefer CRM over Search (Audiences → Search escalation).
+- `seeds.closed_won` / `seeds.closed_lost`: seed lists → deal audiences (`is_won`, `close_date`) → deal type may be a record type id.
+- `holdout.<name>`: labeled data for backtests → `gw client gold` from an audience → an export of a population isn't labels; say what the label is.
+- `crm.renewal.date`, `account.tier`: time windows and importance → account fields (`Next Renewal Date`, plan type, ARR) → measure fill rate before trusting.
+
+## Routing and handoff
+- `routing.owner`: who gets the lead → the account owner, ADR field, or a roster function → no owner = hold, never guess.
+- `outreach.handoff` / `enrollment.sequencer`: where outbound goes → a decision (for example, a named sequencer) → behind a kill switch; no read-back nodes (factory rule).
+- `alerts.slack.connection`: which Slack → a decision → connections can sit on the agency's tenant; check the tenant (05 §16).
+- `consent.<region>`: legal basis to contact or gift → the client's legal → a real blocker in the EU; recommend the safest channel.
+
+## Money and time
+- `budget.play` / `budget.credits`: caps per run and per month → standard + decision → count **data + action** credits (05 §1).
+- `schedule.cadence`: how often, how many per run → Gate A → batch × schedule × worst-case cost must fit the caps.
+- `send.channel` / `budget.per_send`: what gets sent, and the cost per send → the client → physical sends need addresses and customs.

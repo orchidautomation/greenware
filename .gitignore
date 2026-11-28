@@ -1,0 +1,17 @@
+# Bulk ingested corpora: regenerate with scripts/ingest/*, do not commit
+knowledge/linkedin/
+knowledge/youtube/
+knowledge/web/
+knowledge/newsletters/
+knowledge/clay-official/agent-plugins/
+knowledge/clay-official/cli-reference.md
+knowledge/clay-official/developers/
+# Private: your own notes and source material
+knowledge/private/
+.env*
+.agent-artifacts/
+node_modules/
+# Local factory state created by `gw init` in this repo (examples live under examples/)
+/plays/
+/clients/
+/factory.yaml

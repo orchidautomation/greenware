@@ -1,0 +1,115 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { advance } from "../src/core/engine.ts";
+import { clientDir } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { currentAnswers, renderRequirementsMermaid, validateRequirements } from "../src/core/requirements.ts";
+import { validateStage } from "../src/core/validate.ts";
+import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const base = () => JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "research", "requirements.json"), "utf8"));
+
+test("requirements.json: every decision covered, verified cites evidence, guesses carry a recommendation", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "r");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify(base()));
+  expect(validateRequirements(dir)).toEqual([]);
+  const bad = base();
+  bad.decisions.push({ id: "D6", title: "Uncovered" });
+  bad.requirements[0].evidence = "";
+  bad.requirements[3].recommendation = "";
+  bad.requirements.push({ ...bad.requirements[1] });
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify(bad));
+  const errs = validateRequirements(dir);
+  expect(errs).toContain("requirements.json: decision D6 (Uncovered) has no requirement");
+  expect(errs).toContain("requirements.json: seeds.closed_won is verified but cites no evidence");
+  expect(errs).toContain("requirements.json: persona.default is guess without a recommendation");
+  expect(errs).toContain("requirements.json: key crm.customer.flag appears twice; merge the decisions it serves");
+  expect(renderRequirementsMermaid(base())).toContain("flowchart LR");
+});
+
+const withBlocked: Runner = {
+  name: "blocked",
+  runStage: async (ctx: StageContext) => {
+    const r = await new ScriptedRunner("lookalikes").runStage(ctx);
+    if (ctx.stage === "research") {
+      const req = base();
+      req.requirements.push({ key: "consent.eu", decisions: ["D5"], need: "Legal basis for EU", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "eGift only" });
+      writeFileSync(join(ctx.dir, "requirements.json"), JSON.stringify(req));
+    }
+    return r;
+  },
+};
+
+test("Gate A names blocked requirements, renders the graph, and approval records precedent", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
+  await advance(t.f, ref, { runner: withBlocked });
+  acceptAllDefaults(t.f, ref);
+  const p = await advance(t.f, ref, { runner: withBlocked });
+  expect(p.stage).toBe("gate_a");
+  expect(p.statusMessage).toContain("1 blocked requirement (consent.eu)");
+  expect(existsSync(join(playDir(t.f, ref), "requirements.mmd"))).toBe(true);
+  // A blocked requirement is a decision only the person can make: approving without a ruling is refused.
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/1 blocked requirement \(consent\.eu\)/);
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only, as recommended" });
+  const answers = currentAnswers(t.f, "acme").map((a) => a.key);
+  expect(answers).toEqual(["crm.customer.flag", "seeds.closed_won"]); // verified only; the guess and the blocked item aren't precedent
+  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("`seeds.closed_won`");
+  expect(loadPlay(t.f, ref).stage).toBe("build");
+});
+
+test("plan ## Audiences: a source is required, ids must exist, net-new needs a reason", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
+  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: { companies: [{ id: "audseg_real1" }] } }));
+  const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
+  const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`);
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "prereqs.json"), "{}");
+  const check = (rows: string) => {
+    writeFileSync(join(dir, "plan.md"), withAud(rows));
+    return validateStage("plan", dir, t.f.config);
+  };
+  expect(check("| source | `audseg_real1` | existing | 40 |")).toEqual([]);
+  expect(check("| suppression | `audseg_real1` | existing | 900 |")).toContain('plan.md "## Audiences" has no source audience (what the workflow runs on)');
+  expect(check("| source | `audseg_ghost9` | existing | 40 |")[0]).toContain("audseg_ghost9, which isn't in the workspace");
+  expect(check("| source | lookalike companies | net-new | 200 |")[0]).toContain("needs a reason");
+  expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")).toEqual([]);
+  expect(check("| driver | `audseg_real1` | existing | 1 |")).toContainEqual(expect.stringContaining('role "driver" must be one of'));
+});
+
+test("plan ## Audiences: the origin's leading keyword decides, not words in its prose", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
+  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: { companies: [{ id: "audseg_real1" }] } }));
+  const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "prereqs.json"), "{}");
+  const check = (rows: string) => {
+    writeFileSync(join(dir, "plan.md"), plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`));
+    return validateStage("plan", dir, t.f.config);
+  };
+  // A real plan failed Plan twice on this cell: "Research" and "Search" matched /search/.
+  const live =
+    "| source | `audseg_real1` | existing: a saved filter over CRM data. It was saved in Research, and the CRM already holds every record in it, so no Clay Search or net-new step is needed | 1,292 companies |";
+  expect(check(live)).toEqual([]);
+  expect(check("| source | `audseg_real1` | **Existing** | 40 |")).toEqual([]);
+  expect(check("| source | `audseg_real1` | existing | 40 |\n| output | [GREENWARE] x: y | new (prereqs.json) | 0 |")).toEqual([]);
+  expect(check("| source | lookalikes | Net-new (Clay Search) | 200 |")[0]).toContain("needs a reason");
+  expect(check("| source | `audseg_real1` | saved in Research | 40 |")[0]).toContain("must start with existing, new, net-new");
+  // An escaped pipe stays inside its cell.
+  expect(check("| source | `audseg_real1` | existing | 40 |\n| suppression | Discovery \\| Watchlist `audseg_real1` | existing | 17 |")).toEqual([]);
+});

@@ -1,0 +1,35 @@
+import { afterEach, expect, test } from "bun:test";
+import { PassThrough } from "node:stream";
+import { rl } from "../src/herdr/interactive.ts";
+
+test("the popup line reader keeps every buffered line (piped or relayed input)", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  input.end("first answer\n\n\nlast\n");
+  const r = rl(input, output);
+  const got = [await r.question("1 "), await r.question("2 "), await r.question("3 "), await r.question("4 "), await r.question("5 ")];
+  r.close();
+  expect(got).toEqual(["first answer", "", "", "last", null]);
+});
+
+test("the onboarding popup adds a client from a domain, signs in when needed, and researches it", async () => {
+  const { clientPopup } = await import("../src/herdr/interactive.ts");
+  const { tempFactory } = await import("./helpers.ts");
+  const { loadClient, clientDir } = await import("../src/core/factory.ts");
+  const { existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const t = tempFactory();
+  try {
+    const answers = ["https://www.globex.example/", "", "Globex"];
+    const asker = { question: async () => answers.shift() ?? null, close: () => {} };
+    const logins: string[] = [];
+    const code = await clientPopup(t.f, { asker, login: (home) => (logins.push(home), true) });
+    expect(code).toBe(0);
+    const c = loadClient(t.f, "globex");
+    expect(c).toMatchObject({ name: "Globex", domain: "globex.example", clayWorkspaceId: "ws_demo" });
+    expect(logins).toEqual([]); // the twin answers whoami, so no sign-in was needed
+    expect(existsSync(join(clientDir(t.f, "globex"), "research", "brief.md"))).toBe(true);
+  } finally {
+    t.cleanup();
+  }
+});

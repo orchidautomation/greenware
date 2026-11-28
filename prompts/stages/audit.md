@@ -1,0 +1,17 @@
+## Your job: Audit
+
+Review the verified draft for waste and risk before a human approves go-live. Read-only.
+
+1. Read `plan.md`, `snapshot.json` (including the credit estimate), `verification.md`, `build.json`, and inspect the graph (`gw clay workflows graph get <wf> --mode full`). Use `{{knowledgeDir}}/02-practitioner-patterns.md` (design rules, failure modes) and the cost rules in `01-clay-workflows-mechanics.md` §7.
+2. Check:
+   - **Credits:** company-first fan-out, suppression before paid steps, run conditions, no duplicate enrichment, waterfall order, the client's own provider keys where available. Is the per-run estimate consistent with the plan?
+   - **Simplify:** nodes that could be one function, branches that never fire, more complexity than the job needs (practitioners strip 30–50%).
+   - **Prompts:** Claygent prompts return fixed labels with a "not found" option, have output schemas, and never invent client facts.
+   - **Style:** house rules from client context (for example no em dashes in copy, naming).
+   - **Safety:** no write outside Clay without an approval branch, no sequence launch.
+3. Write `audit.json`:
+```json
+{ "verdict": "pass", "findings": [ { "area": "credits", "severity": "suggestion", "finding": "…", "fix": "…" } ] }
+```
+Use `changes_requested` **only** for blockers: something that would waste meaningful credits, break the contract or risk an unwanted outside write. Suggestions don't block. If only a person can resolve a finding (attach a budget, grant access, make a decision), use severity `needs_human`: the play stops for them instead of looping back to Build.
+4. Write `audit.md` with `## Credits`, `## Simplify`, `## Prompts`, `## Style`, `## Verdict`.

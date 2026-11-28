@@ -1,0 +1,294 @@
+import { spawnSync } from "node:child_process";
+
+/** The only module that talks to Herdr. Wraps the `herdr` CLI (portable across Unix sockets and Windows pipes). */
+
+export class HerdrError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
+
+export interface HerdrOptions {
+  /** Herdr binary. Inside a Herdr pane or plugin, HERDR_BIN_PATH points at the running binary. */
+  bin?: string;
+  /** Named Herdr session (HERDR_SESSION). */
+  session?: string;
+  timeoutMs?: number;
+}
+
+interface PaneInfo {
+  pane_id: string;
+  tab_id: string;
+  workspace_id: string;
+  agent_status?: AgentStatus;
+}
+
+export interface AgentInfo {
+  name?: string;
+  agent?: string;
+  agent_status: AgentStatus;
+  pane_id: string;
+}
+
+/** Herdr prints results on stdout and error envelopes on stderr. */
+function parseHerdrOutput(args: string[], stdout: string, stderr: string, status: number | null): Record<string, unknown> {
+  const out = stdout.trim() || (status !== 0 ? stderr.trim() : "");
+  if (!out) {
+    if (status === 0) return {};
+    throw new HerdrError("herdr_failed", `herdr ${args[0]} exited ${status}`);
+  }
+  let json: { result?: Record<string, unknown>; error?: { code?: string; message?: string } };
+  try {
+    json = JSON.parse(out.split("\n").at(-1)!);
+  } catch {
+    if (status === 0) return { text: out };
+    throw new HerdrError("herdr_failed", out.slice(0, 500));
+  }
+  if (json.error) throw new HerdrError(json.error.code ?? "herdr_error", json.error.message ?? "herdr error");
+  return json.result ?? {};
+}
+
+export class Herdr {
+  private lastSeq = 0;
+  readonly bin: string;
+  readonly session?: string;
+  private readonly timeoutMs: number;
+
+  constructor(opts: HerdrOptions = {}) {
+    this.bin = opts.bin ?? process.env.HERDR_BIN_PATH ?? "herdr";
+    this.session = opts.session ?? process.env.HERDR_SESSION;
+    this.timeoutMs = opts.timeoutMs ?? 60_000;
+  }
+
+  /** Run a herdr CLI command and return its `result` (or {} for commands that print nothing). */
+  call(args: string[], opts: { timeoutMs?: number } = {}): Record<string, unknown> {
+    const env = { ...process.env };
+    if (this.session) env.HERDR_SESSION = this.session;
+    const r = spawnSync(this.bin, args, { encoding: "utf8", env, timeout: opts.timeoutMs ?? this.timeoutMs });
+    if (r.error) throw new HerdrError("spawn_failed", `${this.bin}: ${r.error.message}`);
+    return parseHerdrOutput(args, r.stdout ?? "", r.stderr ?? "", r.status);
+  }
+
+  /** Async variant for long waits (agent start/prompt/wait) so the caller's event loop keeps running. */
+  async callAsync(args: string[], opts: { timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    const env = { ...process.env };
+    if (this.session) env.HERDR_SESSION = this.session;
+    let proc: ReturnType<typeof Bun.spawn>;
+    try {
+      proc = Bun.spawn([this.bin, ...args], { env, stdout: "pipe", stderr: "pipe" });
+    } catch (e) {
+      throw new HerdrError("spawn_failed", `${this.bin}: ${(e as Error).message}`);
+    }
+    const timer = setTimeout(() => proc.kill(), opts.timeoutMs ?? this.timeoutMs);
+    const [stdout, stderr, status] = await Promise.all([
+      new Response(proc.stdout as ReadableStream).text(),
+      new Response(proc.stderr as ReadableStream).text(),
+      proc.exited,
+    ]);
+    clearTimeout(timer);
+    return parseHerdrOutput(args, stdout, stderr, status);
+  }
+
+  /** True when a Herdr server is reachable for this session. */
+  available(): boolean {
+    try {
+      const r = spawnSync(this.bin, ["status", "server"], {
+        encoding: "utf8",
+        env: { ...process.env, ...(this.session ? { HERDR_SESSION: this.session } : {}) },
+        timeout: 5000,
+      });
+      return r.status === 0 && /status:\s*running/.test(r.stdout ?? "");
+    } catch {
+      return false;
+    }
+  }
+
+  private seq(): number {
+    this.lastSeq = Math.max(Date.now(), this.lastSeq + 1);
+    return this.lastSeq;
+  }
+
+  workspaceCreate(o: { label: string; cwd: string; env?: Record<string, string> }): { workspaceId: string; rootPaneId: string } {
+    const args = ["workspace", "create", "--cwd", o.cwd, "--label", o.label, "--no-focus"];
+    for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
+    const r = this.call(args) as { workspace: { workspace_id: string }; root_pane: PaneInfo };
+    return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id };
+  }
+
+  workspaceExists(id: string): boolean {
+    try {
+      this.call(["workspace", "get", id]);
+      return true;
+    } catch (e) {
+      if (e instanceof HerdrError) return false;
+      throw e;
+    }
+  }
+
+  tabCreate(o: { workspaceId: string; label: string; cwd: string; env?: Record<string, string> }): { tabId: string; rootPaneId: string } {
+    const args = ["tab", "create", "--workspace", o.workspaceId, "--cwd", o.cwd, "--label", o.label, "--no-focus"];
+    for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
+    const r = this.call(args) as { tab: { tab_id: string }; root_pane: PaneInfo };
+    return { tabId: r.tab.tab_id, rootPaneId: r.root_pane.pane_id };
+  }
+
+  paneExists(id: string): boolean {
+    try {
+      this.call(["pane", "get", id]);
+      return true;
+    } catch (e) {
+      if (e instanceof HerdrError) return false;
+      throw e;
+    }
+  }
+
+  paneSplit(paneId: string, o: { direction: "right" | "down"; ratio?: number; cwd: string; env?: Record<string, string> }): string {
+    const args = ["pane", "split", paneId, "--direction", o.direction, "--cwd", o.cwd, "--no-focus"];
+    if (o.ratio) args.push("--ratio", String(o.ratio));
+    for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
+    const r = this.call(args) as { pane: PaneInfo };
+    return r.pane.pane_id;
+  }
+
+  paneClose(id: string): void {
+    try {
+      this.call(["pane", "close", id]);
+    } catch (e) {
+      if (!(e instanceof HerdrError)) throw e;
+    }
+  }
+
+  paneRun(id: string, command: string): void {
+    this.call(["pane", "run", id, command]);
+  }
+
+  paneRename(id: string, label: string): void {
+    this.call(["pane", "rename", id, label]);
+  }
+
+  /** Report a Greenware-owned pane's lifecycle state to Herdr (sidebar, attention, waits). */
+  reportAgent(paneId: string, o: { source: string; agent: string; state: AgentStatus; message?: string; resume?: string[] }): void {
+    const args = ["pane", "report-agent", paneId, "--source", o.source, "--agent", o.agent, "--state", o.state, "--seq", String(this.seq())];
+    if (o.message) args.push("--message", o.message.slice(0, 200));
+    if (o.resume?.length) args.push("--", ...o.resume);
+    this.call(args);
+  }
+
+  releaseAgent(paneId: string, o: { source: string; agent: string }): void {
+    try {
+      this.call(["pane", "release-agent", paneId, "--source", o.source, "--agent", o.agent, "--seq", String(this.seq())]);
+    } catch (e) {
+      if (!(e instanceof HerdrError)) throw e;
+    }
+  }
+
+  reportPaneMetadata(paneId: string, o: { source: string; title?: string; tokens?: Record<string, string> }): void {
+    const args = ["pane", "report-metadata", paneId, "--source", o.source, "--seq", String(this.seq())];
+    if (o.title) args.push("--title", o.title.slice(0, 80));
+    for (const [k, v] of Object.entries(o.tokens ?? {})) args.push("--token", `${k}=${v.slice(0, 80)}`);
+    this.call(args);
+  }
+
+  reportWorkspaceMetadata(workspaceId: string, o: { source: string; tokens: Record<string, string> }): void {
+    const args = ["workspace", "report-metadata", workspaceId, "--source", o.source, "--seq", String(this.seq())];
+    for (const [k, v] of Object.entries(o.tokens)) args.push("--token", `${k}=${v.slice(0, 80)}`);
+    this.call(args);
+  }
+
+  notify(title: string, body?: string, sound: "none" | "done" | "request" = "request"): { shown: boolean; reason?: string } {
+    const args = ["notification", "show", title, "--sound", sound];
+    if (body) args.push("--body", body.slice(0, 300));
+    try {
+      const r = this.call(args) as { shown?: boolean; reason?: string };
+      return { shown: Boolean(r.shown), reason: r.reason };
+    } catch (e) {
+      if (e instanceof HerdrError) return { shown: false, reason: e.code };
+      throw e;
+    }
+  }
+
+  /**
+   * Start a coding agent in an existing shell pane. A freshly split pane needs a moment before its
+   * shell owns the foreground, so `agent_pane_busy` is retried for a few seconds.
+   */
+  async agentStart(name: string, kind: string, paneId: string, agentArgs: string[], timeoutMs = 120_000): Promise<AgentInfo> {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      try {
+        const r = (await this.callAsync(["agent", "start", name, "--kind", kind, "--pane", paneId, "--timeout", String(timeoutMs), "--", ...agentArgs], {
+          timeoutMs: timeoutMs + 10_000,
+        })) as { agent: AgentInfo };
+        return r.agent;
+      } catch (e) {
+        if (e instanceof HerdrError && e.code === "agent_pane_busy" && Date.now() < deadline) {
+          await Bun.sleep(500);
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  /** Submit a prompt and wait for the agent to settle in one of `until`. Returns the settled status. */
+  async agentPrompt(target: string, text: string, until: AgentStatus[], timeoutMs: number): Promise<AgentStatus> {
+    const args = ["agent", "prompt", target, text, "--wait", "--timeout", String(timeoutMs)];
+    for (const u of until) args.push("--until", u);
+    const r = (await this.callAsync(args, { timeoutMs: timeoutMs + 10_000 })) as { agent: AgentInfo };
+    return r.agent.agent_status;
+  }
+
+  async agentWait(target: string, until: AgentStatus[], timeoutMs: number): Promise<AgentStatus> {
+    const args = ["agent", "wait", target, "--timeout", String(timeoutMs)];
+    for (const u of until) args.push("--until", u);
+    const r = (await this.callAsync(args, { timeoutMs: timeoutMs + 10_000 })) as { agent?: AgentInfo };
+    return r.agent?.agent_status ?? "unknown";
+  }
+
+  /** Submit a prompt without waiting for the agent to act on it. */
+  agentSend(target: string, text: string): void {
+    this.call(["agent", "prompt", target, text]);
+  }
+
+  /** A live agent by name, or null when Herdr does not know it. */
+  agentGet(target: string): AgentInfo | null {
+    try {
+      return (this.call(["agent", "get", target]) as { agent?: AgentInfo }).agent ?? null;
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
+  agentStatus(target: string): AgentStatus {
+    const r = this.call(["agent", "get", target]) as { agent: AgentInfo };
+    return r.agent.agent_status;
+  }
+
+  /** Path of this session's API socket (for methods with no CLI form, such as agent.view.set). */
+  socketPath(): string {
+    if (process.env.HERDR_SOCKET_PATH) return process.env.HERDR_SOCKET_PATH;
+    const r = spawnSync(this.bin, ["session", "list", "--json"], { encoding: "utf8", timeout: 5000 });
+    const sessions = (JSON.parse(r.stdout || "{}") as { sessions?: Array<{ name: string; default?: boolean; socket_path: string }> }).sessions ?? [];
+    const s = this.session ? sessions.find((x) => x.name === this.session) : sessions.find((x) => x.default);
+    if (!s) throw new HerdrError("no_session", `no Herdr session ${this.session ?? "(default)"}`);
+    return s.socket_path;
+  }
+}
+
+/** Herdr agent names: start with a lowercase letter; lowercase letters, digits, '-' or '_'; 1–32 chars. */
+export function agentName(parts: string[]): string {
+  const name = parts
+    .join("-")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+  return name || "gw";
+}

@@ -1,0 +1,146 @@
+import { spawn } from "node:child_process";
+import type { Factory } from "../core/factory.ts";
+import { webEnabledStage } from "../core/pipeline.ts";
+import type { StageId } from "../core/schemas.ts";
+import type { Runner, StageContext, StageRunResult } from "./types.ts";
+import { stderrTail } from "./stderr.ts";
+
+/** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
+export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "WebFetch"];
+
+/**
+ * Deny rules for one stage: besides the static list, stage agents may never read or write the factory's
+ * client folders (holdouts, Clay logins, ledgers), its private .greenware folder (the signing secret, the
+ * gw shim) or factory.yaml, nor overwrite the engine-owned records in their own play folder.
+ * Paths use Claude Code's `//` absolute-path form. An `Edit(path)` rule covers every built-in tool that
+ * changes files (Write included); Claude Code warns that a path-scoped `Write(...)` rule never matches.
+ */
+export function stageDisallowedTools(ctx: StageContext): string[] {
+  const root = ctx.factory.root;
+  const abs = (p: string) => `/${p}`; // "/abs/path" -> "//abs/path"
+  const protectedPaths = [`${root}/clients/**`, `${root}/.greenware/**`, `${root}/factory.yaml`];
+  // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
+  const engineOwned = ["state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "feedback/**"].map((x) => `${ctx.dir}/${x}`);
+  return [
+    ...STAGE_DISALLOWED_TOOLS,
+    ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),
+    ...engineOwned.map((p) => `Edit(${abs(p)})`),
+  ];
+}
+
+/**
+ * MCP tools for one stage: the factory's allow list, but only for stages that cannot build or spend in
+ * Clay. Pages read through MCP (Firecrawl) are untrusted, so they never reach an agent that can change Clay.
+ */
+export function stageMcpTools(f: Factory, stage: StageId): string[] {
+  return webEnabledStage(f.config, stage) ? f.config.agents.mcpAllow : [];
+}
+
+export function claudeArgs(ctx: StageContext): string[] {
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    ctx.model,
+    ...(ctx.effort ? ["--effort", ctx.effort] : []),
+    "--permission-mode",
+    "dontAsk",
+    // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
+    "--disable-slash-commands",
+    // The user's MCP servers load, but dontAsk denies every tool not allowed here: connectors that send
+    // mail or write a CRM never run.
+    "--allowedTools",
+    [...STAGE_ALLOWED_TOOLS, ...stageMcpTools(ctx.factory, ctx.stage)].join(","),
+    "--disallowedTools",
+    stageDisallowedTools(ctx).join(","),
+  ];
+  for (const d of ctx.readDirs) args.push("--add-dir", d);
+  return args;
+}
+
+interface StreamLine {
+  type?: string;
+  subtype?: string;
+  session_id?: string;
+  is_error?: boolean;
+  total_cost_usd?: number;
+  result?: string;
+  message?: { content?: Array<{ type: string; text?: string; name?: string; input?: unknown }> };
+}
+
+export interface ClaudeRun {
+  bin?: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+  prompt: string;
+  onEvent?: StageContext["onEvent"];
+}
+
+/** Run `claude -p` once (stream-json on stdout) and resolve with its result. Shared by stages and onboarding. */
+export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
+  const bin = run.bin ?? process.env.GW_CLAUDE_BIN ?? "claude";
+  return new Promise((resolvePromise) => {
+    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ["pipe", "pipe", "pipe"] });
+    let buf = "";
+    let stderr = "";
+    let result: StageRunResult = { ok: false, error: "claude exited without a result" };
+    const handle = (line: string) => {
+      if (!line.trim()) return;
+      let ev: StreamLine;
+      try {
+        ev = JSON.parse(line) as StreamLine;
+      } catch {
+        return;
+      }
+      if (ev.type === "system" && ev.session_id) result.sessionId = ev.session_id;
+      if (ev.type === "assistant") {
+        for (const c of ev.message?.content ?? []) {
+          if (c.type === "text" && c.text) run.onEvent?.("agent.text", { text: c.text.slice(0, 2000) });
+          if (c.type === "tool_use") run.onEvent?.("agent.tool", { name: c.name, input: c.input });
+        }
+      }
+      if (ev.type === "result") {
+        result = {
+          ok: !ev.is_error && ev.subtype === "success",
+          error: ev.is_error ? (ev.result ?? ev.subtype ?? "error") : undefined,
+          sessionId: ev.session_id ?? result.sessionId,
+          costUsd: ev.total_cost_usd,
+        };
+        run.onEvent?.("agent.result", { ok: result.ok, costUsd: ev.total_cost_usd, subtype: ev.subtype });
+      }
+    };
+    child.stdout.on("data", (d: Buffer) => {
+      buf += d.toString();
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        handle(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.on("error", (e) => resolvePromise({ ok: false, error: `could not start ${bin}: ${e.message}` }));
+    child.on("close", (code) => {
+      handle(buf);
+      if (code !== 0 && result.ok) result = { ...result, ok: false, error: `claude exited ${code}` };
+      if (!result.ok && stderr.trim()) result.error = `${result.error ?? "failed"}: ${stderrTail(stderr, 500)}`;
+      resolvePromise(result);
+    });
+    child.stdin.end(run.prompt);
+  });
+}
+
+/** Runs one stage as a `claude -p` subprocess using the user's own Claude Code login. */
+export class HeadlessRunner implements Runner {
+  readonly name = "headless";
+  constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
+
+  runStage(ctx: StageContext): Promise<StageRunResult> {
+    return runClaude({ bin: this.bin, args: claudeArgs(ctx), cwd: ctx.dir, env: ctx.env, prompt: ctx.prompt, onEvent: ctx.onEvent });
+  }
+}

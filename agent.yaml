@@ -1,0 +1,12 @@
+schema: orchid.agent/v2
+# No Linear routing yet: plans live in .agent-artifacts/plan.md (gitignored).
+# Commands are argv arrays, executed from the repository root, not shell strings.
+quality:
+  setup: [bun, install]
+  fast: [bun, test]
+  verify: [bun, run, check]
+risk:
+  critical:
+    - src/clay/**        # every Clay call (spend, writes, publish) passes through here
+    - src/core/gates.ts  # human approval gates
+sharedFiles: [AGENTS.md, agent.yaml, src/core/schemas.ts, package.json]

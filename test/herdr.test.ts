@@ -1,0 +1,334 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { advance } from "../src/core/engine.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { Herdr } from "../src/herdr/cli.ts";
+import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
+import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
+import { HerdrRunner } from "../src/runner/herdr.ts";
+import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const FAKE = join(import.meta.dir, "fake-herdr.ts");
+
+function fake(script: Record<string, unknown> = {}) {
+  const log = join(t.f.root, "herdr-calls.log");
+  writeFileSync(log, "");
+  process.env.FAKE_HERDR_LOG = log;
+  process.env.FAKE_HERDR_SCRIPT = JSON.stringify(script);
+  return {
+    herdr: new Herdr({ bin: FAKE }),
+    calls: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]),
+  };
+}
+
+describe("attentionFor (how a play shows up in Herdr)", () => {
+  const base = () => {
+    t = tempFactory();
+    return createPlay(t.f, "acme", "lookalikes");
+  };
+  test("a gate is blocked with an approve message", () => {
+    const p = { ...base(), stage: "gate_a" as const, status: "gate" as const };
+    expect(attentionFor(p, 0)).toEqual({ state: "blocked", message: "Gate A: approve or reject" });
+  });
+  test("open questions are blocked with a count", () => {
+    const p = { ...base(), stage: "clarify" as const, status: "waiting_human" as const };
+    expect(attentionFor(p, 2).message).toStartWith("2 questions waiting");
+  });
+  test("a running stage whose agent needs the human is blocked, not working", () => {
+    const p = { ...base(), status: "running" as const, attention: "trust the factory folder" };
+    expect(attentionFor(p, 0)).toEqual({ state: "blocked", message: "trust the factory folder" });
+  });
+  test("running is working; done is idle", () => {
+    expect(attentionFor({ ...base(), status: "running" }, 0).state).toBe("working");
+    expect(attentionFor({ ...base(), status: "done" }, 0).state).toBe("idle");
+  });
+});
+
+describe("HerdrRunner (stages as live Claude Code panes)", () => {
+  test("creates client workspace + play tab, splits a stage pane, starts claude there and prompts it", async () => {
+    t = tempFactory();
+    const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+    process.env.FAKE_HERDR_CWD = "";
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+    const { herdr, calls } = fake({ busyStarts: 2, onPrompt: `cp "${decompose}"/* .` });
+    const next = await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+    expect(next.stage).toBe("clarify"); // the agent's files validated
+
+    const c = calls();
+    const find = (a: string, b: string) => c.filter((x) => x[0] === a && x[1] === b);
+    expect(find("workspace", "create")[0]).toContain("gw:acme");
+    expect(find("tab", "create")[0]).toContain(play.id);
+    const run = c.find((x) => x[0] === "pane" && x[1] === "run" && x[3]?.includes("watch 'acme/"));
+    expect(run?.[3]).toContain("--drive"); // the viewer pane drives the play
+    const split = find("pane", "split")[0]!;
+    expect(split).toContain("--env");
+    expect(split.join(" ")).toContain("GW_STAGE=decompose");
+    expect(find("agent", "start")).toHaveLength(3); // two agent_pane_busy retries, then started
+    const start = find("agent", "start").at(-1)!;
+    expect(start).toContain("claude");
+    expect(start).toContain("dontAsk");
+    const prompt = find("agent", "prompt")[0]!;
+    expect(prompt.join(" ")).toContain(".greenware/prompts/decompose-1.md");
+    expect(readFileSync(join(playDir(t.f, play), ".greenware/prompts/decompose-1.md"), "utf8")).toContain("Your job: Decompose");
+    // The stage pane closes once its agent finishes, so nobody chats with a finished stage.
+    const stagePane = start[start.indexOf("--pane") + 1];
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "close").map((x) => x[2])).toEqual([stagePane]);
+    expect(loadPlay(t.f, play).herdr.stagePaneId).toBeUndefined();
+  });
+
+  test("AC11: when the stage agent finishes without valid files the stage is flawed and retried in a fresh pane", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { herdr, calls } = fake();
+    const next = await advance(t.f, play, { runner: new HerdrRunner(herdr) });
+    expect(next.status).toBe("manual");
+    const c = calls();
+    expect(c.filter((x) => x[0] === "agent" && x[1] === "prompt")).toHaveLength(2);
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "close").length).toBeGreaterThanOrEqual(1); // old stage pane closed
+    expect(readFileSync(join(playDir(t.f, play), ".greenware/prompts/decompose-2.md"), "utf8")).toContain("previous attempt failed validation");
+  });
+
+  test("a blocked agent (trust prompt) flags attention, then waits for the human instead of failing", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+    process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+    const { herdr, calls } = fake({ startNotReady: true, promptStatus: ["blocked", "done"], onPrompt: `cp "${decompose}"/* .` });
+    const next = await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+    expect(next.stage).toBe("clarify");
+    expect(next.attention).toBeUndefined(); // cleared after the human unblocked it
+    expect(calls().filter((x) => x[0] === "agent" && x[1] === "wait").length).toBeGreaterThanOrEqual(2);
+    const notes = readFileSync(join(playDir(t.f, play), "events.jsonl"), "utf8");
+    expect(notes).toContain("trust the factory folder once");
+  });
+});
+
+describe("AC10: the viewer reports the play to Herdr and notifies on new attention", () => {
+  test("a play at Gate A is reported blocked with a Gate A message, with a notification", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    savePlay(t.f, { ...loadPlay(t.f, play), stage: "gate_a", status: "gate" });
+    const { herdr, calls } = fake();
+    await runWatch(t.f, play, { drive: false, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
+    const c = calls();
+    const report = c.find((x) => x[0] === "pane" && x[1] === "report-agent")!;
+    expect(report).toEqual(expect.arrayContaining(["w1:p1", "--state", "blocked", "--agent", "greenware"]));
+    expect(report[report.indexOf("--message") + 1]).toStartWith("Gate A");
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-agent")).toHaveLength(1); // unchanged state is not re-reported
+    expect(c.some((x) => x[0] === "notification")).toBe(true);
+    expect(c.find((x) => x[0] === "pane" && x[1] === "report-metadata")!.join(" ")).toContain("stage=A");
+  });
+
+  test("the credits token is rounded to one decimal, and '?' before an estimate exists", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const p = loadPlay(t.f, play);
+    savePlay(t.f, { ...p, stage: "gate_a", status: "gate", spend: { ...p.spend, estimatedCredits: 13.899999999999999 } });
+    const { herdr, calls } = fake();
+    await runWatch(t.f, play, { drive: false, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
+    const meta = calls().find((x) => x[0] === "pane" && x[1] === "report-metadata")!;
+    expect(meta).toContain("credits=13.9");
+    expect(creditsToken(null)).toBe("?");
+    expect(creditsToken(138.44999)).toBe("138.4");
+  });
+
+  test("a driving viewer advances a ready play (scripted runner) and holds the driver lock", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    await runWatch(t.f, play, { drive: true, herdr: null, maxTicks: 3, intervalMs: 5, render: () => {} });
+    expect(loadPlay(t.f, play).status).toBe("waiting_human"); // ran Decompose + Clarify
+  });
+});
+
+describe("AC12: the Herdr plugin manifest", () => {
+  const manifest = parseToml(readFileSync(join(import.meta.dir, "..", "herdr-plugin", "herdr-plugin.toml"), "utf8")) as Record<string, any>;
+  test("has the required identity fields", () => {
+    expect(manifest.id).toBe("greenware");
+    expect(manifest.min_herdr_version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest.platforms).toEqual(expect.arrayContaining(["linux", "macos"]));
+  });
+  test("every action and pane goes through bin/gw-plugin to a real gw command", () => {
+    const entries = [...manifest.actions, ...manifest.panes, ...manifest.startup];
+    for (const e of entries) {
+      expect(e.command.slice(0, 2)).toEqual(["sh", "bin/gw-plugin"]);
+      expect(["herdr", "run", "status"]).toContain(e.command[2]);
+    }
+    const paneIds = manifest.panes.map((p: { id: string }) => p.id);
+    for (const a of manifest.actions.filter((x: { command: string[] }) => x.command[3] === "open-pane")) {
+      expect(paneIds).toContain(a.command[4]);
+    }
+  });
+});
+
+test("agent names fit Herdr's rule (lowercase start, [a-z0-9_-], at most 32 chars)", async () => {
+  const { agentName } = await import("../src/herdr/cli.ts");
+  for (const n of [agentName(["gw", "a-very-long-play-identifier-x", "dec1", "abcd"]), agentName(["9", "Weird Name!"]), agentName([])]) {
+    expect(n).toMatch(/^[a-z][a-z0-9_-]{0,31}$/);
+  }
+});
+
+test("a driver that finds a play stuck in running (interrupted) resumes it", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  savePlay(t.f, { ...loadPlay(t.f, play), status: "running", attention: "stale" });
+  await runWatch(t.f, play, { drive: true, herdr: null, maxTicks: 3, intervalMs: 5, render: () => {} });
+  const p = loadPlay(t.f, play);
+  expect(p.status).toBe("waiting_human"); // resumed and ran on
+  expect(p.attention).toBeUndefined();
+});
+
+test("the viewer keeps reporting while a Herdr stage is running (no blocking calls)", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+  const { herdr } = fake({ startNotReady: true });
+  let ticksDuringStage = 0;
+  const runner = new HerdrRunner(herdr);
+  const run = advance(t.f, play, { runner, maxSteps: 1 });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 300) {
+    await Bun.sleep(20);
+    ticksDuringStage++;
+  }
+  await run;
+  expect(ticksDuringStage).toBeGreaterThan(5); // the event loop stayed free
+});
+
+describe("the maestro (a pane you talk to about the play)", () => {
+  test("may read the play and record answers, must ask for every gate command, and cannot edit files or touch Clay", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const args = maestroArgs(t.f, play);
+    const val = (flag: string) => args[args.indexOf(flag) + 1]!;
+    expect(val("--permission-mode")).toBe("default"); // never inherits a bypass default
+    const allowed = val("--allowedTools").split(",");
+    expect(allowed).toEqual(expect.arrayContaining(["Bash(gw answer *)", "Bash(gw show *)", "Read"]));
+    for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop", "clay"]) expect(allowed.join(" ")).not.toContain(`gw ${c}`);
+    const ask = (JSON.parse(readFileSync(val("--settings"), "utf8")) as { permissions: { ask: string[] } }).permissions.ask;
+    for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop"]) expect(ask).toContain(`Bash(gw ${c} *)`);
+    const denied = val("--disallowedTools").split(",");
+    expect(denied).toEqual(expect.arrayContaining(["Edit", "Write", "Bash(gw clay *)", "Bash(clay *)", `Read(/${t.f.root}/.greenware/**)`, `Read(/${t.f.root}/clients/*/.clay/**)`, `Read(/${t.f.root}/clients/*/gold/**)`]));
+    expect(args).toContain("--strict-mcp-config");
+    expect(readFileSync(val("--append-system-prompt-file"), "utf8")).toContain(`maestro for the Greenware play acme/${play.id}`);
+    const brief = readFileSync(val("--append-system-prompt-file"), "utf8");
+    expect(brief).toContain(`gw approve acme/${play.id} --gate A --comment`); // rulings go in the user's words
+    expect(brief).toContain(`gw answer acme/${play.id} reading`);
+    expect(brief).toContain(`gw retry acme/${play.id}`);
+    // Herdr refuses multi-line agent arguments, and stage agents can't edit the factory's .greenware folder.
+    for (const a of args) expect(a).not.toContain("\n");
+    expect(val("--settings")).toStartWith(join(t.f.root, ".greenware") + "/");
+    expect(val("--append-system-prompt-file")).toStartWith(join(t.f.root, ".greenware") + "/");
+    expect(maestroName(play)).toMatch(/^gwm-[a-z0-9_-]{0,28}$/);
+    expect(maestroName(play)).toBe(maestroName({ client: "acme", id: play.id })); // stable, so a restarted driver finds it
+  });
+
+  test("the engine tells it about questions, gates, failures and the finish, and nothing while a stage runs", () => {
+    t = tempFactory();
+    const p = createPlay(t.f, "acme", "lookalikes");
+    const ref = `acme/${p.id}`;
+    const q = maestroMessage({ ...p, stage: "clarify", status: "waiting_human" }, 2)!;
+    expect(q.text).toContain(`gw questions ${ref}`);
+    expect(q.text).toContain(`gw answer ${ref} Qn`);
+    expect(q.text).toContain("2 questions");
+    // Answering one question is not news (the maestro is the one asking); a new Clarify round is.
+    expect(maestroMessage({ ...p, stage: "clarify", status: "waiting_human", statusMessage: "1 question waiting for you" }, 1)!.key).toBe(q.key);
+    const again = { ...p, attempts: [{ stage: "clarify" as const, attempt: 2, startedAt: "2026-11-28T00:00:00Z", errors: [], runner: "herdr" }] };
+    expect(maestroMessage({ ...again, stage: "clarify", status: "waiting_human" }, 2)!.key).not.toBe(q.key);
+    expect(maestroMessage({ ...p, stage: "gate_a", status: "gate" }, 0)!.text).toContain("The decision is the user's");
+    expect(maestroMessage({ ...p, stage: "plan", status: "manual", statusMessage: "Plan failed validation" }, 0)!.text).toContain("Plan failed validation");
+    expect(maestroMessage({ ...p, status: "done" }, 0)!.text).toContain("is done");
+    expect(maestroMessage({ ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
+    expect(maestroMessage({ ...p, status: "running" }, 0)).toBeNull();
+    expect(maestroMessage({ ...p, status: "ready" }, 0)).toBeNull();
+  });
+
+  test("a driving viewer starts the maestro right of itself before any stage, then tells it once when questions arrive", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { herdr, calls } = fake();
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 6, intervalMs: 5, render: () => {} });
+    expect(loadPlay(t.f, play).status).toBe("waiting_human"); // scripted Decompose + Clarify ran
+    const c = calls();
+    const name = maestroName(play);
+    const starts = c.filter((x) => x[0] === "agent" && x[1] === "start");
+    expect(starts).toHaveLength(1);
+    expect(starts[0]![2]).toBe(name);
+    const split = c.find((x) => x[0] === "pane" && x[1] === "split")!;
+    expect(split).toEqual(expect.arrayContaining(["w1:p1", "--direction", "right", "--ratio", "0.4"]));
+    const sent = c.filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === name).map((x) => x[3]!);
+    expect(sent[0]).toContain("Introduce yourself");
+    expect(sent.filter((x) => x.includes(`gw questions acme/${play.id}`))).toHaveLength(1); // told once, not every tick
+  });
+
+  test("the maestro starts before the first stage: the opening tick only renders", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { herdr, calls } = fake();
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 1, intervalMs: 5, render: () => {} });
+    const p = loadPlay(t.f, play);
+    expect([p.stage, p.status]).toEqual(["decompose", "ready"]); // nothing ran yet
+    expect(calls().filter((x) => x[0] === "agent" && x[1] === "start")).toHaveLength(1); // but the maestro is up
+  });
+
+  test("a restarted driver reuses the live maestro and doesn't repeat what it already told it", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    savePlay(t.f, { ...loadPlay(t.f, play), stage: "gate_a", status: "gate" });
+    const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" } });
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 3, intervalMs: 5, render: () => {} });
+    const c = calls();
+    expect(c.some((x) => x[0] === "agent" && x[1] === "start")).toBe(false);
+    expect(c.some((x) => x[0] === "pane" && x[1] === "split")).toBe(false);
+    expect(c.some((x) => x[0] === "agent" && x[1] === "prompt")).toBe(false);
+  });
+
+  test("a driver whose maestro fails to start still drives the play", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { herdr } = fake({ failStartPrefix: "gwm-" });
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 6, intervalMs: 5, render: () => {} });
+    expect(loadPlay(t.f, play).status).toBe("waiting_human");
+    expect(readFileSync(join(playDir(t.f, play), "events.jsonl"), "utf8")).toContain("failed to start"); // visible in the viewer's activity
+  });
+
+  test("with herdr.maestro off, no maestro starts", async () => {
+    t = tempFactory();
+    t.f.config.herdr.maestro = false;
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { herdr, calls } = fake();
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 3, intervalMs: 5, render: () => {} });
+    expect(calls().some((x) => x[0] === "agent" && x[1] === "start")).toBe(false);
+  });
+
+  test("a stage pane opens under a live maestro and closes when its agent finishes", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+    process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+    const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, onPrompt: `cp "${decompose}"/* .` });
+    const next = await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+    expect(next.stage).toBe("clarify");
+    const c = calls();
+    const split = c.filter((x) => x[0] === "pane" && x[1] === "split").at(-1)!;
+    expect(split).toEqual(expect.arrayContaining(["w1:pM", "--direction", "down"]));
+    const stagePane = loadPlay(t.f, play).herdr.stagePaneId;
+    expect(stagePane).toBeUndefined(); // cleared once closed
+    const closes = c.filter((x) => x[0] === "pane" && x[1] === "close");
+    expect(closes).toHaveLength(1);
+    expect(closes[0]).not.toContain("w1:pM"); // the maestro stays
+  });
+});
+
+test("the Claude Code marketplace lists the plugin at its real version", () => {
+  const root = join(import.meta.dir, "..");
+  const market = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8")) as { plugins: Array<{ name: string; version: string }> };
+  const plugin = JSON.parse(readFileSync(join(root, "claude-plugin", ".claude-plugin", "plugin.json"), "utf8")) as { version: string };
+  expect(market.plugins.find((p) => p.name === "greenware")!.version).toBe(plugin.version);
+});

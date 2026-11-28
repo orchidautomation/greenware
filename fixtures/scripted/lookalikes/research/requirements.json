@@ -1,0 +1,15 @@
+{
+  "decisions": [
+    { "id": "D1", "title": "Similar to a seed?" },
+    { "id": "D2", "title": "Already a customer, open opp, partner or owned?" },
+    { "id": "D3", "title": "Passes hard ICP filters?" },
+    { "id": "D4", "title": "Fit score above threshold?" },
+    { "id": "D5", "title": "Which contacts match the buyer personas?" }
+  ],
+  "requirements": [
+    { "key": "seeds.closed_won", "decisions": ["D1"], "need": "Recent closed-won accounts to seed from", "status": "verified", "answer": "Audience seg_closed_won_45d", "source": "workspace", "evidence": "gw clay audiences list" },
+    { "key": "crm.customer.flag", "decisions": ["D2"], "need": "Which accounts are customers", "status": "verified", "answer": "suppression_check (t_suppress) status customer", "source": "workspace", "evidence": "functions.md" },
+    { "key": "icp.company.default", "decisions": ["D3", "D4"], "need": "Size and geography bands", "status": "inferred", "answer": "50-2,000 employees, US", "source": "research", "evidence": "CLAUDE.md ICP" },
+    { "key": "persona.default", "decisions": ["D5"], "need": "Buyer titles", "status": "guess", "answer": "", "source": "none", "evidence": "", "recommendation": "VP+ in revenue ops and marketing" }
+  ]
+}

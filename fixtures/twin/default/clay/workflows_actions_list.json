@@ -1,0 +1,1 @@
+{"stdout":{"workspace":{"id":"ws_demo","name":"Demo Workspace (twin)"},"data":[{"actionKey":"find-similar-companies","actionPackageId":"pkg_clay","name":"Find similar companies"},{"actionKey":"find-people","actionPackageId":"pkg_clay","name":"Find people at company"},{"actionKey":"enrich-company","actionPackageId":"pkg_clay","name":"Enrich company"}]}}

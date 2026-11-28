@@ -1,0 +1,23 @@
+## Your job: Build
+
+Build the **draft** Clay Workflow that `plan.md` describes, through `gw clay`. Never publish, run, test-run or enroll anything: Verify does testing, and publishing happens only after Gate B.
+
+1. Read `plan.md`, `spec.md`, `contract.json` (frozen; don't edit it), `research.md`, `setup.json` if present (the ids of the fields, audiences and records the engine created from `prereqs.json` at Gate A: use exactly these, never create or rename them), and in `{{knowledgeDir}}/01-clay-workflows-mechanics.md` §5 (the build loop) plus the node and trigger sections for the types you need. If `feedback/` has `verify-*.md` or `audit-*.md` files, you're on a fix loop: open `build.json` for the existing workflow id, fix every item in the **same** workflow, and don't create a new one.
+2. Before writing any node, get its real shape: `gw clay workflows actions list` / `gw clay workflows actions schema <packageId> <actionKey>` for tool nodes, `gw clay functions get <id>` for function nodes, `gw clay workflows nodes insert --help` for Classify. Never invent `inputSchema` properties or provider names.
+3. Build in this order, one command at a time. Put each JSON payload in a file in the play folder (`build/<step>.json`) and pass `--input build/<step>.json`.
+   1. `gw clay workflows create --name "<concise name>"`
+   2. `gw clay workflows triggers create <wf> --input build/trigger.json`, then wire the first node from the trigger's `workflowNodeId`
+   3. `gw clay workflows nodes create <wf> --input build/<node>.json` for each node, with `"incomingEdges": [{ "sourceNode": "<id>" }]`. The write side uses `sourceNode`, never `sourceNodeId`.
+   4. Every conditional gets an `isDefaultRoute: true` fallback edge (never `defaultTargetNodeId`). Every tool node gets exactly one `tools` entry. A Claygent node gets `agentName` and `agentPrompt` in the **same** call.
+   5. After **every** `nodes update`, read the node back (`gw clay workflows nodes get <wf> <node>`) and check its edges. `incomingEdges` is a full replacement, so an edge you leave out is deleted. The engine checks you did this.
+   6. `gw clay workflows graph validate <wf>` must say `valid: true` (it exits 0 even when invalid, so read the JSON). Then `gw clay workflows diagram <wf>` and `gw clay workflows estimate-credits <wf>`.
+4. Write `build.json`:
+```json
+{ "workflowId": "wf_…", "workflowName": "…", "triggerIds": ["trg_…"],
+  "nodes": [{ "id": "nd_…", "name": "…", "nodeType": "tool" }],
+  "claims": ["A1", "A4"], "notes": "…" }
+```
+`claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides.
+5. Write `build.md` with `## Built` (what exists and where, in plain English), `## Deviations from plan` (and why), and `## Open issues` (anything Verify should look at hard).
+
+After you stop, the engine validates the graph itself and records the exact snapshot for review.

@@ -1,0 +1,108 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { currentDecisions } from "./decisions.ts";
+import { CLIENT_CLAUDE_MD, clientDir, type Factory, loadClient } from "./factory.ts";
+import { loadStandards } from "./standards.ts";
+
+/**
+ * Onboarding readiness (`gw client status <id>`): the definition of a fully onboarded client, as a
+ * checklist with the next command for anything missing. A client is ready for plays when every required
+ * item passes; the rest make plays faster and stop fewer times.
+ */
+
+export interface ReadinessItem {
+  key: string;
+  title: string;
+  required: boolean;
+  state: "done" | "pending" | "missing";
+  detail: string;
+  next?: string;
+}
+
+/** The standards every client should have; plays stop mid-build when these are left to chance. */
+export const CORE_STANDARDS = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
+
+function ageDays(path: string): number {
+  return Math.floor((Date.now() - statSync(path).mtimeMs) / 86_400_000);
+}
+
+export function clientReadiness(f: Factory, clientId: string): { ready: boolean; items: ReadinessItem[] } {
+  const c = loadClient(f, clientId);
+  const dir = clientDir(f, clientId);
+  const has = (p: string) => existsSync(join(dir, p));
+  const items: ReadinessItem[] = [];
+  const add = (i: ReadinessItem) => items.push(i);
+
+  add({ key: "domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
+  add({
+    key: "login",
+    title: "Clay login, workspace pinned",
+    required: true,
+    state: c.clayWorkspaceId ? "done" : "missing",
+    detail: c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}` : "not pinned",
+    next: c.clayWorkspaceId ? undefined : `CLAY_CONFIG_HOME=${join(dir, c.clayConfigHome)} clay login --device, then gw client pin ${clientId}`,
+  });
+  const claude = has("CLAUDE.md") ? readFileSync(join(dir, "CLAUDE.md"), "utf8") : "";
+  const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);
+  add({
+    key: "context",
+    title: "Client context (CLAUDE.md)",
+    required: true,
+    state: template ? "missing" : has("CLAUDE.proposed.md") ? "pending" : "done",
+    detail: template ? "still the blank template" : has("CLAUDE.proposed.md") ? "a newer research proposal is waiting (CLAUDE.proposed.md)" : "written",
+    next: template ? `gw client research ${clientId}` : has("CLAUDE.proposed.md") ? `diff clients/${clientId}/CLAUDE.md clients/${clientId}/CLAUDE.proposed.md, then merge` : undefined,
+  });
+  add({ key: "brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
+  add({
+    key: "workspace",
+    title: "Workspace facts (audiences, record counts, field ids)",
+    required: true,
+    state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
+    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old` : "none",
+    next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? `gw client refresh ${clientId}` : undefined,
+  });
+  add({
+    key: "functions",
+    title: "Function shortlist (which house functions to reuse)",
+    required: true,
+    state: has("functions.md") ? (has("functions.proposed.md") ? "pending" : "done") : "missing",
+    detail: has("functions.md") ? (has("functions.proposed.md") ? "a refreshed proposal is waiting (functions.proposed.md)" : `${ageDays(join(dir, "functions.md"))} days old`) : "none",
+    next: !has("functions.md") ? `gw client functions ${clientId}` : has("functions.proposed.md") ? `diff and merge clients/${clientId}/functions.proposed.md` : undefined,
+  });
+  const standards = loadStandards(f, clientId);
+  const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
+  add({
+    key: "standards",
+    title: "Client standards (always-on rules: customers, who to exclude, personas, ICP)",
+    required: true,
+    state: has("standards.proposed.json") ? "pending" : missingCore.length ? "missing" : "done",
+    detail: has("standards.proposed.json")
+      ? "onboarding proposed standards; review and accept them"
+      : missingCore.length
+        ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
+        : `${standards.length} set`,
+    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? `gw client standard ${clientId} ${missingCore[0]} --rule "…"` : undefined,
+  });
+  const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
+  add({
+    key: "golden",
+    title: "Golden test records (real companies every play must handle right)",
+    required: false,
+    state: goldenFor.length ? "missing" : "done",
+    detail: goldenFor.length ? `none for ${goldenFor.join(", ")}` : "set",
+    next: goldenFor.length ? `gw client standard ${clientId} ${goldenFor[0]} --rule "…" --golden "companies:<record id>=excluded as customer"` : undefined,
+  });
+  const decisions = currentDecisions(f, clientId);
+  add({
+    key: "decisions",
+    title: "Decisions (sequencer, read-backs, budget, alert channel)",
+    required: false,
+    state: decisions.some((d) => d.key === "outreach.sequencer") ? "done" : "missing",
+    detail: decisions.length ? decisions.map((d) => d.key).join(", ") : "none",
+    next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
+  });
+  const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
+  add({ key: "gold", title: "Holdouts for backtests (Verify only)", required: false, state: gold.length ? "done" : "missing", detail: gold.length ? gold.join(", ") : "none", next: gold.length ? undefined : `gw client gold ${clientId} <name> --audience <audience id>` });
+
+  return { ready: items.filter((i) => i.required).every((i) => i.state === "done"), items };
+}

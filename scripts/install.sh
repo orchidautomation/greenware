@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Install or update Greenware: the `gw` CLI, its Claude Code skills and its Herdr plugin, in one go.
+#
+#   curl -fsSL https://github.com/orchidautomation/greenware/releases/latest/download/install.sh | bash
+#   curl -fsSL … | bash -s -- v0.5.0     # a specific release
+#   gw update                            # later: the newest release
+#
+# What it does:
+#   1. Installs Bun if it's missing (https://bun.sh).
+#   2. Downloads the release into ~/.greenware/app and puts a `gw` launcher in ~/.local/bin.
+#   3. Claude Code (if installed): adds the release as the `greenware` plugin marketplace and installs
+#      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
+#   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
+#      (prefix+i idea, prefix+a questions, prefix+y gates, prefix+m board) if your config has none.
+#
+# Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
+# fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1, GREENWARE_SKIP_HERDR=1,
+# GREENWARE_TARBALL (install a local greenware.tar.gz instead of downloading).
+set -euo pipefail
+REPO="${GREENWARE_REPO:-orchidautomation/greenware}"
+TAG="${1:-${GREENWARE_VERSION:-}}"
+DEST="${GREENWARE_HOME:-$HOME/.greenware/app}"
+BIN_DIR="${GREENWARE_BIN:-$HOME/.local/bin}"
+
+say() { printf '%s\n' "$*"; }
+note() { printf '  · %s\n' "$*"; }
+die() { printf 'greenware: %s\n' "$*" >&2; exit 1; }
+for c in curl tar; do command -v "$c" >/dev/null 2>&1 || die "'$c' is required."; done
+case "$TAG" in "" | v[0-9]*) ;; *) die "\"$TAG\" isn't a release tag (like v0.5.0)";; esac
+
+# 1. Bun
+if ! command -v bun >/dev/null 2>&1; then
+  if [ ! -x "$HOME/.bun/bin/bun" ]; then
+    say "Installing Bun (https://bun.sh)…"
+    curl -fsSL https://bun.sh/install | bash >/dev/null
+  fi
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+
+# 2. The release
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/greenware.tar.gz"
+else url="https://github.com/$REPO/releases/latest/download/greenware.tar.gz"; fi
+if [ -n "${GREENWARE_TARBALL:-}" ]; then
+  cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" # maintainers: test a build before releasing it
+elif say "Downloading Greenware ${TAG:-(latest)} from $REPO…" && ! curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null; then
+  # A private fork: the asset is only downloadable with an account that has access.
+  command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || die "couldn't download $url (for a private fork, install gh and run gh auth login)"
+  gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || die "no greenware.tar.gz in $REPO ${TAG:-latest release}"
+fi
+rm -rf "$DEST.new"
+mkdir -p "$DEST.new"
+tar -xzf "$tmp/greenware.tar.gz" -C "$DEST.new" --strip-components=1
+(cd "$DEST.new" && bun install --frozen-lockfile >/dev/null)
+rm -rf "$DEST.old"
+[ -d "$DEST" ] && mv "$DEST" "$DEST.old"
+mv "$DEST.new" "$DEST"
+rm -rf "$DEST.old"
+VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
+
+mkdir -p "$BIN_DIR"
+cat > "$BIN_DIR/gw" <<EOS
+#!/usr/bin/env bash
+export PATH="\$PATH:\$HOME/.bun/bin"
+exec bun "$DEST/src/cli/main.ts" "\$@"
+EOS
+chmod +x "$BIN_DIR/gw"
+say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
+case ":$PATH:" in
+  *":$BIN_DIR:"*)
+    found="$(command -v gw || true)"
+    [ "$found" = "$BIN_DIR/gw" ] || note "'gw' on your PATH is $found, not this install. Remove it or put $BIN_DIR first."
+    ;;
+  *) note "Add $BIN_DIR to your PATH: echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.zshrc (or ~/.bashrc)";;
+esac
+
+# 3. Claude Code skills
+if [ -n "${GREENWARE_SKIP_CLAUDE:-}" ]; then :
+elif ! command -v claude >/dev/null 2>&1; then
+  note "Claude Code not found: install it (https://code.claude.com), then run this again for the skills."
+else
+  existing="$(claude plugin marketplace list --json 2>/dev/null | bun -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")' 2>/dev/null || true)"
+  if [ -n "$existing" ] && [ "$existing" != "$DEST" ]; then
+    note "Claude Code already has a 'greenware' marketplace from $existing; left as is. To use this install: claude plugin marketplace remove greenware, then run this again."
+  elif claude plugin marketplace add "$DEST" >/dev/null 2>&1 && claude plugin install greenware@greenware >/dev/null 2>&1; then
+    say "✓ Claude Code skills: greenware@greenware (loads from $DEST; restart Claude Code or /reload-plugins)"
+  else
+    note "Couldn't install the Claude Code plugin. Try: claude plugin marketplace add $DEST && claude plugin install greenware@greenware"
+  fi
+fi
+
+# 4. Herdr plugin and keys
+if [ -n "${GREENWARE_SKIP_HERDR:-}" ]; then :
+elif ! command -v herdr >/dev/null 2>&1; then
+  note "Herdr not found (optional; https://herdr.dev). Run this again after installing it for the plugin."
+else
+  linked="$(herdr plugin list 2>/dev/null | sed -n 's/.*greenware.*\[local:\(.*\)\].*/\1/p' | head -1 || true)"
+  if [ "$linked" = "$DEST/herdr-plugin" ]; then
+    say "✓ Herdr plugin linked ($DEST/herdr-plugin)"
+  elif [ -n "$linked" ]; then
+    note "Herdr already links greenware from $linked; left as is. To use this install: herdr plugin unlink greenware && herdr plugin link $DEST/herdr-plugin"
+  elif herdr plugin link "$DEST/herdr-plugin" >/dev/null 2>&1; then
+    say "✓ Herdr plugin linked ($DEST/herdr-plugin)"
+  else
+    note "Couldn't link the Herdr plugin (is Herdr running?). Later: herdr plugin link $DEST/herdr-plugin"
+  fi
+  cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
+  if [ -f "$cfg" ] && grep -q 'greenware\.' "$cfg"; then :
+  else
+    mkdir -p "$(dirname "$cfg")"
+    [ -f "$cfg" ] && cp "$cfg" "$cfg.bak-greenware"
+    {
+      printf '\n# Greenware (added by its installer)\n'
+      for k in "i idea new idea" "a inbox answer questions" "y gates review gates" "m board board"; do
+        set -- $k
+        key="$1"; action="$2"; shift 2
+        printf '[[keys.command]]\nkey = "prefix+%s"\ntype = "plugin_action"\ncommand = "greenware.%s"\ndescription = "Greenware: %s"\n\n' "$key" "$action" "$*"
+      done
+    } >> "$cfg"
+    herdr server reload-config >/dev/null 2>&1 || true
+    say "✓ Herdr keys: prefix+i idea · prefix+a questions · prefix+y gates · prefix+m board ($cfg)"
+  fi
+fi
+
+say ""
+say "Next:"
+say "  gw doctor"
+say "  mkdir -p ~/factory && cd ~/factory && gw init      # your factory folder (plays, clients)"
+command -v herdr >/dev/null 2>&1 && say "  gw herdr setup                                    # inside the factory, with Herdr running"
+say "Update later with: gw update"

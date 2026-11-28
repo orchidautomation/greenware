@@ -1,0 +1,225 @@
+import { afterEach, expect, test } from "bun:test";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { loadResources } from "../src/clay/resources.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { Prereqs } from "../src/core/schemas.ts";
+import { loadSetup } from "../src/core/setup.ts";
+import { join } from "node:path";
+import { advance } from "../src/core/engine.ts";
+import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, playDir, readEvents, setStatus } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+test("an approval is void once the reviewed plan changes (approval bound to artifact hash)", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
+  appendFileSync(join(playDir(t.f, ref), "plan.md"), "\nsneaky edit after approval\n");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("a gate decision is refused when the play is not at that gate", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/not waiting at Gate A/);
+});
+
+test("reopening Gate A from a stopped play voids the approval and replans with the rulings", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  // Not stopped yet: refuse.
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked or manual/);
+  setStatus(t.f, loadPlay(t.f, ref), "manual", "Needs a human: A2");
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: " " })).toThrow(/needs a comment/);
+  reopenGate(t.f, ref, { gate: "A", comment: "Batch 25. No read-back nodes." });
+  const p = loadPlay(t.f, ref);
+  expect(p.stage).toBe("plan");
+  expect(p.status).toBe("ready");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("gate-A-reopened-"))!;
+  expect(readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8")).toContain("Batch 25");
+  expect(readEvents(t.f, ref).some((e) => e.type === "gate.reopened")).toBe(true);
+});
+
+test("a gate the play hasn't passed can't be reopened", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  setStatus(t.f, loadPlay(t.f, ref), "blocked", "x");
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/hasn't passed Gate A/);
+});
+
+test("approving Gate A creates the play's prerequisites through clayx and records their ids in a signed setup.json", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  writeFileSync(
+    join(playDir(t.f, ref), "prereqs.json"),
+    JSON.stringify({
+      fields: [
+        { entityType: "people", name: "[GREENWARE] Play Outcome", dataType: "text", purpose: "ledger" },
+        { entityType: "companies", name: "Active Customer", dataType: "boolean", purpose: "reuse an existing field" },
+      ],
+      audiences: [{ entityType: "people", name: "[GREENWARE] HELD LIST", description: "held rows", filter: "field:[GREENWARE] Play Outcome=held" }],
+      records: [{ key: "cap.control", entityType: "companies", recordId: 101, purpose: "counters" }],
+      external: [{ key: "instantly.campaign", what: "[GREENWARE] Champion Alumni campaign", neededBy: "gate_b" }],
+    }),
+  );
+  // "Active Customer" doesn't start with [GREENWARE], so the plan can't be valid; drop it and approve.
+  const pre = JSON.parse(readFileSync(join(playDir(t.f, ref), "prereqs.json"), "utf8"));
+  expect(() => Prereqs.parse(pre)).toThrow();
+  pre.fields = pre.fields.slice(0, 1);
+  writeFileSync(join(playDir(t.f, ref), "prereqs.json"), JSON.stringify(pre));
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const setup = loadSetup(t.f, ref)!;
+  expect(setup.fields).toEqual({ "[GREENWARE] Play Outcome": "audf_twin_new" });
+  expect(setup.audiences).toEqual({ "[GREENWARE] HELD LIST": "audseg_twin_new" });
+  expect(setup.records).toEqual({ "cap.control": 101 });
+  expect(setup.external[0]).toMatchObject({ key: "instantly.campaign", status: "pending" });
+  const kinds = loadResources(t.f, loadClient(t.f, "acme")).map((r) => `${r.kind}:${r.stage}`);
+  expect(kinds).toEqual(["field:gate_a", "audience:gate_a"]);
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
+  // prereqs.json is part of what Gate A approved.
+  appendFileSync(join(playDir(t.f, ref), "prereqs.json"), " ");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("a setup failure leaves Gate A unapproved", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  writeFileSync(
+    join(playDir(t.f, ref), "prereqs.json"),
+    JSON.stringify({ records: [{ key: "cap.control", entityType: "companies", recordId: 999, purpose: "missing record" }] }),
+  );
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/doesn't exist/);
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+});
+
+async function toGateA() {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  setStatus(t.f, loadPlay(t.f, ref), "manual", "Needs a human: A10");
+  return { ref, runner };
+}
+
+test("reopen --approve: the ruling approves the replan, attributed to the person and citing the ruling", async () => {
+  const { ref, runner } = await toGateA();
+  reopenGate(t.f, ref, { gate: "A", comment: "Batch 10.", by: "sam", approve: true });
+  await advance(t.f, ref, { runner, maxSteps: 1 }); // Plan reruns, then the gate applies the ruling
+  const p = loadPlay(t.f, ref);
+  expect(p.stage).toBe("build");
+  expect(p.autoApprove).toBeUndefined();
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
+  const ev = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").at(-1)!;
+  expect(String(ev.data.comment)).toContain("Approved by ruling (--approve");
+  expect(String(ev.data.comment)).toContain("Batch 10.");
+});
+
+test("reopen --approve still stops at Gate A when the planner needs a ruling", async () => {
+  const { ref } = await toGateA();
+  reopenGate(t.f, ref, { gate: "A", comment: "Batch 10.", approve: true });
+  // A planner that raises a new decision.
+  const raising = { name: "raising", runStage: async (ctx: { dir: string; stage: string }) => {
+    const r = await new ScriptedRunner("lookalikes").runStage(ctx as never);
+    if (ctx.stage === "plan") writeFileSync(join(ctx.dir, "needs-ruling.md"), "- Batch 10 can't hold the monthly cap with daily runs. Recommend weekly.\n");
+    return r;
+  } };
+  await advance(t.f, ref, { runner: raising as never, maxSteps: 1 });
+  const p = loadPlay(t.f, ref);
+  expect(p.stage).toBe("gate_a");
+  expect(p.status).toBe("gate");
+  expect(p.statusMessage).toContain("needs a ruling");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("--approve never applies to Gate B", async () => {
+  const { ref } = await toGateA();
+  expect(() => reopenGate(t.f, ref, { gate: "B", comment: "x", approve: true })).toThrow(/always needs your explicit approval/);
+});
+
+/** A play waiting at Gate A whose planner asked for a ruling (the live hr-cs-cross-sell shape). */
+async function atGateAWithRuling() {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  const asking = { name: "asking", runStage: async (ctx: { dir: string; stage: string }) => {
+    const r = await runner.runStage(ctx as never);
+    if (ctx.stage === "plan") writeFileSync(join(ctx.dir, "needs-ruling.md"), "1. Waive never-contact-customers for this play? Recommend: ratify.\n");
+    return r;
+  } };
+  const p = await advance(t.f, ref, { runner: asking as never });
+  expect(p.status).toBe("gate");
+  expect(p.statusMessage).toContain("needs a ruling");
+  return { ref, runner };
+}
+
+test("Gate A with a ruling pending: approving without one is refused, nothing is decided", async () => {
+  const { ref } = await atGateAWithRuling();
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/needs-ruling\.md.*--comment/);
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("Gate A approved with rulings: the ruling is on the approval and in feedback/ for Build", async () => {
+  const { ref } = await atGateAWithRuling();
+  decideGate(t.f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: ratify as recommended" });
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
+  expect(loadPlay(t.f, ref).stage).toBe("build");
+  const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("gate-A-rulings-"))!;
+  const text = readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8");
+  expect(text).toContain("by sam");
+  expect(text).toContain("1: ratify as recommended");
+  expect(text).toContain("answer the planner's questions in needs-ruling.md");
+  expect(text).not.toContain("Waive never-contact-customers"); // the planner's text is never relabelled as the person's
+});
+
+test("gw reject --approve at Gate A: replans with the ruling and approves the replan", async () => {
+  const { ref, runner } = await atGateAWithRuling();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: don't waive; hold customers", approveReplan: true });
+  expect(existsSync(join(playDir(t.f, ref), "needs-ruling.md"))).toBe(false); // answered by the feedback
+  const p = await advance(t.f, ref, { runner, maxSteps: 1 }); // Plan reruns without raising anything new
+  expect(p.stage).toBe("build");
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
+  const ev = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").at(-1)!;
+  expect(String(ev.data.comment)).toContain("1: don't waive; hold customers");
+});
+
+test("--approve on an approval or at Gate B is refused", async () => {
+  const { ref } = await atGateAWithRuling();
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "x", approveReplan: true })).toThrow(/Gate A rejection only/);
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("reopen at the gate itself points to approve/reject with rulings", async () => {
+  const { ref } = await atGateAWithRuling();
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x", approve: true })).toThrow(/waiting at Gate A.*gw reject acme\/lookalikes-01 --gate A/);
+});

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Launch the Greenware CLI from inside Herdr. The plugin lives at <greenware>/herdr-plugin.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+main="$here/../src/cli/main.ts"
+if [ -z "${GW_HOME:-}" ] && [ -n "${HERDR_PLUGIN_CONFIG_DIR:-}" ] && [ -f "$HERDR_PLUGIN_CONFIG_DIR/factory-root" ]; then
+  GW_HOME=$(cat "$HERDR_PLUGIN_CONFIG_DIR/factory-root")
+  export GW_HOME
+fi
+if [ -z "${GW_HOME:-}" ]; then
+  echo "greenware: no factory configured. Run 'gw herdr setup' inside your factory folder." >&2
+  sleep 3
+  exit 1
+fi
+cd "$GW_HOME"
+BUN=${BUN:-bun}
+command -v "$BUN" >/dev/null 2>&1 || BUN="$HOME/.bun/bin/bun"
+exec "$BUN" "$main" "$@"

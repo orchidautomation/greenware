@@ -1,0 +1,292 @@
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import type { Factory } from "../core/factory.ts";
+import { listClients } from "../core/factory.ts";
+import { decideGate } from "../core/gates.ts";
+import { stageDef } from "../core/pipeline.ts";
+import { createPlay } from "../core/play.ts";
+import { answerQuestion } from "../core/questions.ts";
+import { type BoardModel, DETAIL_TABS, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, STAGE_HEADERS } from "./model.ts";
+
+export interface BoardActions {
+  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
+  kick(ref: { client: string; id: string }): void;
+  retry(ref: { client: string; id: string }): void;
+  quit(): void;
+}
+
+const C = {
+  fg: "#d8dee9",
+  dim: "#6b7280",
+  accent: "#88c0d0",
+  good: "#a3be8c",
+  warn: "#ebcb8b",
+  bad: "#bf616a",
+  sel: "#2e3440",
+  gate: "#b48ead",
+};
+
+const STATUS_COLOR: Record<string, string> = {
+  ready: C.dim,
+  running: C.accent,
+  waiting_human: C.warn,
+  gate: C.gate,
+  manual: C.bad,
+  blocked: C.bad,
+  done: C.good,
+};
+
+function cellColor(cell: string): string {
+  if (cell === "✓") return C.good;
+  if (cell === "◐") return C.accent;
+  if (cell === "?") return C.warn;
+  if (cell === "⛨") return C.gate;
+  if (cell === "✗" || cell === "⊘") return C.bad;
+  return C.dim;
+}
+
+function toneColor(t: DetailLine["tone"]): string {
+  return t === "heading" ? C.accent : t === "dim" ? C.dim : t === "good" ? C.good : t === "bad" ? C.bad : t === "warn" ? C.warn : C.fg;
+}
+
+const NAME_W = 25;
+const CELL_W = 3;
+function fit(s: string, w: number): string {
+  return s.length > w ? `${s.slice(0, w - 1)}…` : s.padEnd(w);
+}
+
+type View = "board" | "inbox" | "gates";
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "idea"; client: string };
+
+export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number }) {
+  const f = props.factory;
+  const [model, setModel] = createSignal<BoardModel>(loadBoard(f));
+  const [tick, setTick] = createSignal(0);
+  const [view, setView] = createSignal<View>("board");
+  const [sel, setSel] = createSignal(0);
+  const [inboxSel, setInboxSel] = createSignal(0);
+  const [tab, setTab] = createSignal<DetailTab>("Spec");
+  const [mode, setMode] = createSignal<Mode>({ kind: "normal" });
+  const [draft, setDraft] = createSignal("");
+  const [flash, setFlash] = createSignal("");
+  const dims = useTerminalDimensions();
+  /** Wide enough for the plays × stages matrix; the detail pane gets the rest. */
+  const leftWidth = () => Math.max(40, Math.min(NAME_W + 1 + STAGE_HEADERS.length * CELL_W + 4, dims().width - 44));
+
+  const refresh = () => {
+    setModel(loadBoard(f));
+    setTick((n) => n + 1);
+  };
+  const timer = setInterval(refresh, props.refreshMs ?? 1000);
+  onCleanup(() => clearInterval(timer));
+
+  const rows = () => model().rows;
+  const current = () => rows()[Math.min(sel(), Math.max(0, rows().length - 1))];
+  const inbox = createMemo(() => (tick(), inboxItems(f)));
+  const gates = () => rows().filter((r) => r.play.status === "gate");
+  const detail = createMemo(() => {
+    tick();
+    const r = view() === "gates" ? gates()[Math.min(sel(), Math.max(0, gates().length - 1))] : current();
+    return r ? detailLines(f, r.play, tab()) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
+  });
+
+  const say = (msg: string) => {
+    setFlash(msg);
+    setTimeout(() => setFlash(""), 4000);
+  };
+  const act = (fn: () => void, ok: string) => {
+    try {
+      fn();
+      say(ok);
+    } catch (e) {
+      say(`✗ ${(e as Error).message}`);
+    }
+    refresh();
+  };
+
+  const submit = (value: string) => {
+    const m = mode();
+    const text = value.trim();
+    setMode({ kind: "normal" });
+    setDraft("");
+    if (m.kind === "answer") {
+      const [client, id] = m.ref.split("/") as [string, string];
+      act(() => {
+        answerQuestion(f, { client, id }, m.qid, text ? text : null);
+        props.actions.kick({ client, id });
+      }, text ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
+    }
+    if (m.kind === "reject") {
+      if (!text) return say("A rejection needs a comment telling the planner what to change.");
+      const [client, id] = m.ref.split("/") as [string, string];
+      act(() => {
+        decideGate(f, { client, id }, { gate: m.gate, decision: "rejected", comment: text });
+        props.actions.kick({ client, id });
+      }, `Rejected at Gate ${m.gate}`);
+    }
+    if (m.kind === "idea" && text) {
+      act(() => {
+        const p = createPlay(f, m.client, text);
+        props.actions.kick(p);
+      }, `New play for ${m.client}`);
+    }
+  };
+
+  useKeyboard((key) => {
+    if (mode().kind !== "normal") {
+      if (key.name === "escape") {
+        setMode({ kind: "normal" });
+        setDraft("");
+      }
+      return;
+    }
+    const k = key.name;
+    if (k === "q" || (key.ctrl && k === "c")) return props.actions.quit();
+    if (k === "1") return setView("board");
+    if (k === "2") return setView("inbox");
+    if (k === "3") return (setView("gates"), setSel(0));
+    const list = view() === "inbox" ? inbox().length : view() === "gates" ? gates().length : rows().length;
+    if (k === "j" || k === "down") return view() === "inbox" ? setInboxSel((i) => Math.min(i + 1, Math.max(0, list - 1))) : setSel((i) => Math.min(i + 1, Math.max(0, list - 1)));
+    if (k === "k" || k === "up") return view() === "inbox" ? setInboxSel((i) => Math.max(0, i - 1)) : setSel((i) => Math.max(0, i - 1));
+    if (k === "l" || k === "right" || k === "tab") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + 1) % DETAIL_TABS.length]!);
+    if (k === "h" || k === "left") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + DETAIL_TABS.length - 1) % DETAIL_TABS.length]!);
+    if (k === "n") {
+      const client = current()?.play.client ?? listClients(f)[0];
+      if (!client) return say("No clients yet: gw client add <id>");
+      return setMode({ kind: "idea", client });
+    }
+    if (view() === "inbox") {
+      const item = inbox()[inboxSel()];
+      if (!item) return;
+      if (k === "return" || k === "enter") return setMode({ kind: "answer", ref: item.ref, qid: item.question.id });
+      if (k === "d") {
+        const [client, id] = item.ref.split("/") as [string, string];
+        return act(() => {
+          answerQuestion(f, { client, id }, item.question.id, null);
+          props.actions.kick({ client, id });
+        }, `Accepted the default for ${item.question.id}`);
+      }
+      return;
+    }
+    const row = view() === "gates" ? gates()[sel()] : current();
+    if (!row) return;
+    const gate = gateOf(row.play);
+    if (k === "a" && gate && row.play.status === "gate") {
+      return act(() => {
+        decideGate(f, row.play, { gate, decision: "approved" });
+        props.actions.kick(row.play);
+      }, `Approved Gate ${gate} for ${row.ref}`);
+    }
+    if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
+    if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
+  });
+
+  const header = () => {
+    const m = model();
+    const wait = m.oldestWaitMin !== null ? ` (oldest ${m.oldestWaitMin}m)` : "";
+    return { text: ` greenware `, stats: `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`, credits: `~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests ` };
+  };
+
+  const footer = () => {
+    const m = mode();
+    if (m.kind !== "normal") return "";
+    if (view() === "inbox") return " ⏎ answer · d accept default · j/k move · 1 board · 3 gates · n new idea · q quit";
+    return " j/k plays · h/l tabs · a approve gate · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates · q quit";
+  };
+
+  const prompt = () => {
+    const m = mode();
+    if (m.kind === "answer") {
+      const q = inbox().find((i) => i.ref === m.ref && i.question.id === m.qid)?.question;
+      return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
+    }
+    if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
+    if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
+    return "";
+  };
+
+  const tabBar = (active: View) =>
+    (["board", "inbox", "gates"] as const).map((v, i) => ({ label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : `Gates (${gates().length})`} `, on: v === active }));
+
+  return (
+    <box flexDirection="column" width={dims().width} height={dims().height} backgroundColor="#1b1f27">
+      <box flexDirection="row" height={1}>
+        <text fg="#1b1f27" bg={C.accent}>
+          <b>{header().text}</b>
+        </text>
+        <text fg={C.fg} wrapMode="none"> {header().stats}</text>
+        <box flexGrow={1} />
+        <text fg={C.dim} wrapMode="none">{header().credits}</text>
+      </box>
+      <box flexDirection="row" height={1}>
+        <For each={tabBar(view())}>{(t) => <text fg={t.on ? "#1b1f27" : C.dim} bg={t.on ? C.fg : undefined}>{t.label}</text>}</For>
+        <box flexGrow={1} />
+        <Show when={flash()}>
+          <text fg={flash().startsWith("✗") ? C.bad : C.good}>{flash()} </text>
+        </Show>
+      </box>
+
+      <box flexDirection="row" flexGrow={1}>
+        <box flexDirection="column" width={leftWidth()} border borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : " Plays "}>
+          <Show when={view() === "inbox"}>
+            <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
+              <For each={inbox()}>
+                {(item, i) => (
+                  <box flexDirection="column" backgroundColor={i() === inboxSel() ? C.sel : undefined}>
+                    <box flexDirection="row">
+                      <text fg={C.warn}> {item.question.id} [{item.question.priority}] </text>
+                      <text fg={C.dim}>{item.ref}</text>
+                    </box>
+                    <text fg={C.fg}> {item.question.question}</text>
+                    <text fg={C.dim}> default: {item.question.default}</text>
+                  </box>
+                )}
+              </For>
+            </Show>
+          </Show>
+          <Show when={view() !== "inbox"}>
+            <text fg={C.dim} wrapMode="none">
+              {" PLAY".padEnd(NAME_W + 1)}
+              {STAGE_HEADERS.map((h) => h.slice(0, 2).padEnd(CELL_W)).join("")}
+            </text>
+            <For each={view() === "gates" ? gates() : rows()}>
+              {(r, i) => (
+                <box flexDirection="column" backgroundColor={i() === sel() ? C.sel : undefined}>
+                  <box flexDirection="row">
+                    <text fg={i() === sel() ? C.accent : C.fg} wrapMode="none">{(i() === sel() ? "▸" : " ") + fit(r.ref, NAME_W)}</text>
+                    <For each={r.cells}>{(cell) => <text fg={cellColor(cell)} wrapMode="none">{cell.padEnd(CELL_W)}</text>}</For>
+                  </box>
+                  <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
+                    {fit(
+                      `   ${stageDef(r.play.stage).title} · ${r.play.status}${r.waitingMin !== null ? ` · ${r.waitingMin}m` : ""}${r.play.attention ? ` · ${r.play.attention}` : r.play.statusMessage ? ` · ${r.play.statusMessage}` : ""}`,
+                      leftWidth() - 3,
+                    )}
+                  </text>
+                </box>
+              )}
+            </For>
+            <Show when={!rows().length}>
+              <text fg={C.dim}> No plays yet. Press n and type a raw idea.</text>
+            </Show>
+          </Show>
+        </box>
+
+        <box flexDirection="column" flexGrow={1} border borderColor={C.dim} title={current() ? ` ${current()!.ref} ` : " Detail "}>
+          <box flexDirection="row" height={1}>
+            <For each={[...DETAIL_TABS]}>{(t) => <text fg={t === tab() ? "#1b1f27" : C.dim} bg={t === tab() ? C.accent : undefined}>{` ${t} `}</text>}</For>
+          </box>
+          <scrollbox flexGrow={1} stickyScroll={tab() === "Log"} stickyStart="bottom">
+            <For each={detail()}>{(line) => <text fg={toneColor(line.tone)} wrapMode={tab() === "Graph" || tab() === "Log" ? "none" : "word"}>{line.text || " "}</text>}</For>
+          </scrollbox>
+        </box>
+      </box>
+
+      <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate>{footer()}</text>}>
+        <box flexDirection="row" height={1}>
+          <text fg={C.warn}>{prompt()} </text>
+          <input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />
+        </box>
+      </Show>
+    </box>
+  );
+}

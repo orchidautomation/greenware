@@ -1,0 +1,7 @@
+flowchart LR
+  T([Weekly: closed-won 45d]) --> S(Similar companies)
+  S --> SUP(Suppression)
+  SUP --> F{ICP + fit}
+  F -- default --> X(Audiences: rejected)
+  F -- fit --> P(Buyers by persona)
+  P --> W(Audiences: pending AE review)

@@ -1,0 +1,187 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { renderMermaidASCII } from "beautiful-mermaid";
+import { stageCells } from "../cli/board.ts";
+import type { Factory } from "../core/factory.ts";
+import { readJson } from "../core/fsutil.ts";
+import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
+import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
+import { loadQuestions, openQuestions } from "../core/questions.ts";
+import { Contract, type PlayState, type Question } from "../core/schemas.ts";
+
+/** The board's view model: plain data derived from play files. Components only render this. */
+
+export interface BoardRow {
+  ref: string;
+  play: PlayState;
+  cells: string[];
+  /** Minutes the play has been waiting on a human (questions, gate, manual, blocked), else null. */
+  waitingMin: number | null;
+}
+
+export interface BoardModel {
+  rows: BoardRow[];
+  counts: { running: number; questions: number; gates: number; stuck: number; done: number };
+  oldestWaitMin: number | null;
+  creditsSpent: number;
+  creditsEstimatedPerRun: number;
+}
+
+export const STAGE_HEADERS = PIPELINE.map((s) => STAGE_SHORT[s.id]);
+
+function waitingSince(f: Factory, play: PlayState): string | null {
+  if (!["waiting_human", "gate", "manual", "blocked"].includes(play.status) && !play.attention) return null;
+  const ev = [...readEvents(f, play)].reverse().find((e) => e.type === "status.changed" && (e.data.to === play.status || e.data.to === "running"));
+  return ev?.ts ?? play.updatedAt;
+}
+
+export function loadBoard(f: Factory, now = Date.now()): BoardModel {
+  const rows: BoardRow[] = listPlays(f).map((play) => {
+    const since = waitingSince(f, play);
+    return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
+  });
+  const by = (s: string) => rows.filter((r) => r.play.status === s).length;
+  const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
+  return {
+    rows,
+    counts: {
+      running: by("running") + by("ready"),
+      questions: rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0),
+      gates: by("gate"),
+      stuck: by("manual") + by("blocked"),
+      done: by("done"),
+    },
+    oldestWaitMin: waits.length ? Math.max(...waits) : null,
+    creditsSpent: Math.round(rows.reduce((n, r) => n + r.play.spend.actualCredits, 0) * 10) / 10,
+    creditsEstimatedPerRun: Math.round(rows.reduce((n, r) => n + (r.play.spend.estimatedCredits ?? 0), 0) * 10) / 10,
+  };
+}
+
+export const DETAIL_TABS = ["Spec", "Plan", "Graph", "Contract", "Log", "Cost"] as const;
+export type DetailTab = (typeof DETAIL_TABS)[number];
+
+function read(dir: string, file: string): string | null {
+  const p = join(dir, file);
+  return existsSync(p) ? readFileSync(p, "utf8") : null;
+}
+
+/** Render a Mermaid file as box-drawing ASCII; fall back to the source if it can't be laid out. */
+export function graphAscii(source: string): string {
+  try {
+    // Plain text always: the board colors lines itself, and auto color mode leaks ANSI codes in real terminals.
+    return renderMermaidASCII(source, { colorMode: "none", paddingX: 3, paddingY: 1 });
+  } catch {
+    return source;
+  }
+}
+
+export interface DetailLine {
+  text: string;
+  tone?: "heading" | "dim" | "good" | "bad" | "warn";
+}
+
+function markdownLines(md: string): DetailLine[] {
+  return md.split("\n").map((l) => (/^#{1,3} /.test(l) ? { text: l.replace(/^#+ /, ""), tone: "heading" as const } : { text: l }));
+}
+
+export function detailLines(f: Factory, play: PlayState, tab: DetailTab): DetailLine[] {
+  const dir = playDir(f, play);
+  switch (tab) {
+    case "Spec": {
+      const md = read(dir, "spec.md") ?? read(dir, "breakdown.md");
+      return md ? markdownLines(md) : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
+    }
+    case "Plan": {
+      const md = read(dir, "plan.md");
+      return md ? markdownLines(md) : [{ text: "No plan yet. It appears after the Plan stage.", tone: "dim" }];
+    }
+    case "Graph": {
+      const built = read(dir, "workflow.built.mmd");
+      const planned = read(dir, "workflow.mmd");
+      const src = built ?? planned;
+      if (!src) return [{ text: "No graph yet. Plan draws one; Build replaces it with the real draft.", tone: "dim" }];
+      return [{ text: built ? "Built draft (from clay workflows diagram)" : "Planned graph", tone: "heading" }, ...graphAscii(src).split("\n").map((text) => ({ text }))];
+    }
+    case "Contract": {
+      const raw = read(dir, "contract.json");
+      if (!raw) return [{ text: "No contract yet. Spec writes it; it is frozen at Gate A.", tone: "dim" }];
+      try {
+        const c = Contract.parse(JSON.parse(raw));
+        const mark = { pending: "·", claimed: "·", passed: "✓", failed: "✗", unverified: "?" } as const;
+        const tone = { pending: "dim", claimed: "dim", passed: "good", failed: "bad", unverified: "warn" } as const;
+        return c.assertions.flatMap((a) => [
+          { text: `${mark[a.status]} ${a.id} [${a.kind}] ${a.statement}`, tone: tone[a.status] },
+          ...(a.verdictEvidence ? [{ text: `    ${a.verdictEvidence}`, tone: "dim" as const }] : []),
+        ]);
+      } catch {
+        return [{ text: "contract.json is being written…", tone: "dim" }];
+      }
+    }
+    case "Log":
+      return readEvents(f, play)
+        .slice(-60)
+        .map((e) => {
+          const d = e.data as Record<string, unknown>;
+          const detail =
+            e.type === "agent.tool"
+              ? `${String(d.name)} ${JSON.stringify(d.input ?? {}).slice(0, 90)}`
+              : e.type === "clay.call"
+                ? `clay ${((d.args as string[]) ?? []).join(" ").slice(0, 80)} → ${String(d.exitCode)}`
+                : e.type === "status.changed"
+                  ? `${String(d.from)} → ${String(d.to)}${d.message ? `  ${String(d.message)}` : ""}`
+                  : JSON.stringify(d).slice(0, 100);
+          const tone = e.type === "clay.call" && d.exitCode !== 0 ? "bad" : e.type === "status.changed" ? undefined : "dim";
+          return { text: `${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone };
+        });
+    case "Cost": {
+      const lines: DetailLine[] = [
+        { text: "Credits", tone: "heading" },
+        { text: `Estimated per run: ${play.spend.estimatedCredits ?? "unknown (priced at Build)"}` },
+        { text: `Spent in tests:    ${play.spend.actualCredits}  (${play.spend.countedRuns.length} metered runs)` },
+        { text: `Build loops:       ${play.buildLoops}` },
+      ];
+      const snap = read(dir, "snapshot.json");
+      if (snap) {
+        try {
+          const s = JSON.parse(snap) as { workflowId: string; snapshotId: string; estimatedCredits?: { data: number | null; action: number | null; hasFanOut: boolean } | null };
+          lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: `${s.workflowId} @ ${s.snapshotId}` });
+          if (s.estimatedCredits?.hasFanOut) lines.push({ text: "Fan-out: the estimate is a per-item floor", tone: "warn" });
+        } catch {
+          /* mid-write */
+        }
+      }
+      const plan = read(dir, "plan.md");
+      const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
+      if (m) lines.push({ text: "" }, { text: "Plan's cost model", tone: "heading" }, ...markdownLines(m[1]!.trim()));
+      return lines;
+    }
+  }
+}
+
+export interface InboxItem {
+  ref: string;
+  play: PlayState;
+  question: Question;
+}
+
+export function inboxItems(f: Factory): InboxItem[] {
+  return listPlays(f)
+    .filter((p) => p.status === "waiting_human")
+    .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question })));
+}
+
+export function gateItems(f: Factory): BoardRow[] {
+  return loadBoard(f).rows.filter((r) => r.play.status === "gate");
+}
+
+export function gateOf(play: PlayState): "A" | "B" | null {
+  return stageDef(play.stage).gate ?? null;
+}
+
+export function readContractStatuses(f: Factory, play: PlayState): string[] {
+  try {
+    return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.map((a) => a.status);
+  } catch {
+    return [];
+  }
+}

@@ -1,0 +1,436 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { clayx, clayxReads, EXIT_WORKSPACE } from "../clay/clayx.ts";
+import { runClaude } from "../runner/headless.ts";
+import { BLUEPRINTS_DIR, KNOWLEDGE_DIR, listBlueprints, renderTemplate } from "../runner/prompt.ts";
+import { SCRIPTED_DIR } from "../runner/scripted.ts";
+import type { StageContext, StageRunResult } from "../runner/types.ts";
+import {
+  CLIENT_CLAUDE_MD,
+  clientDir,
+  type Factory,
+  FactoryError,
+  loadClient,
+  normalizeDomain,
+  PACKAGE_ROOT,
+  saveClient,
+} from "./factory.ts";
+import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
+import type { ClientConfig } from "./schemas.ts";
+import { ProposedStandards } from "./standards.ts";
+import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
+
+/**
+ * Client onboarding (`gw client research`): a domain plus the client's Clay login in, a filled-in client
+ * context (CLAUDE.md) and an independent research brief out.
+ *
+ * The engine collects Clay facts itself (read-only, deterministic); one research agent with web access but
+ * no shell and no Clay access reads them, researches the company and writes both files; the engine
+ * validates them and installs them without overwriting a human's edits.
+ */
+
+export const ONBOARD_PROMPT = join(PACKAGE_ROOT, "prompts", "client", "research.md");
+
+/** Connection types onboarding asks Clay about. `app-accounts list` needs one type per call; unknown types return none. */
+export const INTEGRATION_TYPES = [
+  "salesforce",
+  "hubspot",
+  "pipedrive",
+  "attio",
+  "outreach",
+  "salesloft",
+  "apollo",
+  "instantly",
+  "smartlead",
+  "lemlist",
+  "heyreach",
+  "amplemarket",
+  "gong",
+  "marketo",
+  "pardot",
+  "customerio",
+  "intercom",
+  "zendesk",
+  "slack",
+  "snowflake-key-pair",
+  "bigquery",
+  "zoominfo",
+  "linkedin-ads",
+  "google-ads",
+  "meta-ads",
+];
+
+/** How many of the most recent named workflows get a diagram in the facts. */
+export const MAX_DIAGRAMS = 12;
+
+export interface FactSource {
+  source: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface OnboardOptions {
+  domain?: string;
+  model?: string;
+  /** Override the factory's runner (tests). Onboarding runs headless unless the factory is scripted. */
+  runner?: "headless" | "scripted";
+  onEvent?: StageContext["onEvent"];
+  log?: (line: string) => void;
+}
+
+export interface OnboardResult {
+  workDir: string;
+  installed: "CLAUDE.md" | "CLAUDE.proposed.md";
+  briefPath: string;
+  facts: FactSource[];
+  workspacePinned: string | null;
+  costUsd?: number;
+}
+
+function clay(f: Factory, client: ClientConfig, args: string[]) {
+  // Stage "human" in clayx can only read and save [GREENWARE] segments; onboarding itself only reads.
+  return clayx(args, { factory: f, client, stage: "human", mode: f.config.clay });
+}
+
+function errMsg(stderr: string): string {
+  try {
+    return (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error: { message: string } }).error.message;
+  } catch {
+    return stderr.trim().slice(0, 200) || "failed";
+  }
+}
+
+/**
+ * One client = one Clay login = one workspace. Pin the workspace the login resolves to when the client has
+ * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace).
+ */
+export function pinWorkspace(f: Factory, clientId: string): { client: ClientConfig; workspace: { id: string; name?: string } } {
+  const client = loadClient(f, clientId);
+  const r = clay(f, client, ["whoami"]);
+  const ws = (r.json as { workspace?: { id?: string | number; name?: string } } | undefined)?.workspace;
+  if (r.exitCode === EXIT_WORKSPACE) {
+    // clayx itself refused: the login answers for a different workspace than the one pinned.
+    throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but ${errMsg(r.stderr)}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
+  }
+  if (r.exitCode !== 0 || ws?.id === undefined) {
+    throw new FactoryError(
+      `Clay is not signed in for ${clientId} (${errMsg(r.stderr)}). Sign in first:\n  CLAY_CONFIG_HOME=${join(clientDir(f, clientId), client.clayConfigHome)} clay login --device`,
+    );
+  }
+  const id = String(ws.id);
+  if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
+    throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${ws.name ? ` (${ws.name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
+  }
+  const pinned = client.clayWorkspaceId ? client : saveClient(f, { ...client, clayWorkspaceId: id });
+  return { client: pinned, workspace: { id, name: ws.name } };
+}
+
+interface WorkflowSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  publishedSnapshotId: string | null;
+  createdAt?: string;
+}
+
+/** Read-only Clay facts for the research agent, written to <workDir>/facts/. Each source may fail on its own. */
+export async function collectClayFacts(f: Factory, client: ClientConfig, factsDir: string): Promise<FactSource[]> {
+  mkdirSync(join(factsDir, "diagrams"), { recursive: true });
+  const facts: FactSource[] = [];
+  const record = (source: string, ok: boolean, detail: string) => facts.push({ source, ok, detail });
+
+  const bc = clay(f, client, ["knowledge-hub", "business-context", "get"]);
+  const sections = (bc.json as { sections?: unknown[] } | undefined)?.sections;
+  if (bc.exitCode === 0 && sections) {
+    writeJson(join(factsDir, "business-context.json"), bc.json);
+    record("clay knowledge-hub business-context get", true, `${sections.length} sections`);
+  } else record("clay knowledge-hub business-context get", false, errMsg(bc.stderr));
+
+  const connections: Record<string, Array<{ id: string; name?: string; type?: string; tenantName?: string; createdAt?: string }>> = {};
+  const failedTypes: string[] = [];
+  const typeReads = await clayxReads(
+    INTEGRATION_TYPES.map((type) => ["app-accounts", "list", "--filter", `type=${type}`]),
+    { factory: f, client, stage: "human", mode: f.config.clay },
+  );
+  for (const [i, type] of INTEGRATION_TYPES.entries()) {
+    const r = typeReads[i]!;
+    const data = (r.json as { data?: Array<Record<string, unknown>> } | undefined)?.data;
+    if (r.exitCode !== 0 || !data) {
+      failedTypes.push(type);
+      continue;
+    }
+    // Keep what identifies a connection; drop who authenticated it (a person's email).
+    const mine = data.filter((a) => a.type === undefined || a.type === type || a.app === type);
+    if (mine.length) {
+      connections[type] = mine.map((a) => ({
+        id: String(a.id),
+        name: typeof a.name === "string" ? a.name.replace(/\S+@\S+/g, "<user>") : undefined,
+        type: (a.type ?? a.app) as string | undefined,
+        tenantName: a.tenantName as string | undefined,
+        createdAt: a.createdAt as string | undefined,
+      }));
+    }
+  }
+  writeJson(join(factsDir, "connections.json"), { checkedTypes: INTEGRATION_TYPES, failedTypes, connections });
+  record(
+    "clay app-accounts list --filter type=<each>",
+    failedTypes.length < INTEGRATION_TYPES.length,
+    `${INTEGRATION_TYPES.length} types checked; connected: ${Object.entries(connections).map(([t, a]) => `${t} ×${a.length}`).join(", ") || "none"}${failedTypes.length ? `; failed: ${failedTypes.join(", ")}` : ""}`,
+  );
+
+  const wl = clay(f, client, ["workflows", "list"]);
+  const workflows = ((wl.json as { data?: WorkflowSummary[] } | undefined)?.data ?? []).map((w) => ({
+    id: w.id,
+    name: w.name,
+    description: w.description ?? null,
+    published: Boolean(w.publishedSnapshotId),
+    createdAt: w.createdAt ?? null,
+  }));
+  if (wl.exitCode === 0) {
+    writeJson(join(factsDir, "workflows.json"), workflows);
+    record("clay workflows list", true, `${workflows.length} workflows (${workflows.filter((w) => w.published).length} published)`);
+  } else record("clay workflows list", false, errMsg(wl.stderr));
+
+  const named = workflows
+    .filter((w) => !/^(untitled|new) workflow$/i.test(w.name.trim()))
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
+    .slice(0, MAX_DIAGRAMS);
+  let diagrams = 0;
+  const diagramReads = await clayxReads(
+    named.map((w) => ["workflows", "diagram", w.id]),
+    { factory: f, client, stage: "human", mode: f.config.clay },
+  );
+  for (const [i, w] of named.entries()) {
+    const d = diagramReads[i]!;
+    const text = (d.json as { diagram?: string } | undefined)?.diagram;
+    if (d.exitCode === 0 && text) {
+      writeAtomic(join(factsDir, "diagrams", `${w.id}.mmd`), `%% ${w.name}\n${text}\n`);
+      diagrams++;
+    }
+  }
+  if (named.length) record("clay workflows diagram <id>", diagrams > 0, `${diagrams} of the ${named.length} most recent named workflows`);
+
+  // Audiences: what segments already exist, and how big each record store is (both free reads).
+  const audiences: Record<string, Array<{ id: string; name: string; description: string | null }>> = {};
+  const counts: Record<string, number | null> = {};
+  for (const type of ["companies", "people"]) {
+    const r = clay(f, client, ["audiences", "list", "--entity-type", type]);
+    const data = (r.json as { data?: Array<{ id: string; name: string; description?: string | null }> } | undefined)?.data;
+    if (r.exitCode === 0 && data) audiences[type] = data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null }));
+  }
+  for (const type of ["companies", "people", "deals"]) {
+    const r = clay(f, client, ["audiences", "records", "search-count", "--entity-type", type]);
+    const n = (r.json as { count?: unknown } | undefined)?.count;
+    counts[type] = r.exitCode === 0 && typeof n === "number" ? n : null;
+  }
+  const listed = Object.values(audiences).reduce((n, a) => n + a.length, 0);
+  if (Object.keys(audiences).length || Object.values(counts).some((n) => n !== null)) {
+    writeJson(join(factsDir, "audiences.json"), { recordCounts: counts, audiences });
+    record(
+      "clay audiences list / records search-count",
+      true,
+      `${listed} saved audiences; records: ${Object.entries(counts).map(([t, n]) => `${t} ${n ?? "unknown"}`).join(", ")}`,
+    );
+  } else record("clay audiences list / records search-count", false, "Audiences not readable in this workspace");
+
+  const budgets = clay(f, client, ["budgets", "list"]);
+  if (budgets.exitCode === 0) {
+    const n = (budgets.json as { data?: unknown[] } | undefined)?.data?.length ?? 0;
+    writeJson(join(factsDir, "budgets.json"), budgets.json);
+    record("clay budgets list", true, `${n} budgets assignable`);
+  } else record("clay budgets list", false, errMsg(budgets.stderr));
+
+  writeAtomic(
+    join(factsDir, "facts.md"),
+    `# Clay facts (collected by the engine, read-only, ${nowIso()})\n\n${facts.map((x) => `- ${x.ok ? "✓" : "✗"} \`${x.source}\`: ${x.detail}`).join("\n")}\n`,
+  );
+  return facts;
+}
+
+/** True while the client's CLAUDE.md is still exactly what `gw client add` wrote. */
+export function isTemplateContext(f: Factory, client: ClientConfig): boolean {
+  const p = join(clientDir(f, client.id), "CLAUDE.md");
+  if (!existsSync(p)) return true;
+  const text = readFileSync(p, "utf8");
+  return text.trim() === "" || text === CLIENT_CLAUDE_MD(client.name);
+}
+
+/** Tools for the research agent: files plus the web, no shell (so no Clay, no filesystem escapes). */
+export const RESEARCH_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"];
+
+/** Where Claude Code keeps user-scope MCP servers (`claude mcp add -s user`). */
+export function claudeUserConfigPath(): string {
+  return join(process.env.CLAUDE_CONFIG_DIR ?? homedir(), ".claude.json");
+}
+
+/**
+ * Restricted mode skips user-scope MCP servers (it still loads claude.ai connectors and --mcp-config), so
+ * the allowed ones are handed back through --mcp-config. Servers not on the allow list are not passed.
+ */
+export function allowedMcpConfig(allow: string[], configPath = claudeUserConfigPath()): string | null {
+  if (!existsSync(configPath)) return null;
+  let servers: Record<string, unknown> = {};
+  try {
+    servers = (JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers?: Record<string, unknown> }).mcpServers ?? {};
+  } catch {
+    return null;
+  }
+  const wanted = Object.fromEntries(Object.entries(servers).filter(([name]) => allow.includes(`mcp__${name}`)));
+  return Object.keys(wanted).length ? JSON.stringify({ mcpServers: wanted }) : null;
+}
+
+/**
+ * `--mcp-config` for the allowed user-scope servers, written where the agent can't read it (their env holds
+ * API keys; .greenware/ is outside the work folder and denied). Returns the path and a cleanup.
+ */
+export function writeResearchMcpConfig(f: Factory, userConfigPath?: string): { path: string; cleanup: () => void } | null {
+  const json = allowedMcpConfig(f.config.agents.mcpAllow, userConfigPath);
+  if (!json) return null;
+  const dir = join(f.root, ".greenware", "tmp");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `mcp-${process.pid}-${Date.now()}.json`);
+  writeFileSync(path, json, { mode: 0o600 });
+  return { path, cleanup: () => rmSync(path, { force: true }) };
+}
+
+function effortArgs(level: string | undefined): string[] {
+  return level ? ["--effort", level] : [];
+}
+
+export function researchArgs(f: Factory, model: string, mcpConfigFile?: string): string[] {
+  const abs = (p: string) => `/${p}`; // Claude Code's "//abs/path" form
+  const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
+  const args = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    model,
+    ...effortArgs(f.config.agents.effort.research ?? f.config.agents.effort.strong),
+    "--permission-mode",
+    "dontAsk",
+    // Restricted: only these built-in tools, no user/project settings or hooks, file tools confined to the
+    // work folder. Your MCP servers load, but dontAsk runs only the allowed ones (Firecrawl by default):
+    // the agent reads untrusted pages, so connectors that send or write stay out of reach.
+    "--restricted",
+    "--tools",
+    RESEARCH_ALLOWED_TOOLS.join(","),
+    "--allowedTools",
+    [...RESEARCH_ALLOWED_TOOLS, ...f.config.agents.mcpAllow].join(","),
+    "--disallowedTools",
+    ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])].join(","),
+  ];
+  return mcpConfigFile ? [...args, "--mcp-config", mcpConfigFile] : args;
+}
+
+async function runWithMcp<T>(f: Factory, run: (mcpConfigFile?: string) => Promise<T>): Promise<T> {
+  const mcp = writeResearchMcpConfig(f);
+  try {
+    return await run(mcp?.path);
+  } finally {
+    mcp?.cleanup();
+  }
+}
+
+function headingsBlock(): string {
+  return Object.entries(ONBOARD_HEADINGS)
+    .map(([file, hs]) => `- ${file}: ${hs.join(" · ")}`)
+    .join("\n");
+}
+
+function runScripted(workDir: string): StageRunResult {
+  const scenario = process.env.GW_ONBOARD_SCENARIO ?? "onboard";
+  const src = join(SCRIPTED_DIR, scenario);
+  if (!existsSync(src)) return { ok: false, error: `no scripted onboarding fixture ${scenario}` };
+  for (const name of readdirSync(src)) cpSync(join(src, name), join(workDir, name), { recursive: true });
+  return { ok: true, sessionId: `scripted-${scenario}` };
+}
+
+export async function onboardClient(f: Factory, clientId: string, opts: OnboardOptions = {}): Promise<OnboardResult> {
+  const log = opts.log ?? (() => {});
+  let client = loadClient(f, clientId);
+  const domain = opts.domain ? normalizeDomain(opts.domain) : client.domain;
+  if (!domain) throw new FactoryError(`${clientId} has no domain. Run \`gw client research ${clientId} --domain <company.com>\`.`);
+  if (domain !== client.domain) client = saveClient(f, { ...client, domain });
+
+  log(`Checking the Clay login for ${clientId}…`);
+  const pinnedBefore = client.clayWorkspaceId;
+  const { client: pinned, workspace } = pinWorkspace(f, clientId);
+  client = pinned;
+  const workspacePinned = pinnedBefore ? null : workspace.id;
+  log(`  workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${workspacePinned ? ", pinned to the client" : ""}`);
+
+  const stamp = nowIso().replace(/[:.]/g, "-");
+  const workDir = join(f.root, "onboarding", clientId, stamp);
+  const factsDir = join(workDir, "facts");
+  const contextDir = join(workDir, "context");
+  log("Reading the workspace (read-only): business context, connections, workflows, budgets…");
+  const facts = await collectClayFacts(f, client, factsDir);
+  for (const x of facts) log(`  ${x.ok ? "✓" : "✗"} ${x.source}: ${x.detail}`);
+
+  // Hermetic context, like a play stage: the agent reads only its own folder.
+  mkdirSync(contextDir, { recursive: true });
+  cpSync(KNOWLEDGE_DIR, join(contextDir, "knowledge"), { recursive: true });
+  if (existsSync(BLUEPRINTS_DIR)) cpSync(BLUEPRINTS_DIR, join(contextDir, "blueprints"), { recursive: true });
+  const template = isTemplateContext(f, client);
+  if (!template) cpSync(join(clientDir(f, clientId), "CLAUDE.md"), join(contextDir, "current-CLAUDE.md"));
+
+  const basePrompt = renderTemplate(readFileSync(ONBOARD_PROMPT, "utf8"), {
+    client: clientId,
+    clientName: client.name,
+    domain,
+    today: nowIso().slice(0, 10),
+    workDir,
+    factsDir,
+    knowledgeDir: join(contextDir, "knowledge"),
+    blueprintsDir: join(contextDir, "blueprints"),
+    blueprints: listBlueprints().join(", ") || "(none)",
+    currentContext: template
+      ? "None: the client's CLAUDE.md is still the blank template."
+      : `\`${join(contextDir, "current-CLAUDE.md")}\`: written or edited by a human. Every fact in it stands unless you have stronger, cited evidence; keep its **(confirm)** marks unless you resolved them.`,
+    headings: headingsBlock(),
+  });
+
+  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
+  const model = opts.model ?? f.config.models.strong;
+  let errors: string[] = [];
+  let costUsd = 0;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const prompt = errors.length
+      ? `${basePrompt}\n\n## Fix these validation errors from your previous attempt\n${errors.map((e) => `- ${e}`).join("\n")}\n`
+      : basePrompt;
+    log(attempt === 1 ? `Researching ${domain} (${runner === "scripted" ? "scripted" : `claude ${model}`}, web + workspace facts)…` : "Fixing validation errors…");
+    const r =
+      runner === "scripted"
+        ? runScripted(workDir)
+        : await runWithMcp(f, (file) => runClaude({ args: researchArgs(f, model, file), cwd: workDir, env: {}, prompt, onEvent: opts.onEvent }));
+    costUsd += r.costUsd ?? 0;
+    if (!r.ok) throw new FactoryError(`The research agent failed: ${r.error ?? "unknown error"} (work folder: ${workDir})`);
+    errors = validateOnboarding(workDir);
+    if (!errors.length) break;
+  }
+  if (errors.length) {
+    throw new FactoryError(`Research output is invalid after a retry; nothing was installed (work folder: ${workDir}):\n${errors.map((e) => `  - ${e}`).join("\n")}`);
+  }
+
+  const cdir = clientDir(f, clientId);
+  const installed = template ? "CLAUDE.md" : "CLAUDE.proposed.md";
+  cpSync(join(workDir, "CLAUDE.md"), join(cdir, installed));
+  // Proposed standards (optional output): a person adopts them with `gw client standards <id> --accept`.
+  const proposed = join(workDir, "standards.json");
+  if (existsSync(proposed)) {
+    try {
+      const parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
+      if (parsed.standards.length) writeJson(join(cdir, "standards.proposed.json"), parsed);
+    } catch (e) {
+      log(`  (standards.json from the research agent was not valid and was skipped: ${(e as Error).message.slice(0, 160)})`);
+    }
+  }
+  const briefPath = join(cdir, "research", "brief.md");
+  mkdirSync(join(cdir, "research"), { recursive: true });
+  cpSync(join(workDir, "brief.md"), briefPath);
+  writeJson(join(cdir, "research", "last-run.json"), { at: nowIso(), domain, workDir, installed, facts, costUsd: costUsd || null });
+  return { workDir, installed, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
+}
