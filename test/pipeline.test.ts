@@ -244,6 +244,54 @@ describe("the full factory on the Clay twin", () => {
     expect(() => acceptFindings(t.f, ref, { comment: "x" })).toThrow(/accept applies to a play that Verify or Audit stopped/);
   }, 30_000);
 
+  test("gw accept at Verify rules only on what needs a person: fixable failures still go back to Build, with the ruling", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const verify = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      const v = JSON.parse(readFileSync(join(ctx.dir, "verification.json"), "utf8"));
+      v.verdicts[0] = { ...v.verdicts[0], status: "failed", fix: "Send lookup-failed candidates to a held outcome", evidence: "dropped silently" };
+      v.verdicts[1] = { ...v.verdicts[1], status: "failed", needsHuman: true, fix: "Accept or reject the 180-credit test overrun", evidence: "over the test ceiling" };
+      writeFileSync(join(ctx.dir, "verification.json"), JSON.stringify(v));
+      return r;
+    };
+    let play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
+    expect(play.status).toBe("manual");
+    expect(play.statusMessage).toContain("180-credit test overrun");
+    play = acceptFindings(t.f, ref, { comment: "Overrun accepted: simulated credits. Test allowance 200.", by: "sam" });
+    expect(play.stage).toBe("build");
+    expect(play.statusMessage).toContain("Back to Build: 1 verify finding to fix");
+    const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("verify-"))!;
+    const text = readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8");
+    expect(text).toContain("Send lookup-failed candidates to a held outcome"); // the fixable defect isn't waved through
+    expect(text).toContain("Test allowance 200"); // and Build sees the person's ruling
+    expect(text).not.toContain("Accept or reject the 180-credit");
+  }, 30_000);
+
+  test("gw accept at Audit: a ruling on the needs-a-human finding still sends blockers back to Build", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const audit = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      writeFileSync(
+        join(ctx.dir, "audit.json"),
+        JSON.stringify({
+          verdict: "changes_requested",
+          findings: [
+            { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+            { area: "prompts", severity: "blocker", finding: "Claygent prompt has no output schema", fix: "add one" },
+          ],
+        }),
+      );
+      return r;
+    };
+    await advance(t.f, ref, { runner: withOverrides({ audit }), maxSteps: 20 });
+    const play = acceptFindings(t.f, ref, { comment: "Data credits only is fine here.", by: "sam" });
+    expect(play.stage).toBe("build");
+    const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("audit-"))!;
+    expect(readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8")).toContain("no output schema → add one");
+  }, 30_000);
+
   test("AC9: publish is refused when the draft changed after Gate B", async () => {
     t = tempFactory();
     const ref = await toGateA();

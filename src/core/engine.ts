@@ -80,10 +80,11 @@ function gateBMessage(f: Factory, play: PlayState): string {
 }
 
 /** Send the play back to Build with a fix list, or stop for a human once the loop budget is spent. */
-function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[]): PlayState {
+function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string): PlayState {
   const loops = play.buildLoops + 1;
   const dir = playDir(f, play);
-  writeAtomic(join(dir, "feedback", `${from}-${loops}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (loop ${loops})\n\nFix every item in the draft workflow, read each node back, then stop.\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
+  const ruled = ruling ? `\n\n${ruling}` : "";
+  writeAtomic(join(dir, "feedback", `${from}-${loops}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (loop ${loops})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   if (loops >= f.config.maxBuildLoops) {
     return setStatus(f, savePlay(f, { ...play, buildLoops: loops }), "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   }
@@ -179,7 +180,20 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
   );
   appendEvent(f, ref, "note", { accepted: { stage: play.stage, by, comment: d.comment.trim(), stoppedOn: play.statusMessage ?? null } }, play.stage);
   const cleared = savePlay(f, { ...play, accepted: [...(play.accepted ?? []), `${play.stage}: ${d.comment.trim()}`] });
-  return play.stage === "audit" ? afterAuditPassed(f, cleared) : moveOn(f, cleared);
+  // The person rules on what the play stopped on (the needs-a-human items). Defects the stage could fix
+  // itself still go back to Build, with the ruling beside them; accepting never waves them through.
+  const ruling = `A person ruled on what ${stageDef(play.stage).title} stopped on (${by}): ${d.comment.trim()}`;
+  if (play.stage === "verify") {
+    const fixable = applyVerification(f, play).failed.filter((x) => !x.needsHuman);
+    if (fixable.length) return loopToBuild(f, cleared, "verify", fixable.map((x) => `${x.id}: ${x.fix ?? x.evidence}`), ruling);
+    return moveOn(f, cleared);
+  }
+  const a = readAudit(f, play);
+  const blockers = a.findings.filter((x) => x.severity === "blocker");
+  if (a.verdict === "changes_requested" && blockers.length) {
+    return loopToBuild(f, cleared, "audit", blockers.map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`), ruling);
+  }
+  return afterAuditPassed(f, cleared);
 }
 
 /** A deterministic engine stage (no agent). */
