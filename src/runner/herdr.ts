@@ -3,6 +3,7 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
 import { ensurePlayTab, herdrFor } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
+import { TRUST_PROMPT } from "./claude-trust.ts";
 import { stagePermissions } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
@@ -44,13 +45,46 @@ export function typedLaunchLine(bin: string, args: string[]): string {
 
 const SETTLED: AgentStatus[] = ["idle", "done"];
 
+/** What a play says while its stage pane waits on Claude Code's folder trust prompt. */
+export const TRUST_ATTENTION =
+  'Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder" (once covers every play; gw doctor --fix trusts the factory ahead of time)';
+
+/**
+ * While an agent starts, watch its pane for Claude Code's folder trust prompt and say so on the play at
+ * once, instead of looking like a running stage until the start times out. Returns a stop function that
+ * reports whether the prompt was seen.
+ */
+function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs: number): () => boolean {
+  let seen = false;
+  let stopped = false;
+  const tick = async () => {
+    while (!stopped) {
+      await Bun.sleep(everyMs);
+      if (stopped || seen) return;
+      if (TRUST_PROMPT.test(await h.paneText(pane))) {
+        seen = true;
+        if (!stopped) ctx.setAttention?.(TRUST_ATTENTION);
+      }
+    }
+  };
+  void tick();
+  return () => {
+    stopped = true;
+    return seen;
+  };
+}
+
 /**
  * Runs each stage as a real, interactive Claude Code session in a Herdr pane next to the play's viewer.
  * The engine still validates artifacts on disk; the pane is there so a human can watch or take over.
  */
 export class HerdrRunner implements Runner {
   readonly name = "herdr";
-  constructor(private readonly herdr?: Herdr) {}
+  constructor(
+    private readonly herdr?: Herdr,
+    /** How often a starting stage pane is checked for the folder trust prompt. */
+    private readonly trustPollMs = 2_000,
+  ) {}
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
     const h = this.herdr ?? herdrFor(ctx.factory);
@@ -85,15 +119,19 @@ export class HerdrRunner implements Runner {
       const promptFile = join(ctx.dir, ".greenware", "prompts", `${ctx.stage}-${ctx.attempt}.md`);
       writeAtomic(promptFile, ctx.prompt);
 
+      const stopWatching = watchForTrustPrompt(h, pane, ctx, this.trustPollMs);
       try {
         await h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx));
+        // The person accepted the prompt while the start waited: the stage runs on.
+        if (stopWatching()) ctx.setAttention?.(null);
       } catch (e) {
+        stopWatching();
         if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
           return { ok: false, error: `herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.` };
         }
         if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
         // Usually Claude Code's one-time folder trust prompt. Trusting the factory root covers every play.
-        ctx.setAttention?.("Claude Code needs you in the stage pane (first run: trust the factory folder once)");
+        ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane (first run: trust the factory folder once)");
         const s = await h.agentWait(name, SETTLED, timeout);
         if (!SETTLED.includes(s)) return { ok: false, error: `stage agent did not become ready (${s})` };
         ctx.setAttention?.(null);

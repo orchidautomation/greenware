@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { Herdr } from "../herdr/cli.ts";
+import { folderTrusted } from "../runner/claude-trust.ts";
 
 export interface Check {
   name: string;
@@ -65,6 +66,18 @@ export function herdrCheck(versionLine: string | null, running: boolean): Check 
   return { name, ok: running ? true : null, detail, fix: "https://herdr.dev, then `gw herdr setup`" };
 }
 
+/**
+ * Claude Code's folder trust for the factory. Herdr stage panes and the maestro run interactive sessions,
+ * which stop at the trust prompt in a folder nobody trusted; headless runs never show it.
+ */
+export function factoryTrustCheck(f: Factory): Check {
+  const name = "claude trusts the factory";
+  const panes = f.config.runner === "herdr" || f.config.herdr.maestro;
+  if (folderTrusted(f.root)) return { name, ok: true, detail: `${f.root} is trusted (stage panes start without the trust prompt)` };
+  if (!panes) return { name, ok: null, detail: "not trusted (only Herdr stage panes need it; this factory runs headless)" };
+  return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix (marks the factory folder trusted in ~/.claude.json, after a backup)" };
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -97,6 +110,7 @@ export function runDoctor(): Check[] {
   }
   checks.push({ name: "factory", ok: true, detail: `${f.root} · runner=${f.config.runner} · clay=${f.config.clay}` });
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
+  checks.push(factoryTrustCheck(f));
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --workspace-id <clay-workspace-id>" });
   for (const id of clients) {
