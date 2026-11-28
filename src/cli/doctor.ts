@@ -45,7 +45,7 @@ export function toolCheckout(dir: string, live: boolean): Check {
     name,
     ok: live ? false : null,
     detail: `${where} · ${problem}`,
-    fix: "run live plays from an installed release (curl -fsSL https://github.com/orchidautomation/greenware/releases/latest/download/install.sh | bash), or a clean checkout of main separate from development (git worktree add --detach ~/.greenware/live origin/main)",
+    fix: "run live plays from an installed release (curl -fsSL greenware.sh | sh), or a clean checkout of main separate from development (git worktree add --detach ~/.greenware/live origin/main)",
   };
 }
 

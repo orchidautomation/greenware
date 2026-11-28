@@ -29,8 +29,8 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
     // The release's own installer, reinstalled in place (it also refreshes the Claude Code and Herdr plugins).
     // A private fork's asset needs the user's gh login, so gh is the fallback.
     const url = `https://github.com/${RELEASE_REPO}/releases/${tag ? `download/${tag}` : "latest/download"}/install.sh`;
-    const script = `set -euo pipefail; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl -fsSL "$2" -o "$f" 2>/dev/null || gh release download ${tag ?? ""} --repo "$1" --pattern install.sh --clobber -O "$f"; GREENWARE_HOME="$3" bash "$f" ${tag ?? ""}`;
-    return { ok: true, how: `reinstall ${tag ?? "the newest release"} from ${RELEASE_REPO}`, steps: [{ argv: ["bash", "-c", script, "gw-update", RELEASE_REPO, url, dir] }] };
+    const script = `set -eu; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl -fsSL "$2" -o "$f" 2>/dev/null || gh release download ${tag ?? ""} --repo "$1" --pattern install.sh --clobber -O "$f"; GREENWARE_HOME="$3" sh "$f" ${tag ?? ""}`;
+    return { ok: true, how: `reinstall ${tag ?? "the newest release"} from ${RELEASE_REPO}`, steps: [{ argv: ["sh", "-c", script, "gw-update", RELEASE_REPO, url, dir] }] };
   }
   if (tag) return { ok: false, reason: `${dir} is a git checkout; pick a version with git (git -C ${dir} checkout --detach ${tag})` };
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);

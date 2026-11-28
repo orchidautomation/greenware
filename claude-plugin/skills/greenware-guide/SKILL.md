@@ -10,7 +10,7 @@ Greenware turns a raw GTM ask into a verified, documented Clay Workflow. Agents 
 
 ## 0. Is the factory set up?
 `gw doctor`. If there's no factory: `mkdir ~/factory && cd ~/factory && gw init`. Install gw (with these skills and the Herdr plugin):
-`curl -fsSL https://github.com/orchidautomation/greenware/releases/latest/download/install.sh | bash`; update with `gw update`.
+`curl -fsSL greenware.sh | sh`; update with `gw update`.
 
 ## 1. Onboard a client once (`gw client status <id>` is the checklist)
 1. `gw client add <id> --domain <company.com>`. **The user** signs in to Clay with the printed `clay login --device` command; never run it yourself.

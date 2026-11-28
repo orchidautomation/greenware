@@ -6,7 +6,7 @@ There are two repositories, and they hold very different things.
 - **Feature branches and draft PRs.** A branch per change (`greenware/sNN-<topic>`), stacked when one change needs another. The owner merges; agents never push to `main`, enable auto-merge, or rewrite pushed history without asking.
 - **Checks before every push:** `bun run check` (typecheck and tests). Anything touching `src/clay/**` or gates is Critical: run `/security-review` on the stack before a PR leaves draft.
 - **Never commit client data:** no Clay logins, holdouts, ledgers, `.env` files or client folders. Client names appear only as examples.
-- **Releases:** `scripts/release.sh vX.Y.Z` (maintainers) tags `main` and publishes a GitHub release with `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download.
+- **Releases:** `scripts/release.sh vX.Y.Z` (maintainers) tags `main` and publishes a GitHub release with `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download. `greenware.sh` (the `site/` folder, on Vercel) redirects `curl` to the latest release's `install.sh` and browsers to this repo, so it never needs a redeploy for a release.
 
 ## 2. Your factory folder (for example `~/factory`)
 It's worth versioning, because play artifacts are your audit trail ("what did we approve, and why?"). Keep it in its **own private repo**, separate from the tool.

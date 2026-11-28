@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "header", "key": "user-agent", "value": "(?i).*(curl|wget).*" }],
+      "destination": "https://github.com/orchidautomation/greenware/releases/latest/download/install.sh",
+      "permanent": false
+    },
+    {
+      "source": "/install.sh",
+      "destination": "https://github.com/orchidautomation/greenware/releases/latest/download/install.sh",
+      "permanent": false
+    },
+    { "source": "/", "destination": "https://github.com/orchidautomation/greenware", "permanent": false }
+  ]
+}

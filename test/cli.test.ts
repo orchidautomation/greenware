@@ -134,7 +134,7 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   const { updatePlan } = await import("../src/cli/update.ts");
   root = mkdtempSync(join(tmpdir(), "gw-upd-"));
   const installed = updatePlan(root);
-  expect(installed.ok && installed.steps[0]!.argv.slice(0, 2)).toEqual(["bash", "-c"]);
+  expect(installed.ok && installed.steps[0]!.argv.slice(0, 2)).toEqual(["sh", "-c"]);
   expect(installed.ok && installed.steps[0]!.argv[2]).toContain("gh release download");
   const pinned = updatePlan(root, "v0.4.0");
   expect(pinned.ok && pinned.steps[0]!.argv[2]).toContain("download v0.4.0 ");

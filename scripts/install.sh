@@ -1,8 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Install or update Greenware: the `gw` CLI, its Claude Code skills and its Herdr plugin, in one go.
 #
-#   curl -fsSL https://github.com/orchidautomation/greenware/releases/latest/download/install.sh | bash
-#   curl -fsSL … | bash -s -- v0.5.0     # a specific release
+#   curl -fsSL greenware.sh | sh
+#   curl -fsSL greenware.sh | sh -s -- v0.5.0   # a specific release
+#   (greenware.sh redirects to this file in the latest release; see site/)
 #   gw update                            # later: the newest release
 #
 # What it does:
@@ -16,7 +17,7 @@
 # Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
 # fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1, GREENWARE_SKIP_HERDR=1,
 # GREENWARE_TARBALL (install a local greenware.tar.gz instead of downloading).
-set -euo pipefail
+set -eu
 REPO="${GREENWARE_REPO:-orchidautomation/greenware}"
 TAG="${1:-${GREENWARE_VERSION:-}}"
 DEST="${GREENWARE_HOME:-$HOME/.greenware/app}"
@@ -61,7 +62,7 @@ VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/gw" <<EOS
-#!/usr/bin/env bash
+#!/bin/sh
 export PATH="\$PATH:\$HOME/.bun/bin"
 exec bun "$DEST/src/cli/main.ts" "\$@"
 EOS

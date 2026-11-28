@@ -40,7 +40,7 @@ Publish (never launches sequences) → Document
 One command installs the `gw` CLI, the Claude Code skills and the Herdr plugin:
 
 ```bash
-curl -fsSL https://github.com/orchidautomation/greenware/releases/latest/download/install.sh | bash
+curl -fsSL greenware.sh | sh
 gw doctor
 ```
 
@@ -48,7 +48,7 @@ gw doctor
 - **Claude Code** (if installed): adds the `greenware` plugin marketplace from the install folder and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins`.
 - **Herdr** (if installed): links the Greenware plugin and adds its keys when your Herdr config has none: `prefix+i` idea, `prefix+a` questions, `prefix+y` gates, `prefix+m` board.
 
-`gw update` moves everything to the newest release; `gw update v0.5.0` (or `… | bash -s -- v0.5.0`) pins one. Skip a part with `GREENWARE_SKIP_CLAUDE=1` or `GREENWARE_SKIP_HERDR=1`. Read the script first if you like: [scripts/install.sh](scripts/install.sh).
+`gw update` moves everything to the newest release; `gw update v0.5.0` (or `curl -fsSL greenware.sh | sh -s -- v0.5.0`) pins one. Skip a part with `GREENWARE_SKIP_CLAUDE=1` or `GREENWARE_SKIP_HERDR=1`. Read the script first if you like: [scripts/install.sh](scripts/install.sh).
 
 ## From a raw ask to a live workflow
 
