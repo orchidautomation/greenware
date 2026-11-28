@@ -1,6 +1,6 @@
 # Clay Workflow Factory: the method
 
-**Status:** method draft, 2026-11-26. Builds on `docs/00-concept.md` (the concept) and does not restate it. The concept says *what* the factory is. This document says *how each stage runs*, what it writes, how it fails, and how the factory gets better.
+**Status:** method draft, 2026-11-26. Builds on `docs/background/design-brief.md` (the concept) and does not restate it. The concept says *what* the factory is. This document says *how each stage runs*, what it writes, how it fails, and how the factory gets better.
 
 **Path conventions used in citations**
 
@@ -10,7 +10,7 @@
 | `clay/` | `knowledge/clay-official/agent-plugins/clay/skills/` |
 | `cli-ref` | `knowledge/clay-official/cli-reference.md` |
 | `notes` | field notes from live builds (not published; the rules they carry are stated in this document and in `05-field-lessons.md`) |
-| `concept` | `docs/00-concept.md` |
+| `concept` | `docs/background/design-brief.md` |
 
 **Precedence when sources disagree:** Clay's official skills and CLI reference, then the field notes, then the external factory references, then this document (`notes` states the first rule). One live example: the field notes say functions cannot be created from the CLI, but `cli-ref` documents `clay workflows groups publish-as-function` (beta, held for approval). The method uses the CLI path where it exists and falls back to a UI build where it does not.
 

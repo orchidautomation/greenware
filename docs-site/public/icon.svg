@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Greenware">
+  <rect width="64" height="64" rx="14" fill="#15803d"/>
+  <path fill="#fef3c7" d="M23 12h18a1.5 1.5 0 0 1 0 3h-3c0 3.5.4 5.6 2.6 7.4C47 27.6 50 32.6 50 38.5 50 46 45 51 41.5 52.5h-19C19 51 14 46 14 38.5c0-5.9 3-10.9 9.4-16.1 2.2-1.8 2.6-3.9 2.6-7.4h-3a1.5 1.5 0 0 1 0-3z"/>
+  <path fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" opacity=".45" d="M17.5 35.5h29M16 41.5h32"/>
+</svg>

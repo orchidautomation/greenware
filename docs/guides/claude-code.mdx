@@ -1,0 +1,47 @@
+---
+title: "Claude Code plugin and skills"
+description: "Drive Greenware by talking to Claude Code: the greenware plugin's skills set up the factory, onboard clients, start plays, answer questions and prepare gate reviews by running gw for you."
+sidebar:
+  icon: message-square
+---
+
+The `greenware` Claude Code plugin lets you run the factory in conversation. You say "set up Greenware", "onboard acme.com" or "what's waiting on me?", and Claude Code runs `gw` for you. The skills only call `gw`, so the CLI has to be installed too.
+
+## Install
+
+The installer adds the plugin when Claude Code is installed: it registers the release in `~/.greenware/app` as the `greenware` marketplace and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins` afterwards. `gw update` updates the skills with the CLI, since they load from the same folder.
+
+Without the installer (skills only):
+
+```text
+/plugin marketplace add orchidautomation/greenware
+/plugin install greenware@greenware
+```
+
+## Skills
+
+| Skill | Use it for | It runs |
+| --- | --- | --- |
+| `greenware-setup` | "set up Greenware", "get me started", or a first ask while nothing is set up. Tools, an optional demo, the factory (and a private git repo for it), Herdr, the first client and the first play | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client …`, `gw idea` |
+| `greenware-client` | "onboard globex.com", "re-research acme" | `gw client …`, `gw doctor` |
+| `greenware-guide` | "how do I use gw", "what's next for acme", "what do I do after a call" | read-only `gw status`, `gw client status`, `gw show`, `gw questions` |
+| `greenware` | "what's waiting on me", "status of the lookalikes play", "show the board" (read-only) | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor` |
+| `greenware-idea` | "lookalikes off last 45 days of closed-won routed to AEs" | `gw idea` |
+| `greenware-inbox` | "answer the questions", "accept the defaults" | `gw questions`, `gw answer` |
+| `greenware-gates` | Review a play at Gate A or Gate B, then record your decision. **Only you invoke it** (`/greenware-gates`); Claude never starts it on its own | `gw show`, `gw approve`, `gw reject`, `gw accept`, `gw reopen` |
+
+Each skill's `allowed-tools` limits it to those `gw` commands, so a skill can't reach raw `clay` or other tools without asking you.
+
+## What it looks like
+
+- **Setup:** Claude runs `gw doctor`, offers the one-minute demo, asks where the factory should live, and offers to keep it in a private GitHub repo. For the first client it starts `gw client login` in the background and hands you the Clay sign-in link and code, runs research (5–10 minutes) and summarizes the brief, then reads the proposed standards to you one line each and asks before accepting them.
+- **A play:** "build lookalikes for acme" starts the play; when it waits on you, Claude asks the questions with the recommended default and records your answers in your words.
+- **Gates:** `/greenware-gates` summarizes what you're approving: at Gate A the graph, the audience plan, function reuse, standards, every requirement that's a guess or blocked, each contract assertion and the cost; at Gate B each assertion's verdict, every unverified or failed one, and the exact snapshot that would publish. It approves only on your explicit go-ahead in that conversation, and rulings go in as your words.
+
+## Stage agents don't load your skills
+
+Stage agents run with `--disable-slash-commands`: your skills and slash commands are noise to them, and they can't run them anyway. Only your MCP servers load for stages, and only the ones `agents.mcpAllow` allows run. See the [security model](/reference/security).
+
+:::note[Landing in the next release]
+Plugin awareness of new releases (the skills noticing when `gw` is out of date and offering `gw upgrade`) is in review and not merged yet.
+:::

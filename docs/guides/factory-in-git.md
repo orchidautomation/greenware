@@ -1,4 +1,7 @@
-# Git with Greenware
+---
+title: "Your factory in git"
+description: "Version your factory folder in its own private repository: what gw init keeps out, what to commit, and habits that work."
+---
 
 There are two repositories, and they hold very different things.
 

@@ -1,0 +1,19 @@
+{
+  "name": "greenware-docs",
+  "private": true,
+  "type": "module",
+  "description": "The Greenware docs site (Blume). Content lives in ../docs.",
+  "scripts": {
+    "dev": "blume dev",
+    "build": "blume build",
+    "preview": "blume preview",
+    "validate": "blume validate",
+    "doctor": "blume doctor"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "blume": "2.2.7"
+  }
+}
