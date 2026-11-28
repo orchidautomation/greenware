@@ -359,3 +359,16 @@ test("the Claude Code marketplace lists the plugin at its real version", () => {
   const plugin = JSON.parse(readFileSync(join(root, "claude-plugin", ".claude-plugin", "plugin.json"), "utf8")) as { version: string };
   expect(market.plugins.find((p) => p.name === "greenware")!.version).toBe(plugin.version);
 });
+
+test("a Herdr updated while its server runs: HERDR_BIN_PATH '<path> (deleted)' resolves to the new binary at that path", async () => {
+  const { herdrBin } = await import("../src/herdr/cli.ts");
+  const { mkdtempSync, writeFileSync: write } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "gw-herdr-bin-"));
+  const bin = join(dir, "herdr");
+  write(bin, "");
+  expect(herdrBin({ HERDR_BIN_PATH: `${bin} (deleted)` })).toBe(bin);
+  expect(herdrBin({ HERDR_BIN_PATH: bin })).toBe(bin);
+  expect(herdrBin({ HERDR_BIN_PATH: join(dir, "gone (deleted)") })).toBe("herdr");
+  expect(herdrBin({})).toBe("herdr");
+});
