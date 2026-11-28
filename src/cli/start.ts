@@ -4,10 +4,11 @@ import { join, resolve } from "node:path";
 import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
-import { type Asker, rl } from "../herdr/interactive.ts";
+import type { Asker } from "../herdr/interactive.ts";
 import { clayVersion, installClayCli, launcherDir } from "./claycli.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
+import { ttyAsker } from "./tty.ts";
 
 type Log = (line: string) => void;
 
@@ -46,7 +47,7 @@ export interface StartDeps {
  */
 export async function runStart(deps: StartDeps = {}): Promise<number> {
   const log = deps.log ?? console.log;
-  const r = deps.asker ?? rl();
+  const r = deps.asker ?? ttyAsker();
   const ask = async (q: string) => ((await r.question(`${q} › `)) ?? "").trim();
   const yes = async (q: string, def = true) => {
     const a = (await ask(`${q} ${def ? "[Y/n]" : "[y/N]"}`)).toLowerCase();
