@@ -17,7 +17,7 @@ Navigation comes from the folders under `docs/` and their `meta.ts` files. A new
 Vercel project `greenware-docs` (Root Directory `docs-site`, Node 22, Bun install), connected to this GitHub repository:
 
 - **A push to `main` redeploys production** through Vercel's Git integration. Pull requests and branches get preview deployments (behind Vercel login).
-- The Ignored Build Step (`git diff --quiet HEAD^ HEAD -- . ../docs`) skips the build when a commit touches neither `docs/` nor `docs-site/`.
+- The Ignored Build Step (`git diff --quiet HEAD^ HEAD -- . ../docs`) skips the build when the pushed commit touches neither `docs/` nor `docs-site/`. It compares the last commit only: on `main` that's the whole squash-merged PR, but a branch whose latest push changes only code gets no new docs preview.
 - `.vercelignore` at the repo root uploads only `docs/` and `docs-site/`.
 
 By hand, from the **repository root** (so the upload includes `../docs`):
