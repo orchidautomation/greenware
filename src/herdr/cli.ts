@@ -176,6 +176,18 @@ export class Herdr {
     this.call(["pane", "run", id, command]);
   }
 
+  /** The pane's visible screen as plain text (`pane read` prints text, not JSON). Empty when it can't be read. */
+  async paneText(id: string): Promise<string> {
+    const env = { ...process.env, ...(this.session ? { HERDR_SESSION: this.session } : {}) };
+    try {
+      const proc = Bun.spawn([this.bin, "pane", "read", id, "--source", "visible"], { env, stdout: "pipe", stderr: "ignore" });
+      const [text, status] = await Promise.all([new Response(proc.stdout as ReadableStream).text(), proc.exited]);
+      return status === 0 ? text : "";
+    } catch {
+      return "";
+    }
+  }
+
   paneRename(id: string, label: string): void {
     this.call(["pane", "rename", id, label]);
   }

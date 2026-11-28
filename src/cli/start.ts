@@ -99,6 +99,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       const { setupHerdr } = await import("../herdr/commands.ts");
       for (const line of await (deps.setupHerdr ?? setupHerdr)(f)) log(`  ${line.replace(/\n/g, "\n  ")}`);
       f = loadFactory(root);
+      const { offerTrust } = await import("../runner/claude-trust.ts");
+      await offerTrust(f.root, (q) => r.question(`  ${q}`), (l) => log(`  ${l}`));
     }
 
     // 4. Client

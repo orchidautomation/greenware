@@ -4,6 +4,7 @@ import { type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { writeYaml } from "../core/fsutil.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
 import { factoryViewParams, socketRequest } from "./socket.ts";
@@ -107,7 +108,11 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   const hasKeys = existsSync(cfg) && readFileSync(cfg, "utf8").includes(`${PLUGIN_ID}.`);
   if (!hasKeys) out.push(`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${KEYS_SNIPPET}`);
   if (!running) out.push("\nHerdr isn't running. Start it with `herdr`: the Greenware board and your plays appear there.");
-  out.push("The first time a stage runs, Claude Code asks you to trust the factory folder; trusting it once covers every play.");
+  out.push(
+    folderTrusted(f.root)
+      ? "✓ Claude Code trusts the factory folder: stages start without its trust prompt"
+      : "The first time a stage runs, Claude Code asks you to trust the factory folder; trusting it once covers every play (or trust it now: gw doctor --fix).",
+  );
   return out;
 }
 
@@ -117,6 +122,15 @@ export async function herdrCommand(f: Factory, positional: string[], flags: Reco
   switch (sub) {
     case "setup": {
       for (const line of await setupHerdr(f)) console.log(line);
+      if (process.stdin.isTTY && !folderTrusted(f.root)) {
+        const { ttyAsker } = await import("../cli/tty.ts");
+        const r = ttyAsker();
+        try {
+          await offerTrust(f.root, (q) => r.question(q), console.log);
+        } finally {
+          r.close();
+        }
+      }
       return 0;
     }
     case "view": {

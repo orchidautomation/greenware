@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { advance, resetForRetry, stopPlay } from "../core/engine.ts";
-import { addClient, type Factory, FactoryError, initFactory, listClients, loadClient, loadFactory, rememberFactory } from "../core/factory.ts";
+import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberFactory } from "../core/factory.ts";
 import { decideGate, hasPendingRulings, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -192,6 +192,19 @@ async function main(argv: string[]): Promise<number> {
       if (!clayVersion()) {
         console.log(`✓ Clay CLI installed → ${installClayCli((l) => console.log(l))}`);
         process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
+      }
+      // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
+      const root = findFactoryRoot();
+      const { factoryTrustCheck } = await import("./doctor.ts");
+      if (root && factoryTrustCheck(loadFactory(root)).ok === false) {
+        const { trustFolder, TrustError } = await import("../runner/claude-trust.ts");
+        try {
+          const r = trustFolder(root);
+          console.log(`✓ Claude Code trusts ${r.dir} (backup: ${r.backup})`);
+        } catch (e) {
+          if (!(e instanceof TrustError)) throw e;
+          console.log(`✗ ${e.message}`);
+        }
       }
     }
     return printDoctor(runDoctor());
