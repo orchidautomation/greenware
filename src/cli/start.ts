@@ -32,7 +32,7 @@ export interface StartDeps {
   hasClay?: () => boolean;
   installClay?: () => string;
   demo?: () => Promise<unknown>;
-  login?: (f: Factory, id: string) => void;
+  login?: (f: Factory, id: string) => unknown;
   research?: (f: Factory, id: string) => Promise<void>;
   setupHerdr?: (f: Factory) => Promise<string[]>;
   startPlay?: (f: Factory, client: string, idea: string) => void;
@@ -125,7 +125,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
       if (!(await yes(`  Sign in to ${cid}'s Clay workspace now?`))) return finish(log, `gw client login ${cid}`);
       try {
-        (deps.login ?? ((ff, i) => clientLogin(ff, i, (l) => log(`  ${l}`))))(f, cid);
+        await (deps.login ?? ((ff, i) => clientLogin(ff, i, { log: (l) => log(`  ${l}`), ask: (q) => r.question(`  ${q}`) })))(f, cid);
       } catch (e) {
         log(`  ${(e as Error).message}`);
         return finish(log, `gw client login ${cid}`);

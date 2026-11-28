@@ -118,14 +118,14 @@ test("gw demo: a whole play on the twin, in the state folder, ends done", async 
   expect(existsSync(join(r.dir, "contract.json"))).toBe(true);
 }, 60_000);
 
-test("client login in twin mode pins the twin workspace; the readiness hint names gw client login", () => {
+test("client login in twin mode pins the twin workspace; the readiness hint names gw client login", async () => {
   const t = tempFactory();
   try {
     t.f.config.clay = "twin";
     const { addClient } = require("../src/core/factory.ts");
     addClient(t.f, { id: "initech", domain: "initech.com" });
     expect(clientReadiness(t.f, "initech").items.find((i) => i.key === "login")?.next).toBe("gw client login initech");
-    expect(clientLogin(t.f, "initech", () => {}).id).toBe("ws_demo");
+    expect((await clientLogin(t.f, "initech", { log: () => {} })).id).toBe("ws_demo");
     expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_demo");
   } finally {
     t.cleanup();

@@ -308,6 +308,10 @@ export const ClientConfig = z.object({
     .optional(),
   /** Clay workspace id this client maps to (one client = one login = one workspace). */
   clayWorkspaceId: z.string().nullable().default(null),
+  /** The pinned workspace's name in Clay, as of the last pin (shown in status; checked against the client's name). */
+  clayWorkspaceName: z.string().optional(),
+  /** A person confirmed the pinned workspace is this client's although its name doesn't look like it. */
+  clayWorkspaceConfirmed: z.boolean().optional(),
   /** CLAY_CONFIG_HOME for this client's isolated Clay login. Relative paths resolve from the client dir. */
   clayConfigHome: z.string().default(".clay"),
 });

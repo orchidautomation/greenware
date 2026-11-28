@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { currentDecisions } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, loadClient } from "./factory.ts";
+import { workspaceMismatch } from "./onboard.ts";
 import { loadStandards } from "./standards.ts";
 
 /**
@@ -43,13 +44,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const add = (i: ReadinessItem) => items.push(i);
 
   add({ key: "domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
+  // A pinned workspace whose name doesn't look like the client's waits for a person to confirm it at login.
+  const doubt = c.clayWorkspaceId && c.clayWorkspaceName !== undefined && !c.clayWorkspaceConfirmed ? workspaceMismatch(f, c, c.clayWorkspaceName) : null;
+  const pinnedAs = c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}${c.clayWorkspaceName ? ` (${c.clayWorkspaceName})` : ""}` : "not pinned";
   add({
     key: "login",
     title: "Clay login, workspace pinned",
     required: true,
-    state: c.clayWorkspaceId ? "done" : "missing",
-    detail: c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}` : "not pinned",
-    next: c.clayWorkspaceId ? undefined : `gw client login ${clientId}`,
+    state: !c.clayWorkspaceId ? "missing" : doubt ? "pending" : "done",
+    detail: doubt ? `${pinnedAs}: ${doubt}; confirm it's ${c.name}'s` : pinnedAs,
+    next: !c.clayWorkspaceId || doubt ? `gw client login ${clientId}` : undefined,
   });
   const claude = has("CLAUDE.md") ? readFileSync(join(dir, "CLAUDE.md"), "utf8") : "";
   const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);

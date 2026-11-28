@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clayx, clayxReads, EXIT_WORKSPACE } from "../clay/clayx.ts";
+import { clayx, clayxReads } from "../clay/clayx.ts";
 import { runClaude } from "../runner/headless.ts";
 import { BLUEPRINTS_DIR, KNOWLEDGE_DIR, listBlueprints, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
@@ -101,29 +101,79 @@ function errMsg(stderr: string): string {
   }
 }
 
+export interface SignedInWorkspace {
+  id: string;
+  name: string | null;
+  active: boolean;
+}
+
+/**
+ * What the client's own Clay login answers to (`clay whoami`): the workspace commands run against, and
+ * every workspace signed in to that login (Clay lists them only when there is more than one).
+ */
+export function loginWorkspaces(f: Factory, clientId: string): { active: SignedInWorkspace; all: SignedInWorkspace[] } {
+  // Asked without the pin: the question is what this login answers to, which may not be the pinned workspace.
+  const r = clay(f, { ...loadClient(f, clientId), clayWorkspaceId: null }, ["whoami"]);
+  const json = r.json as { workspace?: { id?: string | number; name?: string | null }; signedInWorkspaces?: Array<{ id?: unknown; name?: unknown; active?: unknown }> } | undefined;
+  const ws = json?.workspace;
+  if (r.exitCode !== 0 || ws?.id === undefined) {
+    throw new FactoryError(`Clay is not signed in for ${clientId} (${errMsg(r.stderr)}). Sign in first: gw client login ${clientId}`);
+  }
+  const active: SignedInWorkspace = { id: String(ws.id), name: typeof ws.name === "string" ? ws.name : null, active: true };
+  const listed = (json?.signedInWorkspaces ?? [])
+    .filter((w) => w.id !== undefined)
+    .map((w) => ({ id: String(w.id), name: typeof w.name === "string" ? w.name : null, active: String(w.id) === active.id }));
+  return { active, all: listed.some((w) => w.active) ? listed : [active, ...listed] };
+}
+
 /**
  * One client = one Clay login = one workspace. Pin the workspace the login resolves to when the client has
- * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace).
+ * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace). The
+ * workspace's name is kept in client.yaml so status and the ownership check can show it.
  */
 export function pinWorkspace(f: Factory, clientId: string): { client: ClientConfig; workspace: { id: string; name?: string } } {
   const client = loadClient(f, clientId);
-  const r = clay(f, client, ["whoami"]);
-  const ws = (r.json as { workspace?: { id?: string | number; name?: string } } | undefined)?.workspace;
-  if (r.exitCode === EXIT_WORKSPACE) {
-    // clayx itself refused: the login answers for a different workspace than the one pinned.
-    throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but ${errMsg(r.stderr)}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
-  }
-  if (r.exitCode !== 0 || ws?.id === undefined) {
-    throw new FactoryError(
-      `Clay is not signed in for ${clientId} (${errMsg(r.stderr)}). Sign in first: gw client login ${clientId}`,
-    );
-  }
-  const id = String(ws.id);
+  const { active } = loginWorkspaces(f, clientId);
+  const id = active.id;
+  const name = active.name ?? undefined;
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
-    throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${ws.name ? ` (${ws.name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
+    throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
-  const pinned = client.clayWorkspaceId ? client : saveClient(f, { ...client, clayWorkspaceId: id });
-  return { client: pinned, workspace: { id, name: ws.name } };
+  const changed = !client.clayWorkspaceId || (name !== undefined && client.clayWorkspaceName !== name);
+  const pinned = changed ? saveClient(f, { ...client, clayWorkspaceId: id, ...(name !== undefined ? { clayWorkspaceName: name } : {}) }) : client;
+  return { client: pinned, workspace: { id, name } };
+}
+
+/** Words that say nothing about whose workspace it is. */
+const GENERIC_WORDS = new Set(["inc", "llc", "ltd", "corp", "co", "com", "io", "ai", "the", "and", "workspace", "team", "company", "group", "hq", "gtm", "clay"]);
+
+function words(s: string): string[] {
+  return s
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+}
+
+/**
+ * Why a Clay workspace may not belong to the client, or null when its name looks like the client's. Signing
+ * in with a personal account pins the operator's own workspace otherwise, and every play then targets it.
+ * The twin's fixture workspace always passes.
+ */
+export function workspaceMismatch(f: Factory, client: ClientConfig, workspaceName: string | null | undefined): string | null {
+  if (f.config.clay === "twin") return null;
+  if (!workspaceName) return "Clay didn't say what this workspace is called";
+  if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
+  const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const clientWords = [...words(client.name), ...words(client.id), ...(client.domain ? words(client.domain.split(".")[0]!) : [])];
+  if (clientWords.some((w) => flat.includes(w))) return null;
+  return `"${workspaceName}" shares no name with ${client.name}${client.domain ? ` (${client.domain})` : ""}`;
+}
+
+/** A person confirmed the pinned workspace is the client's, despite its name (asked once, kept in client.yaml). */
+export function confirmWorkspace(f: Factory, clientId: string): ClientConfig {
+  const client = loadClient(f, clientId);
+  if (!client.clayWorkspaceId) throw new FactoryError(`${clientId} has no Clay workspace pinned yet. Run gw client login ${clientId}.`);
+  return saveClient(f, { ...client, clayWorkspaceConfirmed: true });
 }
 
 interface WorkflowSummary {
@@ -361,6 +411,8 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   client = pinned;
   const workspacePinned = pinnedBefore ? null : workspace.id;
   log(`  workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${workspacePinned ? ", pinned to the client" : ""}`);
+  const doubt = client.clayWorkspaceConfirmed ? null : workspaceMismatch(f, client, workspace.name);
+  if (doubt) log(`  ! this may not be ${client.name}'s workspace (${doubt}); check it with gw client login ${clientId}`);
 
   const stamp = nowIso().replace(/[:.]/g, "-");
   const workDir = join(f.root, "onboarding", clientId, stamp);

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
-import { onboardClient, pinWorkspace } from "../core/onboard.ts";
+import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { decideGate, hasPendingRulings, pendingRulings } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
@@ -214,7 +214,7 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     }
     let client = loadClient(f, id);
     try {
-      pinWorkspace(f, id);
+      loginWorkspaces(f, id);
     } catch (e) {
       console.log(dim((e as Error).message.split("\n")[0]!));
       const go = ((await r.question("Sign in to this client's Clay workspace now? [Y/n] › ")) ?? "n").trim().toLowerCase();
@@ -223,6 +223,14 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
         console.log("Clay sign-in did not finish. Run gw client research later.");
         return 1;
       }
+    }
+    // The same choice and ownership check as gw client login, asked here.
+    const { pinClientWorkspace } = await import("../cli/client-setup.ts");
+    try {
+      await pinClientWorkspace(f, id, { log: (l) => console.log(l), ask: (q) => r.question(q) });
+    } catch (e) {
+      console.log((e as Error).message);
+      return 1;
     }
     client = loadClient(f, id);
     const res = await onboardClient(f, id, {
