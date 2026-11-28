@@ -1,0 +1,51 @@
+# GitHub Actions for your *factory* repo (not the Greenware repo): checks on every push that the factory's
+# files still load, and that the pinned gw release runs a whole play on the Clay twin.
+# Copy to .github/workflows/factory-check.yml in the factory repo.
+#
+# What CI can't do: run or show your real plays. Their state.json files are signed with the factory's
+# secret (.greenware/secret), which is gitignored and must never be committed, so a clone can list plays
+# but refuses to run them. Real plays advance on the machine that holds the factory (see advance-plays.sh).
+name: factory-check
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install gw (pinned release, CLI only)
+        env:
+          GREENWARE_SKIP_CLAUDE: "1"
+          GREENWARE_SKIP_HERDR: "1"
+          GREENWARE_SKIP_CLAY: "1"
+          GREENWARE_NO_START: "1"
+          GREENWARE_NO_PROFILE: "1"
+        run: |
+          curl -fsSL greenware.sh | sh -s -- v0.7.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Factory files load (factory.yaml, clients, standards, decisions, play states)
+        env:
+          GW_HOME: ${{ github.workspace }}
+        run: |
+          gw status                       # fails if factory.yaml or any state.json doesn't parse
+          gw client list
+          for c in $(gw client list | cut -f1); do
+            gw client standards "$c"
+            gw client decisions "$c"
+          done
+
+      - name: Twin smoke run (no Clay account, no model calls)
+        run: |
+          export GREENWARE_STATE_DIR="$(mktemp -d)" GW_HOME="$(mktemp -d)"
+          gw init "$GW_HOME" --clay twin --runner scripted
+          gw client add smoke --workspace-id ws_demo
+          gw idea smoke "lookalikes off last 45 days of closed-won, routed to AEs" --id smoke-01
+          gw answer smoke/smoke-01 --defaults
+          gw approve smoke/smoke-01 --gate A
+          gw approve smoke/smoke-01 --gate B
+          gw status --json | jq -e '.[] | select(.id == "smoke-01") | .status == "done"'

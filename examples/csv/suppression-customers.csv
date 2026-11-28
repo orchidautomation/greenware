@@ -1,0 +1,9 @@
+account_name,domain,status,owner
+Brightpath Freight,https://www.brightpath-freight.example,customer,Dana Ortiz
+Quillmark Analytics,quillmark.example,customer,Sam Lee
+Tidewater Robotics,tidewater-robotics.example/,customer,Dana Ortiz
+Halcyon Payroll,www.halcyonpayroll.example,customer,Priya Nair
+Ferrous Labs,ferrouslabs.example,customer,Sam Lee
+Juniper Ledger,juniperledger.example,open_opp,Priya Nair
+Copperline Health,copperline-health.example,open_opp,Dana Ortiz
+Northgale Studios,,customer,Sam Lee

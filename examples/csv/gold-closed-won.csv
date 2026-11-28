@@ -1,0 +1,7 @@
+domain,account_name,close_date,amount,owner_email,segment
+lumenforge.example,Lumenforge,2026-10-28,48000,dana.ortiz@acme.example,mid-market
+parcelwise.example,Parcelwise,2026-10-21,31000,sam.lee@acme.example,mid-market
+orchardhq.example,Orchard HQ,2026-10-09,72000,priya.nair@acme.example,enterprise
+trellisworks.example,Trellisworks,2026-09-30,26000,dana.ortiz@acme.example,smb
+saltmarsh-data.example,Saltmarsh Data,2026-09-17,54000,sam.lee@acme.example,mid-market
+kitebridge.example,Kitebridge,2026-09-02,39000,priya.nair@acme.example,mid-market
