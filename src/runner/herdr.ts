@@ -47,7 +47,7 @@ const SETTLED: AgentStatus[] = ["idle", "done"];
 
 /** What a play says while its stage pane waits on Claude Code's folder trust prompt. */
 export const TRUST_ATTENTION =
-  'Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder" (once covers every play; gw doctor --fix trusts the factory ahead of time)';
+  'Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder" (that covers this play only; gw doctor --fix trusts the whole factory, so no play asks again)';
 
 /**
  * While an agent starts, watch its pane for Claude Code's folder trust prompt and say so on the play at
@@ -130,8 +130,9 @@ export class HerdrRunner implements Runner {
           return { ok: false, error: `herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.` };
         }
         if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
-        // Usually Claude Code's one-time folder trust prompt. Trusting the factory root covers every play.
-        ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane (first run: trust the factory folder once)");
+        // Usually Claude Code's folder trust prompt. Accepting it in the pane trusts this play's folder only;
+        // trusting the factory root (gw doctor --fix) covers every play.
+        ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane");
         const s = await h.agentWait(name, SETTLED, timeout);
         if (!SETTLED.includes(s)) return { ok: false, error: `stage agent did not become ready (${s})` };
         ctx.setAttention?.(null);

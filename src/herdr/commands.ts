@@ -111,7 +111,7 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   out.push(
     folderTrusted(f.root)
       ? "✓ Claude Code trusts the factory folder: stages start without its trust prompt"
-      : "The first time a stage runs, Claude Code asks you to trust the factory folder; trusting it once covers every play (or trust it now: gw doctor --fix).",
+      : "Claude Code asks you to trust each new play's folder in its first stage pane. Trust the whole factory once instead: gw doctor --fix.",
   );
   return out;
 }

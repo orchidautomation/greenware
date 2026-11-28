@@ -6,7 +6,8 @@ import { dirname, join, resolve } from "node:path";
  * Claude Code's folder trust. An interactive session in a folder nobody trusted yet opens with "Is this a
  * project you created or one you trust?", and a Herdr stage pane then waits for a person. Trust is kept per
  * folder in Claude Code's global config (`~/.claude.json`, `projects["<dir>"].hasTrustDialogAccepted`) and
- * covers every folder under it, so trusting the factory root covers every play.
+ * covers every folder under it, so trusting the factory root covers every play. Accepting the prompt in a
+ * stage pane trusts only that play's folder (the pane's working directory), so the next play asks again.
  *
  * That file is Claude Code's, not a documented contract: Greenware only reads it, and writes the one flag
  * when a person agreed to it (setup or `gw doctor --fix`), after a backup, keeping every other key.

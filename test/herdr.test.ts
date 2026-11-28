@@ -128,7 +128,7 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(next.attention).toBeUndefined(); // cleared after the human unblocked it
     expect(calls().filter((x) => x[0] === "agent" && x[1] === "wait").length).toBeGreaterThanOrEqual(2);
     const notes = readFileSync(join(playDir(t.f, play), "events.jsonl"), "utf8");
-    expect(notes).toContain("trust the factory folder once");
+    expect(notes).toContain("Claude Code needs you in the stage pane");
   });
 });
 
