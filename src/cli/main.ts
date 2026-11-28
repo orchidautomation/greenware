@@ -16,12 +16,17 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { renderBoard } from "./board.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
+import { commandHelp, commandNames, suggestCommand } from "./help.ts";
+import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
 Usage:
   gw doctor [--fix]                 check bun, Claude Code, the Clay CLI and logins, Herdr, the factory (--fix installs the Clay CLI)
-  gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main
+  gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main (alias: gw upgrade)
+  gw update --check [--json]        is a newer release out? (installs nothing; same as gw version --check)
+  gw version [--check] [--json]     this gw's version and which copy it is; --check also asks GitHub for the newest release
+  gw help <command>                 just that command's usage (also: gw <command> --help)
   gw start                          guided setup: tools, a demo, your factory, your first client and play
   gw demo                           a full play on a simulated Clay (no account, no cost, about a minute)
   gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin]
@@ -87,7 +92,8 @@ Herdr (runner=herdr): every client is a workspace, every play a tab, every stage
   gw herdr inbox | gates | idea | client   the popups behind the plugin's actions
   gw herdr doctor                   what Greenware sees in Herdr
 
-Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO.
+Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
+  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made in stage agents, pipes or --json).
 `;
 
 interface Parsed {
@@ -187,9 +193,12 @@ async function runAndReport(f: Factory, ref: PlayRef): Promise<void> {
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    if (cmd === "help" && rest.length) return printCommandHelp(rest);
     console.log(HELP);
     return 0;
   }
+  // `gw <command> --help`; `gw clay --help` is the Clay CLI's own help.
+  if (cmd !== "clay" && (rest.includes("--help") || rest.includes("-h"))) return printCommandHelp([cmd, ...rest.filter((a) => !a.startsWith("-"))]);
   if (cmd === "doctor") {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (rest.includes("--fix")) {
@@ -213,7 +222,8 @@ async function main(argv: string[]): Promise<number> {
         }
       }
     }
-    return printDoctor(runDoctor());
+    const { versionCheckLine, versionReport } = await import("./update-check.ts");
+    return printDoctor([...runDoctor(), versionCheckLine(await versionReport())]);
   }
   if (cmd === "start") {
     if (!process.stdin.isTTY) {
@@ -230,11 +240,24 @@ async function main(argv: string[]): Promise<number> {
     console.log("\nReady for the real thing? gw start");
     return 0;
   }
-  if (cmd === "update") {
+  if (cmd === "update" || cmd === "upgrade" || cmd === "version") {
+    const check = await import("./update-check.ts");
+    const json = rest.includes("--json");
+    if (cmd === "version" && rest.includes("--hook")) {
+      const out = await check.claudeHookOutput();
+      if (out) console.log(out);
+      return 0;
+    }
+    if (rest.includes("--check")) return check.runVersionCheck(json);
+    if (cmd === "version") {
+      if (json) console.log(JSON.stringify({ version: VERSION, install: (await import("./update.ts")).installKind() }, null, 2));
+      else console.log(check.versionLine());
+      return 0;
+    }
     const { runUpdate } = await import("./update.ts");
-    return runUpdate(rest[0]);
+    return runUpdate(rest.find((a) => !a.startsWith("-")));
   }
-  if (cmd === "--version" || cmd === "version") {
+  if (cmd === "--version" || cmd === "-V") {
     console.log(VERSION);
     return 0;
   }
@@ -269,6 +292,8 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
+  if (!commandNames(HELP).includes(cmd)) throw new FactoryError(unknownCommand(cmd));
   const f = loadFactory();
 
   switch (cmd) {
@@ -603,18 +628,32 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     default:
-      throw new FactoryError(`Unknown command "${cmd}". See \`gw --help\`.`);
+      throw new FactoryError(unknownCommand(cmd));
   }
 }
 
+function unknownCommand(cmd: string): string {
+  const s = suggestCommand(HELP, cmd);
+  return `Unknown command "${cmd}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
+}
+
+function printCommandHelp(words: string[]): number {
+  const h = commandHelp(HELP, words);
+  if (!h) throw new FactoryError(`No command "${words.join(" ")}". See \`gw --help\`.`);
+  console.log(h);
+  return 0;
+}
+
+// The daily newer-release check runs alongside the command and prints after it (only in a terminal).
+const updateNotice = startUpdateNotice(process.argv.slice(2));
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
-  (e: unknown) => {
-    if (e instanceof FactoryError) {
-      console.error(`gw: ${e.message}`);
-      process.exit(1);
-    }
-    console.error(e);
+  async (code) => {
+    await finishUpdateNotice(updateNotice);
+    process.exit(code);
+  },
+  async (e: unknown) => {
+    console.error(e instanceof FactoryError ? `gw: ${e.message}` : e);
+    await finishUpdateNotice(updateNotice);
     process.exit(1);
   },
 );

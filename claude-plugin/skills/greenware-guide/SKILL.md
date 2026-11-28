@@ -1,15 +1,17 @@
 ---
 name: greenware-guide
 description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", or seems unsure which gw command fits; also for git practices around a factory.
-allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Read
+allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw version *), Read
 ---
 
 # Using Greenware end to end
 
 Greenware turns a raw GTM ask into a verified, documented Clay Workflow. Agents do the work. The person makes two decisions (Gate A and Gate B) and the occasional one-line ruling. Always ground your guidance in the user's actual state: run `gw status` and, for a client, `gw client status <id>` before you advise.
 
-## 0. Is the factory set up?
-`gw doctor`. If there's no factory, or a client isn't ready, use the greenware-setup skill: you run every step for the user (they only click the Clay sign-in link and make decisions). In a terminal they can also run `gw start` for the same guided setup. Install gw (with these skills, the Clay CLI and the Herdr plugin): `curl -fsSL greenware.sh | sh`; update with `gw update`. To show someone the flow with no account: `gw demo`.
+## 0. Is gw current, and is the factory set up?
+When you start Greenware work in a session, run `gw version --check --json` once. If `updateAvailable` is true, tell the user in one line ("Greenware <latest> is out; you have <version>. Want me to update?") and, if they say yes, run `gw upgrade`. Plays already running keep the code they started with. Don't repeat it in the same session, and don't block on it: an `error` (offline) means skip it. The plugin's session-start hook may already have told you; then don't check again.
+
+`gw doctor`. If there's no factory, or a client isn't ready, use the greenware-setup skill: you run every step for the user (they only click the Clay sign-in link and make decisions). In a terminal they can also run `gw start` for the same guided setup. Install gw (with these skills, the Clay CLI and the Herdr plugin): `curl -fsSL greenware.sh | sh`; update with `gw upgrade` (same as `gw update`; `gw update --check` only reports). `gw help <command>` shows one command's usage. To show someone the flow with no account: `gw demo`.
 
 ## 1. Onboard a client once (`gw client status <id>` is the checklist)
 1. `gw client add <id> --domain <company.com>`, then **the user** runs `gw client login <id>` (a browser sign-in to that client's Clay workspace, then the workspace is pinned); never run it yourself.

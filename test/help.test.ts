@@ -1,0 +1,47 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { commandHelp, commandNames, suggestCommand } from "../src/cli/help.ts";
+
+const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
+const source = readFileSync(MAIN, "utf8");
+const HELP = source.match(/const HELP = `([\s\S]*?)`;/)![1]!;
+
+function gw(...args: string[]) {
+  const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: "/nonexistent-factory" } });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+test("every command gw handles has a usage line (gw rejects anything that doesn't)", () => {
+  const cases = [...source.matchAll(/^ {4}case "([a-z-]+)":/gm)].map((m) => m[1]!);
+  expect(cases.length).toBeGreaterThan(10);
+  const names = commandNames(HELP);
+  expect(cases.filter((c) => !names.includes(c))).toEqual([]);
+});
+
+test("gw help <command> prints just that command, with its continuation lines", () => {
+  expect(commandHelp(HELP, ["status"])).toBe("  gw status [<client>] [--json]     the board");
+  const login = commandHelp(HELP, ["client", "login"])!;
+  expect(login.split("\n")[0]).toStartWith("  gw client login <id>");
+  expect(login).toContain("--yes pins one");
+  expect(login).not.toContain("gw client pin");
+  // Extra words (a play ref) fall back to the command.
+  expect(commandHelp(HELP, ["answer", "acme/p", "Q1"])).toContain("gw answer <client>/<play> <Qn>");
+  expect(commandHelp(HELP, ["nope"])).toBeNull();
+});
+
+test("typos get the command they meant; nonsense gets none", () => {
+  expect(suggestCommand(HELP, "stauts")).toBe("status");
+  expect(suggestCommand(HELP, "aprove")).toBe("approve");
+  expect(suggestCommand(HELP, "frobnicate")).toBeNull();
+});
+
+test("the real CLI: help, --help, typos without a factory, and gw clay --help left to Clay", () => {
+  expect(gw("help", "logs").out).toContain("gw logs <client>/<play>");
+  expect(gw("retry", "--help").out).toContain("gw retry <client>/<play>");
+  const typo = gw("stauts");
+  expect(typo.code).toBe(1);
+  expect(typo.err).toContain('Unknown command "stauts". Did you mean `gw status`?');
+  expect(gw("help", "nope").err).toContain('No command "nope"');
+  expect(gw("clay", "--help").out).not.toContain("the board"); // not gw's help
+});

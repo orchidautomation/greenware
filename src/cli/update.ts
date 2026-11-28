@@ -45,6 +45,24 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
   };
 }
 
+/** Which copy of Greenware a directory is, in the terms `gw update` acts on. */
+export interface InstallKind {
+  kind: "release" | "main" | "detached" | "development";
+  label: string;
+  path: string;
+}
+
+export function installKind(dir: string = PACKAGE_ROOT): InstallKind {
+  const head = git(dir, ["rev-parse", "--short", "HEAD"]);
+  if (!head) return { kind: "release", label: "installed release", path: dir };
+  const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const dirty = (git(dir, ["status", "--porcelain", "--untracked-files=no"]) ?? "").split("\n").filter(Boolean).length;
+  if (dirty) return { kind: "development", label: `development checkout @ ${head} (${dirty} uncommitted change${dirty === 1 ? "" : "s"})`, path: dir };
+  if (branch === "main") return { kind: "main", label: `checkout of main @ ${head}`, path: dir };
+  if (branch === "HEAD") return { kind: "detached", label: `detached checkout @ ${head}`, path: dir };
+  return { kind: "development", label: `development checkout on ${branch} @ ${head}`, path: dir };
+}
+
 export function runUpdate(tag?: string): number {
   const plan = updatePlan(PACKAGE_ROOT, tag);
   if (!plan.ok) {
