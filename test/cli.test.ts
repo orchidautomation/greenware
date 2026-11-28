@@ -171,3 +171,15 @@ test("the factory's gw shim follows the copy of Greenware that runs the factory 
     t.cleanup();
   }
 });
+
+test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silently)", async () => {
+  const { herdrCheck } = await import("../src/cli/doctor.ts");
+  const old = herdrCheck("herdr 0.9.3", true);
+  expect(old.ok).toBeNull();
+  expect(old.detail).toContain("older than 0.9.4");
+  expect(old.fix).toContain("update Herdr");
+  expect(herdrCheck("herdr 0.9.4", true)).toMatchObject({ ok: true, detail: "herdr 0.9.4 · server running" });
+  expect(herdrCheck("herdr 0.10.0", false).ok).toBeNull();
+  expect(herdrCheck("herdr 0.10.0", false).detail).not.toContain("older");
+  expect(herdrCheck(null, false).detail).toBe("not installed (optional)");
+});

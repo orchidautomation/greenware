@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // A stand-in for the herdr CLI. Appends each call to $FAKE_HERDR_LOG and answers with canned JSON.
 // $FAKE_HERDR_SCRIPT (optional JSON) tunes behaviour: {"busyStarts": n, "promptStatus": [..], "startNotReady": bool, "onPrompt": "<shell>",
-//   "failStartPrefix": "<agent name prefix whose start fails>", "agents": {"<name>": "<pane>"} (already running)}
+//   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "agents": {"<name>": "<pane>"} (already running)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -39,6 +39,7 @@ else if (a === "agent" && b === "start") {
   state.agents[args[2]!] = args[args.indexOf("--pane") + 1];
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(args[2] ?? "")) err("invalid_agent_name");
   else if (state.starts <= (script.busyStarts ?? 0)) err("agent_pane_busy");
+  else if (state.starts <= (script.inputFailedStarts ?? 0)) err("agent_start_input_failed");
   else if (script.startNotReady && state.starts === (script.busyStarts ?? 0) + 1) err("agent_not_ready");
   else out({ agent: { name: args[2], agent_status: "idle", pane_id: "w1:p9" } });
 } else if (a === "agent" && b === "prompt") {

@@ -3,12 +3,27 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
 import { ensurePlayTab, herdrFor } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
-import { STAGE_ALLOWED_TOOLS, stageDisallowedTools, stageMcpTools } from "./headless.ts";
+import { stagePermissions } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
-/** Interactive Claude Code flags: same tool policy as headless, minus -p/stream-json. */
+/**
+ * Where a stage's Claude Code settings go: the factory's private .greenware folder, which stage agents can
+ * neither read nor edit, so no agent can loosen its own rules.
+ */
+export function stageSettingsPath(ctx: StageContext): string {
+  return join(ctx.factory.root, ".greenware", "stages", `${ctx.play.client}--${ctx.play.id}`, `${ctx.stage}-${ctx.attempt}.settings.json`);
+}
+
+/**
+ * Interactive Claude Code flags: the same tool policy as headless, minus -p/stream-json. Herdr types this
+ * line into the pane's shell, and a shell still starting up (macOS zsh sourcing its rc files) cuts a typed
+ * line at 1024 bytes, so the long rule lists go in a settings file and the line stays short.
+ */
 export function interactiveClaudeArgs(ctx: StageContext): string[] {
-  const args = [
+  const { allow, deny } = stagePermissions(ctx);
+  const settings = stageSettingsPath(ctx);
+  writeAtomic(settings, `${JSON.stringify({ permissions: { allow, deny, additionalDirectories: ctx.readDirs } }, null, 2)}\n`);
+  return [
     "--model",
     ctx.model,
     ...(ctx.effort ? ["--effort", ctx.effort] : []),
@@ -16,13 +31,15 @@ export function interactiveClaudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
-    "--allowedTools",
-    [...STAGE_ALLOWED_TOOLS, ...stageMcpTools(ctx.factory, ctx.stage)].join(","),
-    "--disallowedTools",
-    stageDisallowedTools(ctx).join(","),
+    "--settings",
+    settings,
   ];
-  for (const d of ctx.readDirs) args.push("--add-dir", d);
-  return args;
+}
+
+/** Herdr types `claude <args>` into the pane; this is that line (POSIX-quoted), for length checks. */
+export function typedLaunchLine(bin: string, args: string[]): string {
+  const q = (a: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`);
+  return [bin, ...args].map(q).join(" ");
 }
 
 const SETTLED: AgentStatus[] = ["idle", "done"];
@@ -71,6 +88,9 @@ export class HerdrRunner implements Runner {
       try {
         await h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx));
       } catch (e) {
+        if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
+          return { ok: false, error: `herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.` };
+        }
         if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
         // Usually Claude Code's one-time folder trust prompt. Trusting the factory root covers every play.
         ctx.setAttention?.("Claude Code needs you in the stage pane (first run: trust the factory folder once)");
