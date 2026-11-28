@@ -317,6 +317,37 @@ export const ClientConfig = z.object({
 });
 export type ClientConfig = z.infer<typeof ClientConfig>;
 
+/** Model tiers. Each pipeline stage has one (src/core/pipeline.ts); so does each agent outside it. */
+export const TIERS = ["strong", "mid"] as const;
+export type Tier = (typeof TIERS)[number];
+/** Stages that run an agent (gates and Publish don't, so a model or effort for them would do nothing). */
+export const AGENT_STAGES = ["decompose", "clarify", "research", "spec", "plan", "build", "verify", "audit", "document"] as const satisfies readonly StageId[];
+/** Agents outside the pipeline: client research, the function shortlist, the Herdr maestro pane. */
+export const OTHER_AGENTS = ["onboarding", "shortlist", "maestro"] as const;
+export type AgentKey = (typeof AGENT_STAGES)[number] | (typeof OTHER_AGENTS)[number];
+export const AGENT_KEYS: readonly AgentKey[] = [...AGENT_STAGES, ...OTHER_AGENTS];
+/** Keys factory.yaml accepts under `models` and `agents.effort`. */
+export const SETTING_KEYS: readonly string[] = [...TIERS, ...AGENT_KEYS];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+/** Built-in values for a tier factory.yaml doesn't set. */
+export const DEFAULT_MODELS: Record<Tier, string> = { strong: "opus", mid: "sonnet" };
+export const DEFAULT_EFFORT: Record<Tier, Effort> = { strong: "medium", mid: "medium" };
+
+/** A map keyed by tier or agent; any other key is an error naming the valid ones. */
+function settingsMap<V extends z.ZodType>(value: V) {
+  return z
+    .record(z.string(), value)
+    .superRefine((map, ctx) => {
+      for (const key of Object.keys(map)) {
+        if (!SETTING_KEYS.includes(key)) {
+          ctx.addIssue({ code: "custom", path: [key], message: `unknown key "${key}"; use ${TIERS.join(" or ")}, a stage (${AGENT_STAGES.join(", ")}) or ${OTHER_AGENTS.join(", ")}` });
+        }
+      }
+    })
+    .transform((map) => map as Partial<Record<Tier | AgentKey, z.infer<V>>>);
+}
+
 export const FactoryConfig = z.object({
   schema: z.literal("greenware.factory/v1"),
   runner: z.enum(["headless", "herdr", "scripted"]).default("headless"),
@@ -328,9 +359,14 @@ export const FactoryConfig = z.object({
   maxBuildLoops: z.number().int().positive().default(3),
   /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
-  models: z
-    .object({ strong: z.string().default("opus"), mid: z.string().default("sonnet") })
-    .default({ strong: "opus", mid: "sonnet" }),
+  /**
+   * Claude Code --model per tier (strong, mid), per agent stage (decompose, clarify, research, spec, plan,
+   * build, verify, audit, document) or per agent outside the pipeline: onboarding (`gw client research`,
+   * strong tier), shortlist (`gw client functions`, mid), maestro (the Herdr play pane, mid). An agent key
+   * wins over its tier; a missing tier is opus (strong) or sonnet (mid). `gw models` shows what each agent
+   * gets and why. Unknown keys fail, so a typo can't silently do nothing.
+   */
+  models: settingsMap(z.string().min(1)).default({}),
   agents: z
     .object({
       /**
@@ -340,17 +376,19 @@ export const FactoryConfig = z.object({
        */
       mcpAllow: z.array(z.string().regex(/^mcp__[A-Za-z0-9_-]+$/)).default(["mcp__firecrawl"]),
       /**
-       * Claude Code --effort per model tier (strong, mid) or per stage id (build, verify, …); a stage key
-       * wins over its tier. Lower effort thinks less per turn: faster, cheaper. Default: medium everywhere.
+       * Claude Code --effort, keyed like `models` (tier, agent stage, onboarding, shortlist, maestro); an
+       * agent key wins over its tier. Lower effort thinks less per turn: faster, cheaper. Default: medium.
+       * `research` is the Research stage; client research reads `onboarding`, and while that is unset it
+       * still honours a `research` key (what older factories set for it).
        */
-      effort: z.record(z.string(), z.enum(["low", "medium", "high", "xhigh", "max"])).default({ strong: "medium", mid: "medium" }),
+      effort: settingsMap(z.enum(EFFORT_LEVELS)).default({}),
       /**
        * Stages that get the MCP tools above. Default: Research only. A stage with web tools can't read
        * record contents from Clay (it could send them out); it sizes cuts with counts instead.
        */
       mcpStages: z.array(z.string()).default(["research"]),
     })
-    .default({ mcpAllow: ["mcp__firecrawl"], effort: { strong: "medium", mid: "medium" }, mcpStages: ["research"] }),
+    .default({ mcpAllow: ["mcp__firecrawl"], effort: {}, mcpStages: ["research"] }),
   herdr: z
     .object({
       /** Named Herdr session; empty means the default session (or HERDR_SESSION). */

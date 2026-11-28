@@ -109,6 +109,16 @@ test("agents.effort: a stage key wins over its tier", async () => {
   expect(args[args.indexOf("--effort") + 1]).toBe("high");
 });
 
+test("models: a stage key wins over its tier", async () => {
+  t = tempFactory();
+  t.f.config.models = { strong: "opus", mid: "sonnet", decompose: "haiku" };
+  const bin = fakeClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  await advance(t.f, ref, { runner: new HeadlessRunner(bin), maxSteps: 1 });
+  const args = readFileSync(join(t.f.root, "claude-args.txt"), "utf8").split("\n");
+  expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+});
+
 test("Herdr stage launch lines stay short and carry the same rules as headless, in a settings file agents can't edit", () => {
   // A long factory path and a long play id: the rule lists grow with both, the typed line must not.
   t = tempFactory();

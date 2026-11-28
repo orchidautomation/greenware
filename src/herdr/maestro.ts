@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { agentSettings } from "../core/agents.ts";
 import { ensureShim, type Factory } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -59,20 +60,23 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   const deniedReads = [`${f.root}/.greenware/**`, `${f.root}/clients/*/.clay/**`, `${f.root}/clients/*/gold/**`];
   const dir = join(f.root, ".greenware", "maestro", `${play.client}--${play.id}`);
   const brief = join(dir, "brief.md");
-  const settings = join(dir, "settings.json");
+  const settingsFile = join(dir, "settings.json");
   writeAtomic(brief, `${maestroBrief(f, play)}\n`);
   // Ask rules beat allow rules, including a "don't ask again" the user clicks later. The rule lists live
   // here, not on the command line: Herdr types that line into a shell, which may cut it at 1024 bytes.
   const deny = ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => `Read(${abs(p)})`)];
-  writeAtomic(settings, `${JSON.stringify({ permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
+  const settings = agentSettings(f, "maestro");
+  writeAtomic(settingsFile, `${JSON.stringify({ permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
   return [
     "--model",
-    f.config.models.mid,
+    settings.model.value,
+    "--effort",
+    settings.effort.value,
     // Explicit, so a user default of bypassPermissions can't wave a gate command through.
     "--permission-mode",
     "default",
     "--settings",
-    settings,
+    settingsFile,
     "--strict-mcp-config",
     "--append-system-prompt-file",
     brief,

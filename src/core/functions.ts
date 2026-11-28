@@ -5,6 +5,7 @@ import { runClaude } from "../runner/headless.ts";
 import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext } from "../runner/types.ts";
+import { agentSettings } from "./agents.ts";
 import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
@@ -214,7 +215,8 @@ export function shortlistArgs(f: Factory, model: string): string[] {
     "--verbose",
     "--model",
     model,
-    ...(f.config.agents.effort.mid ? ["--effort", f.config.agents.effort.mid] : []),
+    "--effort",
+    agentSettings(f, "shortlist").effort.value,
     "--permission-mode",
     "dontAsk",
     "--restricted",
@@ -284,7 +286,7 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
   });
 
   const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
-  const model = opts.model ?? f.config.models.mid;
+  const model = opts.model ?? agentSettings(f, "shortlist").model.value;
   let errors: string[] = [];
   let costUsd = 0;
   for (let attempt = 1; attempt <= 2; attempt++) {

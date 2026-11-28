@@ -2,7 +2,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
-import { ClientConfig, FactoryConfig } from "./schemas.ts";
+import { z } from "zod";
+import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -58,7 +59,8 @@ export function loadFactory(start?: string): Factory {
   try {
     config = readYaml(join(root, "factory.yaml"), FactoryConfig);
   } catch (e) {
-    throw new FactoryError(`factory.yaml in ${root} is invalid: ${(e as Error).message.split("\n")[0]}`);
+    const issues = e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join(".") || "(top level)"}: ${i.message}`).join("; ") : (e as Error).message.split("\n")[0];
+    throw new FactoryError(`factory.yaml in ${root} is invalid: ${issues}`);
   }
   // Environment overrides make tests and twin demos easy without editing files.
   const runner = process.env.GW_RUNNER;
@@ -97,7 +99,8 @@ prereqs/
 export function initFactory(root: string, opts: { runner?: FactoryConfig["runner"]; clay?: FactoryConfig["clay"] } = {}): Factory {
   const path = join(root, "factory.yaml");
   if (existsSync(path)) throw new FactoryError(`factory.yaml already exists in ${root}`);
-  const config = FactoryConfig.parse({ schema: "greenware.factory/v1", ...opts });
+  // Tier models and effort written out, so a new factory.yaml shows what there is to change.
+  const config = FactoryConfig.parse({ schema: "greenware.factory/v1", models: DEFAULT_MODELS, agents: { effort: DEFAULT_EFFORT }, ...opts });
   mkdirSync(join(root, "clients"), { recursive: true });
   mkdirSync(join(root, "plays"), { recursive: true });
   writeYaml(path, config);

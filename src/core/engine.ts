@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
+import { agentSettings, stageAgent } from "./agents.ts";
 import { prepareStageContext } from "./context.ts";
 import type { Runner, StageContext } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
@@ -281,6 +282,7 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
   appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
 
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
+  const settings = agentSettings(f, stageAgent(play.stage));
   const ctx: StageContext = {
     factory: f,
     play,
@@ -289,8 +291,8 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
     attempt,
     previousErrors,
     prompt: renderStagePrompt(f, play, play.stage, previousErrors, dirs),
-    model: f.config.models[def.tier],
-    effort: f.config.agents.effort[play.stage] ?? f.config.agents.effort[def.tier],
+    model: settings.model.value,
+    effort: settings.effort.value,
     env: stageEnv(f, play),
     // Everything readable is inside the play folder (.greenware/context), so no extra directories.
     readDirs: [],
