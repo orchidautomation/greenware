@@ -61,6 +61,22 @@ Sources: `WF/SKILL.md`, `WF/publishing.md`, `S/workflows-snapshots/SKILL.md`, `D
 
 **Clay's escalation order for agents** (`S/clay/SKILL.md`): Audiences (free, already owned) → Search (net-new) → Routines (existing managed or custom function) → **Workflows** → Tables (read only). Clay's guidance for its own agent is to build a workflow "only when an existing routine genuinely can't do it": embedded code, batches over 100k rows, step-level run inspection, or stitching inputs from several sources. For a factory whose deliverable is a workflow, check first for a managed function or routine that can serve as a node inside the workflow.
 
+**What Greenware builds on.** Plays are made of Clay's current primitives: Audiences, Search, Functions and Routines, and Workflows. **Tables are inventory only.** Read them to learn what a workspace already does (`clay tables list`, `columns get`, `query-live`), and say in research when a table holds data a play needs. Never plan a play that writes to a table, triggers from one, or depends on someone building one in the UI: tables can't be created or edited from the CLI, and workflows can't append table rows. When a table holds the data, the play reads it through the CRM or a CSV export instead.
+
+### 1.3a Workspaces without Audiences
+
+Some Clay plans don't include Audiences from the CLI, MCP or API: every `clay audiences …` call fails with `plan_upgrade_required` (exit 1, "do not retry"). `gw client refresh` records this as `audiencesAvailable: false` in `workspace.json`. Plays still build on Workflows and Functions, as follows:
+
+| Atom | With Audiences | Without Audiences |
+|---|---|---|
+| Source (what a run starts from) | segment or segment schedule | `csv` trigger (`clay workflows triggers csv run`, rows from a CRM export), `webhook` (the CRM or another tool POSTs each record), `schedule`, or Find leads where enabled |
+| Suppression | a suppression segment, or a house suppression function that reads one | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; output `suppressed`, `key`) |
+| Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`). A connected CRM, sequencer or Slack action may also receive them |
+| Holdouts | `gw client gold --audience` | `gw client gold <client> <name> --csv <CRM export>` |
+| Prerequisites | `[GREENWARE]` fields and segments in `prereqs.json` | none: `prereqs.json` lists no fields or audiences |
+
+In `plan.md`, the `## Audiences` table then uses roles `source`, `suppression` and `output`. Origins start with `csv`, `webhook`, `schedule`, `search`, `list` (a suppression list, written `suppression/<name>`) or `export` (the run export, required as the output). The validator enforces this. A suppression list is capped at 10,000 entries per code node. [the platform's code-size limit is unverified; split a larger list into several nodes]
+
 ### 1.4 Product facts (from Clay's blog)
 
 - Deterministic by default; you add reasoning deliberately as a Claygent node. Three kinds of conditional: field rules, Python, and Claygent judgment. (`BLOG/clay-com-blog-the-story-of-clay-workflows.md`, `BLOG/clay-com-blog-introducing-workflows.md`)

@@ -88,9 +88,12 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   expect(check("| source | lookalike companies | net-new | 200 |")[0]).toContain("needs a reason");
   expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")).toEqual([]);
   expect(check("| driver | `audseg_real1` | existing | 1 |")).toContainEqual(expect.stringContaining('role "driver" must be one of'));
-  // A plan without Audiences: the list is empty because it couldn't be read, so ids can't be checked against it.
+  // A plan without Audiences can't use one at all (the data-plan rules apply, test/no-audiences.test.ts); the
+  // empty list it couldn't read is never used to call an id missing.
   writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: {}, audiencesAvailable: false }));
-  expect(check("| source | `audseg_ghost9` | existing | 40 |")).toEqual([]);
+  const without = check("| source | `audseg_ghost9` | existing | 40 |");
+  expect(without).toContainEqual(expect.stringContaining("must start with csv, webhook"));
+  expect(without.join(" ")).not.toContain("isn't in the workspace");
 });
 
 test("plan ## Audiences: the origin's leading keyword decides, not words in its prose", () => {

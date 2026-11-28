@@ -44,8 +44,10 @@ Usage:
   gw client decide <id> <key> "<value>" [--note "..."]
                                     record a client decision (latest per key wins; agents read decisions.md)
   gw client decisions <id>          the decisions in force
-  gw client gold <id> <name> --audience <audience-id> [--limit <n>] [--keep-contact]
-                                    export a saved audience into clients/<id>/gold/<name>.jsonl
+  gw client gold <id> <name> --audience <audience-id> | --csv <file> [--limit <n>] [--keep-contact]
+                                    export a saved audience (or, without Audiences, a CRM CSV) into clients/<id>/gold/<name>.jsonl
+  gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
+                                    save a suppression list (domains or emails) for plays on a plan without Audiences
                                     (holdouts only Verify reads; email and phone fields removed)
   gw client list
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run]
@@ -72,6 +74,8 @@ Usage:
                                     or resume a stopped one where it was
   gw stop <client>/<play> --comment "why"    take a play off the active board (gw retry resumes it)
   gw logs <client>/<play> [-n 40]
+  gw export <client>/<play> [--status completed]
+                                    the play's results as deliverables/results.csv (its [GREENWARE] result node, from Clay's run export)
   gw board [--plain]                the board (OpenTUI): plays × stages, inbox, gates, graph, contract, log, cost
   gw watch <client>/<play> [--drive] render one play; --drive also runs its engine (Herdr viewer pane)
   gw clay <args...>                 clayx: guarded Clay CLI (stage permissions, workspace check, ledger)
@@ -370,14 +374,44 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "gold") {
-        const { exportGold } = await import("../core/gold.ts");
-        const r = exportGold(f, need(id, "client id"), need(positional[2], "gold name (e.g. closed_won)"), {
-          audienceId: need(str(flags.audience), "--audience <audience-id>"),
-          limit: str(flags.limit) ? Number(str(flags.limit)) : undefined,
-          keepContact: flags["keep-contact"] === true,
-        });
+        const { exportGold, importGoldCsv } = await import("../core/gold.ts");
+        const name = need(positional[2], "gold name (e.g. closed_won)");
+        const limit = str(flags.limit) ? Number(str(flags.limit)) : undefined;
+        const keepContact = flags["keep-contact"] === true;
+        const r = str(flags.csv)
+          ? importGoldCsv(f, need(id, "client id"), name, str(flags.csv)!, { limit, keepContact })
+          : exportGold(f, need(id, "client id"), name, { audienceId: need(str(flags.audience), "--audience <audience-id> (or --csv <file> when the plan has no Audiences)"), limit, keepContact });
         console.log(`Exported ${r.records}${r.total !== null ? ` of ${r.total}` : ""} ${r.entityType} from "${r.audience}" → ${r.path}`);
         console.log("Only the Verify stage reads gold/. Plays name the holdout they need in their spec.");
+        return 0;
+      }
+      if (sub === "suppression") {
+        const { readSuppressionCsv, saveSuppressionList, suppressionLists } = await import("../core/suppression.ts");
+        const cid = need(id, "client id");
+        if (!positional[2]) {
+          const lists = suppressionLists(f, cid);
+          console.log(lists.length ? lists.join("\n") : `No suppression lists. Add one: gw client suppression ${cid} <name> --csv <file>`);
+          return 0;
+        }
+        const list = readSuppressionCsv(positional[2], need(str(flags.csv), "--csv <file>"), { column: str(flags.column) });
+        console.log(`${list.values.length} ${list.kind}s from ${list.source}${list.skipped ? ` (${list.skipped} ${list.skipped === 1 ? "row has" : "rows have"} no usable ${list.kind}, skipped)` : ""}, e.g. ${list.values.slice(0, 3).join(", ")}`);
+        // A person confirms what every play will exclude: at the terminal, or with --yes.
+        let ok = flags.yes === true;
+        if (!ok && process.stdin.isTTY) {
+          const { ttyAsker } = await import("./tty.ts");
+          const r = ttyAsker();
+          try {
+            ok = /^y(es)?$/i.test(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
+          } finally {
+            r.close();
+          }
+        }
+        if (!ok) {
+          console.log(process.stdin.isTTY ? "Not saved." : "Not saved: confirm with --yes.");
+          return 1;
+        }
+        const saved = saveSuppressionList(f, cid, list);
+        console.log(`✓ ${saved.csv}\n  Build turns it into a [GREENWARE] suppress: ${list.name} code node (${saved.code}).`);
         return 0;
       }
       if (sub === "list") {
@@ -387,7 +421,7 @@ async function main(argv: string[]): Promise<number> {
         }
         return 0;
       }
-      throw new FactoryError("Usage: gw client add <id> | gw client login <id> | gw client research <id> | gw client pin <id> | gw client functions <id> | gw client gold <id> <name> --audience <id> | gw client list");
+      throw new FactoryError("Usage: gw client add <id> | gw client login <id> | gw client research <id> | gw client pin <id> | gw client functions <id> | gw client gold <id> <name> --audience <id> | gw client suppression <id> <name> --csv <file> | gw client list");
     }
     case "idea": {
       const client = need(positional[0], "client");
@@ -436,6 +470,12 @@ async function main(argv: string[]): Promise<number> {
     case "show":
       await cmdShow(f, parseRef(need(positional[0], "play")));
       return 0;
+    case "export": {
+      const { exportResults } = await import("../core/results.ts");
+      const r = exportResults(f, parseRef(need(positional[0], "play")), { status: str(flags.status) });
+      console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
+      return 0;
+    }
     case "questions": {
       const ref = parseRef(need(positional[0], "play"));
       const q = loadQuestions(f, ref);

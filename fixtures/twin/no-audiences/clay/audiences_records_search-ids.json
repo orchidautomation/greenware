@@ -1,0 +1,1 @@
+{"exitCode":1,"stderr":{"error":{"code":"plan_upgrade_required","message":"This workspace's plan does not include querying Audiences from the CLI, MCP or API."}}}
