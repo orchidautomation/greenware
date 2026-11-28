@@ -48,7 +48,7 @@ if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/gree
 else url="https://github.com/$REPO/releases/latest/download/greenware.tar.gz"; fi
 if [ -n "${GREENWARE_TARBALL:-}" ]; then
   cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" # maintainers: test a build before releasing it
-elif say "Downloading Greenware ${TAG:-(latest)} from $REPO…" && ! curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null; then
+elif say "Downloading Greenware ${TAG:-(latest)} from ${REPO}..." && ! curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null; then
   # A private fork: the asset is only downloadable with an account that has access.
   command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || die "couldn't download $url (for a private fork, install gh and run gh auth login)"
   gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || die "no greenware.tar.gz in $REPO ${TAG:-latest release}"
