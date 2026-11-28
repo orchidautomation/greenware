@@ -93,6 +93,9 @@ export function maestroMessage(play: PlayState, openCount: number): MaestroMessa
   const at = `${round}:${play.statusMessage ?? ""}`;
   switch (play.status) {
     case "waiting_human":
+      if (play.stage === "plan") {
+        return { key: at, text: `[greenware] ${play.statusMessage ?? "The plan is waiting for suppression lists."} Tell the user which lists to save and from what export; they run the commands themselves.` };
+      }
       return {
         key: round,
         text: `[greenware] ${stageDef(play.stage).title} has ${openCount} question${openCount === 1 ? "" : "s"} for the user. Run \`gw questions ${ref}\`, ask them one at a time with your recommended answer, and record each with \`gw answer ${ref} Qn "..."\`.`,

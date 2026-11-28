@@ -62,7 +62,9 @@ test("without Audiences the plan's data table needs a source, the run export and
   const src = "| source | Closed-won CSV | csv: weekly upload | ~40 |";
   const out = "| output | [GREENWARE] result | export: deliverables/results.csv | ~25 per seed |";
   expect(plan(dir, [src, "| suppression | `suppression/customers` | list | 900 |", out].join("\n"))).toEqual([]);
-  expect(plan(dir, [src, "| suppression | `suppression/partners` | list | 10 |", out].join("\n"))[0]).toContain("must name a saved list");
+  // A list the client hasn't saved is valid here: the engine waits for a person to save it (next test).
+  expect(plan(dir, [src, "| suppression | `suppression/partners` | list | 10 |", out].join("\n"))).toEqual([]);
+  expect(plan(dir, [src, "| suppression | partners | list | 10 |", out].join("\n"))[0]).toContain("must name its list as suppression/<name>");
   expect(plan(dir, [src].join("\n"))).toContainEqual(expect.stringContaining("needs an output row with origin export"));
   expect(plan(dir, ["| source | `audseg_real1` | existing | 40 |", out].join("\n"))[0]).toContain("must start with csv, webhook");
   expect(plan(dir, [src, "| staging | x | csv | 1 |", out].join("\n"))[0]).toContain('role "staging" needs Audiences');
@@ -72,6 +74,32 @@ test("without Audiences the plan's data table needs a source, the run export and
   const aud = playFolder(true);
   expect(plan(aud, [src, out].join("\n"))).toContainEqual(expect.stringContaining("must start with existing, new, net-new"));
 });
+
+test("a plan needing a suppression list nobody saved waits once for a person, then goes to Gate A without re-planning", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  const runner = new ScriptedRunner("no-audiences");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "needs-lists" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  let play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("plan");
+  expect(play.status).toBe("waiting_human");
+  expect(play.statusMessage).toContain("gw client suppression acme customers --csv <file>");
+  const planRuns = () => loadPlay(t.f, ref).attempts.filter((a) => a.stage === "plan").length;
+  expect(planRuns()).toBe(1); // no agent retry burned on something only a person can supply
+  // Nothing moves until the list exists.
+  expect((await advance(t.f, ref, { runner })).status).toBe("waiting_human");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const { releasePlaysWaitingOnLists } = await import("../src/core/engine.ts");
+  const released = releasePlaysWaitingOnLists(t.f, "acme");
+  expect(released.map((p) => [p.id, p.stage])).toEqual([["needs-lists", "gate_a"]]);
+  play = loadPlay(t.f, ref);
+  expect(play.stage).toBe("gate_a");
+  expect(planRuns()).toBe(1);
+}, 60_000);
 
 test("without Audiences, Build must end the workflow in the [GREENWARE] result node the export reads", () => {
   const dir = playFolder(false);

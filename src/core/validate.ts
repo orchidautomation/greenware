@@ -107,6 +107,14 @@ function checkDestinations(dir: string, destinations: string[], errors: string[]
   if (!destinations.some((d) => /run export|results\.csv/i.test(d))) errors.push(`breakdown.json: without Audiences, destinations must include "${RESULTS_EXPORT}"`);
 }
 
+const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
+
+/** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
+export function planSuppressionLists(planText: string): string[] {
+  const rows = section(planText, "## Audiences").split("\n").filter((l) => /^\|\s*suppression\s*\|/i.test(l.trim()));
+  return [...new Set(rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]).filter((x): x is string => !!x))];
+}
+
 /** Without Audiences: what a play's `## Audiences` table may say instead (knowledge 01, "Without Audiences"). */
 export const NO_AUDIENCE_ROLES = ["source", "suppression", "output"] as const;
 export const NO_AUDIENCE_ORIGINS = ["csv", "webhook", "schedule", "search", "list", "export"] as const;
@@ -185,7 +193,6 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
  */
 function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
   const cellsOf = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
-  const lists = join(dir, ".greenware", "context", "client", "suppression");
   let source = false;
   let exported = false;
   for (const row of rows) {
@@ -204,11 +211,10 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
     if (r === "source") source = true;
     if (r === "output" && kind === "export") exported = true;
     if (r === "suppression") {
-      const name = /suppression\/([a-z0-9][a-z0-9-]*)/.exec(what)?.[1];
+      // A list the client hasn't saved yet is not a flaw in the plan: the engine stops the play for a person
+      // to save it (planSuppressionLists), with no agent retry. Here only the form is checked.
       if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression)`);
-      else if (!name || !existsSync(join(lists, `${name}.csv`))) {
-        errors.push(`plan.md "## Audiences": suppression "${what}" must name a saved list as suppression/<name> (from gw client suppression <client> <name> --csv <file>)`);
-      }
+      else if (!SUPPRESSION_REF.test(what)) errors.push(`plan.md "## Audiences": suppression "${what}" must name its list as suppression/<name>`);
     }
   }
   if (!source) errors.push('plan.md "## Audiences" has no source (what the workflow runs on: csv, webhook, schedule or search)');

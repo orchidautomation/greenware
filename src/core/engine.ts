@@ -4,14 +4,14 @@ import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { prepareStageContext } from "./context.ts";
 import type { Runner, StageContext } from "../runner/types.ts";
-import { ensureShim, type Factory, FactoryError } from "./factory.ts";
+import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson } from "./fsutil.ts";
 import { nextStage, PIPELINE, stageDef } from "./pipeline.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
+import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { Breakdown, Contract, type Outcome, type PlayState, type StageId } from "./schemas.ts";
-import { validateStage } from "./validate.ts";
+import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import { applyVerification, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
@@ -140,7 +140,37 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     }
     return afterAuditPassed(f, play);
   }
+  if (play.stage === "plan") return awaitSuppressionLists(f, play) ?? moveOn(f, play);
   return moveOn(f, play);
+}
+
+/**
+ * Without Audiences, a plan applies factory suppression lists. One the client hasn't saved is for a person
+ * to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
+ * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
+ */
+function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
+  const dir = playDir(f, play);
+  if (!audiencesUnavailable(dir) || !existsSync(join(dir, "plan.md"))) return null;
+  const saved = join(clientDir(f, play.client), "suppression");
+  const missing = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8")).filter((n) => !existsSync(join(saved, `${n}.csv`)));
+  if (!missing.length) return null;
+  return setStatus(
+    f,
+    play,
+    "waiting_human",
+    `The plan needs ${missing.length} suppression list${missing.length === 1 ? "" : "s"} ${play.client} hasn't saved: ${missing.map((n) => `gw client suppression ${play.client} ${n} --csv <file>`).join(" · ")}`.slice(0, 600),
+  );
+}
+
+/**
+ * After a suppression list is saved: each play of this client that waited on lists is checked again, and
+ * goes on to Gate A once every list exists (no re-plan); otherwise it keeps waiting with what's left.
+ */
+export function releasePlaysWaitingOnLists(f: Factory, clientId: string): PlayState[] {
+  return listPlays(f, clientId)
+    .filter((p) => p.stage === "plan" && p.status === "waiting_human" && lastAttempt(p)?.outcome === "success")
+    .map((p) => awaitSuppressionLists(f, p) ?? moveOn(f, p));
 }
 
 /** The plan's go-live edits, if it declared any (golive.md, written at Plan and approved at Gate A). */

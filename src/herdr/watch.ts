@@ -39,6 +39,8 @@ export function attentionFor(play: PlayState, openCount: number): Attention {
     case "ready":
       return { state: "working", message: `${stageDef(play.stage).title} next` };
     case "waiting_human":
+      // Plan waits only for suppression lists a person must save (its message names each command).
+      if (play.stage === "plan") return { state: "blocked", message: play.statusMessage ?? "Waiting for suppression lists" };
       return { state: "blocked", message: `${openCount} question${openCount === 1 ? "" : "s"} waiting: press the inbox key or run gw answer` };
     case "gate": {
       const g = stageDef(play.stage).gate;
