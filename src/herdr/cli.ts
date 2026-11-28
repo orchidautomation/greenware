@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
 /** The only module that talks to Herdr. Wraps the `herdr` CLI (portable across Unix sockets and Windows pipes). */
 
@@ -63,7 +64,7 @@ export class Herdr {
   private readonly startRetryMs: number;
 
   constructor(opts: HerdrOptions = {}) {
-    this.bin = opts.bin ?? process.env.HERDR_BIN_PATH ?? "herdr";
+    this.bin = opts.bin ?? herdrBin();
     this.session = opts.session ?? process.env.HERDR_SESSION;
     this.timeoutMs = opts.timeoutMs ?? 60_000;
     this.startRetryMs = opts.startRetryMs ?? 15_000;
@@ -300,6 +301,21 @@ export class Herdr {
     if (!s) throw new HerdrError("no_session", `no Herdr session ${this.session ?? "(default)"}`);
     return s.socket_path;
   }
+}
+
+/**
+ * The Herdr binary to run. Inside a pane, HERDR_BIN_PATH names the binary the server started from. After
+ * Herdr updates itself while the server keeps running, that file is gone and the variable reads
+ * "<path> (deleted)" (the kernel's name for a replaced executable); the new binary sits at the same path.
+ */
+export function herdrBin(env: Record<string, string | undefined> = process.env): string {
+  const p = env.HERDR_BIN_PATH;
+  if (p) {
+    if (existsSync(p)) return p;
+    const live = p.replace(/ \(deleted\)$/, "");
+    if (live !== p && existsSync(live)) return live;
+  }
+  return "herdr";
 }
 
 /** Herdr agent names: start with a lowercase letter; lowercase letters, digits, '-' or '_'; 1–32 chars. */

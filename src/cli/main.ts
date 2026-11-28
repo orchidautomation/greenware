@@ -134,6 +134,7 @@ function printPlay(f: Factory, play: PlayState): void {
 
 function nextHint(f: Factory, play: PlayState): string | null {
   const ref = refString(play);
+  if (play.status === "waiting_human" && play.stage === "plan") return `Save the lists named above with gw client suppression, then: gw run ${ref}`;
   if (play.status === "waiting_human") return `Answer: gw questions ${ref}  →  gw answer ${ref} Q1 "..."  (or --defaults)`;
   if (play.status === "gate") {
     const g = stageDef(play.stage).gate;
@@ -412,6 +413,10 @@ async function main(argv: string[]): Promise<number> {
         }
         const saved = saveSuppressionList(f, cid, list);
         console.log(`✓ ${saved.csv}\n  Build turns it into a [GREENWARE] suppress: ${list.name} code node (${saved.code}).`);
+        const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
+        for (const p of releasePlaysWaitingOnLists(f, cid)) {
+          console.log(p.stage === "plan" ? `  ${refString(p)} still waits: ${p.statusMessage}` : `  ${refString(p)} had every list it needs: ${p.statusMessage}`);
+        }
         return 0;
       }
       if (sub === "list") {

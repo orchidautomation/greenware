@@ -1,6 +1,6 @@
 {
   "name": "greenware",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "From raw idea to verified Clay workflow: an open-source, agent-driven factory for GTM engineers.",
   "license": "MIT",
   "type": "module",
