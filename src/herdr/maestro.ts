@@ -61,8 +61,10 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   const brief = join(dir, "brief.md");
   const settings = join(dir, "settings.json");
   writeAtomic(brief, `${maestroBrief(f, play)}\n`);
-  // Ask rules beat allow rules, including a "don't ask again" the user clicks later.
-  writeAtomic(settings, `${JSON.stringify({ permissions: { ask: MAESTRO_ASK } }, null, 2)}\n`);
+  // Ask rules beat allow rules, including a "don't ask again" the user clicks later. The rule lists live
+  // here, not on the command line: Herdr types that line into a shell, which may cut it at 1024 bytes.
+  const deny = ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => `Read(${abs(p)})`)];
+  writeAtomic(settings, `${JSON.stringify({ permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
   return [
     "--model",
     f.config.models.mid,
@@ -72,10 +74,6 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
     "--settings",
     settings,
     "--strict-mcp-config",
-    "--allowedTools",
-    MAESTRO_ALLOWED.join(","),
-    "--disallowedTools",
-    ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => `Read(${abs(p)})`)].join(","),
     "--append-system-prompt-file",
     brief,
   ];

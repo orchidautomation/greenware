@@ -7,7 +7,7 @@ import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
-import { HerdrRunner } from "../src/runner/herdr.ts";
+import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -81,6 +81,28 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     const stagePane = start[start.indexOf("--pane") + 1];
     expect(c.filter((x) => x[0] === "pane" && x[1] === "close").map((x) => x[2])).toEqual([stagePane]);
     expect(loadPlay(t.f, play).herdr.stagePaneId).toBeUndefined();
+  });
+
+  test("a shell that isn't at its prompt yet is retried; one that never gets there fails the stage with the reason, not a timeout", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+    process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+    const once = fake({ inputFailedStarts: 1, onPrompt: `cp "${decompose}"/* .` });
+    const next = await advance(t.f, play, { runner: new HerdrRunner(once.herdr), maxSteps: 1 });
+    expect(next.stage).toBe("clarify");
+    expect(once.calls().filter((x) => x[0] === "agent" && x[1] === "start")).toHaveLength(2);
+
+    const other = createPlay(t.f, "acme", "route inbound demo requests");
+    const never = fake({ inputFailedStarts: 99 });
+    const started = Date.now();
+    const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 600 })).runStage({
+      factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: 1, previousErrors: [], prompt: "x", model: "sonnet", env: {}, readDirs: [],
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("couldn't type the stage's launch command");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
   });
 
   test("AC11: when the stage agent finishes without valid files the stage is flawed and retried in a fresh pane", async () => {
@@ -208,12 +230,13 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const args = maestroArgs(t.f, play);
     const val = (flag: string) => args[args.indexOf(flag) + 1]!;
     expect(val("--permission-mode")).toBe("default"); // never inherits a bypass default
-    const allowed = val("--allowedTools").split(",");
+    const perms = (JSON.parse(readFileSync(val("--settings"), "utf8")) as { permissions: { allow: string[]; deny: string[]; ask: string[] } }).permissions;
+    const allowed = perms.allow;
     expect(allowed).toEqual(expect.arrayContaining(["Bash(gw answer *)", "Bash(gw show *)", "Read"]));
     for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop", "clay"]) expect(allowed.join(" ")).not.toContain(`gw ${c}`);
-    const ask = (JSON.parse(readFileSync(val("--settings"), "utf8")) as { permissions: { ask: string[] } }).permissions.ask;
+    const ask = perms.ask;
     for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop"]) expect(ask).toContain(`Bash(gw ${c} *)`);
-    const denied = val("--disallowedTools").split(",");
+    const denied = perms.deny;
     expect(denied).toEqual(expect.arrayContaining(["Edit", "Write", "Bash(gw clay *)", "Bash(clay *)", `Read(/${t.f.root}/.greenware/**)`, `Read(/${t.f.root}/clients/*/.clay/**)`, `Read(/${t.f.root}/clients/*/gold/**)`]));
     expect(args).toContain("--strict-mcp-config");
     expect(readFileSync(val("--append-system-prompt-file"), "utf8")).toContain(`maestro for the Greenware play acme/${play.id}`);
@@ -223,6 +246,8 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(brief).toContain(`gw retry acme/${play.id}`);
     // Herdr refuses multi-line agent arguments, and stage agents can't edit the factory's .greenware folder.
     for (const a of args) expect(a).not.toContain("\n");
+    // Herdr types the line into a shell that may cut it at 1024 bytes while it starts (macOS zsh).
+    expect(Buffer.byteLength(typedLaunchLine("claude", args))).toBeLessThan(900);
     expect(val("--settings")).toStartWith(join(t.f.root, ".greenware") + "/");
     expect(val("--append-system-prompt-file")).toStartWith(join(t.f.root, ".greenware") + "/");
     expect(maestroName(play)).toMatch(/^gwm-[a-z0-9_-]{0,28}$/);

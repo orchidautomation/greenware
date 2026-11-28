@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { createPlay, readEvents } from "../src/core/play.ts";
 import { claudeArgs, HeadlessRunner, stageMcpTools } from "../src/runner/headless.ts";
-import { interactiveClaudeArgs } from "../src/runner/herdr.ts";
+import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
+import { STAGES } from "../src/core/schemas.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -76,7 +77,10 @@ test("a missing claude binary is reported, not swallowed", async () => {
 
 test("MCP tools reach only stages that cannot build or spend in Clay; factory.yaml extends the allow list", () => {
   t = tempFactory();
-  const ctx = (stage: StageContext["stage"]) => ({ factory: t.f, stage, model: "sonnet", readDirs: [], dir: join(t.f.root, "p") }) as unknown as StageContext;
+  const ctx = (stage: StageContext["stage"]) => ({ factory: t.f, play: { client: "acme", id: "p1" }, stage, attempt: 1, model: "sonnet", readDirs: [], dir: join(t.f.root, "p") }) as unknown as StageContext;
+  // The interactive runner keeps its rules in a settings file; read them back as the flag value they replace.
+  const allowedOf = (args: string[]) =>
+    args.includes("--allowedTools") ? args[args.indexOf("--allowedTools") + 1]! : (JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")) as { permissions: { allow: string[] } }).permissions.allow.join(",");
   // Default: Research only (security review 2026-11-27).
   expect(stageMcpTools(t.f, "research")).toEqual(["mcp__firecrawl"]);
   for (const stage of ["decompose", "clarify", "spec", "plan", "audit", "document"] as const) expect(stageMcpTools(t.f, stage)).toEqual([]);
@@ -86,13 +90,13 @@ test("MCP tools reach only stages that cannot build or spend in Clay; factory.ya
   for (const stage of ["build", "verify"] as const) {
     expect(stageMcpTools(t.f, stage)).toEqual([]);
     for (const args of [claudeArgs(ctx(stage)), interactiveClaudeArgs(ctx(stage))]) {
-      expect(args[args.indexOf("--allowedTools") + 1]).not.toContain("mcp__");
+      expect(allowedOf(args)).not.toContain("mcp__");
       expect(args).toContain("--disable-slash-commands"); // the user's skills never reach a stage agent
     }
   }
   t.f.config.agents.mcpAllow = ["mcp__firecrawl", "mcp__exa"];
   const allowed = interactiveClaudeArgs(ctx("research"));
-  expect(allowed[allowed.indexOf("--allowedTools") + 1]!.split(",")).toEqual(expect.arrayContaining(["mcp__firecrawl", "mcp__exa"]));
+  expect(allowedOf(allowed).split(",")).toEqual(expect.arrayContaining(["mcp__firecrawl", "mcp__exa"]));
 });
 
 test("agents.effort: a stage key wins over its tier", async () => {
@@ -103,4 +107,38 @@ test("agents.effort: a stage key wins over its tier", async () => {
   await advance(t.f, ref, { runner: new HeadlessRunner(bin), maxSteps: 1 });
   const args = readFileSync(join(t.f.root, "claude-args.txt"), "utf8").split("\n");
   expect(args[args.indexOf("--effort") + 1]).toBe("high");
+});
+
+test("Herdr stage launch lines stay short and carry the same rules as headless, in a settings file agents can't edit", () => {
+  // A long factory path and a long play id: the rule lists grow with both, the typed line must not.
+  t = tempFactory();
+  const deep = join(t.f.root, "a-rather-long-folder-name-for-the-factory", "nested-one-more-level-to-be-safe");
+  const f = { ...t.f, root: deep };
+  for (const stage of STAGES) {
+    const ctx = {
+      factory: f,
+      play: { client: "acme-holdings", id: "2026-11-28-lookalikes-off-closed-won-routed-to-aes" },
+      stage,
+      attempt: 2,
+      model: "opus",
+      effort: "high",
+      readDirs: [join(deep, "clients", "acme-holdings")],
+      dir: join(deep, "plays", "acme-holdings", "2026-11-28-lookalikes-off-closed-won-routed-to-aes"),
+    } as unknown as StageContext;
+    const args = interactiveClaudeArgs(ctx);
+    const line = typedLaunchLine("claude", args);
+    expect(Buffer.byteLength(line)).toBeLessThan(900);
+    // Same policy as the headless flags, just moved.
+    const headless = claudeArgs(ctx);
+    const settings = args[args.indexOf("--settings") + 1]!;
+    expect(settings).toStartWith(join(deep, ".greenware") + "/"); // Read and Edit denied to every stage
+    const perms = (JSON.parse(readFileSync(settings, "utf8")) as { permissions: { allow: string[]; deny: string[]; additionalDirectories: string[] } }).permissions;
+    expect(perms.allow.join(",")).toBe(headless[headless.indexOf("--allowedTools") + 1]!);
+    expect(perms.deny.join(",")).toBe(headless[headless.indexOf("--disallowedTools") + 1]!);
+    expect(perms.deny).toContain(`Read(/${deep}/.greenware/**)`);
+    expect(perms.additionalDirectories).toEqual(ctx.readDirs);
+    expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "dontAsk"]);
+    // The old flags put the same rules on the line: well over a shell's 1024-byte limit.
+    expect(Buffer.byteLength(typedLaunchLine("claude", headless))).toBeGreaterThan(1024);
+  }
 });

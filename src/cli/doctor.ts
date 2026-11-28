@@ -49,6 +49,22 @@ export function toolCheckout(dir: string, live: boolean): Check {
   };
 }
 
+/** The oldest Herdr that refuses a launch line it can't type instead of cutting it silently (herdr#4950). */
+export const MIN_HERDR = [0, 9, 4] as const;
+
+/** `herdr --version` output → the Herdr check: absent, too old to trust with agent launches, or fine. */
+export function herdrCheck(versionLine: string | null, running: boolean): Check {
+  const name = "herdr";
+  if (!versionLine) return { name, ok: null, detail: "not installed (optional)", fix: "https://herdr.dev, then `gw herdr setup`" };
+  const detail = `${versionLine}${running ? " · server running" : " · server not running"}`;
+  const v = versionLine.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
+  const old = v ? v[0]! * 1e6 + v[1]! * 1e3 + v[2]! < MIN_HERDR[0] * 1e6 + MIN_HERDR[1] * 1e3 + MIN_HERDR[2] : false;
+  if (old) {
+    return { name, ok: null, detail: `${detail} · older than ${MIN_HERDR.join(".")}: it can cut an agent's launch command silently, and the stage then hangs`, fix: "update Herdr (https://herdr.dev)" };
+  }
+  return { name, ok: running ? true : null, detail, fix: "https://herdr.dev, then `gw herdr setup`" };
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -65,7 +81,7 @@ export function runDoctor(): Check[] {
   });
   const h = new Herdr();
   const herdr = version(h.bin);
-  checks.push({ name: "herdr", ok: herdr ? (h.available() ? true : null) : null, detail: herdr ? `${herdr}${h.available() ? " · server running" : " · server not running"}` : "not installed (optional)", fix: "https://herdr.dev, then `gw herdr setup`" });
+  checks.push(herdrCheck(herdr, herdr ? h.available() : false));
 
   const root = findFactoryRoot();
   if (!root) {

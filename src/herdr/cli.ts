@@ -19,6 +19,8 @@ export interface HerdrOptions {
   /** Named Herdr session (HERDR_SESSION). */
   session?: string;
   timeoutMs?: number;
+  /** How long `agent start` retries a pane whose shell isn't ready yet (default 15 s). */
+  startRetryMs?: number;
 }
 
 interface PaneInfo {
@@ -58,11 +60,13 @@ export class Herdr {
   readonly bin: string;
   readonly session?: string;
   private readonly timeoutMs: number;
+  private readonly startRetryMs: number;
 
   constructor(opts: HerdrOptions = {}) {
     this.bin = opts.bin ?? process.env.HERDR_BIN_PATH ?? "herdr";
     this.session = opts.session ?? process.env.HERDR_SESSION;
     this.timeoutMs = opts.timeoutMs ?? 60_000;
+    this.startRetryMs = opts.startRetryMs ?? 15_000;
   }
 
   /** Run a herdr CLI command and return its `result` (or {} for commands that print nothing). */
@@ -218,11 +222,12 @@ export class Herdr {
   }
 
   /**
-   * Start a coding agent in an existing shell pane. A freshly split pane needs a moment before its
-   * shell owns the foreground, so `agent_pane_busy` is retried for a few seconds.
+   * Start a coding agent in an existing shell pane. A freshly split pane needs a moment before its shell
+   * owns the foreground and reaches its prompt, so `agent_pane_busy` and `agent_start_input_failed` (Herdr
+   * ≥0.9.4 refuses to type into a shell that isn't ready) are retried for a few seconds.
    */
   async agentStart(name: string, kind: string, paneId: string, agentArgs: string[], timeoutMs = 120_000): Promise<AgentInfo> {
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + this.startRetryMs;
     for (;;) {
       try {
         const r = (await this.callAsync(["agent", "start", name, "--kind", kind, "--pane", paneId, "--timeout", String(timeoutMs), "--", ...agentArgs], {
@@ -230,7 +235,7 @@ export class Herdr {
         })) as { agent: AgentInfo };
         return r.agent;
       } catch (e) {
-        if (e instanceof HerdrError && e.code === "agent_pane_busy" && Date.now() < deadline) {
+        if (e instanceof HerdrError && (e.code === "agent_pane_busy" || e.code === "agent_start_input_failed") && Date.now() < deadline) {
           await Bun.sleep(500);
           continue;
         }

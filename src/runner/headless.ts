@@ -37,7 +37,13 @@ export function stageMcpTools(f: Factory, stage: StageId): string[] {
   return webEnabledStage(f.config, stage) ? f.config.agents.mcpAllow : [];
 }
 
+/** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
+export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
+  return { allow: [...STAGE_ALLOWED_TOOLS, ...stageMcpTools(ctx.factory, ctx.stage)], deny: stageDisallowedTools(ctx) };
+}
+
 export function claudeArgs(ctx: StageContext): string[] {
+  const rules = stagePermissions(ctx);
   const args = [
     "-p",
     "--output-format",
@@ -53,9 +59,9 @@ export function claudeArgs(ctx: StageContext): string[] {
     // The user's MCP servers load, but dontAsk denies every tool not allowed here: connectors that send
     // mail or write a CRM never run.
     "--allowedTools",
-    [...STAGE_ALLOWED_TOOLS, ...stageMcpTools(ctx.factory, ctx.stage)].join(","),
+    rules.allow.join(","),
     "--disallowedTools",
-    stageDisallowedTools(ctx).join(","),
+    rules.deny.join(","),
   ];
   for (const d of ctx.readDirs) args.push("--add-dir", d);
   return args;
