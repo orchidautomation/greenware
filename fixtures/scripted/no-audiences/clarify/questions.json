@@ -1,0 +1,9 @@
+{
+  "round": 1,
+  "questions": [
+    {"id": "Q1", "question": "Which hard ICP filters must every lookalike pass (geography, headcount band)?", "why": "Hard filters run before any paid step and decide most of the cost.", "default": "US + Canada, 50-1000 employees, B2B software", "source": "human", "priority": "P0", "status": "open"},
+    {"id": "Q2", "question": "Should the workflow also add the seed account's direct competitors as candidates?", "why": "Adds a Claygent step per seed and changes the candidate mix.", "default": "No (similar companies only)", "source": "human", "priority": "P1", "status": "open"},
+    {"id": "Q3", "question": "What marks an opportunity as closed-won?", "why": "Seeds the whole workflow.", "default": "Opportunity stage = Closed Won", "source": "auto", "priority": "P0", "status": "answered", "answer": "Opportunity stage = Closed Won (client CLAUDE.md, Systems)", "answeredBy": "agent"},
+    {"id": "Q4", "question": "Who approves a lookalike?", "why": "Routes the review task.", "default": "The seed account's owner AE", "source": "auto", "priority": "P0", "status": "answered", "answer": "The seed account's owner AE (blueprint default; client has no territory model)", "answeredBy": "agent"}
+  ]
+}

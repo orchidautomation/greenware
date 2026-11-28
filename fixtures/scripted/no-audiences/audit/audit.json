@@ -1,0 +1,1 @@
+{ "verdict": "pass", "findings": [ { "area": "credits", "severity": "suggestion", "finding": "Similarity fan-out is capped at 25 per seed; 15 may suffice for small segments", "fix": "Lower the cap if accept rates stay high" } ] }

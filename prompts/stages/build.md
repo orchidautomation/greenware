@@ -18,6 +18,7 @@ Build the **draft** Clay Workflow that `plan.md` describes, through `gw clay`. N
   "claims": ["A1", "A4"], "notes": "…" }
 ```
 `claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides.
+   7. When `.greenware/context/client/workspace.json` says `audiencesAvailable: false`: use no `gw clay audiences` command and no Write to Audiences node. Each suppression list in `plan.md` becomes a code node named `[GREENWARE] suppress: <name>` whose `code` is `.greenware/context/client/suppression/<name>.py` **verbatim** (input `domain` or `email`; outputs `suppressed`, `key`). The workflow ends in a code node named `[GREENWARE] result` whose output holds the columns of `deliverables/results.csv`, on every route, including rejections. The validator checks `build.json` for it.
 5. Write `build.md` with `## Built` (what exists and where, in plain English), `## Deviations from plan` (and why), and `## Open issues` (anything Verify should look at hard).
 
 After you stop, the engine validates the graph itself and records the exact snapshot for review.

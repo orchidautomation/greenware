@@ -1,8 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { parseCsv } from "./suppression.ts";
 
 /**
  * `gw client gold`: export a saved audience's records into the client's gold/ folder, the labeled holdouts
@@ -96,4 +97,28 @@ export function exportGold(f: Factory, clientId: string, name: string, o: GoldOp
     contactFields: o.keepContact ? "kept" : "removed",
   });
   return { path, records: lines.length, entityType, audience: audience.name ?? o.audienceId, total };
+}
+
+/**
+ * `gw client gold <id> <name> --csv <file>`: holdouts from a CRM export, for workspaces whose Clay plan
+ * has no Audiences to export a segment from. One JSON line per row, keyed by the CSV's headers; contact
+ * details are dropped unless asked to keep them, the same as an audience export.
+ */
+export function importGoldCsv(f: Factory, clientId: string, name: string, file: string, o: { keepContact?: boolean; limit?: number } = {}): GoldResult {
+  if (!NAME.test(name)) throw new FactoryError(`gold name ${JSON.stringify(name)} must be lowercase letters, digits, - or _ (it becomes gold/<name>.jsonl)`);
+  if (!existsSync(file)) throw new FactoryError(`No such file: ${file}`);
+  const [header, ...rows] = parseCsv(readFileSync(file, "utf8"));
+  if (!header || !rows.length) throw new FactoryError(`${file} has no rows under a header.`);
+  const limit = Math.max(1, Math.min(o.limit ?? 1000, 10_000));
+  const lines = rows.slice(0, limit).map((r) => {
+    const fields = Object.fromEntries(header.map((h, i) => [h.trim(), (r[i] ?? "").trim()]).filter(([h]) => h));
+    return JSON.stringify(o.keepContact ? fields : stripContact(fields));
+  });
+  loadClient(f, clientId);
+  const dir = join(clientDir(f, clientId), "gold");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${name}.jsonl`);
+  writeFileSync(path, `${lines.join("\n")}\n`);
+  writeJson(join(dir, `${name}.source.json`), { csv: basename(file), exportedAt: nowIso(), records: lines.length, total: rows.length, contactFields: o.keepContact ? "kept" : "removed" });
+  return { path, records: lines.length, entityType: "rows", audience: basename(file), total: rows.length };
 }

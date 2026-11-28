@@ -1,0 +1,9 @@
+{
+  "requestType": "workflow",
+  "blueprint": "lookalikes",
+  "blueprintConfidence": "high",
+  "job": "Weekly net-new lookalike accounts from recent closed-won, exported for AE review",
+  "trigger": "CSV of closed-won accounts from the CRM, uploaded weekly (this workspace's plan has no Audiences)",
+  "destinations": ["Run export: deliverables/results.csv"],
+  "unknowns": ["AE owner field", "Hard ICP filters", "Competitor variant", "Customer names in copy"]
+}

@@ -78,6 +78,8 @@ export const FACTORY_GITIGNORE = `# Greenware factory. See the README's "Git" se
 clients/*/.clay/
 # Holdout data: often personal data, and only Verify may see it
 clients/*/gold/
+# Suppression lists (customer domains, do-not-contact emails): client data
+clients/*/suppression/
 # Spend ledgers and run records (large, operational)
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim

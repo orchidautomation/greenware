@@ -72,6 +72,45 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
   }
 }
 
+/**
+ * True when the client's last workspace refresh found Audiences unavailable on its Clay plan
+ * (workspace.json `audiencesAvailable: false`, in the play's context snapshot).
+ */
+export function audiencesUnavailable(dir: string): boolean {
+  const ws = join(dir, ".greenware", "context", "client", "workspace.json");
+  try {
+    return (JSON.parse(readFileSync(ws, "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable === false;
+  } catch {
+    return false;
+  }
+}
+
+/** Clay tables are inventory: Greenware reads them, never builds on them or writes to them. */
+const TABLE_DESTINATION = /\bclay tables?\b|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b/i;
+/** The export every play on a plan without Audiences writes its results to (knowledge 01, "Without Audiences"). */
+export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
+/** The node whose output the run export reads. */
+export const RESULT_NODE = "[GREENWARE] result";
+
+/** breakdown.json destinations: never a Clay table; without Audiences, never Audiences and never "unresolved". */
+function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
+  for (const d of destinations) {
+    if (TABLE_DESTINATION.test(d)) {
+      errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table. Greenware builds on Audiences, Workflows and Functions; tables are inventory only. Write results through Audiences, a connected destination, or the run export.`);
+    }
+  }
+  if (!audiencesUnavailable(dir)) return;
+  for (const d of destinations) {
+    if (/^\s*audiences?\b/i.test(d)) errors.push(`breakdown.json: destination "${d.slice(0, 60)}" needs Audiences, which this client's Clay plan doesn't include (workspace.json audiencesAvailable: false). Use "${RESULTS_EXPORT}".`);
+    if (/\bunresolved\b/i.test(d)) errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is unresolved. Without Audiences, results go to "${RESULTS_EXPORT}" (plus any connected CRM or sequencer).`);
+  }
+  if (!destinations.some((d) => /run export|results\.csv/i.test(d))) errors.push(`breakdown.json: without Audiences, destinations must include "${RESULTS_EXPORT}"`);
+}
+
+/** Without Audiences: what a play's `## Audiences` table may say instead (knowledge 01, "Without Audiences"). */
+export const NO_AUDIENCE_ROLES = ["source", "suppression", "output"] as const;
+export const NO_AUDIENCE_ORIGINS = ["csv", "webhook", "schedule", "search", "list", "export"] as const;
+
 export const AUDIENCE_ROLES = ["source", "suppression", "staging", "held", "output"] as const;
 /** How an audience comes to exist (prompts/stages/plan.md): reuse it, filter CRM data into it, or Clay Search. */
 export const AUDIENCE_ORIGINS = ["existing", "new", "net-new"] as const;
@@ -97,6 +136,10 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
   const rows = body.split("\n").filter((l) => /^\|/.test(l.trim()) && !/^\|\s*-/.test(l.trim()) && !/^\|\s*role\s*\|/i.test(l.trim()));
   if (!rows.length) {
     errors.push('plan.md "## Audiences" needs a table: Role | Audience | Origin | Expected count');
+    return;
+  }
+  if (audiencesUnavailable(dir)) {
+    checkDataPlan(dir, rows, errors);
     return;
   }
   let known: Set<string> | null = null;
@@ -135,14 +178,61 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
   }
 }
 
+/**
+ * The `## Audiences` table on a plan without Audiences: where the workflow's records come from (a CSV or
+ * webhook trigger, a schedule, Find leads), which factory suppression lists it applies (each becomes a
+ * `[GREENWARE] suppress: <name>` code node), and the run export it writes results to.
+ */
+function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
+  const cellsOf = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
+  const lists = join(dir, ".greenware", "context", "client", "suppression");
+  let source = false;
+  let exported = false;
+  for (const row of rows) {
+    const [role = "", what = "", origin = ""] = cellsOf(row);
+    const r = role.toLowerCase();
+    const kind = /^[\s`*_]*([a-z-]+)/i.exec(origin)?.[1]?.toLowerCase() ?? "";
+    if (!NO_AUDIENCE_ROLES.includes(r as (typeof NO_AUDIENCE_ROLES)[number])) {
+      errors.push(`plan.md "## Audiences": role "${role}" needs Audiences, which this client's plan doesn't include; use ${NO_AUDIENCE_ROLES.join(", ")}`);
+      continue;
+    }
+    if (!NO_AUDIENCE_ORIGINS.includes(kind as (typeof NO_AUDIENCE_ORIGINS)[number])) {
+      errors.push(`plan.md "## Audiences": without Audiences, the origin of "${what}" must start with ${NO_AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
+      continue;
+    }
+    if (/audseg_/.test(what)) errors.push(`plan.md "## Audiences": "${what}" is an audience, which this client's plan can't read`);
+    if (r === "source") source = true;
+    if (r === "output" && kind === "export") exported = true;
+    if (r === "suppression") {
+      const name = /suppression\/([a-z0-9][a-z0-9-]*)/.exec(what)?.[1];
+      if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression)`);
+      else if (!name || !existsSync(join(lists, `${name}.csv`))) {
+        errors.push(`plan.md "## Audiences": suppression "${what}" must name a saved list as suppression/<name> (from gw client suppression <client> <name> --csv <file>)`);
+      }
+    }
+  }
+  if (!source) errors.push('plan.md "## Audiences" has no source (what the workflow runs on: csv, webhook, schedule or search)');
+  if (!exported) errors.push(`plan.md "## Audiences" needs an output row with origin export (${RESULTS_EXPORT})`);
+  const prereqs = join(dir, "prereqs.json");
+  try {
+    const p = JSON.parse(readFileSync(prereqs, "utf8")) as { audiences?: unknown[]; fields?: unknown[] };
+    if (p.audiences?.length) errors.push("prereqs.json: lists audiences, which this client's Clay plan can't create; leave audiences empty");
+    if (p.fields?.length) errors.push("prereqs.json: lists Audiences fields, which this client's Clay plan can't create; leave fields empty");
+  } catch {
+    /* the schema check reports a missing or broken prereqs.json */
+  }
+}
+
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig): string[] {
   const errors: string[] = [];
   switch (stage) {
-    case "decompose":
+    case "decompose": {
       checkHeadings(dir, "breakdown.md", errors);
-      checkJson(dir, "breakdown.json", Breakdown, errors);
+      const b = checkJson(dir, "breakdown.json", Breakdown, errors);
+      if (b) checkDestinations(dir, b.destinations, errors);
       break;
+    }
     case "clarify": {
       const q = checkJson(dir, "questions.json", QuestionsFile, errors);
       if (q) {
@@ -187,10 +277,15 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       break;
     }
-    case "build":
+    case "build": {
       checkHeadings(dir, "build.md", errors);
-      checkJson(dir, "build.json", BuildRecord, errors);
+      const b = checkJson(dir, "build.json", BuildRecord, errors);
+      // Without Audiences the run export is the destination: it reads the [GREENWARE] result node's output.
+      if (b && audiencesUnavailable(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
+        errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
+      }
       break;
+    }
     case "verify": {
       checkHeadings(dir, "verification.md", errors);
       const v = checkJson(dir, "verification.json", Verification, errors);

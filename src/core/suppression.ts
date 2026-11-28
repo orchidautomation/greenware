@@ -1,0 +1,169 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { nowIso, writeAtomic } from "./fsutil.ts";
+
+/**
+ * Suppression lists (`gw client suppression`): who a play must never reach, kept in the factory as a
+ * normalized CSV, for workspaces whose plan has no Audiences to hold a suppression segment. Build turns each
+ * list into a `[GREENWARE] suppress: <name>` code node, generated here, so the list reaches Clay through a
+ * workflow primitive and nobody builds a table by hand. Lists are client data: the factory's .gitignore
+ * keeps them out of git.
+ */
+
+export type SuppressionKind = "domain" | "email";
+
+export interface SuppressionList {
+  name: string;
+  kind: SuppressionKind;
+  values: string[];
+  /** Rows that held no usable domain or email. */
+  skipped: number;
+  source: string;
+}
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A code node runs in 1 s; a list much past this belongs in Audiences, or split across nodes (to verify). */
+export const MAX_SUPPRESSION_ENTRIES = 10_000;
+const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const EMAIL = /^[^\s@,;]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const COLUMNS: Record<SuppressionKind, string[]> = {
+  domain: ["domain", "company domain", "website", "company website", "url"],
+  email: ["email", "email address", "work email"],
+};
+
+/** Parse CSV text (RFC 4180 quoting) into rows of cells. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+/** "https://www.Acme.com/pricing" → "acme.com"; null when it isn't a domain. */
+export function normalizeSuppressionDomain(v: string): string | null {
+  const d = v
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/[/?#:].*$/, "");
+  return DOMAIN.test(d) ? d : null;
+}
+
+export function normalizeSuppressionEmail(v: string): string | null {
+  const e = v.trim().toLowerCase().replace(/^mailto:/, "");
+  return EMAIL.test(e) ? e : null;
+}
+
+/**
+ * Read a CSV into a suppression list: the named column, or the first header that looks like a domain or
+ * email column. Values are normalized and deduplicated; rows without a usable value are counted, not kept.
+ */
+export function readSuppressionCsv(name: string, file: string, opts: { column?: string } = {}): SuppressionList {
+  if (!NAME.test(name)) throw new FactoryError(`Suppression list names are lowercase letters, digits and dashes (got "${name}").`);
+  if (!existsSync(file)) throw new FactoryError(`No such file: ${file}`);
+  const [header, ...rows] = parseCsv(readFileSync(file, "utf8"));
+  if (!header) throw new FactoryError(`${file} is empty.`);
+  const heads = header.map((h) => h.trim().toLowerCase());
+  let col = -1;
+  let kind: SuppressionKind | null = null;
+  if (opts.column) {
+    col = heads.indexOf(opts.column.trim().toLowerCase());
+    if (col < 0) throw new FactoryError(`${basename(file)} has no column "${opts.column}". Columns: ${header.join(", ")}`);
+    kind = rows.some((r) => (r[col] ?? "").includes("@")) ? "email" : "domain";
+  } else {
+    for (const k of ["domain", "email"] as const) {
+      const i = heads.findIndex((h) => COLUMNS[k].includes(h));
+      if (i >= 0) {
+        col = i;
+        kind = k;
+        break;
+      }
+    }
+    if (col < 0) throw new FactoryError(`${basename(file)} has no domain or email column (${header.join(", ")}). Name one with --column.`);
+  }
+  const norm = kind === "email" ? normalizeSuppressionEmail : normalizeSuppressionDomain;
+  const values = new Set<string>();
+  let skipped = 0;
+  for (const r of rows) {
+    const v = norm(r[col] ?? "");
+    if (v) values.add(v);
+    else skipped++;
+  }
+  if (!values.size) throw new FactoryError(`${basename(file)} has no usable ${kind === "email" ? "emails" : "domains"} in column "${header[col]}".`);
+  if (values.size > MAX_SUPPRESSION_ENTRIES) {
+    throw new FactoryError(`${values.size} entries is more than a code node should hold (${MAX_SUPPRESSION_ENTRIES}). Split the list, or keep it in Audiences on a plan that has them.`);
+  }
+  return { name, kind: kind!, values: [...values].sort(), skipped, source: basename(file) };
+}
+
+/**
+ * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s
+ * limit. Input `domain` (or `email`); outputs `suppressed` (boolean) and `key` (the normalized value).
+ */
+export function suppressionCode(list: SuppressionList): string {
+  const input = list.kind;
+  const norm =
+    list.kind === "email"
+      ? `    v = (value or "").strip().lower()\n    return v[7:] if v.startswith("mailto:") else v`
+      : `    v = (value or "").strip().lower()\n    for p in ("https://", "http://"):\n        if v.startswith(p):\n            v = v[len(p):]\n    if v.startswith("www."):\n        v = v[4:]\n    for sep in "/?#:":\n        v = v.split(sep)[0]\n    return v`;
+  return [
+    `# [GREENWARE] suppress: ${list.name} · ${list.values.length} ${list.kind}s from ${list.source}`,
+    "# Generated by `gw client suppression`. Change the list there, then rebuild; never edit this node by hand.",
+    `SUPPRESSED = frozenset(${JSON.stringify(list.values)})`,
+    "",
+    "def _norm(value):",
+    norm,
+    "",
+    "def handler(context):",
+    `    key = _norm(context.get_input("${input}"))`,
+    `    return {"suppressed": key in SUPPRESSED, "key": key}`,
+    "",
+  ].join("\n");
+}
+
+/** Save a confirmed list: clients/<id>/suppression/<name>.csv plus the code node it becomes (<name>.py). */
+export function saveSuppressionList(f: Factory, clientId: string, list: SuppressionList, by = process.env.USER ?? "unknown"): { csv: string; code: string } {
+  loadClient(f, clientId);
+  const dir = join(clientDir(f, clientId), "suppression");
+  const csv = join(dir, `${list.name}.csv`);
+  const code = join(dir, `${list.name}.py`);
+  // Client data: ignored by git even in factories made before gw init's .gitignore listed this folder.
+  writeAtomic(join(dir, ".gitignore"), "*\n");
+  writeAtomic(csv, `${list.kind}\n${list.values.join("\n")}\n`);
+  writeAtomic(code, suppressionCode(list));
+  writeAtomic(join(dir, `${list.name}.json`), `${JSON.stringify({ name: list.name, kind: list.kind, entries: list.values.length, skipped: list.skipped, source: list.source, by, at: nowIso() }, null, 2)}\n`);
+  return { csv, code };
+}
+
+/** The client's saved suppression lists, by name. */
+export function suppressionLists(f: Factory, clientId: string): string[] {
+  const dir = join(clientDir(f, clientId), "suppression");
+  return existsSync(dir) ? readdirSync(dir).filter((x) => x.endsWith(".csv")).map((x) => x.slice(0, -4)).sort() : [];
+}
