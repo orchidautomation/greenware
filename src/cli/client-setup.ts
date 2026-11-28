@@ -3,35 +3,124 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { ProposedStandards } from "../core/standards.ts";
-import { onboardClient, pinWorkspace } from "../core/onboard.ts";
+import { confirmWorkspace, loginWorkspaces, onboardClient, pinWorkspace, type SignedInWorkspace, workspaceMismatch } from "../core/onboard.ts";
+import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
 
 type Log = (line: string) => void;
+
+export interface LoginOptions {
+  log?: Log;
+  /** Asks the person at the keyboard; without it, anything that needs a person fails with the flag to pass instead. */
+  ask?: (prompt: string) => Promise<string | null>;
+  /** The workspace to pin, when the client's login is signed in to several (`--workspace <id>`). */
+  workspace?: string;
+  /** Pin a workspace whose name doesn't look like the client's without asking (`--yes`). */
+  yes?: boolean;
+}
+
+function signIn(f: Factory, c: ClientConfig, log: Log): void {
+  if (!clayVersion()) throw new FactoryError("The Clay CLI isn't installed. Run `gw start`, or install it: bun add -g @clay-run/cli");
+  log(`Sign in to ${c.name ?? c.id}'s Clay workspace. A browser code follows; this login is used only for ${c.id}.`);
+  const r = spawnSync(clayBin(), ["login", "--device"], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, stdio: "inherit" });
+  if (r.status !== 0) throw new FactoryError(`Clay sign-in didn't finish. Try again: gw client login ${c.id}`);
+}
+
+/**
+ * Point the client's own login at another of its signed-in workspaces. A person at the terminal does this,
+ * like `clay login`; clayx refuses `workspaces switch` to everyone else, so agents never move a login.
+ */
+function switchWorkspace(f: Factory, c: ClientConfig, workspaceId: string): void {
+  if (f.config.clay === "twin") throw new FactoryError("The twin has one workspace; there is nothing to switch to.");
+  const r = spawnSync(clayBin(), ["workspaces", "switch", workspaceId], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, encoding: "utf8" });
+  if (r.status !== 0) throw new FactoryError(`Couldn't switch ${c.id}'s Clay login to ${workspaceId}: ${(r.stderr ?? "").trim().slice(0, 200)}`);
+}
+
+const label = (w: { id: string; name: string | null }) => `${w.id}${w.name ? ` (${w.name})` : ""}`;
+
+/**
+ * Which signed-in workspace the client should use: the pinned one, --workspace, the person's pick among
+ * several, or the only one. Returns how many workspaces the login is signed in to.
+ */
+async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, log: Log): Promise<number> {
+  if (opts.workspace && c.clayWorkspaceId && opts.workspace !== c.clayWorkspaceId) {
+    throw new FactoryError(`${c.id} is already pinned to workspace ${c.clayWorkspaceId}. To move it, fix clayWorkspaceId in client.yaml first.`);
+  }
+  const { active, all } = loginWorkspaces(f, c.id);
+  const want = opts.workspace ?? c.clayWorkspaceId;
+  let target: SignedInWorkspace | undefined;
+  if (want) {
+    target = all.find((w) => w.id === want);
+    if (!target) {
+      throw new FactoryError(
+        c.clayWorkspaceId
+          ? `${c.id} is pinned to workspace ${want}, but its Clay login isn't signed in to it (signed in: ${all.map(label).join(", ")}). Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`
+          : `${c.id}'s Clay login isn't signed in to ${want}. Signed in: ${all.map(label).join(", ")}`,
+      );
+    }
+  } else if (all.length > 1) {
+    const list = all.map((w, i) => `  ${i + 1}. ${label(w)}${w.active ? " (active)" : ""}`).join("\n");
+    if (!opts.ask) throw new FactoryError(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}\nChoose one: gw client login ${c.id} --workspace <id>`);
+    log(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}`);
+    const n = all.findIndex((w) => w.active) + 1;
+    const answer = ((await opts.ask(`Which one is ${c.name}'s? [${n}] › `)) ?? "").trim();
+    target = answer ? (all[Number(answer) - 1] ?? all.find((w) => w.id === answer)) : active;
+    if (!target) throw new FactoryError(`"${answer}" isn't one of the listed workspaces. Nothing was pinned.`);
+  }
+  if (target && target.id !== active.id) {
+    switchWorkspace(f, c, target.id);
+    log(`Switched ${c.id}'s Clay login to ${label(target)}.`);
+  }
+  return all.length;
+}
+
+/**
+ * Choose, check and pin the client's workspace once its login is signed in. A workspace whose name doesn't
+ * look like the client's (a personal workspace, or no shared name) is pinned only after a person confirms
+ * it, and the confirmation is kept in client.yaml so it is asked once.
+ */
+export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOptions = {}): Promise<{ id: string; name?: string }> {
+  const log = opts.log ?? console.log;
+  const c = loadClient(f, id);
+  const several = (await chooseWorkspace(f, c, opts, log)) > 1;
+  const { active } = loginWorkspaces(f, id);
+  const doubt = c.clayWorkspaceConfirmed ? null : workspaceMismatch(f, c, active.name);
+  if (doubt) {
+    log(`! ${label(active)} may not be ${c.name}'s workspace: ${doubt}. Every play for ${id} would read and build there.`);
+    let ok = opts.yes === true;
+    if (!ok && opts.ask) ok = /^y(es)?$/i.test(((await opts.ask(`Pin it to ${id} anyway? [y/N] › `)) ?? "").trim());
+    if (!ok) {
+      throw new FactoryError(
+        opts.ask
+          ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.`
+          : `Not pinned: ${label(active)} may not be ${c.name}'s workspace (${doubt}). If it is, run gw client login ${id}${several ? ` --workspace ${active.id}` : ""} --yes.`,
+      );
+    }
+  }
+  const { workspace } = pinWorkspace(f, id);
+  if (doubt) confirmWorkspace(f, id);
+  log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${doubt ? ", confirmed as theirs" : ""}`);
+  return workspace;
+}
 
 /**
  * Sign a client in to Clay and pin its workspace, in one step. Each client has its own Clay login
  * (CLAY_CONFIG_HOME under the client folder). Already signed in: just pins. Twin mode: just pins.
  */
-export function clientLogin(f: Factory, id: string, log: Log = console.log): { id: string; name?: string } {
+export async function clientLogin(f: Factory, id: string, opts: LoginOptions = {}): Promise<{ id: string; name?: string }> {
+  const log = opts.log ?? console.log;
   const c = loadClient(f, id);
   if (f.config.clay !== "twin") {
     let signedIn = false;
     try {
-      pinWorkspace(f, id);
+      loginWorkspaces(f, id);
       signedIn = true;
     } catch (e) {
       if (!(e instanceof FactoryError) || !/not signed in/.test(e.message)) throw e;
     }
-    if (!signedIn) {
-      if (!clayVersion()) throw new FactoryError("The Clay CLI isn't installed. Run `gw start`, or install it: bun add -g @clay-run/cli");
-      log(`Sign in to ${c.name ?? id}'s Clay workspace. A browser code follows; this login is used only for ${id}.`);
-      const r = spawnSync(clayBin(), ["login", "--device"], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, stdio: "inherit" });
-      if (r.status !== 0) throw new FactoryError(`Clay sign-in didn't finish. Try again: gw client login ${id}`);
-    }
+    if (!signedIn) signIn(f, c, log);
   }
-  const { workspace } = pinWorkspace(f, id);
-  log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}`);
-  return workspace;
+  return pinClientWorkspace(f, id, { ...opts, log });
 }
 
 /** Everything `gw client research` does: company and workspace research, workspace facts, the function shortlist. */
@@ -57,9 +146,10 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
   );
   log(`  Research brief: ${r.briefPath}`);
   log(`  Evidence:       ${r.workDir}`);
-  const { refreshWorkspace } = await import("../core/workspace.ts");
-  await refreshWorkspace(f, id);
+  const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
+  const note = audiencesNote(await refreshWorkspace(f, id));
   log(`  Workspace facts: ${join(dir, "workspace.json")}`);
+  if (note) log(`  ! ${note}`);
   if (!opts.skipFunctions) {
     log("");
     await runShortlist(f, id, opts.model, false, log);

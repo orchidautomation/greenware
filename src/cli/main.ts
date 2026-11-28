@@ -29,7 +29,9 @@ Usage:
   gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
                                     onboard: read the workspace (read-only) and research the company,
                                     then write CLAUDE.md (or CLAUDE.proposed.md) and research/brief.md
-  gw client login <id>              sign the client in to its Clay workspace and pin it
+  gw client login <id> [--workspace <id>] [--yes]
+                                    sign the client in to its Clay workspace and pin it (--workspace picks one of
+                                    several signed in; --yes pins one whose name doesn't look like the client's)
   gw client pin <id>                pin the workspace the client's Clay login resolves to
   gw client functions <id> [--model <m>] [--force]
                                     shortlist the workspace's Clay functions: which to reuse for
@@ -96,7 +98,7 @@ function parseArgs(argv: string[]): Parsed {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--") && !["no-run", "defaults", "json", "watch", "drive", "keep-contact", "skip-functions", "force", "approve", "accept"].includes(key)) {
+      if (next !== undefined && !next.startsWith("--") && !["no-run", "defaults", "json", "watch", "drive", "keep-contact", "skip-functions", "force", "approve", "accept", "yes"].includes(key)) {
         flags[key] = next;
         i++;
       } else flags[key] = true;
@@ -276,7 +278,13 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "login") {
-        clientLogin(f, need(id, "client id"));
+        const { ttyAsker } = await import("./tty.ts");
+        const asker = process.stdin.isTTY ? ttyAsker() : undefined;
+        try {
+          await clientLogin(f, need(id, "client id"), { workspace: str(flags.workspace), yes: flags.yes === true, ask: asker?.question });
+        } finally {
+          asker?.close();
+        }
         console.log(`Next: gw client research ${id}`);
         return 0;
       }
@@ -292,9 +300,14 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "refresh") {
-        const { refreshWorkspace } = await import("../core/workspace.ts");
+        const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
         const w = await refreshWorkspace(f, need(id, "client id"));
         const n = (o: Record<string, unknown[]>) => Object.values(o).reduce((a, x) => a + x.length, 0);
+        const note = audiencesNote(w);
+        if (note) {
+          console.log(`${id}: ${note} → ${join(f.root, "clients", id!, "workspace.json")}`);
+          return 0;
+        }
         console.log(
           `${id}: ${Object.entries(w.recordCounts).map(([k, v]) => `${k} ${v ?? "?"}`).join(", ")}; ${n(w.audiences)} saved audiences; ${n(w.fields)} fields → ${join(f.root, "clients", id!, "workspace.json")}`,
         );

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { currentDecisions } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, loadClient } from "./factory.ts";
+import { workspaceMismatch } from "./onboard.ts";
 import { loadStandards } from "./standards.ts";
 
 /**
@@ -22,6 +23,15 @@ export interface ReadinessItem {
 /** The standards every client should have; plays stop mid-build when these are left to chance. */
 export const CORE_STANDARDS = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
 
+/** "Audiences unavailable on this Clay plan" when the last refresh recorded it; unreadable files say nothing. */
+function workspaceNote(path: string): string | null {
+  try {
+    return (JSON.parse(readFileSync(path, "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable === false ? "Audiences unavailable on this Clay plan" : null;
+  } catch {
+    return null;
+  }
+}
+
 function ageDays(path: string): number {
   return Math.floor((Date.now() - statSync(path).mtimeMs) / 86_400_000);
 }
@@ -34,13 +44,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const add = (i: ReadinessItem) => items.push(i);
 
   add({ key: "domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
+  // A pinned workspace whose name doesn't look like the client's waits for a person to confirm it at login.
+  const doubt = c.clayWorkspaceId && c.clayWorkspaceName !== undefined && !c.clayWorkspaceConfirmed ? workspaceMismatch(f, c, c.clayWorkspaceName) : null;
+  const pinnedAs = c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}${c.clayWorkspaceName ? ` (${c.clayWorkspaceName})` : ""}` : "not pinned";
   add({
     key: "login",
     title: "Clay login, workspace pinned",
     required: true,
-    state: c.clayWorkspaceId ? "done" : "missing",
-    detail: c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}` : "not pinned",
-    next: c.clayWorkspaceId ? undefined : `gw client login ${clientId}`,
+    state: !c.clayWorkspaceId ? "missing" : doubt ? "pending" : "done",
+    detail: doubt ? `${pinnedAs}: ${doubt}; confirm it's ${c.name}'s` : pinnedAs,
+    next: !c.clayWorkspaceId || doubt ? `gw client login ${clientId}` : undefined,
   });
   const claude = has("CLAUDE.md") ? readFileSync(join(dir, "CLAUDE.md"), "utf8") : "";
   const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);
@@ -55,12 +68,13 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
   add({ key: "brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
+  const note = has("workspace.json") ? workspaceNote(join(dir, "workspace.json")) : null;
   add({
     key: "workspace",
     title: "Workspace facts (audiences, record counts, field ids)",
     required: true,
     state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
-    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old` : "none",
+    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}` : "none",
     next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
   add({

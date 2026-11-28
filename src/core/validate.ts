@@ -103,10 +103,13 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
   const ws = join(dir, ".greenware", "context", "client", "workspace.json");
   if (existsSync(ws)) {
     try {
-      const w = JSON.parse(readFileSync(ws, "utf8")) as { audiences?: Record<string, Array<{ id: string }>> };
-      known = new Set(Object.values(w.audiences ?? {}).flatMap((a) => a.map((x) => x.id)));
-      const res = join(dir, ".greenware", "context", "client", "resources.json");
-      if (existsSync(res)) for (const r of (JSON.parse(readFileSync(res, "utf8")) as { resources?: Array<{ id: string }> }).resources ?? []) known.add(r.id);
+      const w = JSON.parse(readFileSync(ws, "utf8")) as { audiences?: Record<string, Array<{ id: string }>>; audiencesAvailable?: boolean };
+      // A plan without Audiences leaves the list empty because it couldn't be read: there is nothing to check ids against.
+      if (w.audiencesAvailable !== false) {
+        known = new Set(Object.values(w.audiences ?? {}).flatMap((a) => a.map((x) => x.id)));
+        const res = join(dir, ".greenware", "context", "client", "resources.json");
+        if (existsSync(res)) for (const r of (JSON.parse(readFileSync(res, "utf8")) as { resources?: Array<{ id: string }> }).resources ?? []) known.add(r.id);
+      }
     } catch {
       known = null;
     }
