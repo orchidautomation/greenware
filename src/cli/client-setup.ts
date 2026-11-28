@@ -51,8 +51,13 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
   let target: SignedInWorkspace | undefined;
   if (want) {
     target = all.find((w) => w.id === want);
-    // Pinned to a workspace this login isn't signed in to: pinWorkspace explains the mismatch.
-    if (!target && !c.clayWorkspaceId) throw new FactoryError(`${c.id}'s Clay login isn't signed in to ${want}. Signed in: ${all.map(label).join(", ")}`);
+    if (!target) {
+      throw new FactoryError(
+        c.clayWorkspaceId
+          ? `${c.id} is pinned to workspace ${want}, but its Clay login isn't signed in to it (signed in: ${all.map(label).join(", ")}). Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`
+          : `${c.id}'s Clay login isn't signed in to ${want}. Signed in: ${all.map(label).join(", ")}`,
+      );
+    }
   } else if (all.length > 1) {
     const list = all.map((w, i) => `  ${i + 1}. ${label(w)}${w.active ? " (active)" : ""}`).join("\n");
     if (!opts.ask) throw new FactoryError(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}\nChoose one: gw client login ${c.id} --workspace <id>`);

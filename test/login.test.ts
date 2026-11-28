@@ -101,6 +101,16 @@ test("a pinned client never moves to another workspace from login", async () => 
   await expect(clientLogin(t.f, "initech", { log: () => {}, workspace: "ws_two" })).rejects.toThrow("already pinned to workspace ws_ini");
 });
 
+test("a client pinned to a workspace its login isn't signed in to is refused before any question", async () => {
+  signedIn({ ws_me: "Brandon's Personal Workspace" });
+  const { saveClient } = await import("../src/core/factory.ts");
+  saveClient(t.f, { ...loadClient(t.f, "initech"), clayWorkspaceId: "ws_ini" });
+  const a = answers(["y"]);
+  await expect(clientLogin(t.f, "initech", { log: () => {}, ask: a.ask })).rejects.toThrow("pinned to workspace ws_ini, but its Clay login isn't signed in to it");
+  expect(a.asked).toEqual([]);
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_ini");
+});
+
 test("the ownership check: shared names pass, personal and unrelated names don't, the twin always passes", () => {
   t = tempFactory();
   const c = { ...loadClient(t.f, "acme"), name: "Acme", domain: "acmecorp.com" };
