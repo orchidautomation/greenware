@@ -10,6 +10,7 @@ There are two repositories, and they hold very different things.
 - **Checks before every push:** `bun run check` (typecheck and tests). Anything touching `src/clay/**` or gates is Critical: run `/security-review` on the stack before a PR leaves draft.
 - **Never commit client data:** no Clay logins, holdouts, ledgers, `.env` files or client folders. Client names appear only as examples.
 - **Releases:** `scripts/release.sh vX.Y.Z` (maintainers) tags `main` and publishes a GitHub release with `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download. `greenware.sh` (the `site/` folder, on Vercel) redirects `curl` to the latest release's `install.sh` and browsers to this repo, so it never needs a redeploy for a release.
+- **Docs:** this site is `docs/` (content) and `docs-site/` (the Blume config). A push to `main` that touches either redeploys it; `cd docs-site && bun run validate` checks links first.
 
 ## 2. Your factory folder (for example `~/factory`)
 It's worth versioning, because play artifacts are your audit trail ("what did we approve, and why?"). Keep it in its **own private repo**, separate from the tool.
@@ -25,6 +26,7 @@ gh repo create <you>/<agency>-factory --private --source . --push
 |---|---|
 | `clients/*/.clay/` | Clay logins |
 | `clients/*/gold/` | holdouts: often personal data, and only Verify may see them |
+| `clients/*/suppression/` | suppression lists for [workspaces without Audiences](/guides/no-audiences): customer and do-not-contact domains or emails |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache and shim |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |

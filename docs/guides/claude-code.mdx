@@ -42,6 +42,6 @@ Each skill's `allowed-tools` limits it to those `gw` commands, so a skill can't 
 
 Stage agents run with `--disable-slash-commands`: your skills and slash commands are noise to them, and they can't run them anyway. Only your MCP servers load for stages, and only the ones `agents.mcpAllow` allows run. See the [security model](/reference/security).
 
-:::note[Landing in the next release]
-Plugin awareness of new releases (the skills noticing when `gw` is out of date and offering `gw upgrade`) is in review and not merged yet.
+:::note[In review, not merged: update awareness (PR #18)]
+A change in review adds a SessionStart hook to the plugin: when a newer Greenware is out, Claude learns about it at the start of a session and offers to run `gw upgrade`. Stage agent sessions stay silent. Not in 0.7.0.
 :::

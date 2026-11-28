@@ -1,0 +1,9 @@
+# The docs project (greenware-docs) deploys from the repo root with Root Directory docs-site.
+# Upload only what the docs build reads.
+/*
+!/docs
+!/docs-site
+/docs-site/node_modules
+/docs-site/dist
+/docs-site/.blume
+/docs-site/.vercel

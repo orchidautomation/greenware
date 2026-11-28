@@ -148,6 +148,6 @@ gw update v0.7.0     # pin one
 
 `gw update` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` pulls `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. Plays already running keep the code they started with; `gw version` shows the new one.
 
-:::note[Landing in the next release]
-`gw upgrade` (an alias of `gw update`), `gw version --check [--json]`, a once-a-day notice when a newer release exists, a `gw doctor` line for it, and update awareness in the Claude Code plugin are in review and not merged yet. This page will cover them once they ship.
+:::note[In review, not merged: update notices (PR #18)]
+A change in review adds `gw upgrade` (an alias of `gw update`), `gw update --check` and `gw version --check [--json]`, a one-line notice after interactive commands when a newer release is out (checked against GitHub at most once a day, silent offline, never in stage agents, off with `GW_NO_UPDATE_CHECK=1`), a `gw doctor` line for it, and a Claude Code hook so Claude offers `gw upgrade`. None of it is in 0.7.0; this page will cover it once it ships.
 :::

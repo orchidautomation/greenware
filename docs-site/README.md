@@ -14,10 +14,16 @@ Navigation comes from the folders under `docs/` and their `meta.ts` files. A new
 
 ## Deploy
 
-Vercel project `greenware-docs` (Root Directory `docs-site`, Node 22). It's deployed from the **repository root**, so the upload includes `../docs`:
+Vercel project `greenware-docs` (Root Directory `docs-site`, Node 22, Bun install), connected to this GitHub repository:
+
+- **A push to `main` redeploys production** through Vercel's Git integration. Pull requests and branches get preview deployments (behind Vercel login).
+- The Ignored Build Step (`git diff --quiet HEAD^ HEAD -- . ../docs`) skips the build when a commit touches neither `docs/` nor `docs-site/`.
+- `.vercelignore` at the repo root uploads only `docs/` and `docs-site/`.
+
+By hand, from the **repository root** (so the upload includes `../docs`):
 
 ```bash
-vercel link --project greenware-docs   # once, from the repo root
+vercel link --project greenware-docs   # once
 vercel deploy                          # preview
 vercel deploy --prod                   # production
 ```

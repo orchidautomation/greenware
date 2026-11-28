@@ -62,8 +62,8 @@ Which Claude model each tier of stage runs on. Values are anything Claude Code's
 
 `gw client research --model <m>` and `gw client functions --model <m>` override the model for one run.
 
-:::note[Per-stage models: landing in the next release]
-A change in review extends `models:` to accept any stage id (`build: opus`) and keys for onboarding, the function shortlist and the maestro, with a stage key winning over its tier, plus a `gw models` command that prints the resolved model and effort for every stage. It isn't merged yet; until it is, `models` takes only `strong` and `mid`.
+:::note[In review, not merged: per-stage models (PR #17)]
+A change in review lets `models` take the same keys as `agents.effort`: `strong`, `mid`, any agent stage (`decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document`), and `onboarding`, `shortlist` and `maestro` for the agents outside the pipeline. An agent's own key beats its tier's, an unknown key such as `verfy` fails loading with the valid keys listed, and `gw models` prints each agent's model and effort and which key set it. Until it merges, `models` takes only `strong` and `mid`, and `agents.effort` takes tiers and stage ids.
 :::
 
 ### agents
@@ -72,7 +72,7 @@ A change in review extends `models:` to accept any stage id (`build: opus`) and 
 | --- | --- | --- |
 | `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools agents may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Agents load your MCP servers, but only these run. Leave out connectors that send or write (mail, LinkedIn, CRM) |
 | `agents.mcpStages` | `[research]` | Stages that get the `mcpAllow` tools. A stage that can build, spend or publish in Clay never gets them, even if listed, and a stage that has them can't read record contents from Clay. See the [security model](/reference/security#web-tools-and-record-contents) |
-| `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per tier (`strong`, `mid`) or per stage id (`build`, `verify`, …). A stage key wins over its tier. Values: `low`, `medium`, `high`, `xhigh`, `max`. Lower effort thinks less per turn: faster and cheaper |
+| `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per tier (`strong`, `mid`) or per stage id (`build`, `verify`, …). A stage key wins over its tier. Values: `low`, `medium`, `high`, `xhigh`, `max`. Lower effort thinks less per turn: faster and cheaper. Client research uses `research` (else `strong`), the function shortlist uses `mid`, and the maestro runs at Claude Code's default |
 
 ```yaml
 agents:
