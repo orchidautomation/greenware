@@ -535,11 +535,11 @@ describe("denials are actionable", () => {
     const client = loadClient(t.f, "acme");
     const e = errorOf(clayx(["workflows", "create", "--name", "x"], { factory: t.f, client, stage: "research", mode: "twin" }));
     expect(e.code).toBe("stage_permission_denied");
-    expect(e.message).toContain("stage research may run read Clay commands");
+    expect(e.message).toContain("stage research may run read/sizing Clay commands");
     expect(e.details).toMatchObject({
       stage: "research",
       class: "build",
-      allowedClasses: ["read"],
+      allowedClasses: ["read", "sizing"],
       permittedStages: ["build", "verify"],
       retryable: false,
     });

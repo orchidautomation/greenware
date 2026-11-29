@@ -8,10 +8,10 @@ import type { Runner, StageContext } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson } from "./fsutil.ts";
-import { nextStage, PIPELINE, stageDef } from "./pipeline.ts";
+import { nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
-import { Breakdown, type Outcome, type PlayState, type StageId } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -32,13 +32,14 @@ import {
   waitForExitSync,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { checkSegmentCount } from "./segments.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -199,11 +200,18 @@ export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): P
 
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
-  const next = nextStage(play.stage);
+  const next = nextStage(play.stage, play.deliverable);
   if (!next) return setStatus(f, play, "done");
   const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
   if (def.gate === "A") {
+    if (play.deliverable === "segment") {
+      const dir = playDir(f, moved);
+      const { name, count: bounds } = readJson(join(dir, "segment.json"), SegmentContract);
+      const { count } = readJson(join(dir, "segment-count.json"), SegmentCount);
+      return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.`);
+    }
+    if (play.deliverable === "function") return setStatus(f, moved, "gate", "Gate A: review the function spec, standards, and test contract before building the draft");
     const dir = playDir(f, moved);
     const { needsRuling: ruling, blocked } = pendingRulings(f, moved);
     const reqs = loadRequirements(dir);
@@ -240,8 +248,9 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
+  const target = play.deliverable === "function" ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
-  return `Gate B: approve publishing ${snap?.workflowId ?? "the workflow"} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${coverage.requiresAcceptance ? ' · --accept-unverified "<reason>" required' : ""}${unchanged}`;
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${coverage.requiresAcceptance && play.deliverable === "workflow" ? ' · --accept-unverified "<reason>" required' : ""}${unchanged}`;
 }
 
 /** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
@@ -269,8 +278,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
   if (play.stage === "decompose") {
     const b = readJson(join(dir, "breakdown.json"), Breakdown);
-    play = savePlay(f, { ...play, blueprint: b.blueprint });
-    if (b.requestType !== "workflow") {
+    play = savePlay(f, { ...play, blueprint: b.blueprint, deliverable: b.requestType });
+    if (b.requestType === "one_off_search" || b.requestType === "routine") {
       return setStatus(
         f,
         play,
@@ -386,6 +395,9 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
   const title = stageDef(play.stage).title;
+  if (play.deliverable === "function" && lastAttempt(play)?.outcome !== "success") {
+    throw new FactoryError("Function testing did not complete successfully; retry Verify instead of accepting invalid or missing test evidence.");
+  }
   if (play.attempts.at(-1)?.outcome === "flawed" || (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play)))) {
     throw new FactoryError(`${title} did not produce a valid unchanged report; retry the stage before ruling on findings`);
   }
@@ -493,12 +505,12 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
 
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = loadPlay(f, ref);
-  const def = stageDef(play.stage);
+  const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
-  const order = PIPELINE.map((p) => p.id);
-  if (order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
+  const order = pipelineFor(play.deliverable).map((p) => p.id);
+  if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
     return setStatus(f, play, "blocked", "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
   }
   if (def.system) {
@@ -596,12 +608,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
-  let errors = validateStage(play.stage, ctx.dir, f.config, refString(play));
+  let errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+  if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
   if (!errors.length && play.stage === "build") {
     const started = play.attempts.at(-1)?.startedAt ?? nowIso();
     errors = postBuildChecks(f, play, started);
   }
-  if (!errors.length && play.stage === "verify") {
+  if (!errors.length && play.deliverable === "function" && play.stage === "verify") {
+    errors = postFunctionVerifyChecks(f, play, play.attempts.at(-1)!.startedAt);
+  } else if (!errors.length && play.stage === "verify") {
     try {
       errors = await verifyRunEvidence(f, play);
     } catch (e) {
@@ -652,9 +667,10 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   }
   let stage = play.stage;
   if (from) {
-    const order = PIPELINE.map((p) => p.id);
+    const route = pipelineFor(play.deliverable);
+    const order = route.map((p) => p.id);
     const target = order.indexOf(from);
-    const lastGate = Math.max(...PIPELINE.map((p, i) => (p.gate && i < order.indexOf(play.stage) ? i : -1)));
+    const lastGate = Math.max(...route.map((p, i) => (p.gate && i < order.indexOf(play.stage) ? i : -1)));
     if (target < 0 || target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
     if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate; reject at the gate instead`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);

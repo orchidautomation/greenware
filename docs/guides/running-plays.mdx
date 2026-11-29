@@ -5,7 +5,7 @@ sidebar:
   icon: play
 ---
 
-A play is one idea on its way to a live Clay workflow. You start it, answer what only you can answer, approve twice, and step in only when it stops for you. Every command takes the play as `<client>/<play>`.
+For a workflow play, you start it, answer what only you can answer, approve the plan and the tested draft, and step in only when it stops for you. Every command takes the play as `<client>/<play>`.
 
 ## Start a play
 
@@ -26,7 +26,11 @@ next: 2 questions are waiting for you → gw questions acme/lookalikes-01
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
 
-Decompose breaks the idea into a job, a trigger and destinations and matches it to a blueprint. Clarify then answers what it can from the client's context, standards, decisions and functions, and asks you only what blocks the plan.
+Decompose breaks the idea into a job, a trigger and destinations and matches it to a blueprint. Workflow plays continue to Clarify. Ask for a **saved segment of existing records** or a **reusable workflow function** to use a shorter native path instead. Run `gw show <client>/<play> --json` and use `next.review` to find the files for that gate. Rejecting Gate A on either path goes back to Spec; a revised contract needs fresh approval.
+
+For a segment, review the proposed filter and the measured count before approving. A missing count is never zero, an out-of-range count stops Spec, and an existing audience with the same name is not overwritten. If Clay doesn't confirm whether it created the segment, reconcile that name in Clay before trying again. For a function, review the input/output contract at Gate A, then the tested group, snapshot and unverified assertions at Gate B. The new function's ID is in `published.json`; the source workflow stays unpublished.
+
+If Clay holds a function conversion for a second approval, check the source group and snapshot in Clay before deciding that request. Then run `gw retry <client>/<play>` to read back the decision. Greenware won't submit a second conversion when the first result is uncertain. The workspace must have workflow functions enabled.
 
 ## Answer the questions
 

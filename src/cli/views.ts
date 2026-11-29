@@ -17,7 +17,7 @@ import type { PlayEvent, PlayState } from "../core/schemas.ts";
 /** Statuses where the play waits on someone; `waitingSince` is when it got there. */
 const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
 
-export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "plan.md", "workflow.mmd", "build.json", "snapshot.json", "verification.md", "audit.md", "published.json", "deliverables/README.md"];
+export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "build.json", "snapshot.json", "verification.md", "audit.md", "published.json", "deliverables/README.md"];
 
 /** `acme/p-01  Clarify · waiting_human · <message>` */
 export function playLine(play: PlayState): string {
@@ -107,7 +107,8 @@ export function showJson(f: Factory, play: PlayState) {
   return {
     ref: refString(play),
     stage: play.stage,
-    stageTitle: stageDef(play.stage).title,
+    stageTitle: stageDef(play.stage, play.deliverable).title,
+    deliverable: play.deliverable,
     status: play.status,
     statusMessage: play.statusMessage ?? null,
     idea: play.idea,

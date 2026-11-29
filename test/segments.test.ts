@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { prepareStageContext } from "../src/core/context.ts";
+import { clientDir, loadClient } from "../src/core/factory.ts";
+import { writeJson } from "../src/core/fsutil.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { SegmentContract } from "../src/core/schemas.ts";
+import { checkSegmentCount, saveSegment, validateSegmentContract } from "../src/core/segments.ts";
+import { parseGolden, setStandard } from "../src/core/standards.ts";
+import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+
+const oldBin = process.env.GW_CLAY_BIN;
+const oldScenario = process.env.GW_SCENARIO;
+let t: TempFactory;
+let dir: string;
+let contract: SegmentContract;
+const ref = { client: "acme", id: "approved-companies" };
+beforeEach(() => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "segment";
+  const play = createPlay(t.f, ref.client, "Save companies from the approved source.", ref);
+  savePlay(t.f, {
+    ...play, deliverable: "segment", stage: "spec", status: "running",
+    attempts: [{ stage: "spec", attempt: 1, startedAt: "2026-10-01", runId: "run-spec-1", runner: "scripted", errors: [] }],
+  });
+  dir = playDir(t.f, ref);
+  cpSync(join(SCRIPTED_DIR, "segment", "spec"), dir, { recursive: true });
+  contract = SegmentContract.parse(JSON.parse(readFileSync(join(dir, "segment.json"), "utf8")));
+});
+afterEach(() => {
+  if (oldScenario === undefined) delete process.env.GW_SCENARIO; else process.env.GW_SCENARIO = oldScenario;
+  if (oldBin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = oldBin;
+  t.cleanup();
+});
+
+function gate() {
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });
+}
+
+function fake(cases: string) {
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, cases);
+  t.f.config.clay = "live";
+}
+
+function creates() {
+  const log = join(clientDir(t.f, ref.client), "ledger.jsonl");
+  return readFileSync(log, "utf8").split("\n").filter((line) => line.includes('"args":["audiences","create"')).length;
+}
+
+test("the counted filter and entity are sent unchanged to create; retry reads back the same audience", () => {
+  const { filter, name } = contract;
+  const serialized = JSON.stringify(filter);
+  const saved = JSON.stringify({ name, id: "audseg_new", entityType: "companies", filter });
+  fake(`
+  "audiences records") [[ "$3" == search-count && "$4" == --entity-type && "$5" == companies && "$6" == --filter && "$7" == '${serialized}' && "$#" == 7 ]] || exit 2; echo '{"count":3}';;
+  "audiences list") echo '{"data":[]}';;
+  "audiences create") [[ "$3" == --entity-type && "$4" == companies && "$5" == --name && "$6" == '${name}' && "$7" == --filter && "$8" == '${serialized}' && "$#" == 8 ]] || exit 2; echo '${saved}';;
+  "audiences get") [[ "$3" == audseg_new ]] || exit 6; echo '${saved}';;`);
+  writeJson(join(dir, "segment.json"), { ...contract, count: { min: 3, max: 3 } });
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  expect(creates()).toBe(0);
+  expect(() => saveSegment(t.f, ref)).toThrow(/at gate_a/);
+  gate();
+  expect(saveSegment(t.f, ref)).toBe("audseg_new");
+  expect(saveSegment(t.f, ref)).toBe("audseg_new");
+  expect(creates()).toBe(1);
+  const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const counted = ledger.find((entry) => entry.args[2] === "search-count").args;
+  expect(JSON.parse(counted[6])).toEqual({
+    type: "GroupOp", combinationMode: "And", items: [{
+      type: "BinOp", key: "origin_source_id", dataPath: ["account_entity_field_values", "field", "origin_source_id"],
+      operator: "Equal", value: "2888755680", entityType: "ACCOUNT",
+    }],
+  });
+  expect(JSON.parse(readFileSync(join(dir, "segment-saved.json"), "utf8"))).toMatchObject({ id: "audseg_new", name, count: 3, mac: expect.any(String) });
+});
+
+test("waiting at the human gate grants no gw clay write; even the segment save path cannot update an audience", () => {
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  const options: ClayCallOptions = { factory: t.f, client: loadClient(t.f, ref.client), stage: "gate_a", play: ref, mode: "twin" };
+  const create = ["audiences", "create", "--entity-type", contract.entityType, "--name", contract.name, "--filter", JSON.stringify(contract.filter)];
+  for (const stage of ["human", "gate_a"] as const) {
+    const denied = clayx(create, { ...options, stage });
+    expect(denied.exitCode).toBe(77);
+    expect(denied.stderr).toContain("segment_gate_required");
+  }
+  const update = clayx(["audiences", "update", "audseg_other", "--filter", JSON.stringify(contract.filter)], { ...options, engineSegmentSave: true });
+  expect(update.exitCode).toBe(77);
+  expect(update.stderr).toContain("segment_gate_required");
+  expect(saveSegment(t.f, ref)).toMatch(/^audseg_twin_/);
+});
+
+test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, and invented criteria are refused", () => {
+  for (const edit of [
+    { name: "Other segment" }, { entityType: "deals" }, { filter: "all" }, { filter: {} },
+    { filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp" }] } },
+    { filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "GroupOp", items: [] }] } },
+    { count: { min: 4, max: 3 } }, { count: { min: -1, max: 2 } }, { count: { min: 1.5, max: 2 } },
+    { count: { max: 2 } }, { count: { min: 0 } }, { extraFilter: {} },
+  ]) {
+    writeJson(join(dir, "segment.json"), { ...contract, ...edit });
+    expect(validateSegmentContract(dir).join(" ")).toContain("segment.json");
+  }
+  rmSync(join(dir, "segment.json"));
+  expect(validateSegmentContract(dir)).toHaveLength(1);
+});
+
+test("no missing, out-of-range, failed, or malformed count can follow an earlier pass", () => {
+  const path = join(dir, "segment-count.json");
+  for (const [reply, failure] of [
+    [`echo '{"count":0}'`, "count 0 is outside"], [`echo '{"count":6}'`, "count 6 is outside"],
+    [`echo '{"count":"3"}'`, "count"], [`echo '{}'`, "count"], [`exit 3`, "exit 3"],
+  ]) {
+    fake(`"audiences records") echo '{"count":3}';;`);
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    fake(`"audiences records") ${reply};;`);
+    expect(checkSegmentCount(t.f, ref).join(" ")).toContain(failure!);
+    expect(existsSync(path)).toBe(false);
+  }
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/No signed segment-count/);
+  expect(creates()).toBe(0);
+});
+
+test("Gate A refuses tampered evidence, contract or spec, another run, another play, and a changed Clay mode", () => {
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  const path = join(dir, "segment-count.json");
+  const count = readFileSync(path, "utf8");
+  const spec = readFileSync(join(dir, "spec.md"), "utf8");
+  const rawContract = readFileSync(join(dir, "segment.json"), "utf8");
+  writeJson(path, { ...JSON.parse(count), count: 2 });
+  expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
+  writeFileSync(path, count);
+  for (const edit of [{ name: "[GREENWARE] Other" }, { entityType: "people" }, { filter: { ...contract.filter, items: [] } }, { count: { min: 0, max: 9 } }]) {
+    writeJson(join(dir, "segment.json"), { ...contract, ...edit });
+    expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
+  }
+  writeFileSync(join(dir, "segment.json"), rawContract);
+  writeFileSync(join(dir, "spec.md"), spec + "\nNew scope.");
+  expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
+  writeFileSync(join(dir, "spec.md"), spec);
+  fake(`"audiences create") exit 1;;`);
+  expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
+  t.f.config.clay = "twin";
+  const state = loadPlay(t.f, ref);
+  savePlay(t.f, { ...state, attempts: state.attempts.map((a) => ({ ...a, runId: "later-run" })) });
+  expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
+  const other = createPlay(t.f, ref.client, "Different saved segment");
+  const otherDir = playDir(t.f, other);
+  for (const file of ["segment.json", "segment-count.json", "spec.md"]) cpSync(join(dir, file), join(otherDir, file));
+  savePlay(t.f, { ...state, id: other.id });
+  expect(() => saveSegment(t.f, other)).toThrow(/signed segment count/);
+  expect(creates()).toBe(0);
+});
+
+test("applied standards require every same-entity golden; membership uses the counted filter and every page, not record contents", () => {
+  const standard = "customer.definition";
+  setStandard(t.f, ref.client, { key: standard, rule: "Include approved accounts, exclude others.", golden: [
+    parseGolden("companies:105=included"), parseGolden("companies:202=excluded"), parseGolden("people:400=excluded"),
+  ] });
+  prepareStageContext(t.f, loadPlay(t.f, ref));
+  writeFileSync(join(dir, "spec.md"), "## Standards\n| `customer.definition` | restrict to the approved source |\n");
+  const filter = JSON.stringify(contract.filter);
+  const pages = (final: string) => `
+    "audiences records")
+      [[ "$4" == --entity-type && "$5" == companies && "$6" == --filter && "$7" == '${filter}' ]] || exit 2
+      if [[ "$3" == search-count ]]; then echo '{"count":3}'
+      elif [[ "$3" == search-ids && "$8" == --limit && "$#" == 9 ]]; then echo '{"data":[101],"cursor":"second"}'
+      elif [[ "$3" == search-ids && "$#" == 11 ]]; then shift 9; [[ "$1" == --cursor && "$2" == second ]] || exit 2; echo '${final}'
+      else exit 2; fi;;`;
+  fake(pages('{"data":[102,105]}'));
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("missing golden");
+  const golden = [{ standard, recordId: 105, membership: "include" }, { standard, recordId: 202, membership: "exclude" }];
+  writeJson(join(dir, "segment.json"), { ...contract, golden });
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  expect(JSON.parse(readFileSync(join(dir, "segment-count.json"), "utf8")).golden).toEqual(golden);
+  fake(pages('{"data":[102,202]}'));
+  const wrong = checkSegmentCount(t.f, ref);
+  expect(wrong.join(" ")).toContain("expected to include companies 105");
+  expect(wrong.join(" ")).toContain("expected to exclude companies 202");
+  fake(pages('{"data":[102]}'));
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("distinct member IDs");
+  fake(pages('{"data":[105],"cursor":"second"}'));
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("repeated page");
+  cpSync(join(SCRIPTED_DIR, "segment", "spec", "segment.json"), join(dir, "segment.json"));
+  rmSync(join(dir, ".greenware", "context", "client", "standards.json"));
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("standards have changed");
+});
+
+test("a later page's existing name blocks creation; a malformed list is not an empty list", () => {
+  const countCase = `"audiences records") echo '{"count":3}';;`;
+  fake(`${countCase}
+    "audiences list") if [[ "$4" == companies ]]; then echo '{"data":[]}'
+      elif [[ "$6" == rest ]]; then echo '{"data":[{"id":"audseg_other","name":"[GREENWARE] Approved source companies"}]}'
+      else echo '{"data":[{"id":"audseg_old","name":"Other"}],"cursor":"rest"}'; fi;;`);
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/already exists/);
+  fake(`"audiences list") echo '{}';;`);
+  expect(() => saveSegment(t.f, ref)).toThrow(/valid audiences list/);
+  expect(creates()).toBe(0);
+});
+
+test("ambiguous create stays reserved; retry never creates or updates after a lost result", () => {
+  fake(`
+    "audiences records") echo '{"count":3}';;
+    "audiences list") echo '{"data":[]}';;
+    "audiences create") echo 'connection lost' >&2; exit 5;;`);
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed/);
+  expect(() => saveSegment(t.f, ref)).toThrow(/previous create is unconfirmed/);
+  expect(creates()).toBe(1);
+  expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+});
+
+test("an explicit validation rejection is retryable, but a successful response with a different filter is not", () => {
+  const reads = `"audiences records") echo '{"count":0}';;
+    "audiences list") echo '{"data":[]}';;`;
+  fake(`${reads}
+    "audiences create") exit 2;;`);
+  writeJson(join(dir, "segment.json"), { ...contract, count: { min: 0, max: 0 } });
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/exit 2/);
+  fake(`${reads}
+    "audiences create") echo '{"id":"audseg_bad","name":"[GREENWARE] Approved source companies","entityType":"companies","filter":{"type":"GroupOp","combinationMode":"And","items":[]}}';;`);
+  expect(() => saveSegment(t.f, ref)).toThrow(/did not confirm the exact counted segment/);
+  expect(() => saveSegment(t.f, ref)).toThrow(/previous create is unconfirmed/);
+  expect(creates()).toBe(2);
+  expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+});

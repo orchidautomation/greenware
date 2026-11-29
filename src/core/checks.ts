@@ -1,13 +1,16 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
-import { workflowScope } from "../clay/resources.ts";
+import { loadResources, workflowScope } from "../clay/resources.ts";
+import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { signRecord } from "./integrity.ts";
+import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
+export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { AuditRecord, BuildRecord, Contract, type PlayState, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
@@ -38,6 +41,40 @@ function errorMessage(stderr: string): string {
   }
 }
 
+interface LedgerCall {
+  ts: string;
+  play: string | null;
+  mode: string;
+  stage: string;
+  args: string[];
+  exitCode: number;
+  testRuns?: { triggerId: string; rowId: string; runId: string }[];
+  heldTestId?: string;
+}
+
+function stageCalls(f: Factory, play: PlayState, stage: StageId, since: string): LedgerCall[] {
+  const path = join(clientDir(f, play.client), "ledger.jsonl");
+  return (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [])
+    .map((line) => JSON.parse(line) as LedgerCall)
+    .filter((e) => e.play === refString(play) && e.stage === stage && e.mode === f.config.clay && e.ts >= since);
+}
+
+const groupGraph = z.object({ summary: z.object({ workflowId: z.string(), nodeGroups: z.array(z.object({ id: z.string(), nodes: z.array(z.object({ id: z.string().min(1) })).min(2) })) }) });
+
+function functionGroup(f: Factory, play: PlayState, build: BuildRecord): string[] | null {
+  const own = loadResources(f, loadClient(f, play.client)).filter((r) => r.stage === "build" && r.play === refString(play));
+  if (!own.some((r) => r.kind === "workflow" && r.id === build.workflowId) ||
+      !own.some((r) => r.kind === "node-group" && r.workflowId === build.workflowId && r.id === build.functionGroupId)) return null;
+  const wf = clay(f, play, play.stage, ["workflows", "get", build.workflowId]);
+  const draft = z.object({ id: z.literal(build.workflowId), publishedSnapshotId: z.null() }).safeParse(wf.json);
+  if (wf.exitCode || !draft.success) return null;
+  const graph = clay(f, play, play.stage, ["workflows", "graph", "get", build.workflowId]);
+  const data = groupGraph.safeParse(graph.json);
+  if (graph.exitCode || !data.success || data.data.summary.workflowId !== build.workflowId) return null;
+  const ids = data.data.summary.nodeGroups.find((g) => g.id === build.functionGroupId)?.nodes.map((n) => n.id);
+  return ids && new Set(ids).size === ids.length && ids.every((id) => build.nodes.some((n) => n.id === id)) ? ids.sort() : null;
+}
+
 /**
  * After Build: the graph must validate, every `nodes update` must have been read back, and the engine
  * records the exact draft (snapshot id, credit estimate, diagram) that Verify, Audit and Gate B review.
@@ -48,8 +85,11 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const errors: string[] = [];
   const wf = build.workflowId;
   if (!workflowScope(f, loadClient(f, play.client), play).ids.has(wf)) return [`workflow ${wf} does not belong to this play; use the workflow created by this play`];
+  const members = play.deliverable === "function" ? functionGroup(f, play, build) : null;
+  if (play.deliverable === "function" && !members) return ["build.json: functionGroupId must name a group created by this play in its own unpublished workflow; list its member nodes"];
 
   const v = clay(f, play, "build", ["workflows", "graph", "validate", wf]);
+  if (members && (v.json as { valid?: boolean } | undefined)?.valid !== true) errors.push("Clay did not confirm the function draft is valid");
   if (v.exitCode !== 0) {
     const issues = ((v.json as { errors?: Array<{ message: string }> } | undefined)?.errors ?? []).map((e) => e.message);
     errors.push(...(issues.length ? issues.map((m) => `graph validate: ${m}`) : [`graph validate failed: ${errorMessage(v.stderr)}`]));
@@ -97,6 +137,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       play: refString(play),
       workflowId: wf,
       snapshotId: latest.id,
+      ...(members ? { functionTarget: { play: refString(play), mode: f.config.clay, workspaceId: loadClient(f, play.client).clayWorkspaceId, groupId: build.functionGroupId, nodeIds: members } } : {}),
       hash: latest.hash,
       takenAt: nowIso(),
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
@@ -111,6 +152,81 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
 export interface VerificationOutcome {
   failed: Verification["verdicts"];
   unverified: Verification["verdicts"];
+}
+
+/** A run starting isn't a pass. Independently check its input provenance, snapshot and completed group steps. */
+export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptStartedAt: string): string[] {
+  const dir = playDir(f, play);
+  const snap = snapshotOf(f, play);
+  const target = snap?.functionTarget;
+  let build: BuildRecord;
+  let report: Verification;
+  try {
+    build = readJson(join(dir, "build.json"), BuildRecord);
+    report = readJson(join(dir, "verification.json"), Verification);
+  } catch (e) {
+    return [(e as Error).message];
+  }
+  if (!snap || !target || target.mode !== f.config.clay || target.workspaceId !== loadClient(f, play.client).clayWorkspaceId || target.play !== refString(play) || build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId ||
+      report.snapshotId !== snap.snapshotId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
+    return ["Verify must test the play's own, engine-recorded function group and snapshot"];
+  }
+  const wf = snap.workflowId;
+  const calls = stageCalls(f, play, "verify", snap.takenAt).filter((e) => e.args[3] === wf);
+  const receipts = calls.filter((e) => e.ts >= attemptStartedAt && e.exitCode === 0).flatMap((e) => e.testRuns ?? []);
+  for (const call of calls.filter((e) => e.heldTestId)) {
+    const id = call.heldTestId!;
+    const value = (key: string) => call.args.find((a) => a.startsWith(key + "="))?.slice(key.length + 1) ?? (call.args.includes(key) ? call.args[call.args.indexOf(key) + 1] : undefined);
+    const rows = value("--rows")?.split(",").sort();
+    const trigger = value("--trigger");
+    const read = clay(f, play, "verify", ["approvals", "get", id]);
+    const held = z.object({
+      id: z.literal(id), action: z.literal("workflows.test-data.run"), decision: z.enum(["approved", "denied"]).nullable(), result: z.unknown(),
+      input: z.object({ workflowId: z.literal(wf), input: z.object({ triggerId: z.string(), rowIds: z.array(z.string()) }).strict() }),
+    }).safeParse(read.json);
+    if (read.exitCode || !held.success || !rows?.length || JSON.stringify(rows) !== JSON.stringify([...held.data.input.input.rowIds].sort()) ||
+        (trigger && held.data.input.input.triggerId !== trigger)) return [`Cannot confirm the bounded test rows and target of Clay approval ${id}; inspect it in Clay, do not resubmit`];
+    if (held.data.decision === null) return [`Test approval ${id} is pending. Review that bounded test in Clay, then retry Verify without submitting a second test`];
+    if (held.data.decision === "denied") continue;
+    const result = z.object({ status: z.literal(200).optional(), body: z.object({
+      runs: z.array(z.object({ rowId: z.string(), workflowRunId: z.string() })), failedRowIds: z.array(z.unknown()).max(0),
+    }) }).safeParse(held.data.result);
+    if (!result.success || JSON.stringify(result.data.body.runs.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
+      return [`Approved test ${id} did not return run IDs for its exact rows; inspect the executed request in Clay, do not resubmit`];
+    }
+    receipts.push(...result.data.body.runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
+  }
+  if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
+  const list = clay(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
+  const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
+  if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
+  const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
+  const exercised = new Set<string>();
+  const runIds = new Set<string>();
+  const realRows = new Set<string>();
+  for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
+    const rows = clay(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
+    const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
+    if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
+    const sourceRows = new Set(dataset.data.data.filter((row) => ["record", "csv", "search", "run"].includes(row.origin)).map((row) => row.id));
+    for (const { rowId, runId, triggerId } of receipts) {
+      if (triggerId !== trigger || !validRuns.has(runId) || !sourceRows.has(rowId) || runIds.has(runId)) continue;
+      const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
+      if (result.exitCode || !run.success) continue;
+      for (const n of run.data.nodes) if (n.status === "completed") exercised.add(n.nodeId);
+      runIds.add(runId);
+      realRows.add(rowId);
+    }
+  }
+  if (!runIds.size || !target.nodeIds.every((id) => exercised.has(id))) return ["No completed real-source test coverage for every function group member on the reviewed snapshot"];
+  if (report.realRecordsTested !== realRows.size) return [`verification.json: realRecordsTested must match the ${realRows.size} successfully tested source rows`];
+  const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
+  if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
+  const artifactsHash = functionEvidenceHash(dir);
+  if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
+  writeJson(join(dir, "snapshot.json"), signSnapshot(f, { ...snap, functionTarget: { ...target, tested: { runIds: [...runIds], artifactsHash } } }));
+  return [];
 }
 
 /** A finding Verify or Audit stopped on for a person, with the id `gw accept --fix` names it by. */
@@ -164,12 +280,87 @@ function signSnapshot(f: Factory, s: Record<string, unknown>) {
   return signRecord(f.root, SnapshotRecord.parse(s) as unknown as Record<string, unknown>);
 }
 
-/** The engine-recorded draft under review; an unsigned or edited snapshot.json is ignored. */
-export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
-  const p = join(playDir(f, ref), "snapshot.json");
-  if (!existsSync(p)) return null;
-  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-  return verifyRecord(f.root, raw) ? SnapshotRecord.parse(raw) : null;
+const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
+const FunctionSubmission = z.object({ review: z.string(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
+
+function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
+  const dir = playDir(f, play);
+  const target = snap.functionTarget;
+  const approval = loadApproval(f, play, "B")!;
+  if (!isGateApproved(f, play, "A") || !target?.tested || target.mode !== f.config.clay || target.workspaceId !== loadClient(f, play.client).clayWorkspaceId ||
+      target.play !== refString(play) || functionEvidenceHash(dir) !== target.tested.artifactsHash) {
+    return { ok: false, error: "The approved function build and verification must match the engine's tested group, workspace and mode; re-verify before publishing" };
+  }
+  const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
+  let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash };
+  if (existsSync(journal)) {
+    submission = readJson(journal, FunctionSubmission);
+    if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
+    if (!submission.receipt && !submission.requestId) return { ok: false, error: "A conversion was submitted without a confirmed receipt. Inspect the source group and approval requests in Clay; Greenware will not resubmit it." };
+  } else {
+    const build = readJson(join(dir, "build.json"), BuildRecord);
+    if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
+      return { ok: false, error: "The reviewed function group or its membership changed; re-verify before publishing" };
+    }
+    const list = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+    if (list.exitCode || (list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
+    mkdirSync(dirname(journal), { recursive: true });
+    writeFileSync(journal, JSON.stringify(submission), { flag: "wx", mode: 0o600 });
+    const result = clayx(["workflows", "groups", "publish-as-function", snap.workflowId, target.groupId], {
+      factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
+    });
+    if (result.exitCode) {
+      const id = approvalRequestId(result.stderr);
+      if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Inspect the group in Clay; no automatic resubmission.` };
+      submission.requestId = id;
+      writeJson(journal, submission);
+    } else {
+      submission.receipt = FunctionReceipt.safeParse(result.json).data;
+      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: "Clay did not confirm a new published function. Inspect the source group in Clay; no automatic resubmission." };
+      writeJson(journal, submission);
+    }
+  }
+  if (!submission.receipt) {
+    const id = submission.requestId!;
+    const read = clay(f, play, "publish", ["approvals", "get", id]);
+    const input = z.object({ workflowId: z.literal(snap.workflowId), nodeGroupId: z.literal(target.groupId) }).strict();
+    const request = z.object({
+      id: z.literal(id), action: z.literal("workflow-node-groups.publish-as-function"), decision: z.enum(["approved", "denied"]).nullable(),
+      input: z.union([input, z.object({ input, workspaceId: z.coerce.string().pipe(z.literal(target.workspaceId)).optional() }).strict()]), result: z.unknown(),
+    }).safeParse(read.json);
+    if (read.exitCode || !request.success) return { ok: false, error: `Cannot confirm the action and target of Clay approval ${id}. Inspect it in Clay; no resubmission.` };
+    if (!request.data.decision) return { ok: false, error: `Clay approval ${id} is pending. Check that the source is still snapshot ${snap.snapshotId} before deciding it in Clay; gw retry reads that decision without submitting again.` };
+    if (request.data.decision === "denied") return { ok: false, error: `Clay approval ${id} was denied. The function was not confirmed; this play will not resubmit it.` };
+    const receipt = z.union([
+      FunctionReceipt,
+      z.object({ status: z.number().min(200).max(299).optional(), body: z.union([FunctionReceipt, z.object({ result: FunctionReceipt }).transform((v) => v.result)]) }).transform((v) => v.body),
+    ]).safeParse(request.data.result);
+    if (!receipt.success || receipt.data.workflow.id === snap.workflowId) return { ok: false, error: `Clay approved ${id} but did not return a confirmed new function ID. Inspect the executed request and source graph in Clay; no resubmission.` };
+    submission.receipt = receipt.data;
+    writeJson(journal, submission);
+  }
+  const fn = submission.receipt.workflow;
+  const versions = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+  const history = (versions.json as { data?: { id: string }[] } | undefined)?.data;
+  const published = clay(f, play, "publish", ["workflows", "get", fn.id]);
+  const confirmed = z.object({ id: z.literal(fn.id), type: z.literal("subworkflow"), publishedSnapshotId: z.string().min(1) }).safeParse(published.json);
+  const graph = clay(f, play, "publish", ["workflows", "graph", "get", snap.workflowId, "--mode", "full"]);
+  const replaced = z.object({
+    summary: z.object({ workflowId: z.literal(snap.workflowId), nodeGroups: z.array(z.object({ id: z.string() })).optional() }),
+    nodes: z.array(z.object({ nodeType: z.string(), subworkflowId: z.string().nullish(), nodeConfig: z.object({ subworkflowId: z.string().nullish() }).nullish() })),
+  }).safeParse(graph.json);
+  if (versions.exitCode || !history?.[0]?.id || history[0].id === snap.snapshotId || history[1]?.id !== snap.snapshotId || published.exitCode || !confirmed.success ||
+      graph.exitCode || !replaced.success || replaced.data.summary.nodeGroups?.some((g) => g.id === target.groupId) ||
+      !replaced.data.nodes.some((n) => n.nodeType === "subworkflow_call" && (n.subworkflowId ?? n.nodeConfig?.subworkflowId) === fn.id)) {
+    return { ok: false, error: `Cannot confirm that function ${fn.id} is published and its conversion immediately followed source snapshot ${snap.snapshotId}. Inspect both workflows in Clay; no resubmission.` };
+  }
+  writeJson(join(dir, "published.json"), {
+    deliverable: "function", functionId: fn.id, functionName: fn.name, publishedSnapshotId: confirmed.data.publishedSnapshotId,
+    sourceWorkflowId: snap.workflowId, functionGroupId: target.groupId, testedSnapshotId: snap.snapshotId,
+    publishedAt: nowIso(), approvedBy: approval.by, clayApprovalId: submission.requestId,
+  });
+  return { ok: true, versionNumber: null };
 }
 
 /** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
@@ -189,13 +380,14 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * Publish (a system stage, no agent): only with a Gate B approval of the current artifacts, only if the
  * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
  */
-export function runPublish(f: Factory, play: PlayState): { ok: true; versionNumber: number | null } | { ok: false; error: string } {
+export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
+  if (play.deliverable === "function") return publishFunction(f, play, snap);
   const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
-  if (latest !== snap.snapshotId) {
+  if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
     return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); re-verify and re-approve` };
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);

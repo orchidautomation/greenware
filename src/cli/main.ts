@@ -81,12 +81,12 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
-                                    back to Plan (A) or Build (B, unless --to selects another stage).
-                                    --approve (A) covers an in-scope replan only, never a validation retry
+                                    back to Plan (workflow A), Spec (segment/function A) or Build (B; --to for workflows).
+                                    --approve (workflow A) covers an in-scope replan only, never a validation retry
   gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
@@ -94,8 +94,8 @@ Usage:
                                     maxBuildLoops); the rest are accepted. Recorded in your name; Gate B shows
                                     which were accepted and which were fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
-                                    void a passed gate from a stopped play: back to Plan (A) or Build (B)
-                                    with your rulings as feedback. --approve (Gate A): your ruling approves
+                                    void a passed gate from a stopped play: back to the revision stage
+                                    with your rulings as feedback. --approve (workflow A): your ruling approves
                                     an in-scope replan only, never a validation retry
   gw retry <client>/<play> [--from <stage>] [--detach] [--json]
                                     re-run a blocked or manual play (fresh budgets; --from build after Gate A),
@@ -107,7 +107,7 @@ Usage:
                                     landed; exit 124 when the run is still going: wait again
   gw logs <client>/<play> [-n 40] [--errors] [--json]
                                     the last events (--errors: only failures; --json: one event per line)
-  gw export <client>/<play> [--status completed]
+  gw export <client>/<play> [--status completed] [--table t_ID]
                                     the play's results as deliverables/results.csv (its [GREENWARE] result node, from Clay's run export)
   gw board [--plain]                the board (OpenTUI): plays × stages, inbox, gates, graph, contract, log, cost
   gw watch <client>/<play> [--drive] render one play; --drive also runs its engine (Herdr viewer pane). Terminal only:
@@ -520,7 +520,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
     case "export": {
       const { exportResults } = await import("../core/results.ts");
-      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status") });
+      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });
       console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
       return 0;
     }
@@ -610,6 +610,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         to: cmd === "reject" ? p.str("to") : undefined,
         waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+        allowTables: cmd === "approve" ? p.list("allow-table") : [],
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
     }

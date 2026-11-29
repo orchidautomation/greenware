@@ -1,4 +1,4 @@
-import { PIPELINE, STAGE_SHORT } from "../core/pipeline.ts";
+import { PIPELINE, pipelineFor, STAGE_SHORT } from "../core/pipeline.ts";
 import type { PlayState, PlayStatus } from "../core/schemas.ts";
 
 export const STATUS_GLYPH: Record<PlayStatus, string> = {
@@ -15,7 +15,9 @@ export const STATUS_GLYPH: Record<PlayStatus, string> = {
 /** One row per play, one column per stage: the plain-text board (the OpenTUI board renders the same model). */
 export function stageCells(play: PlayState): string[] {
   const idx = PIPELINE.findIndex((s) => s.id === play.stage);
-  return PIPELINE.map((_, i) => {
+  const route = pipelineFor(play.deliverable);
+  return PIPELINE.map((s, i) => {
+    if (!route.some((p) => p.id === s.id)) return "–";
     if (play.status === "done") return "✓";
     if (i < idx) return "✓";
     if (i === idx) return STATUS_GLYPH[play.status];

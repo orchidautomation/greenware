@@ -20,6 +20,8 @@ Publish (never launches sequences) → Document
 
 You make the decisions: answers to the few questions that block the plan, and the two approvals. Everything else is the agents' job.
 
+If the ask is for a **saved segment**, the factory checks the proposed filter's count against its contract and waits for your approval to save it. For a **reusable workflow function**, it builds and tests a draft group, then waits for your approval to publish just that group as a function. Both routes use the client's standards without requiring a full workflow plan.
+
 **Docs: [docs.greenware.sh](https://docs.greenware.sh)**
 
 ## Why

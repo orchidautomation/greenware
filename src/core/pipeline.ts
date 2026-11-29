@@ -1,9 +1,9 @@
-import type { StageId } from "./schemas.ts";
+import type { Deliverable, StageId } from "./schemas.ts";
 
 /** Clay command classes enforced by clayx (see src/clay/classes.ts). */
 /** segment: create/update a [GREENWARE] saved audience (free; no records change). */
 /** schema: add a [GREENWARE] Audiences field (people, or the engine applying an approved Gate A setup). */
-export type ClayClass = "read" | "segment" | "schema" | "build" | "spend" | "gated" | "never";
+export type ClayClass = "read" | "segment" | "sizing" | "schema" | "build" | "spend" | "gated" | "never";
 
 export interface StageDef {
   id: StageId;
@@ -27,27 +27,54 @@ export interface StageDef {
 export const PIPELINE: StageDef[] = [
   { id: "decompose", title: "Decompose", prompt: "decompose.md", tier: "strong", clay: ["read"], outputs: ["breakdown.md", "breakdown.json"], implemented: true },
   { id: "clarify", title: "Clarify", prompt: "clarify.md", tier: "strong", clay: ["read"], outputs: ["questions.json"], implemented: true },
-  { id: "research", title: "Research", prompt: "research.md", tier: "mid", clay: ["read"], outputs: ["research.md", "requirements.json"], implemented: true },
+  { id: "research", title: "Research", prompt: "research.md", tier: "mid", clay: ["read", "sizing"], outputs: ["research.md", "requirements.json"], implemented: true },
   { id: "spec", title: "Spec + Contract", prompt: "spec.md", tier: "strong", clay: ["read"], outputs: ["spec.md", "contract.json"], implemented: true },
-  { id: "plan", title: "Plan", prompt: "plan.md", tier: "strong", clay: ["read"], outputs: ["plan.md", "workflow.mmd", "prereqs.json"], implemented: true },
+  { id: "plan", title: "Plan", prompt: "plan.md", tier: "strong", clay: ["read", "sizing"], outputs: ["plan.md", "workflow.mmd", "prereqs.json"], implemented: true },
   { id: "gate_a", title: "Gate A", tier: "strong", clay: ["read", "segment", "schema"], outputs: [], gate: "A", implemented: true },
   { id: "build", title: "Build", prompt: "build.md", tier: "mid", clay: ["read", "segment", "build"], outputs: ["build.json", "build.md"], implemented: true },
-  { id: "verify", title: "Verify", prompt: "verify.md", tier: "mid", clay: ["read", "segment", "build", "spend"], outputs: ["verification.json", "verification.md"], implemented: true },
+  { id: "verify", title: "Verify", prompt: "verify.md", tier: "mid", clay: ["read", "segment", "sizing", "build", "spend"], outputs: ["verification.json", "verification.md"], implemented: true },
   { id: "audit", title: "Audit", prompt: "audit.md", tier: "mid", clay: ["read"], outputs: ["audit.json", "audit.md"], implemented: true },
   { id: "gate_b", title: "Gate B", tier: "strong", clay: [], outputs: [], gate: "B", implemented: true },
   { id: "publish", title: "Publish", tier: "mid", clay: ["read", "gated"], outputs: ["published.json", "ops.md"], implemented: true, system: true },
   { id: "document", title: "Document", prompt: "document.md", tier: "mid", clay: ["read"], outputs: ["deliverables/README.md"], implemented: true },
 ];
 
-export function stageDef(id: StageId): StageDef {
-  const s = PIPELINE.find((p) => p.id === id);
+export function stageDef(id: StageId, kind: Deliverable = "workflow"): StageDef {
+  const s = pipelineFor(kind).find((p) => p.id === id);
   if (!s) throw new Error(`Unknown stage ${id}`);
   return s;
 }
 
-export function nextStage(id: StageId): StageId | null {
-  const i = PIPELINE.findIndex((p) => p.id === id);
-  return PIPELINE[i + 1]?.id ?? null;
+const base = (id: StageId) => PIPELINE.find((s) => s.id === id)!;
+const ROUTES: Record<Deliverable, StageDef[]> = {
+  workflow: PIPELINE,
+  segment: [
+    base("decompose"),
+    { ...base("spec"), title: "Segment contract and count", prompt: "segment-spec.md", clay: ["read"], outputs: ["spec.md", "segment.json"] },
+    { ...base("gate_a"), clay: ["read", "segment"] },
+  ],
+  function: [
+    base("decompose"),
+    { ...base("spec"), prompt: "function-spec.md", clay: ["read"] },
+    { ...base("gate_a"), clay: [] },
+    { ...base("build"), prompt: "function-build.md", clay: ["read", "build"] },
+    { ...base("verify"), prompt: "function-verify.md", clay: ["read", "build", "spend"] },
+    base("gate_b"),
+    { ...base("publish"), title: "Publish as function", outputs: ["published.json"] },
+  ],
+  one_off_search: [base("decompose")],
+  routine: [base("decompose")],
+};
+
+export function pipelineFor(kind: Deliverable = "workflow"): readonly StageDef[] {
+  return ROUTES[kind];
+}
+
+export function nextStage(id: StageId, kind: Deliverable = "workflow"): StageId | null {
+  const route = pipelineFor(kind);
+  const i = route.findIndex((p) => p.id === id);
+  if (i === -1) throw new Error(`Stage ${id} is not in the ${kind} pipeline`);
+  return route[i + 1]?.id ?? null;
 }
 
 /** Short column labels for boards. */

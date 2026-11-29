@@ -1,0 +1,1 @@
+{"requestType":"function","blueprint":null,"blueprintConfidence":"high","job":"Normalize a supplied domain for calling workflows","trigger":"Callable group","destinations":["Function return value"],"unknowns":[]}

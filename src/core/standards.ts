@@ -115,33 +115,37 @@ export function renderStandards(f: Factory, clientId: string): void {
     : "None yet.";
   writeAtomic(
     join(clientDir(f, clientId), "standards.md"),
-    `# Client standards\n\nEvery play must follow these. Map each one to the node that implements it in plan.md \`## Standards\`, or say why it doesn't apply. Generated from standards.json by \`gw client standard\`; don't edit.\n\n${body}\n`,
+    `# Client standards\n\nEvery play must follow these. Under \`## Standards\`, map each one to its implementation or say why it doesn't apply. Use plan.md for a workflow, spec.md for a saved segment or function. Generated from standards.json by \`gw client standard\`; don't edit.\n\n${body}\n`,
   );
 }
 
-/**
- * Plan checks: `## Standards` names every standard (applies at a node, or "n/a" with a reason); every
- * standard the plan applies that has golden records has a contract assertion tagged `std:<key>`.
- */
-export function checkStandards(dir: string, planText: string, sectionOf: (text: string, h: string) => string): string[] {
+function mappingRow(text: string, key: string): string | undefined {
+  const body = text.split(/^## /m).slice(1).find((s) => s.split("\n", 1)[0]?.trim() === "Standards");
+  return body?.split("\n").find((r) => r.trim().startsWith("|") && (r.includes(`\`${key}\``) || r.includes(`| ${key} `)));
+}
+
+export function standardApplies(text: string, key: string): boolean {
+  const row = mappingRow(text, key);
+  return !!row && !/\bn\/a\b/i.test(row);
+}
+
+export function checkStandards(dir: string, text: string, file: "plan.md" | "spec.md", segment = false): string[] {
   const standards = standardsIn(dir);
   if (!standards.length) return [];
   const errors: string[] = [];
-  const body = sectionOf(planText, "## Standards");
-  if (!body) return ['plan.md is missing the heading "## Standards" (the client has standards every plan must map)'];
-  const rows = body.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!/^## Standards\s*$/m.test(text)) return [`${file} is missing the heading "## Standards" (the client has standards every play must map)`];
   let contract = "";
   try {
     contract = readFileSync(join(dir, "contract.json"), "utf8");
   } catch {}
   for (const s of standards) {
-    const row = rows.find((r) => r.includes(`\`${s.key}\``) || r.includes(`| ${s.key} `));
+    const row = mappingRow(text, s.key);
     if (!row) {
-      errors.push(`plan.md "## Standards" leaves out \`${s.key}\`: map it to a node, or write "n/a" and why`);
+      errors.push(`${file} "## Standards" leaves out \`${s.key}\`: map it to ${file === "spec.md" ? "the deliverable" : "a node"}, or write "n/a" and why`);
       continue;
     }
     const applies = !/\bn\/a\b/i.test(row);
-    if (applies && s.golden.length && !contract.includes(`std:${s.key}`)) {
+    if (!segment && applies && s.golden.length && !contract.includes(`std:${s.key}`)) {
       errors.push(`contract.json needs an assertion tagged std:${s.key} that runs its golden records (${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")})`);
     }
   }

@@ -6,8 +6,9 @@ import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadCl
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { decideGate, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { answerQuestion, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -111,7 +112,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
       console.log(`\n${bold(`Gate ${gate} · ${refString(play)}`)}  ${dim(play.idea)}`);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-      if (gate === "A") {
+      const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
+      if (play.deliverable !== "workflow") {
+        console.log(play.statusMessage ?? "");
+        for (const file of gateArtifacts(play.deliverable, gate)) console.log(`${bold(file)}\n${read(file)}`);
+      } else if (gate === "A") {
         console.log(`${bold("Goal")}\n${section(read("spec.md"), "## Goal", 6)}`);
         console.log(`${bold("Cost estimate")}\n${section(read("plan.md"), "## Cost estimate", 8)}`);
         if (pending.needsRuling) console.log(`${bold("The planner needs your ruling")}\n${pending.needsRuling.split("\n").slice(0, 24).join("\n")}`);
@@ -131,19 +136,23 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       }
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
-        const gaps = gate === "A" ? missingGold(f, play) : [];
+        const gaps = gate === "A" && play.deliverable === "workflow" ? missingGold(f, play) : [];
         const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
         if (gaps.length && !waiveGold) continue;
-        const coverage = gate === "B" ? gateBCoverage(f, play) : null;
+        const coverage = gate === "B" && play.deliverable === "workflow" ? gateBCoverage(f, play) : null;
         const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${coverage.unverifiedIds.join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) continue;
+        if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
+          console.log("Table use was not approved; leaving Gate A open.");
+          continue;
+        }
         if (hasPendingRulings(pending)) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified });
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified });
+        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();

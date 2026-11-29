@@ -41,6 +41,7 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | Class | Examples | Who may run it |
 | --- | --- | --- |
 | read | `… list`, `… get`, `graph validate`, `estimate-credits`, `whoami` | every stage, people |
+| sizing | `searches query-mode create` returns an iterator handle, never its rows; `searches preview create` returns only a Clay criteria count estimate | workflow Research, Plan and Verify |
 | segment | `audiences create`, `audiences update` (saved filters: free, change no records) | Gate A, Build, Verify, people |
 | schema | `audiences fields create` | Gate A (the engine applying `prereqs.json`), people |
 | build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` | Build and Verify on their own workflow; people can add or confirm deletion of test rows through `gw test-data` |
@@ -52,10 +53,13 @@ The planner can't build, and the builder can't run the full workflow or publish.
 
 ### Guards on top of the class
 
+- **Existing tables.** Inventory metadata is readable. Stage agents can read row contents only while building or verifying a workflow with explicit Gate A consent to that exact source ID in this workspace. Multi-table queries and settings changes aren't covered. A destination permits a local CSV handoff to an existing table, never a table write.
+
 - **`[GREENWARE]` names.** Audiences and fields the factory creates must be named `[GREENWARE] …`. Only audiences the factory created (recorded in `resources.json`) can be updated, a stage may update only its own play's audiences, and an update can't drop the prefix.
 - **One client, one login, one workspace.** Each client has its own `CLAY_CONFIG_HOME`. Every non-read call checks that the login still resolves to the pinned `clayWorkspaceId`; a mismatch exits `78` (`workspace_mismatch`), and a client with no pin can only read. `workspaces switch` is never allowed from the factory, so an agent can't move a login.
 - **Workflow ownership.** Build and spend need a workflow ID from the play's signed Build or snapshot record, or a registry entry for that same play. Put the workflow or trigger ID before flags; for commands taking only a trigger ID, clayx resolves its actual workflow. New workflow creation and sandbox code testing are the exceptions because Clay takes no workflow ID. Other out-of-band spend is denied.
 - **Budget.** The play counts both data and action credits from settled runs, once per run. Once spend reaches `maxCreditsPerPlay`, spend calls exit `79` (`budget_exhausted`). Build has a separate 10-credit allowance: it checks the single-node estimate before running, waits for the node result before another test, and counts at least one unit per call (including code tests, which provide no credit receipt).
+- **Search sizing.** `searches query-mode reference` is a documentation read. Paging via `query-mode run` remains spend, not sizing. If the login lacks Clay's preview scope, the count is unknown; the factory doesn't page records or report zero instead.
 - **Approvals and deletes.** Verify can approve test runs of its unpublished draft, Build can approve only its single-node tests, and Publish can approve only the Gate B-approved publication with sequences off. Agents cannot delete rows or saved resources or restore a snapshot. A person confirms test row deletions through `gw test-data`; other destructive actions are reviewed and performed in Clay. `--always-allow` standing rules are never permitted.
 - **Hidden subcommands.** A bare `--` and `publish-as-function` anywhere in the arguments are treated as gated, so they can't hide a command behind a shorter prefix.
 - **Ledger.** Every call, allowed or denied, is written to `clients/<id>/ledger.jsonl` and the play's `events.jsonl`.
@@ -86,7 +90,7 @@ Stage agents can write files in their own play folder, so the engine signs what 
 
 ## What a person still owns
 
-- Launching sequences, deleting workflows, webhooks and connection changes: do these in Clay. Publishing a node group as a function is a separate, confirmed person action.
+- Launching sequences, deleting workflows, webhooks and connection changes: do these in Clay. Publishing a node group as a function is a separate, confirmed person action. Publishing a reusable function through Greenware requires a function play, a tested draft group and Gate B approval; it does not authorize publishing the parent workflow.
 - Clay sign-in (`gw client login`), and confirming a workspace whose name doesn't match the client.
 - Saving suppression lists (a person confirms each one).
 - Raising `maxCreditsPerPlay` and changing which MCP tools agents get.

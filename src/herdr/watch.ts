@@ -9,7 +9,7 @@ import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, 
 import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
-import { pendingRulings } from "../core/gates.ts";
+import { gateArtifacts, pendingRulings } from "../core/gates.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
@@ -111,7 +111,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   }
   if (play.status === "gate") {
     const g = stageDef(play.stage).gate;
-    lines.push(`${c.bold}Gate ${g}: review${c.reset}  ${g === "A" ? `${dir}/spec.md · plan.md · workflow.mmd` : `${dir}/verification.md · audit.md · workflow.built.mmd`}`);
+    const review = play.deliverable !== "workflow" ? gateArtifacts(play.deliverable, g!).join(" · ") : g === "A" ? "spec.md · plan.md · workflow.mmd" : "verification.md · audit.md · workflow.built.mmd";
+    lines.push(`${c.bold}Gate ${g}: review${c.reset}  ${dir}/${review}`);
     if (g === "B" && play.statusMessage) lines.push(`  ${play.statusMessage}`);
     if (g === "B") {
       for (const x of play.accepted ?? []) lines.push(`  ${c.yellow}accepted${c.reset} ${fit(x, (process.stdout.columns ?? 120) - 13)}`);

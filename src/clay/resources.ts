@@ -12,12 +12,13 @@ import type { ClientConfig } from "../core/schemas.ts";
  * a snapshot of it but never write it, and it is how the factory knows which audiences it may update.
  */
 
-export type ResourceKind = "audience" | "field" | "workflow";
+export type ResourceKind = "audience" | "field" | "workflow" | "node-group";
 
 export interface FactoryResource {
   kind: ResourceKind;
   id: string;
   name: string;
+  workflowId?: string;
   /** Audiences and fields: people | companies. */
   entityType?: string;
   /** Fields: text | number | date | … */

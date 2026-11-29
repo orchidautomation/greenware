@@ -1,0 +1,11 @@
+{
+  "name": "[GREENWARE] Approved source companies",
+  "entityType": "companies",
+  "filter": {
+    "type": "GroupOp",
+    "combinationMode": "And",
+    "items": [{"type":"BinOp","key":"origin_source_id","dataPath":["account_entity_field_values","field","origin_source_id"],"operator":"Equal","value":"2888755680","entityType":"ACCOUNT"}]
+  },
+  "count": { "min": 1, "max": 5 },
+  "golden": []
+}

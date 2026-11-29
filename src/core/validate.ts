@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
 import { planFieldBudget } from "./field-budget.ts";
+import { validateSegmentContract } from "./segments.ts";
+import type { Deliverable } from "./schemas.ts";
 import { join } from "node:path";
 import type { z } from "zod";
 import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
@@ -86,18 +88,17 @@ export function audiencesUnavailable(dir: string): boolean {
   }
 }
 
-/** Clay tables are inventory: Greenware reads them, never builds on them or writes to them. */
-const TABLE_DESTINATION = /\bclay tables?\b|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b/i;
+const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
+const MANUAL_TABLE_IMPORT = /^Existing Clay table (t_[A-Za-z0-9]+) \(manual import\)$/;
 /** The export every play on a plan without Audiences writes its results to (knowledge 01, "Without Audiences"). */
 export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
 /** The node whose output the run export reads. */
 export const RESULT_NODE = "[GREENWARE] result";
 
-/** breakdown.json destinations: never a Clay table; without Audiences, never Audiences and never "unresolved". */
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
-    if (TABLE_DESTINATION.test(d)) {
-      errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table. Greenware builds on Audiences, Workflows and Functions; tables are inventory only. Write results through Audiences, a connected destination, or the run export.`);
+    if (TABLE_DESTINATION.test(d) && !MANUAL_TABLE_IMPORT.test(d)) {
+      errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table. Without a named existing table and Gate A consent, tables are inventory only. Use "Existing Clay table t_ID (manual import)" for a human handoff; never create a table or write its rows.`);
     }
   }
   if (!audiencesUnavailable(dir)) return;
@@ -106,6 +107,28 @@ function checkDestinations(dir: string, destinations: string[], errors: string[]
     if (/\bunresolved\b/i.test(d)) errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is unresolved. Without Audiences, results go to "${RESULTS_EXPORT}" (plus any connected CRM or sequencer).`);
   }
   if (!destinations.some((d) => /run export|results\.csv/i.test(d))) errors.push(`breakdown.json: without Audiences, destinations must include "${RESULTS_EXPORT}"`);
+}
+
+export function tablePlanErrors(dir: string, uses: string[]): string[] {
+  const errors: string[] = [];
+  if (existsSync(join(dir, "breakdown.json"))) {
+    const breakdown = checkJson(dir, "breakdown.json", Breakdown, errors);
+    for (const destination of breakdown?.destinations ?? []) {
+      if (!TABLE_DESTINATION.test(destination)) continue;
+      const id = MANUAL_TABLE_IMPORT.exec(destination)?.[1];
+      if (!id || !uses.includes(`destination:${id}`)) errors.push(`prereqs.json: "${destination}" needs a named manual import and a matching destination:t_ID in existingTables`);
+    }
+  }
+  const path = join(dir, "plan.md");
+  if (existsSync(path)) {
+    for (const row of section(readFileSync(path, "utf8"), "## Audiences").split("\n")) {
+      const [role, , origin] = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
+      if (!/^table\b/i.test(origin ?? "")) continue;
+      const id = /^table: (t_[A-Za-z0-9]+)$/.exec(origin!)?.[1];
+      if (role !== "source" || !id || !uses.includes(`source:${id}`)) errors.push('plan.md: a table origin must be a source row with origin "table: t_ID" and matching source:t_ID in prereqs.json existingTables');
+    }
+  }
+  return errors;
 }
 
 const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
@@ -118,7 +141,7 @@ export function planSuppressionLists(planText: string): string[] {
 
 /** Without Audiences: what a play's `## Audiences` table may say instead (knowledge 01, "Without Audiences"). */
 export const NO_AUDIENCE_ROLES = ["source", "suppression", "output"] as const;
-export const NO_AUDIENCE_ORIGINS = ["csv", "webhook", "schedule", "search", "list", "export"] as const;
+export const NO_AUDIENCE_ORIGINS = ["csv", "webhook", "schedule", "search", "list", "export", "table"] as const;
 
 export const AUDIENCE_ROLES = ["source", "suppression", "staging", "held", "output"] as const;
 /** How an audience comes to exist (prompts/stages/plan.md): reuse it, filter CRM data into it, or Clay Search. */
@@ -179,6 +202,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
       if (known && !known.has(id)) errors.push(`plan.md "## Audiences" names ${id}, which isn't in the workspace (workspace.json) or the factory's resources`);
     }
     // The Origin cell leads with its kind; the rest is free prose ("saved in Research", "no Clay Search needed").
+    if (/^table\b/i.test(origin)) continue;
     const kind = audienceOrigin(origin);
     if (!kind) {
       errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
@@ -238,13 +262,13 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
-export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string): string[] {
+export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow"): string[] {
   const errors: string[] = [];
   switch (stage) {
     case "decompose": {
       checkHeadings(dir, "breakdown.md", errors);
       const b = checkJson(dir, "breakdown.json", Breakdown, errors);
-      if (b) checkDestinations(dir, b.destinations, errors);
+      if (b?.requestType === "workflow") checkDestinations(dir, b.destinations, errors);
       break;
     }
     case "clarify": {
@@ -269,12 +293,19 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       break;
     case "spec": {
       checkHeadings(dir, "spec.md", errors);
+      if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
+        errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment"));
+      }
+      if (kind === "segment") {
+        errors.push(...validateSegmentContract(dir));
+        break;
+      }
       const c = checkJson(dir, "contract.json", Contract, errors);
       if (c) {
         const ids = c.assertions.map((a) => a.id);
         if (new Set(ids).size !== ids.length) errors.push("contract.json: assertion ids must be unique");
         if (c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
-        for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
+        if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
       }
       break;
@@ -294,7 +325,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
           errors.push(`Cannot assess the field budget: ${(e as Error).message}`);
         }
       }
-      if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), section));
+      if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
+      if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
@@ -305,9 +337,16 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "build": {
       checkHeadings(dir, "build.md", errors);
       const b = checkJson(dir, "build.json", BuildRecord, errors);
-      // Without Audiences the run export is the destination: it reads the [GREENWARE] result node's output.
-      if (b && audiencesUnavailable(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
-        errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
+      if (b && kind === "workflow") {
+        if (audiencesUnavailable(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
+          errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
+        }
+        const prereqs = existsSync(join(dir, "prereqs.json")) ? checkJson(dir, "prereqs.json", Prereqs, errors) : null;
+        for (const use of prereqs?.existingTables ?? []) {
+          if (!use.startsWith("destination:")) continue;
+          const name = `${RESULT_NODE} ${use.split(":")[1]}`;
+          if (b.nodes.filter((n) => n.name === name && n.nodeType === "code").length !== 1) errors.push(`build.json: the manual table import needs one code node named "${name}" holding its row as a flat object`);
+        }
       }
       break;
     }

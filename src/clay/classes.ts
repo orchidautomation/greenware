@@ -1,7 +1,8 @@
 import type { ClayClass } from "../core/pipeline.ts";
 import known from "./commands.json" with { type: "json" };
 
-const KNOWN = new Set<string>(known.commands);
+// The CLI registers the GTM Agent preview command but hides it from the generated help tree.
+const KNOWN = new Set<string>([...known.commands, "searches preview", "searches preview create"]);
 
 /**
  * Classify a `clay` CLI invocation. Fails closed: anything not recognised is `gated`.
@@ -65,6 +66,7 @@ const GATED: string[][] = [
 
 /** Read-only commands whose last word isn't a generic read verb (from `clay --help` descriptions). */
 const READ_EXPLICIT: string[][] = [
+  ["searches", "query-mode", "reference"],
   ["workflows", "analysis"], // "Read-only; investigate workflow execution data"
   ["audiences", "activities", "summary"],
   ["audiences", "signals", "summary"],
@@ -93,7 +95,7 @@ const SPEND: string[][] = [
   ["workflows", "triggers", "csv"],
   ["workflows", "actions", "test"],
   ["routines", "runs", "start"],
-  ["searches", "query-mode"],
+  ["searches", "query-mode", "run"],
 ];
 
 /**
@@ -257,7 +259,7 @@ export function classify(args: string[]): Classified {
   const path = commandPath(args);
   // A bare "--" ends option parsing in the Clay CLI, but the words after it are still dispatched as
   // subcommands, so it can hide the real command from the path (`workflows groups -- publish-as-function`).
-  if (args.includes("--")) return { cls: "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
+  if (args.includes("--")) return { cls: args.includes("searches") ? "never" : "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
   // Publishing a function is gated wherever its words appear, never classified from a shorter prefix.
   if (args.includes("publish-as-function")) return { cls: "gated", path, reason: "publishes a function" };
   if (path.length === 0 && args[0] !== "help") return { cls: "read", path, reason: "help/version", help: true };
@@ -280,6 +282,9 @@ export function classify(args: string[]): Classified {
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);
   if (m) return { cls: "read", path, reason: `read-only clay ${m.join(" ")}` };
+  if (path[0] === "searches" && ["query-mode", "preview"].includes(path[1] ?? "") && path[2] === "create") {
+    return { cls: "sizing", path, reason: "starts a search without paging results; clayx returns only sizing metadata" };
+  }
   m = match(SPEND);
   if (m) return { cls: "spend", path, reason: `clay ${m.join(" ")} runs steps or spends credits` };
   if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
