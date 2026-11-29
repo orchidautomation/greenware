@@ -10,7 +10,7 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson } from "./fsutil.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -600,6 +600,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", message);
     }
   }
+  if (play.stage === "clarify") restoreFollowUpRound(f, play);
   const result = await runner.runStage(ctx);
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
@@ -635,6 +636,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (errors.length) {
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);
+    if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);

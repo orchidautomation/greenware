@@ -10,7 +10,7 @@ import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGol
 import { stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { answerQuestion, assumedAnswers, assumedLine, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
+import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). */
@@ -123,7 +123,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         if (assumed.length) {
           console.log(bold("Assumed answers (defaults and the agent's own answers)"));
           for (const x of assumed) console.log(`  ${assumedLine(x)}`);
-          console.log(dim(`  change one: reject with "Qn: <your answer>" (back to Plan)`));
+          console.log(dim(`  change one: ${changeAssumed(play)}`));
         }
         if (pending.needsRuling) console.log(`${bold("The planner needs your ruling")}\n${pending.needsRuling.split("\n").slice(0, 24).join("\n")}`);
         if (pending.blocked.length) {

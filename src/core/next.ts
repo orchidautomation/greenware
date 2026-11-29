@@ -153,7 +153,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
         const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); a changed answer is a rejection with "Qn: <their answer>"` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw stop, gw answer, then gw retry --from research` : "";
         const tableFlags = (loadPrereqs(playDir(f, play))?.existingTables ?? []).map((u) => ` --allow-table ${u}`).join("");
         const review = tableFlags ? [...GATE_A_FILES, "prereqs.json"] : GATE_A_FILES;
         if (hasPendingRulings(pending)) {

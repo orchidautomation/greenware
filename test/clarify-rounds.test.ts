@@ -3,7 +3,7 @@
  * answer gets one follow-up round up to maxClarifyRounds, and every answer nobody typed shows at Gate A.
  */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
@@ -11,6 +11,7 @@ import { acceptAllDefaults, answerQuestion, assumedAnswers, loadQuestions, openQ
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -48,8 +49,8 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(view).toContain("Assumed answers (defaults and the agent's own answers)");
   expect(view).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
   expect(view).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
-  expect(view).toContain('change one: gw reject acme/many-01 --gate A --comment "Qn: <your answer>" (back to Plan)');
-  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw reject acme/many-01 --gate A --comment "Q9: <your answer>" (back to Plan)');
+  expect(view).toContain('change one: gw stop acme/many-01 --comment "change Qn" && gw answer acme/many-01 Qn "<your answer>" && gw retry acme/many-01 --from research');
+  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw stop acme/many-01 --comment "change Q9" && gw answer acme/many-01 Q9 "<your answer>" && gw retry acme/many-01 --from research');
 });
 
 test("the gates popup shows the assumed answers at Gate A", async () => {
@@ -67,7 +68,7 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   const out = printed.join("\n");
   expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
   expect(out).toContain("  Q4 [P0] What is the monthly credit ceiling for this play? assumed: 300 credits a month (default)");
-  expect(out).toContain('change one: reject with "Qn: <your answer>" (back to Plan)');
+  expect(out).toContain('change one: gw stop acme/many-01 --comment "change Qn" && gw answer');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });
 
@@ -89,6 +90,26 @@ test("a typed answer gets a follow-up round; at the round limit Clarify stops fo
   const q = loadQuestions(t.f, ref)!;
   expect(q.round).toBe(2);
   expect(q.questions.find((x) => x.id === "Q1")).toMatchObject({ answer: "US only, 100-500 employees", answeredBy: "human" });
+});
+
+test("a failed follow-up attempt leaves the person's answers in questions.json, and the retry starts from them", async () => {
+  const ref = await waiting();
+  answerQuestion(t.f, ref, "Q1", "US only, 100-500 employees");
+  acceptAllDefaults(t.f, ref);
+  const dropsAnswers = { name: "drops-answers", async runStage(ctx: StageContext) {
+    const file = join(ctx.dir, "questions.json");
+    const q = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ round: 2, questions: q.questions.map((x: Record<string, unknown>) => ({ ...x, status: "open", answer: undefined, answeredBy: undefined })) }));
+    return { ok: true };
+  } };
+  const play = await advance(t.f, ref, { runner: dropsAnswers, maxSteps: 3 });
+  expect({ stage: play.stage, status: play.status }).toEqual({ stage: "clarify", status: "manual" });
+  expect(play.attempts.filter((a) => a.stage === "clarify").map((a) => a.outcome)).toEqual(["needs_clarification", "flawed", "flawed"]);
+  expect(loadQuestions(t.f, ref)!.questions.find((x) => x.id === "Q1")).toMatchObject({ status: "answered", answer: "US only, 100-500 employees", answeredBy: "human" });
+  resetForRetry(t.f, ref);
+  const retried = await advance(t.f, ref, { runner });
+  expect({ stage: retried.stage, status: retried.status }).toEqual({ stage: "clarify", status: "waiting_human" });
+  expect(openQuestions(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q11"]);
 });
 
 test("maxClarifyRounds 1 keeps Clarify to a single round", async () => {
