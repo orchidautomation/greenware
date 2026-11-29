@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { appendJsonl, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
+import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { Breakdown, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
@@ -14,11 +14,66 @@ export function playDir(f: Factory, ref: PlayRef): string {
   return join(f.root, "plays", ref.client, ref.id);
 }
 
-/** Parse "client/play-id". */
+/** Parse "client/play-id" (pure: no file access). Case and a trailing "/" (shell completion) are forgiven. */
 export function parseRef(text: string): PlayRef {
-  const m = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(text);
+  const norm = text.trim().replace(/\/+$/, "").toLowerCase();
+  const m = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(norm);
   if (!m) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
   return { client: m[1]!, id: m[2]! };
+}
+
+/**
+ * Resolve what a person typed to a play ref: "client/play-id" as parseRef does, or a bare play id when
+ * exactly one client has a play by that id. Doesn't check that a "client/play-id" exists (loadPlay does).
+ */
+export function resolveRef(f: Factory, text: string): PlayRef {
+  const norm = text.trim().replace(/\/+$/, "").toLowerCase();
+  if (norm.includes("/")) return parseRef(text);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
+  const hits = playDirs(f).filter((r) => r.id === norm);
+  if (hits.length === 1) return hits[0]!;
+  if (hits.length > 1) throw new FactoryError(`"${text}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
+  throw new FactoryError(`No play "${text}". Use <client>/<play-id>; gw status lists every play.`);
+}
+
+/** Every play folder (client/id) that has a state.json, without reading it. */
+function playDirs(f: Factory, client?: string): PlayRef[] {
+  const root = join(f.root, "plays");
+  const out: PlayRef[] = [];
+  for (const c of client ? [client] : subdirs(root)) {
+    for (const id of subdirs(join(root, c))) if (existsSync(join(root, c, id, "state.json"))) out.push({ client: c, id });
+  }
+  return out;
+}
+
+/** Directory names under `dir` (a stray .DS_Store or README is not a client or a play). */
+function subdirs(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((d) => (d.isDirectory() || (d.isSymbolicLink() && isDir(join(dir, d.name)))) && !d.name.startsWith("."))
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function isDir(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function noPlayError(f: Factory, ref: PlayRef): FactoryError {
+  if (!existsSync(join(f.root, "clients", ref.client, "client.yaml"))) {
+    return new FactoryError(`No play ${refString(ref)}: there is no client "${ref.client}" (gw client list shows them).`);
+  }
+  const ids = playDirs(f, ref.client).map((r) => r.id);
+  const shown = ids.slice(0, 10).join(", ") + (ids.length > 10 ? `, … (${ids.length - 10} more)` : "");
+  return new FactoryError(`No play ${refString(ref)}. ${ids.length ? `${ref.client} has: ${shown}` : `${ref.client} has no plays yet`} (gw status ${ref.client}).`);
 }
 
 export function refString(ref: PlayRef): string {
@@ -31,10 +86,19 @@ export function refString(ref: PlayRef): string {
  */
 export function loadPlay(f: Factory, ref: PlayRef): PlayState {
   const path = join(playDir(f, ref), "state.json");
-  if (!existsSync(path)) throw new FactoryError(`No play ${refString(ref)}`);
-  const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  if (!existsSync(path)) throw noPlayError(f, ref);
+  const fix = "Restore it from git, or move the play aside.";
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch (e) {
+    throw badFileError(path, e, fix);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FactoryError(`${path} is not a play state object. ${fix}`);
   if (!verifyRecord(f.root, raw)) throw new FactoryError(`${refString(ref)}: state.json was modified outside the engine (signature mismatch); refusing to run it`);
-  const state = PlayState.parse(raw);
+  const parsed = PlayState.safeParse(raw);
+  if (!parsed.success) throw badFileError(path, parsed.error, fix);
+  const state = parsed.data;
   if (state.client !== ref.client || state.id !== ref.id) {
     throw new FactoryError(`${refString(ref)}: state.json names ${state.client}/${state.id}; refusing to run it`);
   }
@@ -61,10 +125,18 @@ export function appendEvent(
 export function readEvents(f: Factory, ref: PlayRef): PlayEvent[] {
   const path = join(playDir(f, ref), "events.jsonl");
   if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => PlayEvent.parse(JSON.parse(l)));
+  // An append cut short (a killed process) or a hand edit leaves a bad line; skip it, keep the rest.
+  const out: PlayEvent[] = [];
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const ev = PlayEvent.safeParse(JSON.parse(line));
+      if (ev.success) out.push(ev.data);
+    } catch {
+      /* not JSON */
+    }
+  }
+  return out;
 }
 
 export function setStatus(f: Factory, state: PlayState, status: PlayStatus, message?: string): PlayState {
@@ -77,7 +149,7 @@ export function setStatus(f: Factory, state: PlayState, status: PlayStatus, mess
 }
 
 function uniqueId(f: Factory, client: string, base: string): string {
-  const existing = new Set(listPlays(f, client).map((p) => p.id));
+  const existing = new Set(subdirs(join(f.root, "plays", client)));
   for (let n = 1; ; n++) {
     const id = `${base}-${String(n).padStart(2, "0")}`;
     if (!existing.has(id)) return id;
@@ -126,20 +198,31 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
   return state;
 }
 
-export function listPlays(f: Factory, client?: string): PlayState[] {
-  const root = join(f.root, "plays");
-  if (!existsSync(root)) return [];
-  const clients = client ? [client] : readdirSync(root);
-  const out: PlayState[] = [];
-  for (const c of clients) {
-    const dir = join(root, c);
-    if (!existsSync(dir)) continue;
-    for (const id of readdirSync(dir)) {
-      const path = join(dir, id, "state.json");
-      if (existsSync(path)) out.push(readJson(path, PlayState));
+/** A play folder listPlays couldn't read: the CLI warns about it on stderr instead of failing the board. */
+export interface PlayProblem {
+  ref: PlayRef;
+  path: string;
+  message: string;
+}
+
+/** Every readable play (oldest first), plus the play folders that couldn't be read and why. */
+export function listPlaysWithProblems(f: Factory, client?: string): { plays: PlayState[]; problems: PlayProblem[] } {
+  const plays: PlayState[] = [];
+  const problems: PlayProblem[] = [];
+  for (const ref of playDirs(f, client)) {
+    const path = join(playDir(f, ref), "state.json");
+    try {
+      plays.push(readJson(path, PlayState, "Restore it from git, or move the play aside."));
+    } catch (e) {
+      problems.push({ ref, path, message: (e as Error).message });
     }
   }
-  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { plays: plays.sort((a, b) => a.createdAt.localeCompare(b.createdAt)), problems };
+}
+
+/** Every readable play, oldest first. Unreadable play folders are skipped (listPlaysWithProblems names them). */
+export function listPlays(f: Factory, client?: string): PlayState[] {
+  return listPlaysWithProblems(f, client).plays;
 }
 
 /** How Decompose read the idea, in the person's terms: what the workflow does, what starts it, where results go. */
