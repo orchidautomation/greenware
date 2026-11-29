@@ -8,6 +8,7 @@ import { decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
@@ -34,7 +35,10 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "fix", to: "verify" })).toThrow("--to");
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Labels arrive next month" });
+  const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
+  await popup("a", "");
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  await popup("a", "Labels arrive next month");
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Labels arrive next month");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
@@ -46,7 +50,9 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
   expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("report");
   writeFileSync(report, raw);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Limited pilot with manual labels" });
+  await popup("a", "");
+  expect(loadApproval(t.f, ref, "B")).toBeNull();
+  await popup("a", "Limited pilot with manual labels");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
@@ -181,4 +187,8 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   writeFileSync(plan, original);
   expect(await advance(t.f, ref, { runner: idle })).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Plan limit: cap 25 -> 10", approveReplan: true });
+  writeFileSync(plan, original.replace("cap 25 per seed", "cap 10 per seed"));
+  expect(await runCurrentStage(t.f, ref, { runner: idle })).toMatchObject({ stage: "build", status: "ready" });
+  expect(isGateApproved(t.f, ref, "A")).toBe(true);
 }, 30_000);
