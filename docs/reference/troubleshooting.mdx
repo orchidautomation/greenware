@@ -72,9 +72,13 @@ gw client suppression acme customers --csv customers.csv
 
 The play spent `maxCreditsPerPlay` in test runs. Raise it in `factory.yaml` if the spend is expected, then `gw retry`.
 
-### `stage_permission_denied` or `record_read_denied` (exit 77)
+### `stage_permission_denied` (exit 77)
 
-A stage tried a Clay command its class doesn't allow, or a web-enabled stage tried to read record contents. That's the [security model](/reference/security) working; the stage gets the error and adapts. The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call.
+A stage tried a Clay command its class doesn't allow. The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call. Play Research can read record contents; web research happens separately at [client onboarding](/guides/onboarding).
+
+### Gate A can't verify a saved audience
+
+The DSL and the saved AST must count the same entity type and match on both count and sampled IDs. If Clay rejects either filter, the counts differ or a sampled ID is absent from the DSL cut, Gate A won't approve. Fix the pair in Plan and try again. An older AST-only prerequisite must be replanned with its canonical DSL query.
 
 ### `unknown_command` (exit 77)
 

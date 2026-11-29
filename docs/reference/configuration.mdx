@@ -27,8 +27,6 @@ agents:
   effort:
     strong: medium
     mid: medium
-  mcpStages:
-    - research
 herdr:
   stageTimeoutMs: 2700000
   maestro: true
@@ -108,8 +106,7 @@ Until `onboarding` is set, client research keeps reading an older `agents.effort
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools agents may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Agents load your MCP servers, but only these run. Leave out connectors that send or write (mail, LinkedIn, CRM) |
-| `agents.mcpStages` | `[research]` | Stages that get the `mcpAllow` tools. A stage that can build, spend or publish in Clay never gets them, even if listed, and a stage that has them can't read record contents from Clay. See the [security model](/reference/security#web-tools-and-record-contents) |
+| `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools client onboarding may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Leave out connectors that send or write (mail, LinkedIn, CRM). Play stages never load MCP; the old `agents.mcpStages` setting has no effect. |
 | `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per agent: see [models and effort](#models-and-effort) |
 
 ### herdr

@@ -5,10 +5,10 @@ import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/eng
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
 import { spawnDriver, until } from "./run-helpers.ts";
-import { claudeArgs, HeadlessRunner, stageMcpTools } from "../src/runner/headless.ts";
+import { claudeArgs, HeadlessRunner } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
-import { STAGES } from "../src/core/schemas.ts";
+import { FactoryConfig, STAGES } from "../src/core/schemas.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -46,9 +46,7 @@ test("headless runner drives claude -p with stream-json, dontAsk and Clay locked
   expect(args).toContain("stream-json");
   expect(args).toContain("dontAsk");
   expect(args[args.indexOf("--effort") + 1]).toBe("medium"); // agents.effort default: faster turns
-  // The user's MCP servers load; dontAsk runs only the allowed ones, and only in agents.mcpStages (Research
-  // by default), so this Decompose agent gets none.
-  expect(args).not.toContain("--strict-mcp-config");
+  expect(args).toContain("--strict-mcp-config");
   expect(args[args.indexOf("--allowedTools") + 1]).not.toContain("mcp__");
   expect(args.join(" ")).toContain("Bash(gw clay *)");
   expect(args.join(" ")).toContain("Bash(clay *)"); // in the disallowed list
@@ -77,28 +75,26 @@ test("a missing claude binary is reported, not swallowed", async () => {
   expect(play.statusMessage).toContain("could not start");
 });
 
-test("MCP tools reach only stages that cannot build or spend in Clay; factory.yaml extends the allow list", () => {
+test("neither play runner enables web or MCP, even with a legacy MCP stage configuration", () => {
   t = tempFactory();
-  const ctx = (stage: StageContext["stage"]) => ({ factory: t.f, play: { client: "acme", id: "p1" }, stage, attempt: 1, model: "sonnet", readDirs: [], dir: join(t.f.root, "p") }) as unknown as StageContext;
-  // The interactive runner keeps its rules in a settings file; read them back as the flag value they replace.
-  const allowedOf = (args: string[]) =>
-    args.includes("--allowedTools") ? args[args.indexOf("--allowedTools") + 1]! : (JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")) as { permissions: { allow: string[] } }).permissions.allow.join(",");
-  // Default: Research only (security review 2026-11-27).
-  expect(stageMcpTools(t.f, "research")).toEqual(["mcp__firecrawl"]);
-  for (const stage of ["decompose", "clarify", "spec", "plan", "audit", "document"] as const) expect(stageMcpTools(t.f, stage)).toEqual([]);
-  t.f.config.agents.mcpStages = ["research", "plan", "build"];
-  expect(stageMcpTools(t.f, "plan")).toEqual(["mcp__firecrawl"]);
-  expect(stageMcpTools(t.f, "build")).toEqual([]); // a write-capable stage never gets web tools
-  for (const stage of ["build", "verify"] as const) {
-    expect(stageMcpTools(t.f, stage)).toEqual([]);
-    for (const args of [claudeArgs(ctx(stage)), interactiveClaudeArgs(ctx(stage))]) {
-      expect(allowedOf(args)).not.toContain("mcp__");
-      expect(args).toContain("--disable-slash-commands"); // the user's skills never reach a stage agent
+  const config = FactoryConfig.parse({ schema: "greenware.factory/v1", agents: { mcpStages: ["research", "plan", "build"], mcpAllow: ["mcp__exa"] } });
+  expect(config.agents.mcpAllow).toEqual(["mcp__exa"]);
+  for (const stage of ["research", "plan", "build", "verify"] as const) {
+    const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes", { id: stage }));
+    const ctx: StageContext = { factory: { ...t.f, config }, play, stage, attempt: 1, model: "sonnet", readDirs: [], dir: join(t.f.root, "p"), prompt: "", env: {}, previousErrors: [] };
+    const args = claudeArgs(ctx);
+    const interactive = interactiveClaudeArgs(ctx);
+    for (const launch of [args, interactive]) {
+      expect(launch).toContain("--strict-mcp-config");
+      expect(launch).not.toContain("--mcp-config");
+      expect(launch).toContain("--disable-slash-commands");
     }
+    const settings = JSON.parse(readFileSync(interactive[interactive.indexOf("--settings") + 1]!, "utf8")).permissions;
+    expect(settings.allow.join(",")).not.toContain("mcp__");
+    expect(settings.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch"]));
+    expect(args[args.indexOf("--allowedTools") + 1]).not.toContain("mcp__");
+    expect(args[args.indexOf("--disallowedTools") + 1]).toContain("WebFetch,WebSearch");
   }
-  t.f.config.agents.mcpAllow = ["mcp__firecrawl", "mcp__exa"];
-  const allowed = interactiveClaudeArgs(ctx("research"));
-  expect(allowedOf(allowed).split(",")).toEqual(expect.arrayContaining(["mcp__firecrawl", "mcp__exa"]));
 });
 
 test("agents.effort: a stage key wins over its tier", async () => {

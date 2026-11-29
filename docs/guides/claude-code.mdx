@@ -44,7 +44,7 @@ With the headless runner, a play-moving command (`gw idea`, the last `gw answer`
 
 ## Stage agents don't load your skills
 
-Stage agents run with `--disable-slash-commands`: your skills and slash commands are noise to them, and they can't run them anyway. Only your MCP servers load for stages, and only the ones `agents.mcpAllow` allows run. See the [security model](/reference/security).
+Play stage agents disable slash commands, web tools and configured MCP servers. Client onboarding has web tools and can use the servers allowed by `agents.mcpAllow`, but has no shell or Clay access. See the [security model](/reference/security).
 
 ## Update notices
 

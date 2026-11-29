@@ -68,6 +68,25 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(published.out).toContain("done");
 }, 60_000);
 
+test("gw Gate A requires both representations and applies a DSL/AST pair in twin mode", () => {
+  const ref = twinPlay();
+  expect(gw("answer", ref, "--defaults").out).toContain("Gate A · gate");
+  const dir = join(root, "plays", "acme", "p-01");
+  const pre = join(dir, "prereqs.json");
+  const a = { entityType: "companies", name: "[GREENWARE] Won cut", description: "One won deal", query: "count from companies where opportunities.exists(is_won = true)" };
+  const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "is_won", dataPath: ["opportunity", "field", "is_won"], operator: "True", entityType: "CUSTOM" }] };
+  for (const invalid of [a, { ...a, filter, query: undefined }]) {
+    writeFileSync(pre, JSON.stringify({ audiences: [invalid] }));
+    const blocked = gw("approve", ref, "--gate", "A");
+    expect(blocked.code).not.toBe(0);
+    expect(oneLine(blocked.err)).toContain("prereqs.json");
+    expect(existsSync(join(dir, "approvals", "A.json"))).toBe(false);
+  }
+  writeFileSync(pre, JSON.stringify({ audiences: [{ ...a, filter }] }));
+  expect(gw("approve", ref, "--gate", "A").out).toContain("Gate B · gate");
+  expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(3);
+}, 60_000);
+
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   gw("init", "--runner", "scripted", "--clay", "twin");
@@ -439,6 +458,10 @@ test("gw client research and functions keep progress off stdout", () => {
   expect(r.out).not.toContain("Checking the Clay login");
   expect(r.out).toContain("Research brief:");
   expect(r.out).toContain("Function shortlist");
+  const facts = join(root, "clients", "acme", "research");
+  expect(JSON.parse(readFileSync(join(facts, "deals-profile.json"), "utf8")).fields).toContainEqual(expect.objectContaining({ id: "opportunity_type" }));
+  expect(JSON.parse(readFileSync(join(facts, "activities-summary.json"), "utf8")).activity[0].groups[0].source).toBe("GONG");
+  expect(JSON.parse(readFileSync(join(facts, "signals.json"), "utf8")).signals[0].signal.type).toBe("JobChange");
   const fns = gw("client", "functions", "acme", "--force");
   expect(fns.out).toContain("Function shortlist");
   expect(fns.out).not.toContain("Reading acme's Clay functions");

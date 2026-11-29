@@ -60,6 +60,7 @@ It writes:
 
 - `clients/acme/CLAUDE.md`: company, ICP, personas, systems, suppression rules, existing workflows agents must not touch, budget and sources. Every inference is marked **(confirm)**. A `CLAUDE.md` you've edited is never overwritten; the result goes to `CLAUDE.proposed.md` for you to diff.
 - `clients/acme/research/brief.md`: positioning, a critique of the ICP against the evidence, ranked buying signals, competitors, 3–5 recommended plays (each with a paste-ready `gw idea` line), and kickoff questions with defaults.
+- `clients/acme/research/deals-profile.json`, `activities-summary.json` and `signals.json`: deal stage, type and owner distributions, activity groups by type and source, and configured signals. The engine writes these after the web research step; the play's Research stage can read them, the web agent can't. Deal distributions keep the top 20 buckets per field, and activity counts are for up to 25 records per entity type, not the whole workspace. A null result means a read was unavailable, not that Clay returned no records.
 - `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage.
 - `clients/acme/standards.proposed.json`: the standards research proposes.
 
@@ -185,4 +186,4 @@ agents:
   mcpAllow: [mcp__firecrawl]     # add read-only research servers here; leave out ones that send or write
 ```
 
-Only stages in `agents.mcpStages` (default: Research) get these tools, and never a stage that can build, spend or publish in Clay. See the [security model](/reference/security#web-tools-and-record-contents).
+Only client onboarding gets these tools. The play's Research stage uses the onboarding brief for public evidence and read-only Clay commands for workspace evidence, including `audiences fields list-values` and `audiences activities summary`. See the [security model](/reference/security#web-tools-and-record-contents).

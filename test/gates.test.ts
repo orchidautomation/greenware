@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadResources } from "../src/clay/resources.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { Prereqs } from "../src/core/schemas.ts";
@@ -115,6 +115,62 @@ test("a setup failure leaves Gate A unapproved", async () => {
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/doesn't exist/);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+});
+
+test.each([
+  ["count mismatch", "DSL count 2 differs from AST count 1"],
+  ["disjoint records", "does not match all sampled AST record IDs"],
+  ["malformed count", "did not return a valid count"],
+  ["wrong existing filter", "saved filter differs from the reviewed AST"],
+] as const)("Gate A preflights the audience before any setup writes: %s", async (scenario, error) => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  await advance(t.f, ref);
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref);
+  const dir = playDir(t.f, ref);
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
+    fields: [{ entityType: "companies", name: "[GREENWARE] Routing result", purpose: "routing" }],
+    audiences: [{
+      entityType: "companies", name: "[GREENWARE] Deal cut", description: "Has a won deal",
+      query: "count from companies where opportunities.exists(is_won = true)",
+      filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["opportunity", "field", "is_won"], key: "is_won", operator: "True", entityType: "CUSTOM" }] },
+    }],
+  }));
+  const bin = join(t.f.root, "fake-clay-parity");
+  const log = join(t.f.root, "clay-calls.txt");
+  writeFileSync(bin, `#!/usr/bin/env bash
+printf "%s\\n" "$1 $2 $3" >> "${log}"
+case "$1 $2 $3" in
+  "whoami  ") echo '{"workspace":{"id":"ws_demo"}}';;
+  "audiences list --entity-type") echo '${scenario === "wrong existing filter" ? '{"data":[{"name":"[GREENWARE] Deal cut","id":"audseg_other"}]}' : '{"data":[]}'}';;
+  "audiences get audseg_other") echo '{"filter":{"type":"GroupOp","combinationMode":"Or","items":[]}}';;
+  "audiences records search-ids") echo '{"data":[103,108]}';;
+  "audiences records search-count")
+    if [[ "$4" = --entity-type ]]; then
+      echo '${scenario === "count mismatch" ? '{"count":1}' : '{"count":2}'}'
+    elif [[ "$5" == *"id in (103, 108)" ]]; then
+      echo '${scenario === "disjoint records" ? '{"count":0}' : '{"count":2}'}'
+    else
+      echo '${scenario === "malformed count" ? '{"count":"2"}' : '{"count":2}'}'
+    fi;;
+  *) exit 9;;
+esac
+`);
+  chmodSync(bin, 0o755);
+  const previous = process.env.GW_CLAY_BIN;
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = bin;
+  try {
+    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "Approve regardless" })).toThrow(error);
+  } finally {
+    if (previous === undefined) delete process.env.GW_CLAY_BIN;
+    else process.env.GW_CLAY_BIN = previous;
+  }
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(loadSetup(t.f, ref)).toBeNull();
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  expect(readFileSync(log, "utf8")).not.toMatch(/audiences (?:fields )?create/);
 });
 
 async function toGateA() {

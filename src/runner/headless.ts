@@ -1,14 +1,11 @@
 import { spawn } from "node:child_process";
-import type { Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
-import { webEnabledStage } from "../core/pipeline.ts";
-import type { StageId } from "../core/schemas.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "WebFetch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "WebFetch", "WebSearch"];
 
 /**
  * Deny rules for one stage: besides the static list, stage agents may never read or write the factory's
@@ -30,17 +27,9 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
   ];
 }
 
-/**
- * MCP tools for one stage: the factory's allow list, but only for stages that cannot build or spend in
- * Clay. Pages read through MCP (Firecrawl) are untrusted, so they never reach an agent that can change Clay.
- */
-export function stageMcpTools(f: Factory, stage: StageId): string[] {
-  return webEnabledStage(f.config, stage) ? f.config.agents.mcpAllow : [];
-}
-
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
-  return { allow: [...STAGE_ALLOWED_TOOLS, ...stageMcpTools(ctx.factory, ctx.stage)], deny: stageDisallowedTools(ctx) };
+  return { allow: STAGE_ALLOWED_TOOLS, deny: stageDisallowedTools(ctx) };
 }
 
 export function claudeArgs(ctx: StageContext): string[] {
@@ -57,8 +46,7 @@ export function claudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
-    // The user's MCP servers load, but dontAsk denies every tool not allowed here: connectors that send
-    // mail or write a CRM never run.
+    "--strict-mcp-config",
     "--allowedTools",
     rules.allow.join(","),
     "--disallowedTools",

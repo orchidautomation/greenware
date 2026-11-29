@@ -17,6 +17,7 @@ import {
   saveClient,
 } from "./factory.ts";
 import { agentSettings } from "./agents.ts";
+import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { ProposedStandards } from "./standards.ts";
@@ -481,6 +482,9 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   const briefPath = join(cdir, "research", "brief.md");
   mkdirSync(join(cdir, "research"), { recursive: true });
   cpSync(join(workDir, "brief.md"), briefPath);
+  const profiles = await collectAudienceProfiles(f, client, join(cdir, "research"));
+  facts.push(...profiles);
+  for (const x of profiles) log("  " + (x.ok ? "✓ " : "✗ ") + x.source + ": " + x.detail);
   writeJson(join(cdir, "research", "last-run.json"), { at: nowIso(), domain, workDir, installed, facts, costUsd: costUsd || null });
   return { workDir, installed, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
 }

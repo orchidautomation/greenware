@@ -7,6 +7,13 @@
 ## Existing data
 - Audiences has companies and deals synced from the CRM; closed-won deals have close dates and owners (`gw clay audiences list`). [verified in twin]
 
+## Decision field profiles
+- Deal stage used to spot-check wins: `gw clay audiences fields list-values stage --entity-type deals` returned Closed Won (2) and Rejected (1) in the twin.
+- Deal close date: `gw clay audiences fields list-values close_date --entity-type deals` returned 2026-11-25 (2) and 2026-11-26 (1) in the twin. Use the last-45-days window from the intake.
+
+## Activities and signals
+- Not used for closed-won lookalike sourcing.
+
 ## Workspace catalog
 - Find similar companies action available (`gw clay workflows actions list`). [verified in twin]
 - Custom function "suppression_check" exists (`gw clay functions list`). Reuse it. [verified in twin]
