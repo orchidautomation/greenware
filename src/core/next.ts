@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
@@ -224,6 +225,19 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           reason: "Gate A's approval is missing or no longer matches spec, contract and plan: the user reviews them again; reopening replans and stops at Gate A",
           review: existing(f, play, GATE_A_FILES),
         };
+      }
+      const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
+      if (unconfirmed) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate ${unconfirmed} --comment "<what Clay shows>"`,
+          needsHuman: true,
+          reason: `Clay may have accepted the submission, so a retry never resends it: check Clay for it, and if it isn't there the user reopens Gate ${unconfirmed} and re-approves to send it once more`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
+      if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
+        return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
       }
       return {
         action: "retry",
