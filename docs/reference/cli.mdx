@@ -345,7 +345,7 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--no-run | --detach]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
@@ -355,6 +355,8 @@ The normal budget is five new Audiences fields per play, across entity types, co
 Gate A takes the play's run lease for the whole decision. `gw approve`, `gw reject`, `gw reopen` and `gw accept` exit 4 (`play_busy`) while another process runs the play or decides on it, and change nothing. Before it creates anything, Gate A checks existing tables, named records, field data types and the budget, and compares any audience that already exists under the same name with the reviewed filter, so a refusal leaves Clay as it was. If a create fails partway, the error lists the Clay ids already created; the next approval reuses them. Prerequisite fields take the data types text, number, date, boolean, url or email.
 
 Gate A checks every holdout's named file under the client's `gold/` before creating prerequisites. Provide the exact CSV or JSONL named in the contract (the `gw client gold` importer writes JSONL), or explicitly waive missing data with `--waive-gold "<reason>"`. A waiver does not pass the holdout. Gate B separately requires `--accept-unverified "<reason>"` if more than `maxUnverifiedShare` of the validated assertions are unverified (default 30%). Both reasons are recorded in the signed decision; a generic comment cannot replace either.
+
+Gate B for a workflow also checks the client's other published workflows. Any that share this play's name or trigger source would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay".
 
 If a workflow's `prereqs.json` declares `"existingTables":["source:t_abc123","destination:t_def456"]`, review both uses and pass `--allow-table source:t_abc123 --allow-table destination:t_def456`. Gate A confirms the IDs in the pinned workspace. A source permits Build and Verify to read rows. A destination is a manual CSV import into an existing regular table, **not** permission to write records, change settings or create tables. Missing or extra uses are refused; a replan requires fresh consent.
 
@@ -496,7 +498,7 @@ gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 
 Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
-If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count both credit types against the same play budget as Verify.
+If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. This is also how a held test run is approved: Verify never approves credit spend, so when it stops on a hold, run `gw test-data <client>/<play> run --approve <aar_id>` and then `gw retry`. For `run`, the approval accepts a pending `test-data run` or `runs test` request. Calls are logged as `human` with your local username; added row contents aren't logged. Runs are priced against the play's hard credit ceiling exactly like Verify's: a run, or a held request, whose estimate could cross what is left is refused, and so is `--all` or a request that doesn't say how many runs it starts. No test run starts during the go-live pass.
 
 ### gw action
 
