@@ -31,7 +31,7 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 ### A mistyped command or flag
 
-`gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). `gw help <command>` prints that command's usage.
+`gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. `gw help <command>` prints that command's usage.
 
 ### "Greenware X is available"
 
@@ -74,7 +74,19 @@ The play spent `maxCreditsPerPlay` in test runs. Raise it in `factory.yaml` if t
 
 ### `stage_permission_denied` or `record_read_denied` (exit 77)
 
-A stage tried a Clay command its class doesn't allow, or a web-enabled stage tried to read record contents. That's the [security model](/reference/security) working; the stage gets the error and adapts. If it keeps failing, `gw logs` shows the call.
+A stage tried a Clay command its class doesn't allow, or a web-enabled stage tried to read record contents. That's the [security model](/reference/security) working; the stage gets the error and adapts. The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call.
+
+### `unknown_command` (exit 77)
+
+No such Clay command: usually a typo. The message suggests the closest one. Fix it and run it again.
+
+### `twin_unsupported`
+
+The Clay twin (`clay: twin`) doesn't simulate that command. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing.
+
+### `client_ambiguous`
+
+`gw clay` from your terminal, with several clients in the factory and no client named. Add `--client <id>` (or set `GW_CLIENT`).
 
 ### `gw export` says the play has no result node
 
@@ -105,6 +117,14 @@ Herdr updated itself while its server kept running, so the binary path panes inh
 `gw idea` prints "Herdr isn't running" when it can't reach the server; the play waits and opens when Herdr starts. `gw run` (or `gw herdr open <client>/<play>`) reopens tabs. `gw herdr doctor` shows the server, the plugin and each play's tab.
 
 ## Plays
+
+### A play says `running` but nothing is running
+
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw show <client>/<play>` reports the run as interrupted. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+
+### "busy" (exit 4)
+
+Another live process is running that play: Herdr, a detached run, a cron job or another terminal. Don't start a second one. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
 
 ### A play is in `manual` at Verify or Audit
 
