@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clayx } from "../clay/clayx.ts";
+import { clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
@@ -35,7 +35,12 @@ const EDGES = "(edges)";
 
 function reader(f: Factory, ref: PlayRef, stage: ReadStage) {
   const play = loadPlay(f, ref);
-  return (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+  return (args: string[]) => {
+    const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+    // Build's checks block the stage when Clay is unreachable instead of scoring the agent's draft as wrong.
+    if (stage === "build" && r.exitCode !== 0) throwIfClayUnavailable(r);
+    return r;
+  };
 }
 
 /** The draft's trigger settings (`triggers get` for each trigger in the graph) and a fingerprint of every node and edge. A string is the reason a read failed. */
