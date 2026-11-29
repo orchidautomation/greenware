@@ -39,7 +39,7 @@ kestrel/score-our-tam-on-fit-and-engagement-tier-01 waiting_human 2 questions wa
 
 ## Answer now, run later
 
-`gw answer`, `gw approve`, `gw reject`, `gw accept` and `gw reopen` run the next stages right away by default, which ties up your terminal for minutes. Add `--no-run` and the play is left `ready` for the next scheduled run:
+`gw answer`, `gw approve`, `gw reject`, `gw accept` and `gw reopen` run the next stages right away by default, which ties up your terminal for minutes. Add `--no-run` and the play is left `ready` for the next scheduled run (or add `--detach` to start it now in the background, then `gw wait <client>/<play>`; see [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait)):
 
 ```bash
 gw answer acme/lookalikes-off-last-45-days-of-closed-01 --defaults --no-run
@@ -65,7 +65,9 @@ What `advance-plays.sh` takes care of:
 
 - **`GW_HOME` is required.** Cron has no working directory to find the factory from.
 - **`PATH`.** Cron's is minimal, so the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
-- **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. The script holds a `flock` and skips if the last run is still going.
+- **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up.
+- **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual` ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
+- **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and `gw retry <client>/<play>` recovers it. Its status still says `running`, so the digest doesn't list it: look at `gw status` for a `running` play that isn't moving.
 - **Logs** go to `$GW_HOME/.greenware/logs/`, which the factory's `.gitignore` already covers.
 
 ## The inbox digest
@@ -81,7 +83,7 @@ Greenware: 7 play(s) waiting on you
 …
 ```
 
-It reads `gw status --json` (every play's state), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
+It reads `gw status --json` (one compact item per play: `ref`, `client`, `id`, `stage`, `status`, `statusMessage`, `updatedAt`, `credits`, `next`), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
 
 ## What the machine needs
 
@@ -114,6 +116,9 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | `No factory yet` in the cron log | `GW_HOME` unset or wrong | Set it in the crontab line |
 | `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
+| `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
+| A play says `running` but nothing is running | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
+| `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `state.json was modified outside the engine (signature mismatch)` | A clone without the original secret, or a hand edit of `state.json` | Run from the factory's own machine; never hand-edit play state |
 | `factory.yaml in … is invalid: [` | A hand edit broke the schema; v0.7.0 cut the message at its first line; v0.8.0 prints the failing path | Check the field you changed against `examples/factory/*.yaml` |
 

@@ -77,7 +77,7 @@ A holdout is labeled data. "Our 400 accounts" is a population, not labels. "Thes
 From a saved audience (free, read-only):
 
 ```bash
-gw clay audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
+gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
 gw client gold acme closed_won_12m --audience <audience-id> --limit 500
 ```
 
