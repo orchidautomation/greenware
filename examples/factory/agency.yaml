@@ -1,0 +1,27 @@
+# Agency profile: one factory, many clients, run in Herdr. Every client gets its own Clay login and
+# pinned workspace (clients/<id>/.clay/); these settings are shared by all of them. Clients that need a
+# different credit ceiling or models belong in a second factory (GW_HOME picks it). Valid on v0.7.0.
+schema: greenware.factory/v1
+runner: herdr                # each client a Herdr workspace, each play a tab; cron can still use GW_RUNNER=headless
+clay: live
+maxClarifyRounds: 2
+maxQuestionsPerRound: 5
+maxStageAttempts: 2
+maxBuildLoops: 3
+maxCreditsPerPlay: 250       # per play, for every client in this factory
+models:
+  strong: opus
+  mid: sonnet
+agents:
+  mcpAllow:
+    - mcp__firecrawl         # read-only research only; never a connector that sends or writes
+  effort:
+    strong: medium
+    mid: medium
+    plan: high
+  mcpStages:
+    - research               # web tools only where the stage can't build, spend or publish in Clay
+herdr:
+  session: agency            # a named Herdr session for client work, apart from your personal one
+  stageTimeoutMs: 2700000    # 45 minutes before the runner gives up on a stage pane
+  maestro: true

@@ -1,0 +1,13 @@
+# One play per line: <client>|<raw idea, as the client said it>
+# Queue them with: bash examples/automation/queue-ideas.sh examples/ideas/ideas.txt
+# Every company here is made up.
+
+acme|lookalikes off last 45 days of closed-won, routed to AEs
+acme|when a champion from a paying customer lands at an ICP company, get them to their old AE within a week
+acme|only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner
+acme|route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path
+acme|re-engage closed-lost from 6-12 months ago where the reason was timing or budget and something changed since
+kestrel|score our TAM on fit and engagement, tier 1-3, and ping the owner when an account is promoted to tier 1
+kestrel|weekly refresh of stale firmographics on open-opp accounts; fill gaps only
+orbitly|find people who engage with our two biggest competitors' LinkedIn posts and are at ICP companies
+orbitly|meeting prep brief for every booked demo: account, attendees, likely pains, last touches

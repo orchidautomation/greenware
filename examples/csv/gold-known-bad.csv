@@ -1,0 +1,6 @@
+domain,reason,expected
+brightpath-freight.example,existing customer,excluded as customer
+juniperledger.example,open opportunity,excluded as open opp
+rivalrymetrics.example,competitor,excluded as competitor
+studentclub.example,not a business,rejected on ICP
+gmail.com,personal email domain,rejected on ICP

@@ -1,0 +1,31 @@
+# Careful profile: more thinking where judgment matters (spec, plan, verify, audit), a modest credit
+# ceiling, and the default question budget. For enterprise clients and plays that send or write.
+# Valid on v0.7.0.
+schema: greenware.factory/v1
+runner: headless
+clay: live
+maxClarifyRounds: 2
+maxQuestionsPerRound: 5
+maxStageAttempts: 2
+maxBuildLoops: 3
+maxCreditsPerPlay: 300       # careful about judgment, and about spend: raise it per play when you mean to
+models:
+  strong: opus
+  mid: sonnet
+  # New in the next release (per-stage models, `gw models`); v0.7.0 ignores these keys:
+  # verify: opus             # the independent verifier on the strong model
+agents:
+  mcpAllow:
+    - mcp__firecrawl
+  effort:
+    strong: medium
+    mid: medium
+    spec: high               # the pass/fail contract
+    plan: high               # the graph, the cost, the standards mapping
+    verify: high             # the independent check on real records and holdouts
+    audit: high
+  mcpStages:
+    - research
+herdr:
+  stageTimeoutMs: 2700000
+  maestro: true

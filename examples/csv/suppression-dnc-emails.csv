@@ -1,0 +1,5 @@
+email,reason,added
+morgan.reyes@quillmark.example,asked not to be contacted,2026-09-14
+MAILTO:jules.park@tidewater-robotics.example,legal hold,2026-10-02
+avery.chen@juniperledger.example,unsubscribed,2026-10-19
+not-an-email,bad row kept to show skipping,2026-10-20

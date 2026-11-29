@@ -1,0 +1,12 @@
+# Greenware on a schedule (crontab -e). Every path is an example: point them at your factory and scripts.
+# The machine must hold the factory folder itself (its .greenware/secret signs play state), the client
+# Clay logins, and a signed-in Claude Code (headless stages run `claude -p` as this user).
+
+# Weekdays 06:00: advance every ready play, so overnight ideas have their questions waiting by morning.
+0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
+
+# Every 2 hours in working hours: pick up plays you answered or approved with --no-run.
+0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
+
+# Weekdays 09:00: what's waiting on a human, posted to your own Slack incoming webhook.
+0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh

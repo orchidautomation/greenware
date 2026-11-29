@@ -1,0 +1,26 @@
+# Greenware's Herdr keys (the same snippet `gw herdr setup` prints). Add to your Herdr config;
+# `herdr --default-config` shows where it lives. The installer adds these when Herdr is installed first.
+[[keys.command]]
+key = "prefix+i"
+type = "plugin_action"
+command = "greenware.idea"
+description = "Greenware: new idea"
+
+[[keys.command]]
+key = "prefix+a"
+type = "plugin_action"
+command = "greenware.inbox"
+description = "Greenware: answer questions"
+
+# prefix+g is Herdr's goto, so gates sit on y.
+[[keys.command]]
+key = "prefix+y"
+type = "plugin_action"
+command = "greenware.gates"
+description = "Greenware: review gates"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "greenware.board"
+description = "Greenware: board"
