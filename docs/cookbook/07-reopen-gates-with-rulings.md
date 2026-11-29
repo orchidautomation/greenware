@@ -94,10 +94,10 @@ gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the C
 
 Sometimes the problem shows up late. Verify finds the approved contract was wrong, or the budget runs out. `gw reopen` voids the passed gate with a signed `rejected` record that gives your reason, writes your rulings as feedback, and sends the play back to Plan (Gate A) or Build (Gate B).
 
-On the twin, with `maxCreditsPerPlay: 10`, a second Verify pass ran out of budget:
+On the twin, with `maxCreditsPerPlay: 10`, Verify's test run is refused before it starts, because its estimate could cross the ceiling (`maxCreditsPerPlay` is a hard cap):
 
 ```text
-acme/rule-03  Verify · blocked · Verify: … {"error":{"code":"budget_exhausted","message":"play acme/rule-03 has spent 15 of its 10 credit budget; ask a human to raise maxCreditsPerPlay"}}
+{"error":{"code":"budget_would_exceed","message":"this call starts 5 runs at about 6 credits each (30 in all), but only 10 of the play's 10 credits are left"}}
 ```
 
 Reopen Gate A with your ruling, and approve the replan in the same step:
@@ -106,7 +106,7 @@ Reopen Gate A with your ruling, and approve the replan in the same step:
 gw reopen acme/rule-03 --gate A --comment "Fit threshold 65; keep the cap" --approve
 ```
 
-The play replans, the ruling approves the new plan, and Build and Verify run again. Here Verify blocked again, because spend is still over the cap. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
+The play replans, the ruling approves the new plan, and Build and Verify run again. Here Verify blocked again, because the next test would still cross the cap. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
 
 ```bash
 gw retry acme/rule-03

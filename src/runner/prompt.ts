@@ -72,10 +72,10 @@ export function renderStagePrompt(
   };
   let prompt = `${renderTemplate(common, vars)}\n\n${renderTemplate(body, vars)}`;
   if (play.goLive === "applying" && stage === "build") {
-    prompt += `\n\n## This is the go-live pass\n\nAudit passed. Apply exactly the edits in \`golive.md\` (repeated in the newest \`feedback/golive-*.md\`) to the existing draft, read back every node you change, update build.md's Built section, and stop. Change nothing else.\n`;
+    prompt += `\n\n## This is the go-live pass\n\nAudit passed. Apply exactly the edits in \`golive.md\` (repeated in the newest \`feedback/golive-*.md\`) to the existing draft, read back every node you change with \`nodes get\`, update build.md's Built section, and stop. Change nothing else. Run no node tests: the draft is in production mode and \`gw clay\` refuses them (\`go_live_no_spend\`).\n`;
   }
   if (play.goLive === "applying" && stage === "verify") {
-    prompt += `\n\n## This is the go-live read-back\n\nBuild just applied the plan's go-live edits (\`golive.md\`). Read back that each one is in the draft and that nothing else changed (compare with the previous snapshot). **Run no test runs and no node tests:** the draft is now in production mode. Carry earlier verdicts forward unless a go-live edit affects them.\n`;
+    prompt += `\n\n## This is the go-live read-back\n\nBuild just applied the plan's go-live edits (\`golive.md\`). Read back that each one is in the draft and that nothing else changed (compare with the previous snapshot). **Run no test runs and no node tests:** the draft is now in production mode, and \`gw clay\` refuses them, and test-data seeding too (\`go_live_no_spend\`). Carry earlier verdicts forward unless a go-live edit affects them.\n`;
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;

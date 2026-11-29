@@ -6,14 +6,14 @@ import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
-import { type PlayRef, playDir, refString } from "./play.ts";
+import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
-import { buildsFunction } from "./pipeline.ts";
+import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
 
 /**
@@ -399,14 +399,29 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   return { ok: true, versionNumber: null };
 }
 
-/** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
+/** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
+export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
+  const path = join(playDir(f, ref), "plan.md");
+  const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
+  const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
+  if (!totals || !totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
+  return { perRun: Number(totals[1]), perMonth: Number(totals[2]) };
+}
+
+/**
+ * Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero.
+ * At Gate A it also checks the plan against the hard ceiling: Verify must test `minRealRowsPerAssertion` real rows, so a
+ * plan that costs more than cap / rows per run can't be verified inside `maxCreditsPerPlay`.
+ */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   if (gate === "A") {
-    const path = join(playDir(f, ref), "plan.md");
-    const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
-    const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
-    if (totals && totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
-    return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    if (!pipelineFor(loadPlay(f, ref).deliverable).some((s) => s.id === "plan")) return null;
+    const estimate = planEstimate(f, ref);
+    if (!estimate) return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    const { maxCreditsPerPlay: cap, minRealRowsPerAssertion: rows } = f.config;
+    const needed = Math.round(estimate.perRun * rows * 10) / 10;
+    if (needed <= cap) return null;
+    return `Warning: the plan estimates ${estimate.perRun} credits/run and Verify must test at least ${rows} real rows per assertion (about ${needed} credits), above this factory's hard ceiling of ${cap} credits per play (maxCreditsPerPlay). Verify would be refused before it finishes. Raise maxCreditsPerPlay in factory.yaml, or reject and ask Plan for a cheaper design, before approving.`;
   }
   if (snapshotOf(f, ref)?.estimatedCredits?.data != null) return null;
   return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";

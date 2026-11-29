@@ -120,7 +120,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 ## Build, Verify, Audit
 
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, and records the exact snapshot under review (`snapshot.json`).
-- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests within the play's credit budget, and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
+- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) times. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
