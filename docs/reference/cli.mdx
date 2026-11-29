@@ -9,6 +9,10 @@ sidebar:
 
 Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead.
 
+:::note[New in v0.9.0]
+The exit codes below, strict flag parsing (unknown flags exit 2, `--flag=value`, `--`), `--json` beyond `status` and `version`, the compact `status --json` (`--full` for the old output), `--detach`, `gw wait`, interrupted-run recovery with `gw retry`, `gw stop --force` and `gw clay --client` arrived in v0.9.0. On v0.8.0 and earlier, every command exits 0 or 1 and `status --json` prints full play states.
+:::
+
 ## Exit codes
 
 Every command except `gw clay` exits with one of these. `gw clay` keeps the Clay CLI's codes and adds its own ([gw clay](#gw-clay)).
