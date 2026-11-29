@@ -142,7 +142,7 @@ test("retirement stops on an unconfirmed Clay result; a retry only repeats idemp
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") echo \'{"ok":false}\';;');
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped");
   expect(readEvents(f, play).some((e) => e.data.retirement)).toBe(false);
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive"|"audiences fields") echo \'{"ok":true}\';;');
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") case "$3" in segments) echo \'{"data":[]}\';; *) echo \'{"ok":true}\';; esac;;');
   expect(retirePlay(f, play, true).join(" ")).toContain("2 action(s)");
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "fld_private", "--entity-type", "companies"], true).exitCode).toBe(0);
 });
