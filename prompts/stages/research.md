@@ -2,6 +2,8 @@
 
 Ground the plan in facts about this client and this Clay workspace. Read-only.
 
+Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/custom_objects.md` for native custom objects and `{{claySkillsDir}}/audiences/filters.md` for filter DSL, activities, and field values.
+
 1. Read `breakdown.md`, `questions.json` (the human answers are binding), the client folder, and the matched blueprint.
 2. Use Clay in Clay's own escalation order. **Audiences first**: reading what the workspace already has is free.
    - List what exists (`gw clay audiences list --entity-type companies|people`) and size every cut the play needs with `gw clay audiences records search-count --query '<DSL>'` (e.g. `count from people where opportunities.exists(is_won = true and close_date >= today() - interval 1095 day)`). Field ids come from `gw clay audiences fields list --entity-type <type> --include-system`.

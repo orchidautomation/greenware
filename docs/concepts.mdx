@@ -95,6 +95,8 @@ Two points where only a person decides.
 - **Gate A** approves the spec, the pass/fail contract, the plan (graph, cost, function reuse) and the prerequisites. On approval, the engine (never an agent) creates the fields and audiences `prereqs.json` asks for and records their ids in a signed `setup.json`.
 - **Gate B** approves publishing one exact snapshot of the built workflow: the one Verify tested and Audit reviewed.
 
+Gate A warns if the plan is missing a per-run or monthly credit estimate. Gate B warns if Clay couldn't price the exact draft snapshot, so you know which cost checks you can't rely on. Neither warning treats an unknown estimate as zero or approves anything for you.
+
 An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` (its definitions, not verdicts), `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md` for Gate A; `verification.md`, `audit.md` and `snapshot.json` for Gate B. **Change any of them afterwards and the approval is void.** Approvals are signed with the factory's secret, so a file an agent wrote is refused.
 
 When the planner needs a ruling (it writes `needs-ruling.md`, or a requirement is blocked), Gate A requires your rulings as `--comment`. See [Running plays](/guides/running-plays#gate-a).

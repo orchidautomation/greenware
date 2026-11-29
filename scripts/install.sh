@@ -13,7 +13,7 @@
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
 #   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
 #      (prefix+i idea, prefix+a questions, prefix+y gates, prefix+m board) if your config has none.
-#   5. The Clay CLI, if it's missing: installed with Bun into ~/.greenware/clay-cli (no Node, no sudo).
+#   5. The pinned Clay CLI, command reference and official skill files (no Node, no sudo).
 #   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers `gw start` if needed.
 #
 # Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
@@ -66,6 +66,7 @@ VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/gw" <<EOS
 #!/bin/sh
+export GREENWARE_BIN="$BIN_DIR"
 export PATH="$BIN_DIR:\$PATH:\$HOME/.bun/bin"
 exec bun "$DEST/src/cli/main.ts" "\$@"
 EOS
@@ -137,19 +138,9 @@ else
   fi
 fi
 
-# 5. The Clay CLI (runs under Bun)
-if [ -z "${GREENWARE_SKIP_CLAY:-}" ] && ! command -v clay >/dev/null 2>&1 && [ ! -x "$BIN_DIR/clay" ]; then
-  CLAY_DIR="$HOME/.greenware/clay-cli"
-  mkdir -p "$CLAY_DIR"
-  [ -f "$CLAY_DIR/package.json" ] || printf '{ "private": true }\n' > "$CLAY_DIR/package.json"
-  if (cd "$CLAY_DIR" && bun add @clay-run/cli >/dev/null 2>&1); then
-    printf '#!/bin/sh\nexec bun --bun "%s" "$@"\n' "$CLAY_DIR/node_modules/@clay-run/cli/dist/index.js" > "$BIN_DIR/clay"
-    chmod +x "$BIN_DIR/clay"
-    say "✓ Clay CLI → $BIN_DIR/clay"
-  else
-    note "Couldn't install the Clay CLI; gw start offers again."
-  fi
-fi
+# 5. Run Clay maintenance with the new release's catalog, not the previous release's.
+GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun "$DEST/src/cli/clay-maintenance.ts" ||
+  die "Clay setup didn't finish. Resolve the error and rerun the installer (or use GREENWARE_SKIP_CLAY=1 for offline twin mode)."
 
 say ""
 if [ -z "${GREENWARE_NO_START:-}" ] && ! "$BIN_DIR/gw" start --check; then

@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { createPlay } from "../src/core/play.ts";
+import { claudeArgs } from "../src/runner/headless.ts";
+import { interactiveClaudeArgs, stageSettingsPath } from "../src/runner/herdr.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -51,4 +54,46 @@ test("a Clay login kept in a custom folder inside the client dir is never copied
   const d = prepareStageContext(t.f, createPlay(t.f, "acme", "lookalikes"));
   expect(existsSync(join(d.client, "clay-login"))).toBe(false);
   expect(existsSync(join(d.client, "CLAUDE.md"))).toBe(true);
+});
+
+test("research, plan, build and audit prompts resolve only non-executable official skill documents", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes");
+  const source = join(t.f.root, "upstream", "skills");
+  const targets = {
+    research: ["audiences/custom_objects.md", "audiences/filters.md"],
+    plan: ["workflows/SKILL.md", "workflows-discover-actions/SKILL.md"],
+    build: ["workflows/SKILL.md", "workflows-discover-actions/SKILL.md"],
+    audit: ["workflows-simplify/SKILL.md", "workflows-optimize-credits/SKILL.md"],
+  } as const;
+  for (const path of new Set(Object.values(targets).flat())) {
+    const file = join(source, path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, `# Example ${path}\n`);
+  }
+  writeFileSync(join(source, "activate.sh"), "not a reference");
+  symlinkSync(join(t.f.root, "factory.yaml"), join(source, "outside.md"));
+  const dirs = prepareStageContext(t.f, play, { officialSkills: source });
+  const snapshots = join(dirs.knowledge, "clay-official/agent-plugins/clay/skills");
+  for (const stage of ["research", "plan", "build", "audit"] as const) {
+    const prompt = renderStagePrompt(t.f, play, stage, [], dirs);
+    for (const file of targets[stage]) {
+      expect(prompt).toContain(join(snapshots, file));
+      expect(readFileSync(join(snapshots, file), "utf8")).toBe(`# Example ${file}\n`);
+    }
+  }
+  expect(existsSync(join(snapshots, "activate.sh"))).toBe(false);
+  expect(existsSync(join(snapshots, "outside.md"))).toBe(false);
+  const ctx: StageContext = {
+    factory: t.f, play, stage: "research", dir: join(dirs.root, "../.."), attempt: 1, model: "test",
+    env: {}, previousErrors: [], prompt: "", readDirs: [], onEvent: () => {},
+  };
+  const rule = `Edit(/${dirs.knowledge}/clay-official/**)`;
+  expect(claudeArgs(ctx)).toContain("--disable-slash-commands");
+  expect(claudeArgs(ctx)).not.toContain("--add-dir");
+  expect(claudeArgs(ctx).find((value) => value.includes(rule))).toBeDefined();
+  expect(interactiveClaudeArgs(ctx)).toContain("--disable-slash-commands");
+  expect(JSON.parse(readFileSync(stageSettingsPath(ctx), "utf8")).permissions.deny).toContain(rule);
+  prepareStageContext(t.f, play, { officialSkills: join(t.f.root, "not-installed") });
+  expect(existsSync(snapshots)).toBe(false);
 });

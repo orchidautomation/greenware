@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { CLAY_SKILLS } from "../clay/official.ts";
 import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -24,6 +25,8 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     ...STAGE_DISALLOWED_TOOLS,
     ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),
     ...engineOwned.map((p) => `Edit(${abs(p)})`),
+    `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
+    `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];
 }
 

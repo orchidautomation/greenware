@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
+import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 
 export interface Check {
   name: string;
@@ -84,14 +85,17 @@ export function runDoctor(): Check[] {
   checks.push({ name: "bun", ok: true, detail: Bun.version });
   const claude = version(process.env.GW_CLAUDE_BIN ?? "claude");
   checks.push({ name: "claude (Claude Code)", ok: Boolean(claude), detail: claude ?? "not found", fix: "Install Claude Code and sign in: https://code.claude.com" });
-  const clayBin = process.env.GW_CLAY_BIN ?? "clay";
-  const clay = version(clayBin);
-  checks.push({
+  const bin = clayBin();
+  const clay = clayVersion(bin);
+  const clayCheck: Check = {
     name: "clay (official Clay CLI)",
-    ok: clay ? true : null,
-    detail: clay ?? "not installed (fine for twin mode)",
-    fix: "gw start installs it (or: bun add -g @clay-run/cli)",
-  });
+    ok: clay === CLAY_VERSION ? true : clay || process.env.GW_CLAY_BIN !== undefined ? false : null,
+    detail: clay === CLAY_VERSION ? `${clay} (matches commands.json)` : `${clay ?? "not found"}; commands.json requires exactly ${CLAY_VERSION}`,
+    fix: process.env.GW_CLAY_BIN !== undefined
+      ? `set GW_CLAY_BIN to Clay ${CLAY_VERSION}, or unset it and run gw doctor --fix`
+      : "gw doctor --fix installs the pinned Clay CLI",
+  };
+  checks.push(clayCheck);
   const h = new Herdr();
   const herdr = version(h.bin);
   checks.push(herdrCheck(herdr, herdr ? h.available() : false));
@@ -109,6 +113,7 @@ export function runDoctor(): Check[] {
     return checks;
   }
   checks.push({ name: "factory", ok: true, detail: `${f.root} · runner=${f.config.runner} · clay=${f.config.clay}` });
+  if (f.config.clay === "live" && !clay) clayCheck.ok = false;
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
   const clients = listClients(f);
@@ -124,11 +129,11 @@ export function runDoctor(): Check[] {
       checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id} (checklist: gw client status ${id})` });
       continue;
     }
-    if (!clay) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "live mode needs the clay CLI", fix: "install the Clay CLI (see above)" });
+    if (clayCheck.ok !== true) {
+      checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI version first (see above)" });
       continue;
     }
-    const r = spawnSync(clayBin, ["whoami"], { encoding: "utf8", env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 });
+    const r = spawnSync(bin, ["whoami"], { encoding: "utf8", env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 });
     let ws: string | undefined;
     try {
       ws = (JSON.parse(r.stdout) as { workspace?: { id?: string } }).workspace?.id;

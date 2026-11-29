@@ -32,7 +32,7 @@ import {
   waitForExitSync,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, type HumanFinding, humanFindings, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -211,14 +211,16 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       : ruling
         ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
-    const gated = setStatus(f, moved, "gate", message);
+    const warning = gateCreditWarning(f, moved, "A");
+    const gated = setStatus(f, moved, "gate", warning ? `${message} · ${warning}` : message);
     if (blocked.length) return gated; // a blocked requirement always needs a person, even with --approve
     return applyAutoApprove(f, moved) ? loadPlay(f, moved) : gated;
   }
   if (def.gate === "B") {
     const accepted = moved.accepted?.length ? ` · ${moved.accepted.length} finding${moved.accepted.length === 1 ? "" : "s"} accepted by a person` : "";
     const fixed = moved.fixed?.length ? ` · ${moved.fixed.length} fixed on a person's ruling` : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}`);
+    const warning = gateCreditWarning(f, moved, "B");
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");

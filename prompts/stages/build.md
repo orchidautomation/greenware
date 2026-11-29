@@ -2,6 +2,8 @@
 
 Build the **draft** Clay Workflow that `plan.md` describes, through `gw clay`. Never publish, enroll, or run the full workflow: Verify does full testing, and publishing happens only after Gate B. For focused checks, you may use `workflows code test --file <play-file>` or `workflows nodes test <wf> <node> --inputs <file>` on your own unpublished draft. Only test nodes that cannot write outside Clay. Fit the test in Build's 10-credit allowance, don't start another until the node run settles, and leave additional tests to Verify. If Clay asks for approval, `gw clay approvals approve <aar_id>` can approve only your own pending single-node test.
 
+Official Clay reference (when installed): read `{{claySkillsDir}}/workflows/SKILL.md` for the workflow CLI and `{{claySkillsDir}}/workflows-discover-actions/SKILL.md` for action discovery and schemas.
+
 1. Read `plan.md`, `spec.md`, `contract.json` (frozen; don't edit it), `research.md`, `setup.json` if present (the ids of the fields, audiences and records the engine created from `prereqs.json` at Gate A: use exactly these, never create or rename them), and in `{{knowledgeDir}}/01-clay-workflows-mechanics.md` §5 (the build loop) plus the node and trigger sections for the types you need. If `feedback/` has `verify-*.md` or `audit-*.md` files, you're on a fix loop: open `build.json` for the existing workflow id, fix every item in the **same** workflow, and don't create a new one.
 2. Before writing any node, get its real shape: `gw clay workflows actions search "<capability>" --limit 10` / `gw clay workflows actions schema <packageId> <actionKey>` for tool nodes, `gw clay functions get <id>` for function nodes, `gw clay workflows nodes insert --help` for Classify. Never invent `inputSchema` properties or provider names.
 3. Build in this order, one command at a time. Put each JSON payload in a file in the play folder (`build/<step>.json`) and pass `--input build/<step>.json`.
@@ -10,7 +12,7 @@ Build the **draft** Clay Workflow that `plan.md` describes, through `gw clay`. N
    3. `gw clay workflows nodes create <wf> --input build/<node>.json` for each node, with `"incomingEdges": [{ "sourceNode": "<id>" }]`. The write side uses `sourceNode`, never `sourceNodeId`.
    4. Every conditional gets an `isDefaultRoute: true` fallback edge (never `defaultTargetNodeId`). Every tool node gets exactly one `tools` entry. A Claygent node gets `agentName` and `agentPrompt` in the **same** call.
    5. After **every** `nodes update`, read the node back (`gw clay workflows nodes get <wf> <node>`) and check its edges. `incomingEdges` is a full replacement, so an edge you leave out is deleted. The engine checks you did this.
-   6. `gw clay workflows graph validate <wf>` must say `valid: true`. Through `gw clay` an invalid graph exits 2 with `error.code` `validation_error`; read `errors[]` on stdout, fix each, and validate again. Then `gw clay workflows diagram <wf>` and `gw clay workflows estimate-credits <wf>`.
+   6. `gw clay workflows graph validate <wf>` must say `valid: true`. Through `gw clay` an invalid graph exits 2 with `error.code` `validation_error`; read `errors[]` on stdout, fix each, and validate again. Then use `gw clay workflows diagram <wf>`. The engine collects the draft credit estimate once after Build; don't retry an unavailable estimate or substitute a guess.
 4. Write `build.json`:
 ```json
 { "workflowId": "wf_…", "workflowName": "…", "triggerIds": ["trg_…"],

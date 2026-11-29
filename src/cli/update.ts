@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { PACKAGE_ROOT } from "../core/factory.ts";
 
 export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/greenware";
@@ -36,12 +37,16 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const dirty = (git(dir, ["status", "--porcelain", "--untracked-files=no"]) ?? "").split("\n").filter(Boolean).length;
   if (dirty) return { ok: false, reason: `${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}; it's a development checkout, so update it by hand` };
-  if (branch === "main") return { ok: true, how: `pull main in ${dir}`, steps: [{ argv: ["git", "-C", dir, "pull", "--ff-only"] }, { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir }] };
+  const refresh: UpdateStep[] = [
+    { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir },
+    { argv: [process.execPath, join(dir, "src", "cli", "clay-maintenance.ts")], cwd: dir },
+  ];
+  if (branch === "main") return { ok: true, how: `pull main in ${dir}`, steps: [{ argv: ["git", "-C", dir, "pull", "--ff-only"] }, ...refresh] };
   if (branch !== "HEAD") return { ok: false, reason: `${dir} is on branch ${branch}; it's a development checkout, so update it by hand` };
   return {
     ok: true,
     how: `move ${dir} to origin/main`,
-    steps: [{ argv: ["git", "-C", dir, "fetch", "origin"] }, { argv: ["git", "-C", dir, "checkout", "--detach", "origin/main"] }, { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir }],
+    steps: [{ argv: ["git", "-C", dir, "fetch", "origin"] }, { argv: ["git", "-C", dir, "checkout", "--detach", "origin/main"] }, ...refresh],
   };
 }
 

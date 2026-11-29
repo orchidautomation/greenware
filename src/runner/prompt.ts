@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CLAY_SKILLS } from "../clay/official.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -34,6 +35,7 @@ export function listBlueprints(): string[] {
 export interface PromptDirs {
   client: string;
   knowledge: string;
+  claySkills: string;
   blueprints: string;
 }
 
@@ -42,7 +44,7 @@ export function renderStagePrompt(
   play: PlayState,
   stage: StageId,
   previousErrors: string[],
-  dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, blueprints: BLUEPRINTS_DIR },
+  dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, claySkills: CLAY_SKILLS, blueprints: BLUEPRINTS_DIR },
 ): string {
   const def = stageDef(stage);
   if (!def.prompt) throw new Error(`Stage ${stage} has no prompt`);
@@ -57,6 +59,7 @@ export function renderStagePrompt(
     playDir: playDir(f, play),
     clientDir: dirs.client,
     knowledgeDir: dirs.knowledge,
+    claySkillsDir: dirs.claySkills,
     blueprintsDir: dirs.blueprints,
     blueprintFile: blueprint && existsSync(blueprint) ? blueprint : "(no blueprint matched yet)",
     blueprints: listBlueprints().join(", ") || "(none)",

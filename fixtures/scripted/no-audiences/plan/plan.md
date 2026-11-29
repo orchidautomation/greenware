@@ -35,6 +35,8 @@ Linear with two rejection branches; see workflow.mmd. Approval re-entry is a sec
 - No outside write in this workflow; outreach only after approval: A4.
 
 ## Cost estimate
+Estimate: 320 credits/run; 1300 credits/month
+
 ~25 candidates × seeds/week; similarity ~1 credit/candidate, contacts ~2 credits/qualified account (≈30% qualify). For 8 seeds/week: ~200 + ~120 = ~320 credits/run, ~1,300/month. Assumptions; `estimate-credits` prices the real draft at Build.
 
 ## Risks

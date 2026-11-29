@@ -1,6 +1,6 @@
 {
  "source": "clay --help (@clay-run/cli)",
- "generated": "2026-11-26",
+ "version": "1.23.0",
  "count": 286,
  "commands": [
   "ad-syncs",

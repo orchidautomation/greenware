@@ -1,5 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { BLUEPRINTS_DIR, KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { playDir } from "./play.ts";
@@ -9,6 +10,7 @@ export interface StageContextDirs {
   root: string;
   client: string;
   knowledge: string;
+  claySkills: string;
   blueprints: string;
 }
 
@@ -41,9 +43,10 @@ function realOrSelf(p: string): string {
  * Plays become hermetic and auditable (the context each stage saw is on disk), interactive agents
  * need no extra directories (one folder-trust prompt, ever), and holdout data stays out of reach.
  */
-export function prepareStageContext(f: Factory, play: PlayState, opts: { includeGold?: boolean } = {}): StageContextDirs {
+export function prepareStageContext(f: Factory, play: PlayState, opts: { includeGold?: boolean; officialSkills?: string } = {}): StageContextDirs {
   const root = join(playDir(f, play), ".greenware", "context");
-  const dirs = { root, client: join(root, "client"), knowledge: join(root, "knowledge"), blueprints: join(root, "blueprints") };
+  const knowledge = join(root, "knowledge");
+  const dirs = { root, client: join(root, "client"), knowledge, claySkills: join(knowledge, CLAY_SKILLS_PATH), blueprints: join(root, "blueprints") };
   rmSync(root, { recursive: true, force: true });
   mkdirSync(dirs.client, { recursive: true });
   const src = clientDir(f, play.client);
@@ -56,6 +59,14 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     cpSync(join(src, name), join(dirs.client, name), { recursive: true });
   }
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
+  const skills = opts.officialSkills ?? CLAY_SKILLS;
+  if (existsSync(skills)) cpSync(skills, dirs.claySkills, {
+    recursive: true,
+    filter: (path) => {
+      const entry = lstatSync(path);
+      return entry.isDirectory() || (entry.isFile() && path.endsWith(".md"));
+    },
+  });
   if (existsSync(BLUEPRINTS_DIR)) cpSync(BLUEPRINTS_DIR, dirs.blueprints, { recursive: true });
   return dirs;
 }

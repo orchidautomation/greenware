@@ -2,6 +2,8 @@
 
 Review the verified draft for waste and risk before a human approves go-live. Read-only.
 
+Official Clay reference (when installed): read `{{claySkillsDir}}/workflows-simplify/SKILL.md` and `{{claySkillsDir}}/workflows-optimize-credits/SKILL.md` for simplification and credit checks. Review only; report edits for Build.
+
 1. Read `plan.md`, `snapshot.json` (including the credit estimate), `verification.md`, `build.json`, and inspect the graph (`gw clay workflows graph get <wf> --mode full`). Use `{{knowledgeDir}}/02-practitioner-patterns.md` (design rules, failure modes) and the cost rules in `01-clay-workflows-mechanics.md` §7.
 2. Check:
    - **Credits:** company-first fan-out, suppression before paid steps, run conditions, no duplicate enrichment, waterfall order, the client's own provider keys where available. Is the per-run estimate consistent with the plan?

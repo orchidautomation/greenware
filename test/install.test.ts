@@ -86,7 +86,7 @@ esac
       GREENWARE_NO_START: "",
       GREENWARE_SKIP_CLAUDE: "1",
       GREENWARE_SKIP_HERDR: "1",
-      GREENWARE_SKIP_CLAY: "",
+      GREENWARE_SKIP_CLAY: "1",
       GW_HOME: "",
       GW_CLAY: "live",
       GW_RUNNER: "scripted",

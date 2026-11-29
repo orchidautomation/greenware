@@ -15,12 +15,12 @@ Factory agents read from this folder. The **synthesis** files are the curated la
 
 ## Corpora (raw; gitignored; regenerate with `scripts/ingest/`)
 
-None of these are committed. Regenerate them locally with the scripts below; the synthesis files cite them by path, so a citation resolves only once the corpus is present.
+None of these are committed. The Greenware installer and `gw upgrade` refresh the pinned official Clay skill files and the command reference under `clay-official/`. Greenware snapshots the skill Markdown into the play for both agent runners, with edits denied; it doesn't activate Clay's plugin or hooks. Other corpora are optional and regenerated with the scripts below.
 
 | Path | Contents | Size |
 |---|---|---|
-| `clay-official/agent-plugins/` | Clay's official agent plugin: about 40 skills plus supporting docs and hooks ([clay-run/agent-plugins](https://github.com/clay-run/agent-plugins)) | 69 md |
-| `clay-official/cli-reference.md` | The full `clay --help` tree for `@clay-run/cli` 1.23.0 (287 commands) | 700 KB |
+| `clay-official/agent-plugins/` | [Clay plugin 2.41.0](https://github.com/clay-run/agent-plugins/tree/c5b3a6dc2f9440e8645742a29bc354726d2cab69/clay): skill Markdown and cited metadata (including `clay/cli-min-version`, which declares CLI 1.23.0) | 65 md |
+| `clay-official/cli-reference.md`, `clay-official/commands.json` | Help and command paths captured on upgrade from the installed version; the exact version under review is in [`src/clay/commands.json`](../src/clay/commands.json) | ~700 KB |
 | `clay-official/developers/` | `llms.txt` and `llms-full.txt` from developers.clay.com | 80 KB |
 | `linkedin/corpus.jsonl` | About 7,400 relevant LinkedIn posts, deduplicated, from keyword searches and the feeds of GTM authors over the last year | 15 MB |
 | `linkedin/digest-agentic-clay.md` | The top 600 posts on Clay Workflows, the CLI, Functions, Claude Code and agentic GTM | 1.1 MB |
@@ -40,5 +40,5 @@ python3 -I scripts/ingest/li_build.py knowledge/linkedin/raw knowledge/linkedin/
 python3 -I scripts/ingest/yt.py knowledge/youtube 120 "clay workflows" ...
 python3 -I scripts/ingest/web_fetch.py knowledge/web/<dir> <url> ...
 python3 -I scripts/ingest/substack.py knowledge/newsletters https://<pub>.substack.com
-python3 -I scripts/ingest/cli_tree.py <path/to/clay/dist/index.js> knowledge/clay-official/cli-reference.md
+bun scripts/gen-clay-commands.ts <path/to/clay>  # maintainer: updates the checked-in command catalog too
 ```
