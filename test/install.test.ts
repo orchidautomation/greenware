@@ -115,22 +115,19 @@ esac
 
     const check = (opts: NodeJS.ProcessEnv = {}) =>
       Bun.spawnSync([join(bin, "gw"), "start", "--check"], { cwd: home, env: { ...env, ...opts } });
-    expect(check({ CLAY_EXPIRED: "1" }).exitCode).toBe(1);
-    expect(check({ CLAY_GLOBEX_WS: "wrong-workspace" }).exitCode).toBe(1);
-    expect(existsSync(marker)).toBe(false);
-    rmSync(clayCalls, { force: true });
+    addClient(f, { id: "initech" });
+    expect(check({ CLAY_EXPIRED: "1", CLAY_GLOBEX_WS: "wrong-workspace" }).exitCode).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(clayCalls)).toBe(false);
+    rmSync(marker);
 
     const reinstalled = await reinstall();
     expect(reinstalled).toContain("Update later with: gw update");
     expect(reinstalled).not.toContain("gw start");
     expect(reinstalled).not.toContain("set up Greenware");
-    expect(readFileSync(clayCalls, "utf8").trim().split("\n")).toEqual([
-      join(factory, "clients/acme/.clay:whoami"),
-      join(factory, "clients/globex/.clay:whoami"),
-    ]);
+    expect(existsSync(clayCalls)).toBe(false);
     expect(existsSync(marker)).toBe(true);
     const recorded = readFileSync(marker, "utf8");
-    rmSync(clayCalls);
     expect(await terminal([join(bin, "gw"), "upgrade"], env, home)).not.toContain("gw start");
     expect(readFileSync(marker, "utf8")).toBe(recorded);
     expect(check({ CLAY_EXPIRED: "1" }).exitCode).toBe(0);
@@ -139,6 +136,9 @@ esac
     const twin = initFactory(join(home, "second"), { runner: "scripted", clay: "twin" });
     addClient(twin, { id: "example" });
     expect(check({ GW_HOME: twin.root }).exitCode).toBe(1);
+    const unpinned = initFactory(join(home, "third"), { runner: "scripted", clay: "live" });
+    addClient(unpinned, { id: "initech" });
+    expect(check({ GW_HOME: unpinned.root }).exitCode).toBe(1);
     const simulated = check({ GW_HOME: twin.root, GW_CLAY: "twin" });
     expect(simulated.exitCode).toBe(0);
     expect(simulated.stdout.toString()).toBe("");

@@ -25,6 +25,8 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
 3. **Gate B** (before publishing): read `verification.md`, `audit.md`, `snapshot.json` and `contract.json`. Summarize the verdict for each assertion. Call out every **unverified** or failed one plainly, and say that approving publishes exactly snapshot `<id>` (sequences are not launched).
 4. Ask the user to approve or reject. Then run exactly one of:
    - `gw approve <client>/<play> --gate A|B --detach`
+   - `gw approve <client>/<play> --gate A --waive-gold "<reason>" --detach`: when Gate A stops with "needs gold data" because a holdout named in the contract has no file under the client's `gold/`. Ask the user for the reason, in their words, and tell them a waiver leaves that assertion unverified; never invent one. In the twin demo the reason is "Twin demo has no holdouts". Importing the data (`gw client gold`) is the alternative.
+   - `gw approve <client>/<play> --gate B --accept-unverified "<reason>" --detach`: when Gate B says more than `maxUnverifiedShare` of the assertions are unverified. Name each unverified assertion to the user and use their reason.
    - `gw approve <client>/<play> --gate A --comment "<the user's rulings, in their words>" --detach`: required when `needs-ruling.md` exists or a requirement is blocked (plain approve is refused). The rulings go to Build. "As recommended" counts only if the user said it.
    - `gw reject <client>/<play> --gate A --comment "<what to change, in the user's words>" --detach`: back to Plan with the feedback.
    - `gw reject <client>/<play> --gate A --comment "<the ruling>" --approve --detach`: the user's ruling changes the plan and they want the replan approved on it, unless the planner raises something new.

@@ -68,12 +68,13 @@ export function herdrCheck(versionLine: string | null, running: boolean): Check 
 }
 
 /**
- * Claude Code's folder trust for the factory. Herdr stage panes and the maestro run interactive sessions,
- * which stop at the trust prompt in a folder nobody trusted; headless runs never show it.
+ * Claude Code's folder trust for the factory. Herdr stage panes run interactive sessions, which stop at the
+ * trust prompt in a folder nobody trusted; headless runs never show it. `herdr.maestro` defaults on, so it
+ * isn't what makes a factory need the trust: only the Herdr runner does.
  */
 export function factoryTrustCheck(f: Factory): Check {
   const name = "claude trusts the factory";
-  const panes = f.config.runner === "herdr" || f.config.herdr.maestro;
+  const panes = f.config.runner === "herdr";
   if (folderTrusted(f.root)) return { name, ok: true, detail: `${f.root} is trusted (stage panes start without the trust prompt)` };
   if (!panes) return { name, ok: null, detail: "not trusted (only Herdr stage panes need it; this factory runs headless)" };
   return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix (marks the factory folder trusted in ~/.claude.json, after a backup)" };

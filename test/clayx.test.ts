@@ -6,6 +6,7 @@ import {
   type ClayCallResult,
   clayx,
   clayxReads,
+  clampWait,
   commandTimeoutMs,
   EXIT_BUDGET,
   EXIT_DENIED,
@@ -13,6 +14,7 @@ import {
   EXIT_TWIN_UNSUPPORTED,
   EXIT_WORKSPACE,
   factoryAudiences,
+  permittedStages,
 } from "../src/clay/clayx.ts";
 import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
@@ -77,6 +79,17 @@ describe("classify (fails closed)", () => {
     ["workflows lst", "gated"],
     ["workflows", "gated"],
     ["credits top-up oncee", "never"], // a typo under a never family stays never
+    // GREE-16 #20: reads that sat under build or gated families, and a link that starts no run.
+    ["workflows views list wf_1", "read"],
+    ["workflows views get wf_1 v_1", "read"],
+    ["workflows views create wf_1 --name X", "build"],
+    ["audiences fields segments fld_1 --entity-type people", "read"],
+    ["app-accounts resources aa_1", "read"],
+    ["ad-syncs get-by-source --source-id audseg_1 --entity-type people", "read"],
+    ["ad-syncs pause sync_1", "gated"],
+    ["workflows triggers csv upload trg_1 --file leads.csv", "build"],
+    ["workflows triggers csv remove trg_1", "build"],
+    ["workflows triggers csv run trg_1", "spend"],
   ];
   for (const [cmd, cls] of cases) {
     test(`clay ${cmd} → ${cls}`, () => expect(classify(cmd.split(" ")).cls).toBe(cls as never));
@@ -543,10 +556,10 @@ describe("denials are actionable", () => {
       permittedStages: ["build", "verify"],
       retryable: false,
     });
-    expect(e.details!.hint).toContain("Build stage does this");
+    expect(e.details!.hint).toContain("stages that may run it: build, verify");
     const spend = errorOf(clayx(["workflows", "runs", "test", "wf_1"], { factory: t.f, client, stage: "build", mode: "twin" }));
     expect(spend.details).toMatchObject({ class: "spend", permittedStages: ["verify"] });
-    expect(spend.details!.hint).toContain("Verify stage does this");
+    expect(spend.details!.hint).toContain("stages that may run it: verify");
     const gated = errorOf(clayx(["workflows", "publish", "wf_1"], { factory: t.f, client, stage: "build", mode: "twin" }));
     expect(gated.details).toMatchObject({ class: "gated", permittedStages: ["publish"] });
     expect(gated.details!.hint).toContain("after Gate B");
@@ -567,6 +580,53 @@ describe("denials are actionable", () => {
     expect(unpinned).toMatchObject({ code: "workspace_unpinned", details: { retryable: false } });
     expect(unpinned.details!.hint).toContain("gw client login acme");
     expect(unpinned.details!.hint).toContain("gw client pin acme");
+  });
+});
+
+describe("denial hints", () => {
+  test("a segment denial names the stages permittedStages lists, not a hand-written list", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "Hint probe");
+    for (const stage of ["research", "spec", "plan"] as const) {
+      const r = clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] x", "--filter", "{}"], { factory: t.f, client: loadClient(t.f, "acme"), stage, play, mode: "twin" });
+      const d = errorOf(r).details!;
+      expect(d.permittedStages).toEqual(permittedStages("segment"));
+      expect(d.hint).toContain(`stages that may run it: ${permittedStages("segment").join(", ")}`);
+      expect(d.hint).not.toMatch(/Research|Spec|Plan/);
+    }
+  });
+
+  test("every stage-bound class hint carries its stages", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "Hint probe");
+    const denied = (stage: "research" | "plan", args: string[]) => errorOf(clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage, play, mode: "twin" })).details!;
+    expect(denied("research", ["workflows", "create", "--name", "x"]).hint).toContain(`stages that may run it: ${permittedStages("build").join(", ")}`);
+    expect(denied("plan", ["workflows", "runs", "test", "wf_1"]).hint).toContain(`stages that may run it: ${permittedStages("spend").join(", ")}`);
+  });
+});
+
+describe("--wait clamp", () => {
+  const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n").filter((l) => l.startsWith("workflows runs get"));
+  const get = (...wait: string[]) => clayx(["workflows", "runs", "get", "run_1", ...wait], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "live" });
+
+  test("clampWait gives Clay a wait that ends inside clayx's own limit (bare --wait waits forever in Clay)", () => {
+    expect(clampWait(["runs", "get", "r1", "--wait"])).toEqual(["runs", "get", "r1", "--wait", "570"]);
+    expect(clampWait(["runs", "get", "r1", "--wait", "--nodes"])).toEqual(["runs", "get", "r1", "--wait", "570", "--nodes"]);
+    expect(clampWait(["runs", "get", "r1", "--wait", "600"])).toEqual(["runs", "get", "r1", "--wait", "570"]);
+    expect(clampWait(["runs", "get", "r1", "--wait=3600", "--nodes"])).toEqual(["runs", "get", "r1", "--wait=570", "--nodes"]);
+    expect(clampWait(["runs", "get", "r1", "--wait", "90", "--nodes"])).toEqual(["runs", "get", "r1", "--wait", "90", "--nodes"]);
+    expect(clampWait(["runs", "get", "r1", "--wait=570"])).toEqual(["runs", "get", "r1", "--wait=570"]);
+    expect(clampWait(["runs", "get", "r1"])).toEqual(["runs", "get", "r1"]);
+  });
+
+  test("clayx runs Clay with the clamped wait", () => {
+    t = tempFactory();
+    t.f.config.clay = "live";
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "workflows runs") echo '{"id":"run_1","status":"completed"}';;`);
+    expect(get("--wait").exitCode).toBe(0);
+    expect(get("--wait", "600").exitCode).toBe(0);
+    expect(get("--wait=90").exitCode).toBe(0);
+    expect(calls()).toEqual(["workflows runs get run_1 --wait 570", "workflows runs get run_1 --wait 570", "workflows runs get run_1 --wait=90"]);
   });
 });
 

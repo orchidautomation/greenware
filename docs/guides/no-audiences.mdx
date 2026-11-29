@@ -113,7 +113,7 @@ gw idea initech "lookalikes off last 45 days of closed-won" --id lookalikes-csv
 gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "customers" list
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
-gw approve initech/lookalikes-csv --gate A
+gw approve initech/lookalikes-csv --gate A --waive-gold "Twin demo has no holdouts"
 gw approve initech/lookalikes-csv --gate B
 ```
 
