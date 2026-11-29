@@ -112,6 +112,7 @@ test("gw doctor reports what is missing and how to fix it", () => {
   expect(out).toContain("✓ factory");
   expect(out).toContain("✗ client acme");
   expect(out).toContain("no clayWorkspaceId pinned");
+  expect(out).toContain("gw client login acme (checklist: gw client status acme)");
 });
 
 test("gw idea refuses an unpinned client; reading, stop and retry are wired", () => {
@@ -120,7 +121,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   gw("client", "add", "nopin");
   const refused = gw("idea", "nopin", "lookalikes");
   expect(refused.code).toBe(1);
-  expect(refused.err).toContain("gw client pin nopin");
+  expect(refused.err).toContain("gw client login nopin (checklist: gw client status nopin)");
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
   const idea = gw("idea", "acme", "start a play where we target software companies for their new MCP launch");
   expect(idea.out).toContain("acme/target-software-companies-for-their-new-01  Clarify · waiting_human");
@@ -130,7 +131,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   expect(gw("questions", ref).out).toContain("answer:  the client's own MCP launch");
   const stopped = gw("stop", ref, "--comment", "practice run");
   expect(stopped.out).toContain("stopped · Stopped by");
-  expect(stopped.out).toContain(`next: Resume: gw retry ${ref}`);
+  expect(stopped.out).toContain(`next: a person stopped it (practice run); resume only with their OK → gw retry ${ref}`);
   expect(gw("retry", ref).out).toContain("Clarify · waiting_human");
 });
 
@@ -321,7 +322,9 @@ test("reads of a missing play or client fail instead of looking like success", (
   for (const args of [["client", "standards", "nope"], ["client", "decisions", "nope"], ["client", "suppression", "nope"], ["status", "nope"], ["status", "nope", "--json"]]) {
     const r = gw(...args);
     expect(r.code).toBe(1);
-    expect(r.out).toBe("");
+    // With --json the same error is also the one line on stdout.
+    if (args.includes("--json")) expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"') } });
+    else expect(r.out).toBe("");
     expect(oneLine(r.err)).toStartWith('gw: Unknown client "nope"');
   }
 }, 60_000);

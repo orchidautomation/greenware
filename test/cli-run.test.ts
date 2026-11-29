@@ -1,0 +1,313 @@
+/**
+ * The CLI contract an agent drives headless: exit codes by where the play lands, `--json` shapes, the
+ * structured `next` step, `--detach` + `gw wait`, `gw clay --client`, and signal handling. Every test runs
+ * gw as a separate process in a throwaway twin factory (never the real ~/.greenware or the real claude).
+ */
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { until } from "./run-helpers.ts";
+
+const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
+let root = "";
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanups.splice(0)) c();
+  if (root) rmSync(root, { recursive: true, force: true });
+  root = "";
+});
+
+function gwEnv(env: Record<string, string>, ...args: string[]) {
+  const r = Bun.spawnSync(["bun", MAIN, ...args], {
+    env: { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", ...env },
+  });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+const gw = (...args: string[]) => gwEnv({}, ...args);
+
+/** A twin factory with client acme and a queued (ready, not run) play acme/<id>. */
+function queued(id = "p-01"): string {
+  root = mkdtempSync(join(tmpdir(), "gw-run-"));
+  expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+  expect(gw("client", "add", "acme", "--workspace-id", "ws_demo").code).toBe(0);
+  expect(gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", id, "--no-run").code).toBe(0);
+  return `acme/${id}`;
+}
+
+function json(out: string): any {
+  const lines = out.trim().split("\n");
+  expect(lines).toHaveLength(1); // --json is one line on stdout
+  return JSON.parse(lines[0]!);
+}
+
+/** A fake `claude` that records its pid and sleeps (a stage that takes a long time). */
+function sleepyClaude(): { bin: string; pids: () => number[] } {
+  const bin = join(root, "fake-claude");
+  const pidFile = join(root, "fake-pids");
+  writeFileSync(bin, `#!/usr/bin/env bash\necho $$ >> "${pidFile}"\nexec sleep 60\n`);
+  chmodSync(bin, 0o755);
+  const pids = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").filter(Boolean).map(Number) : []);
+  cleanups.push(() => {
+    for (const pid of pids()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* gone */
+      }
+    }
+  });
+  return { bin, pids };
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("exit codes: a play that lands blocked exits 3 (gw run still runs every ready play); waiting_human exits 0", () => {
+  const ref = queued();
+  expect(gw("idea", "acme", "route inbound demo requests", "--id", "p-02", "--no-run").code).toBe(0);
+  // No fixtures for this scenario: Decompose's runner fails and the play is blocked.
+  const one = gwEnv({ GW_SCENARIO: "nope" }, "run", ref, "--json");
+  expect(one.code).toBe(3);
+  const r = json(one.out);
+  expect(r).toMatchObject({ command: "run", ref, ok: true, from: { stage: "decompose", status: "ready" }, to: { stage: "decompose", status: "blocked" } });
+  expect(r.ran).toEqual([{ stage: "decompose", attempt: 1, outcome: "blocked" }]);
+  expect(r.next).toMatchObject({ action: "retry", command: `gw retry ${ref}`, needsHuman: false });
+  expect(r.next.reason).toContain("no scripted fixture");
+  // Found blocked: the same exit code, and the text says what to do.
+  const again = gw("run", ref);
+  expect(again.code).toBe(3);
+  expect(again.out).toContain(`next: fix the cause first (no scripted fixture for nope/decompose), then retry → gw retry ${ref}`);
+  expect(gw("show", ref).code).toBe(0); // reads are read-only: 0
+  expect(gw("show", ref).out).toContain("  error: no scripted fixture for nope/decompose");
+
+  const all = gwEnv({ GW_SCENARIO: "nope" }, "run", "--json");
+  expect(all.code).toBe(3);
+  expect(json(all.out).results.map((x: { ref: string }) => x.ref)).toEqual(["acme/p-02"]);
+
+  const healthy = gw("retry", ref);
+  expect(healthy.code).toBe(0);
+  expect(healthy.out).toContain("Clarify · waiting_human");
+}, 60_000);
+
+test("a play another live process runs is busy: exit 4, with the lease in the --json error", () => {
+  const ref = queued();
+  mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
+  const now = new Date().toISOString();
+  writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), JSON.stringify({ pid: process.pid, host: hostname(), runId: "run-test", startedAt: now, heartbeatAt: now }));
+  const r = gw("run", ref);
+  expect(r.code).toBe(4);
+  expect(r.err).toContain(`is being run by pid ${process.pid}`);
+  const j = gw("run", ref, "--json");
+  expect(j.code).toBe(4);
+  expect(json(j.out)).toMatchObject({ ok: false, error: { code: "play_busy", lease: { pid: process.pid, runId: "run-test" } } });
+  expect(gw("retry", ref).code).toBe(4); // retry takes the lease too
+  expect(gw("show", ref, "--json").code).toBe(0);
+  expect(json(gw("show", ref, "--json").out).next).toMatchObject({ action: "wait", command: `gw wait ${ref}` });
+}, 30_000);
+
+test("status --json is a compact array with next steps; --full keeps the full play states", () => {
+  const ref = queued();
+  expect(gw("run", ref).code).toBe(0);
+  const items = json(gw("status", "--json").out);
+  expect(Array.isArray(items)).toBe(true);
+  expect(items).toHaveLength(1);
+  const it = items[0];
+  for (const k of ["ref", "client", "id", "stage", "status", "statusMessage", "updatedAt", "waitingSince", "credits", "next"]) expect(it).toHaveProperty(k);
+  expect(it).toMatchObject({ ref, client: "acme", id: "p-01", stage: "clarify", status: "waiting_human", next: { action: "answer", command: `gw questions ${ref}`, needsHuman: true } });
+  expect(it).not.toHaveProperty("attempts");
+  const full = JSON.parse(gw("status", "--json", "--full").out);
+  expect(full[0].attempts.length).toBeGreaterThan(0);
+  expect(full[0]).toHaveProperty("spend");
+}, 30_000);
+
+test("an unreadable play folder is warned about on stderr and status exits 1, after printing the rest", () => {
+  const ref = queued();
+  mkdirSync(join(root, "plays", "acme", "broken"), { recursive: true });
+  writeFileSync(join(root, "plays", "acme", "broken", "state.json"), "{not json");
+  const r = gw("status", "--json");
+  expect(r.code).toBe(1);
+  expect(json(r.out)[0].ref).toBe(ref);
+  expect(r.err).toContain("gw: warning: skipped acme/broken");
+}, 30_000);
+
+test("show, questions, logs, client status, client list and models speak --json", () => {
+  const ref = queued();
+  gw("run", ref);
+  const show = json(gw("show", ref, "--json").out);
+  expect(show).toMatchObject({ ref, stage: "clarify", stageTitle: "Clarify", status: "waiting_human", blueprint: "lookalikes", openQuestions: ["Q1", "Q2"], run: { state: "idle" } });
+  expect(show.reading.job).toBeTruthy();
+  expect(show.lastAttempt).toMatchObject({ stage: "clarify", attempt: 1, outcome: "needs_clarification" });
+  expect(show.next.needsHuman).toBe(true);
+
+  const q = json(gw("questions", ref, "--json").out);
+  expect(q.open).toEqual(["Q1", "Q2"]);
+  expect(q.questions[0]).toMatchObject({ id: "Q1", status: "open", answer: null });
+  expect(q.questions[0].why).toBeTruthy();
+  expect(gw("questions", ref).out).toContain("    why:     ");
+
+  const logs = gw("logs", ref, "--json", "-n", "100");
+  expect(logs.code).toBe(0);
+  const events = logs.out.trim().split("\n").map((l) => JSON.parse(l));
+  expect(events.length).toBeGreaterThan(5);
+  const tool = events.find((e) => e.type === "agent.tool");
+  expect(tool.data).toEqual({ name: "Write", target: "breakdown.md" });
+  expect(gw("logs", ref).out).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /m);
+  expect(gw("logs", ref, "--errors").out).toBe("");
+
+  const cs = json(gw("client", "status", "acme", "--json").out);
+  expect(cs.client).toBe("acme");
+  expect(cs.ready).toBe(false);
+  const login = cs.items.find((i: { key: string }) => i.key === "login");
+  expect(login.state).toBe("done");
+  const context = cs.items.find((i: { key: string }) => i.key === "context");
+  expect(context.next).toMatchObject({ command: "gw client research acme", needsHuman: false });
+  const golden = cs.items.find((i: { key: string }) => i.key === "golden");
+  expect(golden.next.needsHuman).toBe(true);
+  expect(cs.next).toMatchObject({ command: "gw client research acme --domain <company.com>", needsHuman: false }); // the first required item
+
+  expect(json(gw("client", "list", "--json").out)).toEqual([{ id: "acme", name: "acme", domain: null, workspaceId: "ws_demo", workspaceName: null }]);
+  const models = json(gw("models", "--json").out);
+  expect(models.find((m: { agent: string }) => m.agent === "plan").model.value).toBeTruthy();
+}, 60_000);
+
+test("answer says what's still open, and the gate's next step is the user's decision (never --defaults)", () => {
+  const ref = queued();
+  const ran = gw("run", ref);
+  expect(ran.out).not.toContain("--defaults");
+  const one = gw("answer", ref, "Q1", "-");
+  expect(one.code).toBe(0);
+  expect(one.out).toContain("Recorded Q1 (its default). Still open: Q2");
+  const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
+  const r = json(last.out);
+  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
+  expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
+  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A`, needsHuman: true });
+  expect(r.next.reason).toContain("Gate A is the user's decision");
+  expect(r.next.review).toContain("plan.md");
+  expect(JSON.stringify(r)).not.toContain("--defaults");
+  const text = gw("show", ref).out;
+  expect(text).toContain("next: Gate A is the user's decision");
+  expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
+}, 60_000);
+
+test("--detach returns at once and gw wait then reports the play at Clarify (exit 0)", async () => {
+  const ref = queued();
+  const t0 = Date.now();
+  const d = gw("run", ref, "--detach");
+  expect(d.code).toBe(0);
+  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(existsSync(join(root, ".greenware", "logs", "acme--p-01.log"))).toBe(true);
+  const w = gw("wait", ref, "--timeout", "60");
+  expect(w.code).toBe(0);
+  expect(w.out).toContain(`${ref}  Clarify · waiting_human`);
+  expect(w.out).toContain(`next: the user answers these`);
+  const wj = json(gw("wait", ref, "--json").out);
+  expect(wj).toMatchObject({ command: "wait", ref, to: { stage: "clarify", status: "waiting_human" }, next: { needsHuman: true } });
+  // --no-run and --detach contradict each other.
+  expect(gw("answer", ref, "--defaults", "--no-run", "--detach").code).toBe(2);
+  expect(gw("run", "--detach").code).toBe(2);
+}, 60_000);
+
+test("a slow detached run: started + log, wait times out with 124 while it runs, then stop --force ends it", async () => {
+  const ref = queued();
+  const claude = sleepyClaude();
+  const env = { GW_RUNNER: "headless", GW_CLAUDE_BIN: claude.bin };
+  const d = gwEnv(env, "run", ref, "--detach", "--json");
+  expect(d.code).toBe(0);
+  const r = json(d.out);
+  expect(r.detached.pid).toBeGreaterThan(0);
+  expect(r.detached.log).toBe(join(root, ".greenware", "logs", "acme--p-01.log"));
+  expect(r.next).toMatchObject({ action: "wait", command: `gw wait ${ref}`, needsHuman: false });
+  cleanups.push(() => {
+    try {
+      process.kill(r.detached.pid, "SIGKILL");
+    } catch {
+      /* gone */
+    }
+  });
+  await until(() => claude.pids().length > 0);
+  const w = gwEnv(env, "wait", ref, "--timeout", "1");
+  expect(w.code).toBe(124);
+  expect(w.out).toMatch(/^still running Decompose \(attempt 1, \d+s; last event \S+ \S+\)/);
+  const wj = gwEnv(env, "wait", ref, "--timeout", "1", "--json");
+  expect(wj.code).toBe(124);
+  expect(json(wj.out)).toMatchObject({ ok: false, error: { code: "timeout" }, run: { state: "live", pid: r.detached.pid } });
+  expect(gwEnv(env, "run", ref).code).toBe(4);
+  const st = json(gwEnv(env, "status", "--json").out)[0];
+  expect(st.run).toMatchObject({ state: "live", pid: r.detached.pid });
+  expect(st.next.action).toBe("wait");
+
+  const stop = gwEnv(env, "stop", ref, "--force", "--comment", "test over");
+  expect(stop.code).toBe(0);
+  expect(stop.out).toContain("stopped · Stopped by");
+  await until(() => claude.pids().every((p) => !alive(p)) && !alive(r.detached.pid), 10_000);
+}, 60_000);
+
+test("SIGTERM to a foreground gw run leaves the play ready with an interrupted attempt and no agent left", async () => {
+  const ref = queued();
+  const claude = sleepyClaude();
+  const proc = Bun.spawn(["bun", MAIN, "run", ref], {
+    env: { ...process.env, GW_HOME: root, GW_RUNNER: "headless", GW_CLAUDE_BIN: claude.bin, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  cleanups.push(() => proc.kill("SIGKILL"));
+  await until(() => claude.pids().length > 0);
+  await Bun.sleep(200);
+  proc.kill("SIGTERM");
+  expect(await proc.exited).toBe(143);
+  expect(await new Response(proc.stderr).text()).toContain(`interrupted ${ref}; gw retry ${ref} resumes`);
+  await until(() => claude.pids().every((p) => !alive(p)), 5_000);
+  const show = json(gw("show", ref, "--json").out);
+  expect(show.status).toBe("ready");
+  expect(show.lastAttempt).toMatchObject({ stage: "decompose", outcome: "interrupted", errors: ["gw received SIGTERM"] });
+  expect(show.run.state).toBe("idle");
+  // `gw retry` resumes it, as the message says.
+  const retry = gw("retry", ref);
+  expect(retry.code).toBe(0);
+  expect(retry.out).toContain("Clarify · waiting_human");
+}, 60_000);
+
+test("gw wait on a ready play nobody runs returns 0 with the run command, instead of hanging", () => {
+  const ref = queued();
+  const t0 = Date.now();
+  const w = gw("wait", ref, "--timeout", "60");
+  expect(w.code).toBe(0);
+  expect(Date.now() - t0).toBeLessThan(20_000);
+  expect(w.out).toContain(`next: ready to run; stages take minutes, so detach and wait → gw run ${ref} --detach`);
+}, 30_000);
+
+test("gw clay refuses to guess between clients and takes --client", () => {
+  queued();
+  expect(gw("client", "add", "beta", "--workspace-id", "ws_demo").code).toBe(0);
+  const amb = gw("clay", "--help");
+  expect(amb.code).not.toBe(0);
+  expect(JSON.parse(amb.err.trim()).error.code).toBe("client_ambiguous");
+  const picked = gw("clay", "--client", "acme", "--help");
+  expect(picked.code).toBe(0);
+  expect(gw("help", "clay").out).toContain("gw clay [--client <id>]");
+}, 30_000);
+
+test("idea --no-run and stop print the next step; errors in --json mode are one JSON line on stdout", () => {
+  const ref = queued("p-03");
+  const idea = gw("idea", "acme", "route inbound", "--id", "p-04", "--no-run");
+  expect(idea.out).toContain("next: ready to run; stages take minutes, so detach and wait → gw run acme/p-04 --detach");
+  const stop = gw("stop", ref, "--comment", "pause", "--json");
+  expect(stop.code).toBe(0);
+  expect(json(stop.out)).toMatchObject({ command: "stop", to: { status: "stopped" }, next: { action: "resume", needsHuman: true } });
+  const bad = gw("approve", ref, "--gate", "A", "--json");
+  expect(bad.code).toBe(1);
+  expect(json(bad.out)).toMatchObject({ ok: false, error: { code: "refused" } });
+  const usage = gw("show", "--json");
+  expect(usage.code).toBe(2);
+  expect(json(usage.out).error.code).toBe("usage");
+  const missing = gw("show", "acme/nope", "--json");
+  expect(json(missing.out).error.code).toBe("not_found");
+}, 30_000);

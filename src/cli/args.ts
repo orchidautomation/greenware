@@ -17,7 +17,9 @@ import { FactoryError } from "../core/factory.ts";
 import { closest } from "./help.ts";
 
 /** A mistake in how gw was called (unknown flag, bad value, missing argument): exit 2. */
-export class UsageError extends FactoryError {}
+export class UsageError extends FactoryError {
+  readonly code = "usage";
+}
 
 export interface CommandSpec {
   /** Flags without a value (`--json`). */
@@ -78,12 +80,12 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   accept: { value: ["comment"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
-  logs: { int: ["n"], short: { n: "n" }, boolean: ["json"], positionals: ["<client>/<play>"] },
+  logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status"], positionals: ["<client>/<play>"] },
   board: { boolean: ["plain"], positionals: [] },
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
   models: { boolean: ["json"], positionals: [] },
-  // Accepted for S5, which implements it: block until the play stops moving.
+  // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 
   "herdr setup": { positionals: [] },

@@ -1,0 +1,267 @@
+/**
+ * Moving a play from the CLI: run it in this process (with SIGINT/SIGTERM/SIGHUP handlers that leave it
+ * recoverable), detach a background `gw run`, wait for one, and report where the play landed as text or
+ * `--json` with the exit code from docs/reference/cli.mdx ("Exit codes").
+ */
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
+import { type Factory, FactoryError } from "../core/factory.ts";
+import { inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
+import { type Next, nextStep, renderNext } from "../core/next.ts";
+import { stageDef } from "../core/pipeline.ts";
+import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import type { PlayState } from "../core/schemas.ts";
+import { openPlay, usingHerdr } from "../herdr/commands.ts";
+import { playExitCode, playLine, runJson, runLines } from "./views.ts";
+
+/** Where output goes: text lines, or (with --json) one JSON object on stdout. */
+export interface Io {
+  json: boolean;
+  print(line: string): void;
+  emit(obj: unknown): void;
+}
+
+export interface Result {
+  code: number;
+  json: Record<string, unknown>;
+  text: string[];
+}
+
+export function emit(io: Io, r: Result): number {
+  if (io.json) io.emit(r.json);
+  else for (const l of r.text) io.print(l);
+  return r.code;
+}
+
+/** Text lines for the next step: the `next:` line, and where the files to review are. */
+export function nextLines(f: Factory, play: PlayState, n: Next): string[] {
+  const lines = [renderNext(n)];
+  if (n.review?.length) lines.push(`review in ${playDir(f, play)}: ${n.review.join(", ")}`);
+  return lines;
+}
+
+const state = (p: PlayState) => ({ stage: p.stage, status: p.status });
+
+export interface Landing {
+  command: string;
+  ref: PlayRef;
+  play: PlayState;
+  from?: { stage: string; status: string };
+  created?: boolean;
+  /** When the command started (attempts started since then are what it ran). */
+  t0: string;
+  detached?: { pid: number; log: string };
+  /** Extra JSON fields and the text lines printed before the play line. */
+  extra?: Record<string, unknown>;
+}
+
+/** Where a play landed after a command: the play line and next step (text), or the result object (--json). */
+export function landing(f: Factory, l: Landing): Result {
+  const play = l.play;
+  const run = inspectRun(f, play);
+  const ran = play.attempts.filter((a) => a.startedAt >= l.t0).map((a) => ({ stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null }));
+  const ref = refString(l.ref);
+  if (l.detached) {
+    const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
+    return {
+      code: 0,
+      text: [`started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
+      json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...l.extra, next },
+    };
+  }
+  const next = nextStep(f, play, run);
+  return {
+    code: playExitCode(f, play, run),
+    text: [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, next },
+  };
+}
+
+const SIGNUM: Record<"SIGHUP" | "SIGINT" | "SIGTERM", number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
+
+/**
+ * `advance` in this process. A SIGINT/SIGTERM/SIGHUP (a closed terminal, a caller's timeout) aborts the run,
+ * records the attempt as interrupted (the play is `ready` again), kills the stage agent's process group,
+ * and exits 128+n, so the play never stays `running` with nobody behind it.
+ */
+export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
+  const ac = new AbortController();
+  const handlers = (Object.keys(SIGNUM) as (keyof typeof SIGNUM)[]).map((sig) => {
+    const h = () => {
+      const reason = `gw received ${sig}`;
+      ac.abort(new Error(reason));
+      let child: number | undefined;
+      try {
+        child = openAttempt(loadPlay(f, ref))?.childPid;
+      } catch {
+        /* unreadable: nothing to kill */
+      }
+      try {
+        interruptCurrentRun(f, ref, reason);
+      } catch {
+        /* the lease or state was taken meanwhile: the next driver recovers it */
+      }
+      if (child) killGroupSync(child, 2_000);
+      console.error(`interrupted ${refString(ref)}; gw retry ${refString(ref)} resumes`);
+      process.exit(128 + SIGNUM[sig]);
+    };
+    process.on(sig, h);
+    return [sig, h] as const;
+  });
+  try {
+    return await advance(f, ref, {
+      signal: ac.signal,
+      onEvent: (type, data) => {
+        if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
+      },
+    });
+  } finally {
+    for (const [sig, h] of handlers) process.off(sig, h);
+  }
+}
+
+export function logPath(f: Factory, ref: PlayRef): string {
+  return join(f.root, ".greenware", "logs", `${ref.client}--${ref.id}.log`);
+}
+
+const MAIN = join(import.meta.dir, "main.ts");
+
+/**
+ * Start `gw run <ref>` in the background (its own process group, output appended to the play's log) and
+ * wait up to `ms` for it to take the play's run lease. If the run already finished in that window, the
+ * play it left is returned with `started: false`.
+ */
+export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number; log: string; play: PlayState; started: boolean }> {
+  const log = logPath(f, ref);
+  mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
+  const fd = openSync(log, "a");
+  let child: ReturnType<typeof spawn>;
+  try {
+    writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
+    child = spawn(process.execPath, [MAIN, "run", refString(ref)], {
+      detached: true,
+      stdio: ["ignore", fd, fd],
+      env: { ...process.env, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1" },
+    });
+  } finally {
+    closeSync(fd);
+  }
+  let exited: number | null = null;
+  child.on("exit", (code, sig) => {
+    exited = code ?? (sig ? 128 + (SIGNUM[sig as keyof typeof SIGNUM] ?? 9) : 1);
+  });
+  child.on("error", () => {
+    exited ??= 1;
+  });
+  child.unref();
+  const pid = child.pid ?? 0;
+  const until = Date.now() + ms;
+  for (;;) {
+    const gone = exited !== null;
+    const play = loadPlay(f, ref);
+    const run = inspectRun(f, play);
+    if (run.state === "live") return { pid, log, play, started: true };
+    if (play.status !== "ready" && !(play.status === "running" && run.state === "stale" && !gone)) return { pid, log, play, started: false };
+    if (gone) {
+      const tail = readFileSync(log, "utf8").trim().split("\n").slice(-3).join(" | ");
+      throw new FactoryError(`the background gw run of ${refString(ref)} exited ${exited} without taking the play (${tail}); see ${log}`);
+    }
+    if (Date.now() > until) return { pid, log, play, started: true };
+    await Bun.sleep(100);
+  }
+}
+
+/**
+ * After a command's change: run the play on (here, detached, or in its Herdr tab) if it's now ready, and
+ * report where it landed. `--no-run` and a play that isn't ready just report.
+ */
+export async function carryOn(
+  f: Factory,
+  io: Io,
+  l: Omit<Landing, "play" | "detached">,
+  opts: { noRun?: boolean; detach?: boolean; herdrOpen?: boolean; lines?: string[] },
+): Promise<number> {
+  let play = loadPlay(f, l.ref);
+  const run = inspectRun(f, play);
+  const say = (lines: string[] = []) => {
+    if (!io.json) for (const x of lines) io.print(x);
+  };
+  say(opts.lines);
+  const runnable = play.status === "ready" || (play.status === "running" && run.state === "stale");
+  if (!opts.noRun && play.status === "running" && run.state === "live" && l.command === "run") throw new PlayBusyError(l.ref, run.lease!);
+  if (opts.noRun || !runnable) return emit(io, landing(f, { ...l, play }));
+  if (usingHerdr(f)) {
+    if (opts.herdrOpen) {
+      const { herdrFor } = await import("../herdr/layout.ts");
+      if (!herdrFor(f).available()) say(["Herdr isn't running. Open Herdr and the play appears in its own tab, ready to go (or run `gw run` once it's up)."]);
+      else openPlay(f, play);
+    }
+    return emit(io, landing(f, { ...l, play: loadPlay(f, l.ref) }));
+  }
+  if (opts.detach) {
+    const d = await detachRun(f, l.ref);
+    return emit(io, landing(f, { ...l, play: d.play, detached: d.started ? { pid: d.pid, log: d.log } : undefined, extra: { ...l.extra, ...(d.started ? {} : { log: d.log }) } }));
+  }
+  play = await runHere(f, l.ref);
+  return emit(io, landing(f, { ...l, play }));
+}
+
+function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+/** A ready play with nothing running it for this long is reported, not waited on forever. */
+export const IDLE_MS = 10_000;
+
+/**
+ * `gw wait`: poll until the play stops moving (not ready or running, or its run went stale), a ready play
+ * sits with nothing running it for IDLE_MS, or the timeout passes (exit 124).
+ */
+export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: number, pollMs = 2_000): Promise<number> {
+  const t0 = Date.now();
+  const startIso = new Date(t0).toISOString();
+  let idleSince: number | null = null;
+  for (;;) {
+    const play = loadPlay(f, ref);
+    const run = inspectRun(f, play);
+    const now = Date.now();
+    if (play.status === "ready" && run.state !== "live") {
+      idleSince ??= now;
+      if (now - idleSince >= IDLE_MS) {
+        return emit(io, landing(f, { command: "wait", ref, play, t0: startIso, extra: { idle: true, waited: Math.round((now - t0) / 1000) } }));
+      }
+    } else idleSince = null;
+    const moving = (play.status === "ready" || play.status === "running") && run.state === "live";
+    if (!moving && play.status !== "ready") return emit(io, landing(f, { command: "wait", ref, play, t0: startIso, extra: { waited: Math.round((now - t0) / 1000) } }));
+    if (now - t0 >= timeoutSec * 1000) return emit(io, timedOut(f, play, run, now - t0));
+    await Bun.sleep(Math.max(50, Math.min(pollMs, timeoutSec * 1000 - (now - t0))));
+  }
+}
+
+function timedOut(f: Factory, play: PlayState, run: ReturnType<typeof inspectRun>, waitedMs: number): Result {
+  const ref = refString(play);
+  const open = openAttempt(play);
+  const last = readEvents(f, play).at(-1);
+  const elapsed = open ? duration(Date.now() - Date.parse(open.startedAt)) : duration(waitedMs);
+  const doing = play.status === "running" ? `still running ${stageDef(play.stage).title} (attempt ${open?.attempt ?? "?"}, ${elapsed}` : `still ${play.status} at ${stageDef(play.stage).title} (${elapsed}`;
+  const message = `${doing}; last event ${last ? `${last.ts} ${last.type}` : "none"})`;
+  const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "the run is still going; wait again" };
+  return {
+    code: 124,
+    text: [message, renderNext(next)],
+    json: {
+      command: "wait",
+      ref,
+      ok: false,
+      error: { code: "timeout", message },
+      to: { stage: play.stage, status: play.status, message: play.statusMessage ?? null },
+      run: runJson(play, run),
+      lastEvent: last ? { ts: last.ts, type: last.type } : null,
+      waited: Math.round(waitedMs / 1000),
+      next,
+    },
+  };
+}

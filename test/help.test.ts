@@ -20,7 +20,9 @@ test("every command gw handles has a usage line (gw rejects anything that doesn'
 });
 
 test("gw help <command> prints just that command, with its continuation lines", () => {
-  expect(commandHelp(HELP, ["status"])).toBe("  gw status [<client>] [--json] [--watch]\n                                    the board (--watch redraws every 2s: terminal only)");
+  expect(commandHelp(HELP, ["status"])).toBe(
+    "  gw status [<client>] [--json [--full]] [--watch]\n                                    the board; --json: one compact item per play with its next step; --full:\n                                    every play's full state; --watch redraws every 2s (terminal only)",
+  );
   const login = commandHelp(HELP, ["client", "login"])!;
   expect(login.split("\n")[0]).toStartWith("  gw client login <id>");
   expect(login).toContain("--yes pins one");
@@ -54,7 +56,7 @@ test("help covers every command and form an agent may type", () => {
   expect(commandHelp(HELP, ["upgrade"])).toContain("same as gw update");
   expect(commandHelp(HELP, ["--version"])).toContain("gw --version|-V");
   expect(commandHelp(HELP, ["init"])).toContain("--remember");
-  for (const c of ["answer", "approve", "reject", "accept", "reopen"]) expect(commandHelp(HELP, [c])).toContain("[--no-run]");
+  for (const c of ["answer", "approve", "reject", "accept", "reopen"]) expect(commandHelp(HELP, [c])).toContain("[--no-run | --detach]");
   expect(commandHelp(HELP, ["watch"])).toContain("Terminal only");
   expect(gw("help", "herdr", "gates").code).toBe(0);
   expect(gw("help", "upgrade").out).toContain("gw upgrade");
