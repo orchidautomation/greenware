@@ -1,7 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import known from "../src/clay/commands.json" with { type: "json" };
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
+
+/** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
+export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;
 
 export interface TempFactory {
   f: Factory;
@@ -28,6 +32,7 @@ export function fakeClayBin(root: string, cases: string, workspaceId = "ws_demo"
   writeFileSync(
     bin,
     `#!/usr/bin/env bash
+${cases.includes("--version") ? "" : CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 case "$1 $2" in
 ${cases}

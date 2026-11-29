@@ -14,7 +14,7 @@ Read this before Spec and Plan. Each lesson cost a real build a full round-trip 
 7. **Builders may add a manual audience trigger** to load test rows; it can show as `live`. → Build deletes it before Gate B unless the plan wants it.
 
 ## Testing and approvals
-8. **Test runs (`test-data run`, `nodes test`, `runs test`) can return `approval_required`** with an `aar_…` id. In Greenware, the Verify stage approves its own draft's test runs (`gw clay approvals approve <id>`, never `--always-allow`). → Plan Verify's budget for it; don't treat it as a blocker.
+8. **Test runs (`test-data run`, `nodes test`, `runs test`) can return `approval_required`** with an `aar_…` id. In Greenware, Verify never approves one: a person does (`gw test-data <client>/<play> run --approve <id>`, never `--always-allow`), and the run is priced against the play's hard credit ceiling. → Plan for the hold; Verify marks those assertions unverified until it is approved and Verify is retried.
 9. **Test runs can write to real records.** Overwriting the latest status would release a production hold or reset a cooldown. → Emit the test ledger in the run output with mode `test`, without writing the live shared fields. Verify both the output and the unchanged record.
 10. **Getting records deep into a funnel needs candidates that pass the early gates.** Free hints (name matches) pick poor candidates. → For end-to-end proof, plan a supervised first production batch with outbound OFF (held rows with payload previews) instead of burning test budget.
 

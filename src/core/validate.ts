@@ -133,6 +133,17 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
   return errors;
 }
 
+/** The saved-segment ids a plan reuses: every audseg_ (or fixture seg_) id in an `## Audiences` row whose origin is `existing`. */
+export function planExistingAudienceIds(planText: string): string[] {
+  const ids = new Set<string>();
+  for (const row of section(planText, "## Audiences").split("\n")) {
+    const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
+    if (audienceOrigin(cells[2] ?? "") !== "existing") continue;
+    for (const id of cells.slice(1, 3).join(" ").match(/\b(?:audseg|seg)_[A-Za-z0-9_]+/g) ?? []) ids.add(id);
+  }
+  return [...ids].sort();
+}
+
 const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
 
 /** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
@@ -397,6 +408,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       break;
     case "document": {
       checkHeadings(dir, "deliverables/README.md", errors);
+      const readme = existsSync(join(dir, "deliverables", "README.md")) ? readFileSync(join(dir, "deliverables", "README.md"), "utf8") : "";
+      const change = readme.split(/^## How to change it\s*$/m)[1]?.split(/^## /m)[0];
+      if (change !== undefined && !/unpublish/i.test(change)) errors.push('deliverables/README.md: "## How to change it" must say the old workflow has to be unpublished in Clay: a new play never replaces it');
       if (!existsSync(join(dir, "deliverables", "workflow.mmd"))) errors.push("deliverables/workflow.mmd is missing");
       break;
     }

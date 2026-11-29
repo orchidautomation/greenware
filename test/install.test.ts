@@ -106,7 +106,7 @@ esac
     addClient(f, { id: "globex", clayWorkspaceId: "ws-globex" });
 
     const upgraded = await terminal([join(bin, "gw"), "upgrade"], env, home);
-    expect(upgraded).toContain("Done. Plays already running");
+    expect(upgraded).toContain("Done. `gw version` shows the new one");
     expect(upgraded).not.toContain("gw start");
     expect(upgraded).not.toContain("set up Greenware");
     expect(readFileSync(join(state, "factory"), "utf8").trim()).toBe(factory);

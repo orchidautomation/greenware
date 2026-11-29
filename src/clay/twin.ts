@@ -224,7 +224,7 @@ const resourceCommands: Record<string, string[]> = {
   "audiences list": ["entity-type"], "audiences get": [], "audiences archive": [],
   "audiences create": ["entity-type", "name", "description", "filter"], "audiences update": ["name", "description", "filter"],
   "audiences fields list": ["entity-type", "filter", "include-system"], "audiences fields create": ["entity-type", "name", "data-type"],
-  "audiences fields update": ["entity-type", "hidden"], "audiences fields delete": ["entity-type"],
+  "audiences fields update": ["entity-type", "hidden"], "audiences fields delete": ["entity-type"], "audiences fields segments": ["entity-type"],
 };
 
 function edgesOf(n: NodeT): z.infer<typeof Edge>[] {
@@ -376,7 +376,7 @@ export class ClayTwin {
     const { values, positionals, tokens } = parsed;
     const used = tokens.flatMap(t => t.kind === "option" ? [t.name] : []);
     if (used.some(k => !flags.includes(k)) || new Set(used).size !== used.length) return unsupported(`${key} with those options`);
-    const takesId = / (get|update|archive|delete)$/.test(key);
+    const takesId = / (get|update|archive|delete|segments)$/.test(key);
     if (positionals.length !== Number(takesId)) return invalid(`${key} expects ${takesId ? "one ID" : "no positional arguments"}`);
     const entity = values["entity-type"];
     if (key === "audiences fields list" && entity === "deals") return null;
@@ -418,6 +418,10 @@ export class ClayTwin {
       if (seed) return unsupported("changing a recorded field");
       const index = s.fields.findIndex(f => f && f.id === id && f.entityType === entity);
       const field = s.fields[index];
+      if (key === "audiences fields segments") {
+        const referenced = (a: { filter?: unknown } | null) => a && JSON.stringify(a.filter).includes(JSON.stringify(id));
+        return ok({ data: s.audiences.filter(a => a && a.entityType === entity && referenced(a)).map(a => ({ id: a!.id, name: a!.name })) });
+      }
       if (key === "audiences fields delete") {
         if (!field) return ok({ ok: true });
         if (s.audiences.some(a => a && a.entityType === entity && JSON.stringify(a.filter).includes(JSON.stringify(field.id)))) return unsupported("deleting a field referenced by a saved filter");

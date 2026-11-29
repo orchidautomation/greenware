@@ -10,7 +10,7 @@ import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -140,6 +140,7 @@ test.each([
   const bin = join(t.f.root, "fake-clay-parity");
   const log = join(t.f.root, "clay-calls.txt");
   writeFileSync(bin, `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 printf "%s\\n" "$1 $2 $3" >> "${log}"
 case "$1 $2 $3" in
   "whoami  ") echo '{"workspace":{"id":"ws_demo"}}';;

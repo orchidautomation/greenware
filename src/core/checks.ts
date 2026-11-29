@@ -1,20 +1,21 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { clayx, definitelyNotAccepted } from "../clay/clayx.ts";
 import { loadResources, workflowScope } from "../clay/resources.ts";
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
-import { type PlayRef, playDir, refString } from "./play.ts";
+import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
+import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
-import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { REAL_ORIGINS } from "./coverage.ts";
-import { buildsFunction } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
 
 /**
@@ -284,7 +285,7 @@ function signSnapshot(f: Factory, s: Record<string, unknown>) {
 }
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
-const FunctionSubmission = z.object({ review: z.string(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
+const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
 type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
@@ -296,12 +297,17 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     return { ok: false, error: "The approved function build and verification must match the engine's tested group, workspace and mode; re-verify before publishing" };
   }
   const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
-  let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash };
+  let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
   if (existsSync(journal)) {
-    submission = readJson(journal, FunctionSubmission);
-    if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
-    if (!submission.receipt && !submission.requestId) return { ok: false, error: "A conversion was submitted without a confirmed receipt. Inspect the source group and approval requests in Clay; Greenware will not resubmit it." };
-  } else {
+    const prior = readJson(journal, FunctionSubmission);
+    if (!prior.receipt && !prior.requestId && !sameApproval(prior, approval)) rmSync(journal);
+    else {
+      submission = prior;
+      if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
+      if (!submission.receipt && !submission.requestId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "its submission has no confirmed receipt") };
+    }
+  }
+  if (!existsSync(journal)) {
     const build = readJson(join(dir, "build.json"), BuildRecord);
     if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
       return { ok: false, error: "The reviewed function group or its membership changed; re-verify before publishing" };
@@ -315,12 +321,16 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     });
     if (result.exitCode) {
       const id = approvalRequestId(result.stderr);
-      if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Inspect the group in Clay; no automatic resubmission.` };
+      if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
+        if (!definitelyNotAccepted(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
+        rmSync(journal);
+        return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+      }
       submission.requestId = id;
       writeJson(journal, submission);
     } else {
       submission.receipt = FunctionReceipt.safeParse(result.json).data;
-      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: "Clay did not confirm a new published function. Inspect the source group in Clay; no automatic resubmission." };
+      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "Clay did not confirm a new published function") };
       writeJson(journal, submission);
     }
   }
@@ -400,14 +410,42 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   return { ok: true, versionNumber: null };
 }
 
-/** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
+/** ops.md lines for workflows a person kept live at Gate B: this publish added a workflow, it replaced none. */
+function stillLive(approval: Approval | null): string {
+  const kept = approval?.acknowledgedLive ?? [];
+  if (!kept.length) return "";
+  return `
+## Still live; unpublish in Clay
+
+These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+
+${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+}
+
+
+/** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
+export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
+  const path = join(playDir(f, ref), "plan.md");
+  const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
+  const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
+  if (!totals || !totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
+  return { perRun: Number(totals[1]), perMonth: Number(totals[2]) };
+}
+
+/**
+ * Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero.
+ * At Gate A it also checks the plan against the hard ceiling: Verify must test `minRealRowsPerAssertion` real rows, so a
+ * plan that costs more than cap / rows per run can't be verified inside `maxCreditsPerPlay`.
+ */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   if (gate === "A") {
-    const path = join(playDir(f, ref), "plan.md");
-    const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
-    const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
-    if (totals && totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
-    return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    if (!pipelineFor(loadPlay(f, ref).deliverable).some((s) => s.id === "plan")) return null;
+    const estimate = planEstimate(f, ref);
+    if (!estimate) return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    const { maxCreditsPerPlay: cap, minRealRowsPerAssertion: rows } = f.config;
+    const needed = Math.round(estimate.perRun * rows * 10) / 10;
+    if (needed <= cap) return null;
+    return `Warning: the plan estimates ${estimate.perRun} credits/run and Verify must test at least ${rows} real rows per assertion (about ${needed} credits), above this factory's hard ceiling of ${cap} credits per play (maxCreditsPerPlay). Verify would be refused before it finishes. Raise maxCreditsPerPlay in factory.yaml, or reject and ask Plan for a cheaper design, before approving.`;
   }
   if (snapshotOf(f, ref)?.estimatedCredits?.data != null) return null;
   return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";
@@ -468,7 +506,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   });
   writeAtomic(
     join(dir, "ops.md"),
-    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n`,
+    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
   );
   return { ok: true, versionNumber: out.publishedVersion?.number ?? null };
 }

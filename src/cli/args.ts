@@ -16,10 +16,9 @@
 import { FactoryError } from "../core/factory.ts";
 import { closest } from "./help.ts";
 
-/** A mistake in how gw was called (unknown flag, bad value, missing argument): exit 2. */
-export class UsageError extends FactoryError {
-  readonly code = "usage";
-}
+import { UsageError } from "../core/fsutil.ts";
+
+export { UsageError };
 
 export interface CommandSpec {
   /** Flags without a value (`--json`). */
@@ -74,13 +73,13 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { boolean: ["json"], positionals: ["<client>/<play>"] },
   answer: { boolean: ["defaults", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
-  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified"], repeatable: ["allow-table"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified"], repeatable: ["allow-table", "ack-live"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
-  action: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
+  action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },
