@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { prepareStageContext } from "../src/core/context.ts";
@@ -244,16 +244,97 @@ test("a later page's existing name blocks creation; a malformed list is not an e
   expect(creates()).toBe(0);
 });
 
-test("ambiguous create stays reserved; retry never creates or updates after a lost result", () => {
-  fake(`
-    ${records(3)}
-    "audiences list") echo '{"data":[]}';;
-    "audiences create") echo 'connection lost' >&2; exit 5;;`);
+/** A fake Clay whose create fails with `exit`; the audience it may have saved shows in the list and get once `made` exists. */
+function lostCreate(exit: number, saved: "none" | "exact" | "other" | "two") {
+  const { name, filter } = contract;
+  const audience = (id: string, f: unknown = filter) => JSON.stringify({ id, name, entityType: "companies", filter: f });
+  const row = (id: string) => `{"id":"${id}","name":"${name}"}`;
+  const list = saved === "two" ? `${row("audseg_a")},${row("audseg_b")}` : row("audseg_lost");
+  const body = saved === "other" ? audience("audseg_lost", { type: "GroupOp", combinationMode: "Or", items: [] }) : audience("audseg_lost");
+  return `${records(3)}
+    "audiences list") if [[ -f ${t.f.root}/made ]] && [[ "$4" == companies ]]; then echo '{"data":[${list}]}'; else echo '{"data":[]}'; fi;;
+    "audiences get") echo '${body}';;
+    "audiences create") if [[ -f ${t.f.root}/ok ]]; then echo '${audience("audseg_new")}'; else ${saved === "none" ? "" : `touch ${t.f.root}/made;`} echo '{"error":{"code":"x","message":"lost"}}' >&2; exit ${exit}; fi;;`;
+}
+
+test("a failed create is released when nothing exists in Clay: exit 1, a timeout or a network error, then the retry creates", () => {
+  fake(lostCreate(1, "none"));
   expect(checkSegmentCount(t.f, ref)).toEqual([]);
   gate();
-  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed/);
+  for (const exit of [1, 5, 81]) {
+    fake(lostCreate(exit, "none"));
+    expect(() => saveSegment(t.f, ref)).toThrow(/creation failed.*nothing was created/);
+    expect(existsSync(join(t.f.root, ".greenware", "segment-saves")) ? readdirSync(join(t.f.root, ".greenware", "segment-saves")) : []).toEqual([]);
+    writeFileSync(join(t.f.root, "ok"), "");
+    expect(saveSegment(t.f, ref)).toBe("audseg_new");
+    rmSync(join(t.f.root, "ok"));
+    rmSync(join(dir, "segment-saved.json"));
+    rmSync(join(t.f.root, ".greenware", "segment-saves"), { recursive: true });
+  }
+});
+
+test("definite refusals release the claim: validation, auth, rate limit, not found and every clayx refusal", () => {
+  fake(records(3));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  for (const exit of [2, 3, 4, 6, 77, 78, 79, 80]) {
+    fake(`${records(3)}
+      "audiences list") echo '{"data":[]}';;
+      "audiences create") exit ${exit};;`);
+    expect(() => saveSegment(t.f, ref)).toThrow(`exit ${exit}`);
+    expect(existsSync(join(t.f.root, ".greenware", "segment-saves")) ? readdirSync(join(t.f.root, ".greenware", "segment-saves")) : []).toEqual([]);
+  }
+});
+
+test("a create whose answer was lost but whose audience exists is adopted, never created twice", () => {
+  fake(lostCreate(5, "exact"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(saveSegment(t.f, ref)).toBe("audseg_lost");
+  expect(JSON.parse(readFileSync(join(dir, "segment-saved.json"), "utf8"))).toMatchObject({ id: "audseg_lost", name: contract.name });
+  expect(saveSegment(t.f, ref)).toBe("audseg_lost");
+  expect(creates()).toBe(1);
+});
+
+test("a transient workspace check refuses the create (exit 78, nothing sent); the claim is released and the next approval saves (GREE-16 #6)", () => {
+  const base = `${records(3)}
+    "audiences list") echo '{"data":[]}';;
+    "audiences create") echo '{"id":"audseg_1","name":"${contract.name}","entityType":"companies","filter":${JSON.stringify(contract.filter)}}';;`;
+  fake(base);
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  fake(`"whoami ") if [[ -f ${t.f.root}/flaky ]]; then echo '{"error":{"code":"rate_limited","message":"Too many requests"}}' >&2; exit 4; fi; echo '{"workspace":{"id":"ws_demo"}}';;
+    ${base}`);
+  writeFileSync(join(t.f.root, "flaky"), "");
+  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed \(exit 78\)/);
+  expect(existsSync(join(t.f.root, ".greenware", "segment-saves")) ? readdirSync(join(t.f.root, ".greenware", "segment-saves")) : []).toEqual([]);
+  rmSync(join(t.f.root, "flaky"));
+  expect(saveSegment(t.f, ref)).toBe("audseg_1");
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("audiences create"))).toHaveLength(1);
+});
+
+test("a lost create stays reserved only while Clay can't settle it: several matches, a different filter's owner, or an unreadable list", () => {
+  fake(lostCreate(5, "two"));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  expect(() => saveSegment(t.f, ref)).toThrow(/2 audiences named/);
   expect(() => saveSegment(t.f, ref)).toThrow(/previous create is unconfirmed/);
   expect(creates()).toBe(1);
+  rmSync(join(t.f.root, ".greenware", "segment-saves"), { recursive: true });
+  rmSync(join(t.f.root, "made"));
+
+  fake(lostCreate(5, "other"));
+  expect(() => saveSegment(t.f, ref)).toThrow(/isn't the counted segment/);
+  expect(() => saveSegment(t.f, ref)).toThrow(/already exists/);
+  expect(creates()).toBe(2);
+  rmSync(join(t.f.root, "made"));
+
+  fake(`${records(3)}
+    "audiences list") if [[ -f ${t.f.root}/made ]]; then echo '{}'; else echo '{"data":[]}'; fi;;
+    "audiences create") touch ${t.f.root}/made; exit 5;;`);
+  expect(() => saveSegment(t.f, ref)).toThrow(/valid audiences list/);
+  expect(() => saveSegment(t.f, ref)).toThrow(/previous create is unconfirmed/);
+  expect(creates()).toBe(3);
   expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
 });
 

@@ -81,7 +81,7 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
@@ -621,6 +621,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         to: cmd === "reject" ? p.str("to") : undefined,
         waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+        ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
         allowTables: cmd === "approve" ? p.list("allow-table") : [],
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
