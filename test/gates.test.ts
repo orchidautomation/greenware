@@ -90,7 +90,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   const setup = loadSetup(t.f, ref)!;
   expect(setup.fields).toEqual({ "[GREENWARE] Play Outcome": "audf_twin_new" });
-  expect(setup.audiences).toEqual({ "[GREENWARE] HELD LIST": "audseg_twin_new" });
+  expect(setup.audiences).toEqual({ "[GREENWARE] HELD LIST": "audseg_twin1" });
   expect(setup.records).toEqual({ "cap.control": 101 });
   expect(setup.external[0]).toMatchObject({ key: "instantly.campaign", status: "pending" });
   const kinds = loadResources(t.f, loadClient(t.f, "acme")).map((r) => `${r.kind}:${r.stage}`);

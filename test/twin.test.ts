@@ -48,7 +48,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
 
   test("incomingEdges must use sourceNode (sourceNodeId is read-side only); classify is not a nodeType", () => {
     t = tempFactory();
-    const wf = c(["workflows", "create"]).json.id as string;
+    const wf = c(["workflows", "create", "--name", "Test workflow"]).json.id as string;
     expect(c(["workflows", "nodes", "create", wf, "--input", '{"nodeType":"tool","name":"x","incomingEdges":[{"sourceNodeId":"tn_1"}]}']).code).toBe(2);
     expect(c(["workflows", "nodes", "create", wf, "--input", '{"nodeType":"classify","name":"x"}']).code).toBe(2);
   });
@@ -59,7 +59,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
     c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
     expect(c(["workflows", "snapshots", "list", wf]).json.data.length).toBe(4);
     const seeded = c(["workflows", "test-data", "seed", wf]).json.data;
-    expect(seeded.every((r: { origin: string }) => r.origin === "source")).toBe(true);
+    expect(seeded.every((r: { origin: string }) => ["csv", "record", "search", "ai"].includes(r.origin))).toBe(true);
     const run = c(["workflows", "test-data", "run", wf, "--rows", seeded[0].id]).json.data[0].run.id;
     const got = c(["workflows", "runs", "get", run]).json;
     expect(got.status).toBe("completed");
@@ -70,7 +70,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
     t = tempFactory();
     const pub = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "publish", mode: "twin" });
     expect(c(["workflows", "publish", "wf_x"]).code).toBe(77); // Verify may never publish
-    const empty = c(["workflows", "create"]).json.id as string;
+    const empty = c(["workflows", "create", "--name", "Test workflow"]).json.id as string;
     expect(pub(["workflows", "publish", empty, "--no-launch-sequences"]).exitCode).toBe(2);
     const { wf, cond } = buildMinimal();
     c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);

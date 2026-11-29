@@ -159,10 +159,9 @@ function words(s: string): string[] {
 /**
  * Why a Clay workspace may not belong to the client, or null when its name looks like the client's. Signing
  * in with a personal account pins the operator's own workspace otherwise, and every play then targets it.
- * The twin's fixture workspace always passes.
+ * The twin is checked like live: it names its workspace after the client, or after GW_TWIN_WORKSPACE_NAME.
  */
-export function workspaceMismatch(f: Factory, client: ClientConfig, workspaceName: string | null | undefined): string | null {
-  if (f.config.clay === "twin") return null;
+export function workspaceMismatch(client: ClientConfig, workspaceName: string | null | undefined): string | null {
   if (!workspaceName) return "Clay didn't say what this workspace is called";
   if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
   const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -410,7 +409,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   client = pinned;
   const workspacePinned = pinnedBefore ? null : workspace.id;
   log(`  workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${workspacePinned ? ", pinned to the client" : ""}`);
-  const doubt = client.clayWorkspaceConfirmed ? null : workspaceMismatch(f, client, workspace.name);
+  const doubt = client.clayWorkspaceConfirmed ? null : workspaceMismatch(client, workspace.name);
   if (doubt) log(`  ! this may not be ${client.name}'s workspace (${doubt}); check it with gw client login ${clientId}`);
 
   const stamp = nowIso().replace(/[:.]/g, "-");

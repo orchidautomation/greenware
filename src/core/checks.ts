@@ -13,6 +13,7 @@ import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { REAL_ORIGINS } from "./coverage.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
 
@@ -210,7 +211,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const rows = clay(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
     const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
-    const sourceRows = new Set(dataset.data.data.filter((row) => ["record", "csv", "search", "run"].includes(row.origin)).map((row) => row.id));
+    const sourceRows = new Set(dataset.data.data.filter((row) => REAL_ORIGINS.includes(row.origin)).map((row) => row.id));
     for (const { rowId, runId, triggerId } of receipts) {
       if (triggerId !== trigger || !validRuns.has(runId) || !sourceRows.has(rowId) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
