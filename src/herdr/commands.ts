@@ -4,6 +4,7 @@ import { type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { writeYaml } from "../core/fsutil.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { UsageError } from "../cli/args.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
@@ -116,9 +117,16 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   return out;
 }
 
-export async function herdrCommand(f: Factory, positional: string[], flags: Record<string, string | true>): Promise<number> {
-  const [sub, arg] = positional;
+/** The popups read a person's keystrokes; without a terminal they would return at once having done nothing. */
+function needTerminal(sub: string): void {
+  if (!process.stdin.isTTY) throw new UsageError(`herdr ${sub} needs a terminal; use gw answer / gw approve / gw idea`);
+}
+
+/** `gw herdr <sub> [arg]`; main.ts has already checked the arguments against the flag spec. */
+export async function herdrCommand(f: Factory, sub: string, args: string[]): Promise<number> {
+  const [arg] = args;
   const h = herdrFor(f);
+  if (sub === "inbox" || sub === "gates" || sub === "idea" || sub === "client") needTerminal(sub);
   switch (sub) {
     case "setup": {
       for (const line of await setupHerdr(f)) console.log(line);
@@ -151,7 +159,10 @@ export async function herdrCommand(f: Factory, positional: string[], flags: Reco
       return 0;
     }
     case "open": {
-      openPlay(f, loadPlay(f, parseRef(arg ?? "")));
+      if (!arg) throw new UsageError("Missing <client>/<play>. See `gw help herdr open`.");
+      // Opening a tab starts the play's driver in Herdr; a factory on another runner drives its plays itself.
+      if (!usingHerdr(f)) throw new FactoryError(`herdr open needs runner=herdr; this factory runs runner=${f.config.runner}. Use gw run ${arg}, or gw herdr setup to switch.`);
+      openPlay(f, loadPlay(f, parseRef(arg)));
       return 0;
     }
     case "open-pane": {
@@ -191,6 +202,6 @@ export async function herdrCommand(f: Factory, positional: string[], flags: Reco
       return 0;
     }
     default:
-      throw new FactoryError("Usage: gw herdr setup | view | open <client>/<play> | open-pane <idea|inbox|gates|board|client> | inbox | gates | idea | client | doctor");
+      throw new UsageError("Usage: gw herdr setup | view | open <client>/<play> | open-pane <idea|inbox|gates|board|client> | inbox | gates | idea | client | doctor");
   }
 }
