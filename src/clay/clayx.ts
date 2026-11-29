@@ -639,11 +639,6 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   if (classified.cls === "segment" || classified.cls === "schema") {
-    if (o.stage === "plan" && o.play && loadPlay(o.factory, o.play).gateFeedback) {
-      return deny(EXIT_DENIED, "replan_needs_review", "A replan cannot change workspace resources before review", {
-        retryable: false, hint: "Put the requested audience in prereqs.json for Gate A to review.",
-      });
-    }
     const why = segmentDenial(o, args, classified.path);
     if (why) {
       return deny(EXIT_DENIED, "segment_denied", why, {

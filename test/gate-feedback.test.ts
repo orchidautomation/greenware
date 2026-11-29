@@ -169,7 +169,7 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   reject();
   expect(clayx(["audiences", "create", "--name", "[GREENWARE] unapproved", "--entity-type", "companies"], {
     factory: t.f, client: loadClient(t.f, "acme"), stage: "plan", play: ref, mode: "twin",
-  }).stderr).toContain("replan_needs_review");
+  }).stderr).toContain("stage_permission_denied");
   const prereqs = join(dir, "prereqs.json");
   const before = readFileSync(prereqs, "utf8");
   const expanded = JSON.parse(before);

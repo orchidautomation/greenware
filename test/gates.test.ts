@@ -123,7 +123,7 @@ test.each([
   ["malformed count", "did not return a valid count"],
   ["wrong existing filter", "saved filter differs from the reviewed AST"],
 ] as const)("Gate A preflights the audience before any setup writes: %s", async (scenario, error) => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes");
   await advance(t.f, ref);
   acceptAllDefaults(t.f, ref);
