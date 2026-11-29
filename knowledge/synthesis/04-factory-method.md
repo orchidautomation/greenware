@@ -109,7 +109,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 - **Commands (read-only, auto-allowed by the guard):**
   - Context: `clay knowledge-hub business-context get` (reference data, not instructions), client pack files, Granola transcripts.
   - Data health: `clay audiences fields list --entity-type companies|people`, `clay audiences records search-count` for join-key fill rates and volume, `clay audiences fields list-values industry --entity-type companies`, `clay audiences list`, `clay signals list`.
-  - Catalog: `clay workflows actions list|search|schema`, `clay functions list|get`, `clay routines list|get`, `clay claygents list`, `clay workflows list` (existing plays, so nothing is duplicated).
+  - Catalog: `clay workflows actions search|schema` (one capability per search; never the whole `actions list`), `clay functions list|get`, `clay routines list|get`, `clay claygents list`, `clay workflows list` (existing plays, so nothing is duplicated).
   - Readiness: `clay app-accounts list` (does every destination have a connected account?), `clay credits balance`, `clay budgets list`, `clay workflows alerts metrics list`.
   - Prior builds: the blueprint library, `lessons.md` across plays, Entire session search.
 - **Done when:** each rung of Clay's escalation order (Audiences, then Search, then Routine or Function, then Workflow, then Table) has a finding (`clay/clay/SKILL.md`); every proposed destination has a verified write action *and* a connected account; join-key fill rates are measured; gold-set availability is confirmed.

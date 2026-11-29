@@ -63,10 +63,11 @@ gw status kestrel                 # one client's board
 gw board                          # full-screen, all plays
 ```
 
-Inside a play's stages, `gw clay …` already knows the client (stages run with the play's client). From your own terminal, set `GW_CLIENT` to choose one. Without it, `gw clay` uses the first client in the list:
+Inside a play's stages, `gw clay …` already knows the client (stages run with the play's client). From your own terminal, name the client with `--client` (or set `GW_CLIENT`). With more than one client and neither set, `gw clay` refuses to guess and lists the client ids (`client_ambiguous`):
 
 ```bash
-GW_CLIENT=orbitly gw clay audiences list
+gw clay --client orbitly audiences list
+GW_CLIENT=orbitly gw clay audiences list     # the same
 ```
 
 In Herdr every client is its own workspace, `gw:<client>`, with a live board on its first tab, so switching clients is switching workspaces.
@@ -111,7 +112,7 @@ Keep the factory in its own private repo. `gw init` writes a `.gitignore` that k
 | `… is signed in to 3 workspaces … Choose one` | A shared Clay login | `gw client login <id> --workspace <id>`, or better, a login per client |
 | A play for one client reads another client's data | It can't. Every Clay call asserts the pinned workspace | If you see a workspace error mid-play, someone changed the login. Re-pin with `gw client pin <id>` |
 | Two clients need different budgets | `maxCreditsPerPlay` is per factory | Two factories |
-| `gw clay` answers for the wrong client | No `GW_CLIENT` set, so it used the first client | `GW_CLIENT=<id> gw clay …` |
+| `gw clay` refuses with `client_ambiguous` | Several clients, and no `--client` or `GW_CLIENT` | `gw clay --client <id> …` |
 
 ## Verification
 

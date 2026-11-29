@@ -5,9 +5,50 @@ sidebar:
   icon: terminal
 ---
 
-`gw --help` prints the same list. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as `gw: <message>` and exit `1`.
+`gw --help` prints the same list. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as one line, `gw: <message>`, with no stack trace (`GW_DEBUG=1` shows it for an internal error).
 
-Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`) run it on to the next stop in your terminal and print where it landed and the next command. Add `--no-run` (on all of them but `retry`) to record the decision without running. Under `runner: herdr` the play's tab runs it instead.
+Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead.
+
+## Exit codes
+
+Every command except `gw clay` exits with one of these. `gw clay` keeps the Clay CLI's codes and adds its own ([gw clay](#gw-clay)).
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Done, and the play is healthy: progressing, waiting on your answers, at a gate, or done |
+| `1` | The command failed or was refused (for example a missing play, or a gate decision on a play that isn't at that gate) |
+| `2` | Usage error: an unknown flag (with a did-you-mean), a bad value, a missing argument, an extra argument |
+| `3` | The play landed, or was found, `blocked`, `manual` or interrupted: it needs fixing |
+| `4` | Busy: another live process is running this play |
+| `124` | `gw wait` timed out while the play was still running |
+
+So `gw run acme/lookalikes-01` exits `0` when the play stops at questions or a gate and `3` when it stops blocked. In a script under `set -e`, write `gw run || true` when a blocked play shouldn't stop the script.
+
+## Flags and arguments
+
+- `--flag value` and `--flag=value` are the same (`gw init --clay=twin`).
+- A flag that takes a value always takes the next argument, even one starting with `--`.
+- `--` ends the options: everything after it is an argument (`gw answer acme/p1 Q1 -- "--no outbound"`).
+- Each command accepts only its own flags. An unknown one exits `2` and suggests the closest (`--commnet` → "did you mean `--comment`?"). Extra positional arguments are refused, except where a command takes free text (`idea`, `answer`, `client decide`).
+
+## Output for scripts and agents
+
+`--json` prints JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `models`, `version`, `wait`, and on the commands that move a play (their result and where the play landed).
+
+Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
+
+## Long runs, detach and wait
+
+With the headless runner a stage takes minutes, and Build → Verify → Audit 10–40 minutes or more, which is longer than many callers (a Claude Code Bash call, a CI step) can wait. Add `--detach` to `idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry` or `run <client>/<play>`:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A --detach
+started acme/lookalikes-01 (pid 48213) · log ~/factory/.greenware/logs/acme--lookalikes-01.log · next: gw wait acme/lookalikes-01
+```
+
+It makes the change in the foreground, starts `gw run <client>/<play>` in the background with its output in `.greenware/logs/<client>--<play>.log`, and exits `0`. Then wait for it with [`gw wait`](#gw-wait).
+
+Only one process runs a play at a time: a run holds a lease on it (`.greenware/locks/<client>--<play>.lock`, with a heartbeat). A second driver exits `4` instead of starting. If the process running a play dies (a killed terminal, a timed-out caller, a reboot), the play still says `running`, and `gw show` reports the run as interrupted. `gw retry <client>/<play>` recovers it: it closes the dead attempt as `interrupted` (which doesn't count against the retry budget) and runs the stage again.
 
 ## Setup
 
@@ -30,10 +71,10 @@ Checks Bun, Claude Code, the Clay CLI and each client's login, Herdr, the factor
 ### gw init
 
 ```bash
-gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin]
+gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin] [--remember]
 ```
 
-Creates a factory in `folder` (default: `GW_HOME`, else the current folder), writes `factory.yaml` and the factory `.gitignore`, and remembers it so `gw` uses it from any folder.
+Creates a factory in `folder` (default: `GW_HOME`, else the current folder), writes `factory.yaml` and the factory `.gitignore`, and remembers it so `gw` uses it from any folder. If gw already remembers another factory that still exists, `gw init` leaves that one as the default; `--remember` makes the new one the default instead. (`gw start` always remembers the factory it sets up.)
 
 ```bash
 gw init ~/factory
@@ -123,7 +164,7 @@ Pins the workspace the client's Clay login resolves to now.
 gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
 ```
 
-Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` (or `CLAUDE.proposed.md` when you've edited it), `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model.
+Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` (or `CLAUDE.proposed.md` when you've edited it), `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background.
 
 ### gw client functions
 
@@ -136,7 +177,7 @@ Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: whic
 ### gw client status
 
 ```bash
-gw client status <id>
+gw client status <id> [--json]
 ```
 
 The onboarding checklist: what's done, what's missing, and the next command for each.
@@ -215,7 +256,7 @@ Saves a suppression list of domains or emails for plays on a plan without Audien
 ### gw client list
 
 ```bash
-gw client list
+gw client list [--json]
 ```
 
 ```txt
@@ -227,10 +268,10 @@ acme	workspace=ws_demo
 ### gw idea
 
 ```bash
-gw idea <client> "<raw idea>" [--id <play-id>] [--no-run]
+gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
 ```
 
-Starts a play and runs it to its first stop (usually Clarify's questions). Under Herdr it opens the play's tab.
+Starts a play and runs it to its first stop (usually Clarify's questions). Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
 
 ```bash
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
@@ -239,18 +280,26 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id loo
 ### gw run
 
 ```bash
-gw run [<client>/<play>]
+gw run [<client>/<play>] [--detach] [--json]
 ```
 
-Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab.
+Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
 
 ### gw status
 
 ```bash
-gw status [<client>] [--json] [--watch]
+gw status [<client>] [--json [--full]] [--watch]
 ```
 
-The board as text: plays × stages and what each is waiting on. `--json` prints the play states; `--watch` redraws every 2 seconds.
+The board as text: plays × stages and what each is waiting on. `--watch` redraws every 2 seconds (it needs a terminal).
+
+`--json` prints a JSON array with one compact item per play, for example:
+
+```json
+[{"ref":"acme/lookalikes-01","client":"acme","id":"lookalikes-01","stage":"gate_a","status":"gate","statusMessage":"Waiting at Gate A","updatedAt":"2026-11-29T15:02:11Z","waitingSince":"2026-11-29T15:02:11Z","credits":{"estimated":140,"spent":0},"next":{"action":"gate","command":"gw approve acme/lookalikes-01 --gate A","needsHuman":true,"reason":"Gate A is your decision: review the spec, contract and plan"}}]
+```
+
+`driver` appears while a process is running the play. `--full` prints every play's full state instead (attempts, budgets and the rest), the shape `--json` printed in earlier releases.
 
 ```txt
 PLAY                DEC CLA RES SPC PLN A   BLD VER AUD B   PUB DOC  STATUS
@@ -260,34 +309,34 @@ acme/lookalikes-01  ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   
 ### gw show
 
 ```bash
-gw show <client>/<play>
+gw show <client>/<play> [--json]
 ```
 
-State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, gate status and pending rulings, credits, and the next command.
+State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, gate status and pending rulings, credits, and the next step. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it).
 
 ### gw questions
 
 ```bash
-gw questions <client>/<play>
+gw questions <client>/<play> [--json]
 ```
 
-How the agent read your idea, and every question with its priority, status, default and answer.
+How the agent read your idea, and every question with its priority, status, default, why it matters, and answer.
 
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> "<answer>" [--no-run]
+gw answer <client>/<play> <Qn> "<answer>" [--no-run | --detach]
 gw answer <client>/<play> <Qn> -              # take the default
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading "<what it should be>"
 ```
 
-Answers Clarify's questions. `reading` corrects how the agent read your idea, while Clarify waits on you.
+Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea, while Clarify waits on you.
 
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--no-run]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--no-run | --detach]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
@@ -295,7 +344,7 @@ Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a req
 ### gw reject
 
 ```bash
-gw reject <client>/<play> --gate A|B --comment "what to change" [--approve] [--no-run]
+gw reject <client>/<play> --gate A|B --comment "what to change" [--approve] [--no-run | --detach]
 ```
 
 Sends the play back to Plan (A) or Build (B) with your comment. `--approve` (Gate A only): your comment is the ruling and approves the replan, unless the planner raises something new.
@@ -303,7 +352,7 @@ Sends the play back to Plan (A) or Build (B) with your comment. `--approve` (Gat
 ### gw accept
 
 ```bash
-gw accept <client>/<play> --comment "..." [--no-run]
+gw accept <client>/<play> --comment "..." [--no-run | --detach]
 ```
 
 Accepts what Verify or Audit stopped on (a play in `manual` at either stage) and continues. Recorded in your name and shown at Gate B. Fixable failures still go back to Build with your ruling.
@@ -311,7 +360,7 @@ Accepts what Verify or Audit stopped on (a play in `manual` at either stage) and
 ### gw reopen
 
 ```bash
-gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run]
+gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach]
 ```
 
 Voids a passed gate from a `blocked` or `manual` play: back to Plan (A) or Build (B) with your rulings as feedback. `--approve` (Gate A only): your ruling approves the replan, unless the planner raises something new.
@@ -319,26 +368,39 @@ Voids a passed gate from a `blocked` or `manual` play: back to Plan (A) or Build
 ### gw retry
 
 ```bash
-gw retry <client>/<play> [--from <stage>]
+gw retry <client>/<play> [--from <stage>] [--detach]
 ```
 
-Re-runs a `blocked` or `manual` play with fresh budgets, or resumes a stopped one where it was. `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`).
+Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process.
 
 ### gw stop
 
 ```bash
-gw stop <client>/<play> --comment "why"
+gw stop <client>/<play> --comment "why" [--force]
 ```
 
-Takes a play off the active board. `gw retry` resumes it.
+Takes a play off the active board. `gw retry` resumes it. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
+
+### gw wait
+
+```bash
+gw wait <client>/<play> [--timeout <seconds>] [--json]
+```
+
+Blocks until the play stops moving (it's no longer `ready` or `running`, or its run was interrupted), then prints where it landed and the next step. Exits like any command ([exit codes](#exit-codes)): `0` healthy (questions, a gate, done), `3` blocked, manual or interrupted, `124` when `--timeout` passed first (default 540 seconds, under the 10-minute limit of a Claude Code Bash call). On `124` the play is still running: wait again.
+
+```bash
+gw idea acme "route inbound demo requests to the right AE" --detach
+gw wait acme/inbound-01 --timeout 300 || echo "exit $?"
+```
 
 ### gw logs
 
 ```bash
-gw logs <client>/<play> [-n 40]
+gw logs <client>/<play> [-n 40] [--json]
 ```
 
-The last `n` events (default 40) from `events.jsonl`: time, stage, type and data.
+The last `n` events (default 40) from `events.jsonl`: time, stage, type and data. `--json` prints one event per line (JSONL), with long fields capped. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
 ### gw export
 
@@ -362,22 +424,41 @@ The full-screen board (OpenTUI): plays × stages, inbox, gates, and per-play Spe
 gw watch <client>/<play> [--drive]
 ```
 
-Renders one play live. `--drive` also runs its engine; it's what the Herdr viewer pane runs.
+Renders one play live (it needs a terminal; without one it exits `2` and names the alternative). `--drive` also runs its engine, holding the play's run lease like any driver; it's what the Herdr viewer pane runs.
 
 ## Clay
 
 ### gw clay
 
 ```bash
-gw clay <args...>
+gw clay [--client <id>] <args...>
 ```
 
-The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. Arguments pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields, for the client in `GW_CLIENT` (default: the first client). See the [security model](/reference/security#clayx-clay-permissions-per-stage).
+The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. Arguments after the client pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
+
+It runs for the client named by `--client`, else `GW_CLIENT`, else the play in `GW_PLAY`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 
 ```bash
-gw clay audiences list
-GW_CLIENT=acme gw clay audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
+gw clay --client acme audiences list
+gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
+gw clay --client acme workflows create --help     # help never runs the command, in twin mode too
 ```
+
+Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message","details"?}}` on stderr. Branch on `error.code`, not the exit number. The Clay CLI's own exits are `2` validation, `3` auth, `4` rate limit, `5` network, `6` not found. clayx adds:
+
+| `error.code` | Exit | Meaning |
+| --- | --- | --- |
+| `stage_permission_denied` | 77 | This stage (or a person) may not run that command class. `details` has `stage`, `class`, `allowedClasses`, `permittedStages`, `retryable` and a `hint` |
+| `segment_denied`, `path_outside_play` | 77 | A name, audience or file argument the factory may not use. Retryable with fixed arguments |
+| `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
+| `twin_unsupported` | own code | Twin mode doesn't model that command. It says nothing about real Clay |
+| `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds) |
+| `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
+| `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
+| `budget_exhausted` | 79 | The play's credit cap is spent |
+| `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |
+
+`GW_STAGE` must name a real stage and needs `GW_PLAY` (except `human`); otherwise the call is refused. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
 
 ## Herdr
 
@@ -397,4 +478,4 @@ With `runner: herdr`, every client is a workspace, every play a tab and every st
 
 ## Environment
 
-`GW_HOME` (factory root), `GW_RUNNER`, `GW_CLAY=twin`, `GW_SCENARIO`. The full list is in [Configuration](/reference/configuration#environment-variables).
+`GW_HOME` (factory root), `GW_RUNNER`, `GW_CLAY=twin`, `GW_SCENARIO`, `GW_CLIENT` (the client `gw clay` runs for), `GW_DEBUG=1` (stack traces for internal errors). The full list is in [Configuration](/reference/configuration#environment-variables).

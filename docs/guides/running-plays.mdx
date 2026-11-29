@@ -18,11 +18,12 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id loo
 ```txt
 Created acme/lookalikes-01
 acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you
-next: Answer: gw questions acme/lookalikes-01  →  gw answer acme/lookalikes-01 Q1 "..."  (or --defaults)
+next: 2 questions are waiting for you → gw questions acme/lookalikes-01
 ```
 
 - `--id <play-id>` names the play (otherwise one is made from the idea).
 - `--no-run` creates it without starting it. `gw run` starts every ready play later, or `gw run <client>/<play>` one.
+- `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
 
 Decompose breaks the idea into a job, a trigger and destinations and matches it to a blueprint. Clarify then answers what it can from the client's context, standards, decisions and functions, and asks you only what blocks the plan.
@@ -63,7 +64,7 @@ If the agent misread the idea, correct the reading while Clarify waits on you:
 gw answer acme/lookalikes-01 reading "Daily, not weekly; results go to a Salesforce task, not an audience"
 ```
 
-When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. Add `--no-run` to record answers without running.
+When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
 ## Gate A
 
@@ -172,7 +173,7 @@ gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stag
 gw stop acme/lookalikes-01 --comment "Client paused the project"
 ```
 
-Takes the play off the active board. A running stage has to finish first. `gw retry` resumes it.
+Takes the play off the active board. A running stage has to finish first, or add `--force` to stop it now. `gw retry` resumes it.
 
 ## Watch progress
 

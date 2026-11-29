@@ -16,13 +16,17 @@ mkdir -p "$LOG_DIR"
 log="$LOG_DIR/advance-$(date +%Y%m%d-%H%M%S).log"
 lock="$LOG_DIR/advance.lock"
 # One run at a time: a stage can take many minutes, and two drivers must not run the same play.
+# gw itself holds a per-play run lease (a second driver of one play exits 4), so this flock is
+# belt-and-braces: it also keeps two cron runs from overlapping and piling up logs.
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$lock"
   flock -n 9 || { echo "another advance-plays run holds $lock; skipping" >>"$log"; exit 0; }
 fi
 {
   echo "== $(date -Is) gw run (runner=$GW_RUNNER, factory=$GW_HOME)"
-  gw run
+  # gw run exits 3 when a play lands blocked or manual (and 4 when another process is running a play).
+  # That's news for the digest, not a reason to stop this script under set -e.
+  gw run || echo "== gw run exited $?"
   echo "== waiting on a human:"
   gw status --json | jq -r '.[] | select(.status == "waiting_human" or .status == "gate" or .status == "manual" or .status == "blocked") | "\(.client)/\(.id)\t\(.status)\t\(.statusMessage // "")"'
 } >>"$log" 2>&1

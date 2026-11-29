@@ -1,6 +1,6 @@
 ---
 title: Driving Greenware from Claude Code
-description: Run the whole factory by talking. The seven skills, what each one may run, why only you can approve a gate, and how to add your own skill on top of gw.
+description: Run the whole factory by talking. The eight skills, what each one runs without asking, why only you can approve a gate, and how to add your own skill on top of gw.
 ---
 
 **Verification:** illustrative. The skills' permissions and steps are quoted from `claude-plugin/skills/`; no Claude Code conversation was run for this page (details at the bottom).
@@ -16,28 +16,31 @@ Without the installer:
 
 The skills call `gw`, so install the CLI too.
 
-## The skills, and what each may run
+## The skills, and what each runs without asking
 
-Each skill can run only the `gw` commands in its `allowed-tools`. A status question can't approve anything, because the status skill doesn't have `gw approve`.
+`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. A status question doesn't approve anything: the status skill's steps never run a gate command.
 
-| Skill | Say | May run |
+| Skill | Say | Runs without asking |
 |---|---|---|
-| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client *`, `gw status`, `gw idea`, plus git and `gh repo create` for a private factory repo |
-| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | `gw client *`, `gw doctor`, Read, Edit |
+| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client *`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus git and `gh repo create` for a private factory repo |
+| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | `gw client *`, `gw clay *`, `gw doctor`, Read, Edit |
 | `greenware-guide` | "how do I use gw?", "what's next for acme?", "how do I get this live?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor` (read-only) |
-| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show` |
-| `greenware-inbox` | "answer the questions", "what does it need from me?" | `gw status`, `gw questions`, `gw answer`, `gw show` |
-| `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw approve`, `gw reject`, `gw accept`, `gw reopen`, Read |
+| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
+| `greenware-inbox` | "answer the questions", "what does it need from me?" | `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
+| `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
+| `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 
 ### Why you invoke the gates skill yourself
 
-`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, and only with your explicit go-ahead in that conversation. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
+`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, only with your explicit go-ahead in that conversation, and Claude Code still asks you to confirm that command before it runs. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
 
 ### The rules the skills keep
 
 - **The idea stays in your words.** `greenware-idea` doesn't expand or "improve" your ask. Decompose and Clarify do that, and they ask what they need.
 - **Answers are yours.** `greenware-inbox` never makes up an answer or picks a default for you. `--defaults` runs only when you say so explicitly.
+- **Long runs go to the background.** With the headless runner, the last answer, a gate decision or a retry starts stages that run for minutes (Build → Verify → Audit: 10–40+), longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and tell you where it landed. If a run was interrupted anyway, `gw retry <client>/<play>` recovers it.
+- **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK.
 - **The Clay sign-in is yours.** `greenware-client` runs `gw client login` in the background and hands you the link. It never runs raw `clay login` or touches `clients/<id>/.clay/`.
 - **No contact data in chat.** The skills never paste client employees' emails or phone numbers into the conversation.
 - **The engine owns play files.** The status skill never edits them.
@@ -53,7 +56,7 @@ Claude: (greenware-inbox) First, how the agent read your idea: … Is that right
         Q1: Which signals and weights? Default: SDR job post 2, new sales leader 3, funding 3, intent 1 …
 You:    intent is noise for us, drop it. Rest as recommended.
 Claude: Recorded Q1 in your words. Q2 and Q3 take their defaults because you said so. heat-01 goes on
-        to Research → Spec → Plan → Gate A.
+        to Research → Spec → Plan in the background; I'll tell you when it reaches Gate A.
 You:    /greenware-gates
 Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression sits before the paid
         persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Cost: … One
@@ -64,7 +67,7 @@ Claude: gw approve acme/inbound-01 --gate A --comment "roster as recommended"   
 
 ## Add your own skill on top of `gw`
 
-Because everything is a `gw` command, your own skills compose with Greenware. Keep each one's `allowed-tools` as narrow as its job.
+Because everything is a `gw` command, your own skills compose with Greenware. Keep each one's `allowed-tools` as narrow as its job: it's the list of commands that run without asking, so leave out anything you want to confirm each time. Tell the skill to call `gw` plainly (no env prefix, `cd`, pipe or redirect), or the patterns won't match and every call prompts.
 
 [`examples/claude-code/after-call/SKILL.md`](https://github.com/orchidautomation/greenware/blob/main/examples/claude-code/after-call/SKILL.md) is a skill for the minutes after a client call. Paste the notes and it:
 
@@ -73,7 +76,7 @@ Because everything is a `gw` command, your own skills compose with Greenware. Ke
 3. shows you both lists and changes nothing until you pick;
 4. records the decisions with `gw client decide … --note "call, <date>"` and queues the asks with `gw idea … --no-run`.
 
-Its permissions are `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status`. It can queue work but can't answer questions or approve gates. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](09-headless-cron-and-ci.md)).
+It runs `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status` without asking. Its steps queue work but never answer questions or approve gates, and anything else it tried would prompt you. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](09-headless-cron-and-ci.md)).
 
 Stage agents never see your skills. Headless stages run with `--disable-slash-commands` and a fixed list of allowed tools, so a personal skill can't leak into a Build or Verify run.
 
@@ -84,7 +87,8 @@ Stage agents never see your skills. Headless stages run with `--disable-slash-co
 | Claude says there's no factory | No factory yet, or `GW_HOME` points elsewhere | "set up Greenware" (`greenware-setup`) |
 | A skill seems missing after install | Installed isn't loaded | Restart Claude Code or run `/reload-plugins` |
 | Claude asks you to confirm `gw approve` | Working as intended: gate commands always ask | Confirm, or say no |
-| Claude can't approve from the status skill | Working as intended: it has no gate commands | `/greenware-gates` |
+| Claude won't approve from the status skill | Working as intended: its steps never run a gate command | `/greenware-gates` |
+| A Bash call timed out and the play still says `running` | The run was interrupted; nothing is driving it | "get it moving" (`greenware-unblock`): `gw retry <client>/<play>` recovers it |
 | The sign-in link never appears | `gw client login` is waiting in the background | Ask Claude to read its output again; it re-runs the login if it failed |
 
 ## Verification

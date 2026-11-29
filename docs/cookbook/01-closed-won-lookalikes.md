@@ -40,7 +40,7 @@ The correction is recorded as an answered P0 question in your words, which Resea
 Save the closed-won cut as a `[GREENWARE]` audience first. It's free and changes no records:
 
 ```bash
-gw clay audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
+gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
 gw client gold acme closed_won_12m --audience <audience-id>    # → clients/acme/gold/closed_won_12m.jsonl
 ```
 
