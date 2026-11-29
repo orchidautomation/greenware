@@ -541,6 +541,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       ...play.attempts,
       { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
     ],
+    ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);

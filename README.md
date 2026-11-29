@@ -29,7 +29,7 @@ If the ask is for a **saved segment**, the factory checks the proposed filter's 
 - **Asks only what blocks the plan.** Every question that changes the plan, plus at most 5 smaller ones, each with a recommended default you can accept with one key. Gate A shows every answer it assumed.
 - **Agents propose, the engine verifies.** Deterministic code checks every stage's output, never an LLM.
 - **The verifier is independent.** It never sees the builder's reasoning, and only it can read your holdout data. Failures go back to Build with a fix list.
-- **Safe by construction.** Every Clay call goes through `clayx`: permissions per stage, scoped workflow writes, one client per login per workspace, a per-play data and action credit budget, a ledger of every call, and publish only with Gate B approval of the current snapshot.
+- **Safe by construction.** Every Clay call goes through `clayx`: permissions per stage, scoped workflow writes, one client per login per workspace, a hard per-play credit ceiling over data and action credits, a ledger of every call, and publish only with Gate B approval of the current snapshot.
 - **Herdr-native.** Each play is a tab and each stage a live Claude Code pane you can watch or take over.
 - **Twin mode.** A stateful twin of the Clay Workflows CLI runs the whole pipeline with no Clay account and no credits.
 

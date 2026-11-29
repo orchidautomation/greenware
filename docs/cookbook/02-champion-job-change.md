@@ -103,7 +103,7 @@ Check, in this order:
 
 ## What Verify proves
 
-Verify runs test rows through the draft and approves its own test runs when Clay returns `approval_required` (`gw clay approvals approve <aar_id>`, never `--always-allow`, lesson 8). It runs the golden records, checks the run outputs, and confirms live ledger values are unchanged.
+Verify runs test rows through the draft; when Clay returns `approval_required` it stops and hands you `gw test-data <client>/<play> run --approve <aar_id>` (Verify never approves credit spend itself, lesson 8). It runs the golden records, checks the run outputs, and confirms live ledger values are unchanged.
 
 What it can't prove is the end of the funnel. With about 1 in 20 people passing suppression (lesson 3), a 10-row test sample rarely gets anyone to the draft. That's why the first production batch is supervised: the switch is OFF, so every survivor lands on the HELD LIST, and you follow its `[GREENWARE] Play Receipt` to read the payload preview in the run output before anything reaches an AE. If other plays can concurrently process these records, release from a durable queue or run history instead: the shared ledger holds only the latest state. Expect weeks with zero output at small batches. That's the play working, not failing.
 
