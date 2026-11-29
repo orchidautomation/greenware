@@ -46,7 +46,7 @@ export function renderStagePrompt(
   previousErrors: string[],
   dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, claySkills: CLAY_SKILLS, blueprints: BLUEPRINTS_DIR },
 ): string {
-  const def = stageDef(stage);
+  const def = stageDef(stage, play.deliverable);
   if (!def.prompt) throw new Error(`Stage ${stage} has no prompt`);
   const common = readFileSync(join(PROMPTS_DIR, "_common.md"), "utf8");
   const body = readFileSync(join(PROMPTS_DIR, def.prompt), "utf8");

@@ -25,12 +25,14 @@ const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string()
 const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number() });
 const Workflow = z.object({
   id: z.string(),
+  type: z.literal("subworkflow").optional(),
   name: z.string(),
   createdAt: z.string(),
   publishedSnapshotId: z.string().nullable().default(null),
   versions: z.number().default(0),
   triggers: z.array(Trigger).default([]),
   nodes: z.array(NodeRec).default([]),
+  groups: z.array(z.object({ id: z.string(), name: z.string(), nodeIds: z.array(z.string()) })).default([]),
   snapshots: z.array(Snapshot).default([]),
   testRows: z.array(Row).default([]),
 });
@@ -38,9 +40,11 @@ const Resource = z.looseObject({ id: z.string(), name: z.string(), entityType: z
 const Filter = z.record(z.string(), z.unknown());
 const Field = Resource.extend({ dataType: z.string(), hidden: z.boolean() });
 const Audience = Resource.extend({ filter: Filter, description: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
+const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional() });
 const State = z.object({
   seq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
   fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
+  functionApprovals: z.record(z.string(), FunctionApproval).default({}),
 });
 type State = z.infer<typeof State>;
 type Wf = z.infer<typeof Workflow>;
@@ -259,7 +263,7 @@ export class ClayTwin {
     const edges = allEdges(wf);
     wf.snapshots.unshift({
       id: this.id(s, "snap"),
-      hash: sha256([JSON.stringify(wf.triggers), JSON.stringify(wf.nodes)]).slice(0, 16),
+      hash: sha256([JSON.stringify(wf.triggers), JSON.stringify(wf.nodes), JSON.stringify(wf.groups)]).slice(0, 16),
       createdAt: new Date().toISOString(),
       nodeCount: wf.nodes.length,
       edgeCount: edges.length,
@@ -411,7 +415,9 @@ export class ClayTwin {
       return r;
     };
 
-    switch (key) {
+    const approval = s.functionApprovals[pos[0] ?? ""];
+    const confirmingFunction = key === "approvals approve" && approval;
+    switch (confirmingFunction ? "workflows groups publish-as-function" : key) {
       case "workflows list":
         return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId })) });
       case "workflows create": {
@@ -424,7 +430,7 @@ export class ClayTwin {
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, type: w.type, publishedSnapshotId: w.publishedSnapshotId, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const w = getWf(pos[0]);
@@ -518,6 +524,7 @@ export class ClayTwin {
             workflowUrl: `https://app.clay.com/workflows/${w.id}`,
             triggers: w.triggers.map((t) => ({ id: t.id, nodeId: t.nodeId, triggerType: t.triggerType })),
             nodeCount: w.nodes.length,
+            nodeGroups: w.groups.map((g) => ({ id: g.id, name: g.name, nodes: g.nodeIds.map((id) => ({ id })) })),
             nodes: w.nodes.map((n) => ({ id: n.id, name: n.name, nodeType: n.nodeType, contentPreview: null })),
             edges: allEdges(w).map(({ isDefaultRoute: _d, ...e }) => e),
           },
@@ -529,6 +536,54 @@ export class ClayTwin {
         if ("exitCode" in w) return w;
         const { errors, warnings } = validateGraph(w);
         return ok({ valid: errors.length === 0, errors, warnings, suggestions: [] }); // exit 0 either way, like the real CLI
+      }
+      case "workflows groups create": {
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        const nodeIds = [...new Set(flag(args, "node-ids")?.split(",") ?? [])];
+        if (nodeIds.length < 2 || !nodeIds.every((id) => w.nodes.some((n) => n.id === id) && !w.groups.some((g) => g.nodeIds.includes(id)))) {
+          return fail(2, "validation_error", "Choose at least two ungrouped, non-trigger nodes");
+        }
+        const group = { id: this.id(s, "wfg"), name: flag(args, "name") ?? "Function", nodeIds };
+        w.groups.push(group);
+        this.snapshot(s, w);
+        return done(ok({ operation: "created", nodeGroup: { id: group.id, name: group.name }, nodes: nodeIds.map((id) => ({ id })) }));
+      }
+      case "workflows groups publish-as-function": {
+        const w = getWf(confirmingFunction ? confirmingFunction.workflowId : pos[0]);
+        if ("exitCode" in w) return w;
+        const group = w.groups.find((g) => g.id === (confirmingFunction ? confirmingFunction.nodeGroupId : pos[1]));
+        if (!group) return fail(6, "not_found", `No group ${pos[1]}`);
+        if (!confirmingFunction && process.env.GW_TWIN_PUBLISH_APPROVAL === "1") {
+          const id = this.id(s, "aar");
+          s.functionApprovals[id] = { id, workflowId: w.id, nodeGroupId: group.id };
+          this.save(s);
+          return { exitCode: 1, stdout: "", stderr: JSON.stringify({ error: { code: "approval_required", message: "Publishing the function needs approval", details: { actionApprovalRequestId: id } } }) };
+        }
+        if (validateGraph(w).errors.length) return fail(2, "validation_error", "Cannot publish an invalid function draft");
+        const members = w.nodes.filter((n) => group.nodeIds.includes(n.id));
+        const inputs = members.flatMap((n) => edgesOf(n).filter((e) => !group.nodeIds.includes(e.sourceNode)));
+        if (members.length !== group.nodeIds.length || inputs.length !== 1 ||
+            members.some((n) => edgesOf(n).length !== 1 || allEdges(w).filter((e) => e.sourceNodeId === n.id).length > 1)) {
+          return fail(80, "twin_unsupported", "The twin only converts a single-entry chain of grouped nodes");
+        }
+        const fn = Workflow.parse({ id: this.id(s, "wf"), type: "subworkflow", name: flag(args, "name") ?? group.name, createdAt: new Date().toISOString() });
+        const trigger = { id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: "manual" };
+        fn.triggers.push(trigger);
+        fn.nodes = members.map((n) => ({ ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? e : { sourceNode: trigger.nodeId }) }));
+        this.snapshot(s, fn);
+        fn.publishedSnapshotId = fn.snapshots[0]!.id;
+        fn.versions = 1;
+        s.workflows[fn.id] = fn;
+        const call = { id: this.id(s, "nd"), name: group.name, nodeType: "subworkflow_call", subworkflowId: fn.id, incomingEdges: inputs };
+        w.nodes = w.nodes.filter((n) => !group.nodeIds.includes(n.id)).map((n) => ({
+          ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? { ...e, sourceNode: call.id } : e),
+        }));
+        w.nodes.push(call);
+        w.groups = w.groups.filter((g) => g.id !== group.id);
+        this.snapshot(s, w);
+        if (confirmingFunction) confirmingFunction.functionId = fn.id;
+        return done(ok({ operation: "published", workflow: { id: fn.id, name: fn.name } }));
       }
       case "workflows diagram": {
         const w = getWf(pos[0]);
@@ -556,7 +611,8 @@ export class ClayTwin {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         if (w.testRows.length) return fail(2, "validation_error", "Test dataset is not empty");
-        w.testRows = SEED_ROWS.map((data) => ({ id: this.id(s, "wfts"), origin: "source", data }));
+        const origin = w.triggers[0]?.triggerType === "csv_upload" ? "csv" : "source";
+        w.testRows = SEED_ROWS.map((data) => ({ id: this.id(s, "wfts"), origin, data }));
         return done(ok({ trigger: { id: flag(args, "trigger") ?? w.triggers[0]?.id }, data: w.testRows.map((r) => ({ id: r.id, label: String(r.data.domain), origin: r.origin })) }));
       }
       case "workflows test-data list": {
@@ -632,7 +688,7 @@ export class ClayTwin {
       case "workflows runs list": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ data: Object.values(s.runs).filter((r) => r.workflowId === w.id).map((r) => ({ runId: r.id, status: r.status })) });
+        return ok({ data: Object.values(s.runs).filter((r) => r.workflowId === w.id).reverse().map((r) => ({ runId: r.id, status: r.status, workflow: { id: w.id }, workflowSnapshot: { id: r.snapshotId } })) });
       }
       case "workflows nodes test": {
         const w = getWf(pos[0]);
@@ -647,6 +703,11 @@ export class ClayTwin {
       // GW_TWIN_PUBLISH_APPROVAL=1 models a workspace that requires approval to publish: publish answers
       // approval_required, and approving the request performs the publish.
       case "approvals get": {
+        if (approval) {
+          const fn = approval.functionId ? s.workflows[approval.functionId] : undefined;
+          return ok({ id: approval.id, action: "workflow-node-groups.publish-as-function", input: { input: { workflowId: approval.workflowId, nodeGroupId: approval.nodeGroupId } },
+            decision: fn ? "approved" : null, result: fn ? { status: 200, body: { result: { operation: "published", workflow: { id: fn.id, name: fn.name } } } } : null });
+        }
         const m = /^aar_twinpub(.+)$/.exec(pos[0] ?? "");
         if (!m) return fail(6, "not_found", `No approval request ${pos[0]}`);
         const w = s.workflows[`wf_${m[1]}`];

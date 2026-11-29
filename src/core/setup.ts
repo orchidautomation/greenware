@@ -10,6 +10,7 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
+import { tablePlanErrors } from "./validate.ts";
 
 /**
  * Applying a play's approved prerequisites (prereqs.json → setup.json). Runs inside the Gate A approval,
@@ -69,7 +70,9 @@ const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataTy
 
 export class FieldBudgetError extends FactoryError {}
 
-export function applySetup(f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string): Approval["fieldBudgetWaiver"] {
+export function applySetup(
+  f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string, allowTables: string[] = [],
+): { fieldBudgetWaiver: Approval["fieldBudgetWaiver"]; tableConsent: Approval["tableConsent"] } {
   const dir = playDir(f, ref);
   const prereqs = loadPrereqs(dir);
   if (!prereqs) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
@@ -145,6 +148,24 @@ export function applySetup(f: Factory, ref: PlayRef, artifactHash: string, waive
   } else if (waiveFieldBudget !== undefined) {
     throw new FieldBudgetError("No field budget waiver is needed for the current proposal; approve again without --waive-field-budget.");
   }
+
+  // Existing tables: the last check before anything is written.
+  const uses = prereqs.existingTables;
+  const tableErrors = tablePlanErrors(dir, uses);
+  if (tableErrors.length) throw new FactoryError(tableErrors.join("; "));
+  if (allowTables.length !== uses.length || !uses.every((u) => allowTables.includes(u))) {
+    throw new FactoryError(uses.length ? "Gate A needs explicit consent to exactly these existing tables: " + uses.map((u) => "--allow-table " + u).join(" ") : "prereqs.json declares no existing tables; omit --allow-table.");
+  }
+  let tableConsent: Approval["tableConsent"];
+  if (uses.length) {
+    if (!client.clayWorkspaceId) throw new FactoryError("Gate A: pin the client's Clay workspace before approving existing tables.");
+    for (const id of new Set(uses.map((use) => use.split(":")[1]!))) {
+      const table = call(["tables", "get", id]) as { id?: string; type?: string; workspace?: { id?: string } } | undefined;
+      if (table?.id !== id || table.workspace?.id !== client.clayWorkspaceId) throw new FactoryError("Gate A could not confirm existing table " + id + " in the client's workspace. Nothing was approved.");
+      if (uses.includes("destination:" + id) && table.type !== "regular") throw new FactoryError("Gate A: manual import needs an existing regular table; " + id + " is not one.");
+    }
+    tableConsent = { play: refString(ref), mode: f.config.clay, workspaceId: client.clayWorkspaceId, uses };
+  }
   const fields: Record<string, string> = {};
   for (const [key, fld] of wanted) {
     if (!ids.has(key)) {
@@ -217,5 +238,5 @@ export function applySetup(f: Factory, ref: PlayRef, artifactHash: string, waive
   });
   writeJson(join(dir, "setup.json"), signRecord(f.root, setup as unknown as Record<string, unknown>));
   appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
-  return waiver;
+  return { fieldBudgetWaiver: waiver, tableConsent };
 }

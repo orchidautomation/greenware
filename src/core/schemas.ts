@@ -20,6 +20,9 @@ export const STAGES = [
 export const StageId = z.enum(STAGES);
 export type StageId = z.infer<typeof StageId>;
 
+export const Deliverable = z.enum(["workflow", "segment", "function", "one_off_search", "routine"]);
+export type Deliverable = z.infer<typeof Deliverable>;
+
 /**
  * Play status.
  * - ready: the engine may run the current stage
@@ -65,6 +68,7 @@ export const PlayState = z.object({
   /** Same rule as ClientConfig.id: it becomes part of paths and Herdr commands. */
   client: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   idea: z.string().min(1),
+  deliverable: Deliverable.default("workflow"),
   blueprint: z.string().nullable().default(null),
   stage: StageId,
   status: PlayStatus,
@@ -139,7 +143,7 @@ export type PlayEvent = z.infer<typeof PlayEvent>;
 
 /** Decompose output, machine-readable half (breakdown.json). */
 export const Breakdown = z.object({
-  requestType: z.enum(["workflow", "one_off_search", "function", "segment"]),
+  requestType: Deliverable,
   blueprint: z.string().nullable(),
   blueprintConfidence: z.enum(["high", "medium", "low"]),
   job: z.string().min(1),
@@ -194,6 +198,7 @@ export type Contract = z.infer<typeof Contract>;
 /** Build stage output (build.json): what was built, so later stages and humans can find it. */
 export const BuildRecord = z.object({
   workflowId: z.string().min(1),
+  functionGroupId: z.string().min(1).optional(),
   workflowName: z.string().min(1),
   triggerIds: z.array(z.string()).min(1),
   nodes: z.array(z.object({ id: z.string(), name: z.string(), nodeType: z.string() })).min(1),
@@ -208,6 +213,14 @@ export const SnapshotRecord = z.object({
   play: z.string().optional(),
   workflowId: z.string(),
   snapshotId: z.string(),
+  functionTarget: z.object({
+    play: z.string(),
+    mode: z.enum(["live", "twin"]),
+    workspaceId: z.string().min(1),
+    groupId: z.string().min(1),
+    nodeIds: z.array(z.string().min(1)).min(2),
+    tested: z.object({ runIds: z.array(z.string()).min(1), artifactsHash: z.string() }).optional(),
+  }).optional(),
   hash: z.string().optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
@@ -241,8 +254,58 @@ const AudiencePrereq = z.object({
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
 });
+const SegmentEntity = z.enum(["people", "companies"]);
+const SegmentGolden = z.strictObject({
+  standard: z.string().min(1),
+  recordId: z.number().int().positive(),
+  membership: z.enum(["include", "exclude"]),
+});
+const DataPath = z.array(z.union([z.string(), z.number()])).min(1);
+const FilterEntity = z.enum(["ACCOUNT", "CONTACT", "CUSTOM"]).optional();
+const FieldAddress = { key: z.string().optional(), dataPath: DataPath, rawPathPrefix: z.string().optional(), entityType: FilterEntity };
+const SegmentFilter: z.ZodType<Record<string, unknown>> = z.lazy(() => z.strictObject({
+  type: z.literal("GroupOp"),
+  combinationMode: z.enum(["And", "Or"]),
+  items: z.array(z.union([
+    SegmentFilter,
+    z.strictObject({
+      type: z.literal("BinOp"), ...FieldAddress, operator: z.string().min(1), value: z.unknown().optional(),
+      subFieldKey: z.string().optional(), timeUnit: z.enum(["day", "week", "month"]).optional(), companyRole: z.enum(["current", "former"]).optional(),
+    }),
+    z.strictObject({ type: z.literal("ColOp"), ...FieldAddress, operator: z.enum(["AllItems", "AnyItems", "NoItems"]), condition: SegmentFilter }),
+    z.strictObject({
+      type: z.literal("AggOp"), entityType: FilterEntity, expression: SegmentFilter,
+      aggregation: z.strictObject({ key: z.string().optional(), groupByPath: DataPath, operator: z.string().optional(), value: z.number().optional() }),
+    }),
+  ])),
+}));
+export const SegmentContract = z.strictObject({
+  name: GreenwareName,
+  entityType: SegmentEntity,
+  filter: SegmentFilter,
+  count: z.strictObject({ min: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
+    .refine((b) => b.max >= b.min, "max must be at least min (inclusive bounds)"),
+  golden: z.array(SegmentGolden).default([]),
+});
+export type SegmentContract = z.infer<typeof SegmentContract>;
+
+export const SegmentCount = z.strictObject({
+  play: z.string(),
+  workspace: z.string(),
+  mode: z.enum(["live", "twin"]),
+  specRun: z.string(),
+  contractHash: z.string(),
+  countedAt: z.string(),
+  count: z.number().int().nonnegative(),
+  golden: z.array(SegmentGolden),
+  mac: z.string(),
+});
+
+const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id>"))
+  .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
+  existingTables: TableUses.default([]),
   fields: z
     .array(
       z.object({
@@ -361,6 +424,7 @@ export const Approval = z.object({
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
   acceptUnverified: z.string().min(1).optional(),
+  tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),

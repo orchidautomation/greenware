@@ -43,9 +43,9 @@ See [Onboarding a client](/guides/onboarding).
 
 ## Play
 
-One idea on its way to a live workflow, addressed as `<client>/<play>` (for example `acme/lookalikes-01`). A play is a folder under `plays/<client>/<play>/` holding:
+One idea on its way to a workflow, saved segment or workflow function, addressed as `<client>/<play>` (for example `acme/lookalikes-01`). A play is a folder under `plays/<client>/<play>/` holding:
 
-- `state.json`: the stage, status, attempts, build loops and spend. Engine-owned and signed.
+- `state.json`: the deliverable kind, stage, status, attempts, build loops and spend. Engine-owned and signed.
 - `events.jsonl`: every event (stage starts and ends, tool calls, Clay calls, answers, gate decisions). `gw logs` reads it.
 - the artifacts each stage writes: `breakdown.md`, `questions.json`, `research.md`, `spec.md`, `contract.json`, `plan.md`, `workflow.mmd`, `prereqs.json`, `build.json`, `verification.md`, `audit.md`, `deliverables/` and more.
 - `approvals/`: signed gate decisions. `feedback/`: your comments and rulings, which later stages obey.
@@ -65,18 +65,21 @@ One idea on its way to a live workflow, addressed as `<client>/<play>` (for exam
 
 ## Stages
 
-Twelve steps in a fixed order. Ten run an agent or the engine; two are your gates.
+Decompose classifies the deliverable and the engine records it in the signed play state. A **workflow** uses the twelve stages below. A standalone one-off search or routine stops for a person.
+
+- **Saved segment:** Spec writes the filter, an inclusive count range, and the client standards it must satisfy. The engine measures membership before Gate A. Review `spec.md`, `segment.json` and `segment-count.json`; approval saves the counted filter as an audience and records its ID in `segment-saved.json`. There is no workflow to build or publish.
+- **Workflow function:** Gate A reviews the function interface, standards and test contract before a draft is built. Verify tests the draft. Gate B reviews the tested group and snapshot; Publish extracts that group with `workflows groups publish-as-function`, without publishing the enclosing workflow. The new function's receipt is in `published.json`.
 
 | Stage | Writes | Model tier | Clay access |
 | --- | --- | --- | --- |
 | Decompose | `breakdown.md`, `breakdown.json` | strong | read |
 | Clarify | `questions.json` | strong | read |
-| Research | `research.md`, `requirements.json` | mid | read (incl. record and activity reads) |
+| Research | `research.md`, `requirements.json` | mid | read (incl. record and activity reads), sizing |
 | Spec + Contract | `spec.md`, `contract.json` | strong | read |
-| Plan | `plan.md`, `workflow.mmd`, `prereqs.json` | strong | read |
+| Plan | `plan.md`, `workflow.mmd`, `prereqs.json` | strong | read, sizing |
 | **Gate A** | your approval | | read, segment, schema (the engine applies `prereqs.json`) |
 | Build | `build.json`, `build.md` | mid | read, segment, build |
-| Verify | `verification.json`, `verification.md` | mid | read, segment, build, spend |
+| Verify | `verification.json`, `verification.md` | mid | read, segment, sizing, build, spend |
 | Audit | `audit.json`, `audit.md` | mid | read |
 | **Gate B** | your approval | | none |
 | Publish | `published.json`, `ops.md` | engine step, no agent | read, gated (publish) |
@@ -132,7 +135,7 @@ Anything Verify couldn't verify is shown to you at Gate B.
 
 Every Clay call goes through `clayx` (`src/clay/`), the only path to the official `clay` CLI. Agents call it as `gw clay …`; a raw `clay` command is denied. It:
 
-- classifies each command against Clay's real command tree into a class: **read**, **segment** (saved `[GREENWARE]` audiences: free, change no records), **schema** (a `[GREENWARE]` field), **build** (draft edits only), **spend** (test runs, costs credits), **gated** (publish, delete, sequences, webhooks…) or **never** (login, logout, api-keys, credits top-up, workspace switching). Unknown commands fail closed as gated.
+- classifies each command against Clay's real command tree into a class: **read**, **sizing** (an iterator handle or preview count, never rows), **segment** (saved `[GREENWARE]` audiences: free, change no records), **schema** (a `[GREENWARE]` field), **build** (draft edits only), **spend** (test runs, costs credits), **gated** (publish, delete, sequences, webhooks…) or **never** (login, logout, api-keys, credits top-up, workspace switching). Unknown commands are refused.
 - allows each stage only its classes (the table above). The planner can't build; the builder can't publish.
 - asserts the client's pinned workspace on every non-read call.
 - limits workflow writes and spend to the play's own workflows, and meters settled data plus action credits against `maxCreditsPerPlay`. The Build snapshot and state retain both estimates.

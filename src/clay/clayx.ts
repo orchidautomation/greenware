@@ -5,15 +5,17 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
-import { type ClayClass, PIPELINE, stageDef } from "../core/pipeline.ts";
+import { type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
-import { isGateApproved } from "../core/gates.ts";
+import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, newRunId } from "../core/lease.ts";
+import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
 import { personActionDenial } from "./actions.ts";
+import { z } from "zod";
 
 /**
  * Exit codes clayx adds on top of the Clay CLI's own (0 ok, 1 error, 2 validation, 3 auth, 4 rate limit,
@@ -39,8 +41,10 @@ export interface ClayCallOptions {
   play?: PlayRef;
   mode: "live" | "twin";
   scenario?: string;
+  engineSegmentSave?: true;
   /** Overrides the time limit for the Clay CLI call (default: from `--wait`, see commandTimeoutMs). */
   timeoutMs?: number;
+  engineSubmission?: true;
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -69,6 +73,7 @@ export function errorEnvelope(code: string, message: string, details?: Record<st
 /** What to do instead when a stage may not run a command of this class. */
 const CLASS_HINTS: Record<ClayClass, string> = {
   read: "reads run in every stage that talks to Clay; this one doesn't",
+  sizing: "Research and Plan can size a net-new search, and Verify can test it; never page through results to count them",
   segment: "saving [GREENWARE] audiences is for Research, Spec, Plan, Build and Verify (and people); describe the audience in your artifact instead",
   schema: "a person (or the Gate A setup) adds [GREENWARE] fields; list the field as a prerequisite in your artifact",
   build: "the Build stage does this; describe it in your artifact instead",
@@ -96,7 +101,7 @@ function denial(o: ClayCallOptions, classified: Classified, exitCode: number, co
     stage: o.stage,
     command: `clay ${classified.path.join(" ")}`.trim(),
     class: classified.cls,
-    allowedClasses: allowedClasses(o.stage),
+    allowedClasses: classesForCall(o),
     permittedStages: permittedStages(classified.cls),
     ...d,
   };
@@ -136,6 +141,14 @@ function timeoutResult(args: string[], ms: number): { exitCode: number; stdout: 
 /** People at the terminal may read, save [GREENWARE] segments and add [GREENWARE] fields; the rest needs a play stage. */
 export function allowedClasses(stage: StageId | "human"): ClayClass[] {
   return stage === "human" ? ["read", "segment", "schema"] : stageDef(stage).clay;
+}
+
+function classesForCall(o: ClayCallOptions): ClayClass[] {
+  if (!o.play || o.stage === "human") return allowedClasses(o.stage);
+  const play = loadPlay(o.factory, o.play);
+  if (play.deliverable === "workflow") return allowedClasses(o.stage);
+  if (play.stage !== o.stage || (play.status !== "running" && play.status !== "gate")) return [];
+  return pipelineFor(play.deliverable).find((s) => s.id === o.stage)?.clay ?? [];
 }
 
 /** Every audience the factory creates is named with this prefix, so a person can tell ours from theirs. */
@@ -285,6 +298,14 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ? rows.flatMap((r: { row?: { id?: string }; run?: { id?: string } } | null) =>
         typeof r?.row?.id === "string" && typeof r.run?.id === "string" ? [{ rowId: r.row.id, runId: r.run.id }] : [])
     : [];
+  const functionTest = r.classified.path.join(" ") === "workflows test-data run" && !r.classified.help && o.stage === "verify" &&
+    o.play && loadPlay(o.factory, o.play).deliverable === "function";
+  const datasetRun = functionTest && r.exitCode === 0
+    ? z.object({ trigger: z.object({ id: z.string() }), data: z.array(z.object({ row: z.object({ id: z.string() }), run: z.object({ id: z.string() }) })), failedRows: z.array(z.unknown()).max(0) }).safeParse(r.json)
+    : undefined;
+  const heldTest = functionTest && r.exitCode === 1 ? z.object({
+    error: z.object({ code: z.literal("approval_required"), details: z.object({ actionApprovalRequestId: z.string().regex(/^aar_[A-Za-z0-9]+$/) }) }),
+  }).safeParse(parseJson(r.stderr)) : undefined;
   const entry = {
     ts: nowIso(),
     play: o.play ? refString(o.play) : null,
@@ -296,8 +317,9 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     class: r.classified.cls,
     exitCode: r.exitCode,
     denied: r.denied ?? null,
-    ...(testRuns.length ? { testRuns } : {}),
+    ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => typeof row?.id === "string") ? { changedRows: true } : {}),
+    ...(heldTest?.success ? { heldTestId: heldTest.data.error.details.actionApprovalRequestId } : {}),
   };
   appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
   if (o.play) {
@@ -507,7 +529,7 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   let classified = classify(args);
-  const allowed = allowedClasses(o.stage);
+  const allowed = classesForCall(o);
   const command = classified.path.join(" ");
   const approval = command === "approvals approve" && !classified.help;
   let workflowId: string | undefined;
@@ -570,7 +592,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
       : personActionDenial(o.factory, o.play, classified.path, args);
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
-  } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" ")))) {
+  } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
+    !(o.engineSubmission && classified.path.join(" ") === "workflows groups publish-as-function")) {
     return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: CLASS_HINTS.gated });
   } else if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
@@ -585,6 +608,51 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
             : CLASS_HINTS[classified.cls],
       },
     );
+  }
+
+  const writingPlay = classified.cls !== "read" && o.play ? loadPlay(o.factory, o.play) : undefined;
+  if (classified.cls === "segment" && writingPlay?.deliverable === "segment" &&
+    (!o.engineSegmentSave || o.stage !== "gate_a" || writingPlay.stage !== "gate_a" || writingPlay.status !== "gate" ||
+      o.client.id !== writingPlay.client || classified.path.join(" ") !== "audiences create")) {
+    return deny(EXIT_DENIED, "segment_gate_required", "Only the engine may save the counted segment during Gate A approval.", {
+      retryable: false, hint: "Review spec.md, segment.json and segment-count.json, then approve or reject Gate A.",
+    });
+  }
+  const functionPlay = writingPlay?.deliverable === "function" ? o.play : undefined;
+  if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay) &&
+    (!o.engineSubmission || !functionPlay || o.stage !== "publish" || classified.path.join(" ") !== "workflows groups publish-as-function")) {
+    return deny(EXIT_DENIED, "function_publish_denied", "Only the engine publishes a verified function group after Gate B", { retryable: false, hint: "Finish Verify and approve Gate B." });
+  }
+
+  if (classified.cls === "sizing") {
+    const preview = classified.path[1] === "preview";
+    const { flags, positionals } = argParts(args, classified.path.length);
+    const flagCount = args.slice(classified.path.length).filter((a) => a.startsWith("-")).length;
+    const entity = /^\s*select\s+from\s+(people|companies)\b/i.exec(flags.get("--query") ?? "")?.[1]?.toLowerCase();
+    if (!entity || positionals.length || flagCount !== (preview ? 2 : 1) || (preview && flags.get("--entity-type") !== entity)) {
+      return deny(EXIT_DENIED, "search_sizing_denied", "sizing requires a people or companies select query with no extra flags", {
+        retryable: true,
+        hint: preview ? "use searches preview create --entity-type people|companies --query '<matching select query>'" : "use searches query-mode create --query '<select query>'",
+      });
+    }
+  }
+
+  if (!classified.help && o.stage !== "human" && classified.path[0] === "tables") {
+    const inventory = ["tables list", "tables get", "tables columns list", "tables columns get", "tables query-usage"];
+    if (classified.cls !== "read" || !inventory.includes(command)) {
+      const id = args[classified.path.length];
+      const singleTable = classified.cls === "read" && ["tables rows list", "tables rows get", "tables query-live"].includes(command);
+      const play = o.play && loadPlay(o.factory, o.play);
+      const consent = play && play.deliverable === "workflow" && play.client === o.client.id && play.stage === o.stage && play.status === "running"
+        && (o.stage === "build" || o.stage === "verify") && singleTable && id && /^t_[A-Za-z0-9]+$/.test(id)
+        ? currentApproval(o.factory, play, "A")?.tableConsent : undefined;
+      if (!consent || consent.mode !== o.mode || consent.workspaceId !== o.client.clayWorkspaceId || !consent.uses.includes(`source:${id}`)) {
+        return deny(EXIT_DENIED, "table_use_denied", "This stage has no matching Gate A consent for that table operation.", {
+          retryable: false,
+          hint: "Build and Verify may read an approved source:t_ID via tables rows list/get or query-live (table ID first). Destinations are manual imports; no table writes or multi-table queries.",
+        });
+      }
+    }
   }
 
   const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "spend");
@@ -672,6 +740,49 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
 
+
+  if (functionPlay) {
+    const key = classified.path.join(" ");
+    const wf = args[classified.path.length];
+    let permitted = false;
+    if (o.client.id === functionPlay.client && isGateApproved(o.factory, functionPlay, "A")) {
+      if (o.stage === "build" && key === "workflows create") permitted = true;
+      else if (o.stage === "publish") {
+        const snap = snapshotOf(o.factory, functionPlay);
+        const target = snap?.functionTarget;
+        if (key === "workflows groups publish-as-function" && args.length === 5 && snap && target?.tested && target.mode === o.mode && target.workspaceId === expected &&
+            target.play === refString(functionPlay) && args[3] === snap.workflowId && args[4] === target.groupId &&
+            isGateApproved(o.factory, functionPlay, "B") && target.tested.artifactsHash === functionEvidenceHash(playDir(o.factory, functionPlay))) {
+          const latest = exec(["workflows", "snapshots", "list", snap.workflowId], o);
+          permitted = latest.exitCode === 0 && (parseJson(latest.stdout) as { data?: { id?: string }[] } | undefined)?.data?.[0]?.id === snap.snapshotId;
+        }
+      } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
+        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format"].includes(key);
+        const { flags, positionals } = argParts(args, classified.path.length);
+        const boundedRows = flags.get("--rows")?.split(",");
+        const boundedTest = key === "workflows test-data run" && positionals.length === 1 && boundedRows && boundedRows.length <= 10 &&
+          boundedRows.every((r) => /^wfts_[A-Za-z0-9]+$/.test(r)) && [...flags.keys()].every((k) => k === "--rows" || k === "--trigger") &&
+          args.slice(4).filter((a) => a.startsWith("-")).length === flags.size;
+        const snap = o.stage === "verify" ? snapshotOf(o.factory, functionPlay) : null;
+        const verify = snap?.functionTarget?.play === refString(functionPlay) && snap.functionTarget.mode === o.mode &&
+          snap.functionTarget.workspaceId === expected && snap.workflowId === wf && (key === "workflows test-data seed" || boundedTest);
+        if (build || verify) {
+          const draft = exec(["workflows", "get", wf], o);
+          const current = parseJson(draft.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;
+          permitted = draft.exitCode === 0 && current?.id === wf && current.publishedSnapshotId === null;
+          if (permitted && verify && snap) {
+            const latest = exec(["workflows", "snapshots", "list", wf], o);
+            permitted = latest.exitCode === 0 && (parseJson(latest.stdout) as { data?: { id?: string }[] } | undefined)?.data?.[0]?.id === snap.snapshotId;
+          }
+        }
+      }
+    }
+    if (!permitted) return deny(EXIT_DENIED, "function_target_denied", "Function plays may only build and test their own unpublished draft and publish its verified group", {
+      retryable: false, hint: "Use this play's own draft and bounded test-data rows; never publish its parent workflow.",
+    });
+  }
+
+  // Hard credit ceiling per play: spend-class commands stop once metered spend reaches the cap.
   if (classified.cls === "spend" && o.play) {
     const deadline = Date.now() + METER_DEADLINE_MS;
     const pending = buildTest ? loadPlay(o.factory, o.play).spend.buildTestPending : undefined;
@@ -733,7 +844,7 @@ function twinHelp(o: ClayCallOptions, classified: Classified): { exitCode: numbe
     simulated: true,
     note: "simulated Clay (twin): help comes from Greenware's list of Clay commands; flags and descriptions are not modelled",
     subcommands: subcommands.map((s) => `${path.length ? `${path.join(" ")} ` : ""}${s}`),
-    ...(cls ? { class: cls, thisStageMayRun: stages.includes(o.stage), permittedStages: stages } : {}),
+    ...(cls ? { class: cls, thisStageMayRun: classesForCall(o).includes(cls) || (o.stage === "build" && BUILD_TESTS.has(path.join(" ")) && (!o.play || loadPlay(o.factory, o.play).deliverable === "workflow")), permittedStages: stages } : {}),
   };
   return { exitCode: 0, stdout: `${JSON.stringify(help)}\n`, stderr: "" };
 }
@@ -749,6 +860,13 @@ function createdKind(path: string[]): ResourceKind | null {
 
 /** Record what Clay just created in the client's resource registry. */
 function recordResource(o: ClayCallOptions, args: string[], classified: Classified, json: unknown): void {
+  if (classified.path.join(" ") === "workflows groups create") {
+    const group = z.object({ operation: z.literal("created"), nodeGroup: z.object({ id: z.string().min(1), name: z.string() }) }).safeParse(json);
+    if (group.success) addResource(o.factory, o.client, {
+      kind: "node-group", ...group.data.nodeGroup, workflowId: args[3], createdAt: nowIso(), stage: o.stage, play: o.play ? refString(o.play) : null,
+    });
+    return;
+  }
   const kind = createdKind(classified.path);
   const a = json as { id?: unknown; name?: unknown; entityType?: unknown; dataType?: unknown } | undefined;
   if (!kind || typeof a?.id !== "string") return;
@@ -767,14 +885,46 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
   });
 }
 
+const SearchHandle = z.object({ searchId: z.string().regex(/^search_[\w-]+$/), sourceType: z.enum(["people", "companies"]) });
+const CriteriaPreview = z.object({
+  method: z.literal("criteria"),
+  provider: z.literal("clay"),
+  entityType: z.enum(["people", "companies"]),
+  revision: z.int(),
+  previewSkipped: z.never().optional(),
+  preview: z.object({ totalCount: z.int().nonnegative(), revision: z.int(), isCurrent: z.literal(true).optional() }),
+});
+
+function sizingResult(args: string[], classified: Classified, raw: { exitCode: number; stdout: string; stderr: string }, json: unknown): ClayCallResult {
+  const failed = (exitCode: number, code: string, message: string): ClayCallResult => ({ exitCode, classified, stdout: "", stderr: errorEnvelope(code, message) });
+  if (raw.exitCode !== 0) {
+    const err = parseJson(raw.stderr) as { error?: { code?: string } } | undefined;
+    const code = err?.error?.code ?? "";
+    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "not_found", "validation_error", "twin_unsupported", "timeout"];
+    return failed(raw.exitCode, safe.includes(code) ? code : "search_sizing_failed", "Clay could not size this search; leave the count unknown. Do not fetch records instead.");
+  }
+  let projected;
+  if (classified.path[1] === "query-mode") {
+    const handle = SearchHandle.safeParse(json);
+    if (handle.success) projected = handle.data;
+  } else {
+    const result = CriteriaPreview.safeParse(json);
+    if (result.success && result.data.preview.revision === result.data.revision && result.data.entityType === argParts(args, classified.path.length).flags.get("--entity-type")) {
+      projected = { preview: { totalCount: result.data.preview.totalCount } };
+    }
+  }
+  if (!projected) return failed(2, "search_sizing_failed", "Clay returned no current sizing metadata; leave the count unknown.");
+  return { exitCode: 0, classified, json: projected, stdout: `${JSON.stringify(projected)}\n`, stderr: "" };
+}
+
 /** Every check that runs on the CLI's answer, then the ledger. */
 function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData): ClayCallResult {
   const json = parseJson(raw.stdout);
-  let result: ClayCallResult = { ...raw, json, classified };
+  let result: ClayCallResult = classified.cls === "sizing" ? sizingResult(args, classified, raw, json) : { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
   const respWs = workspaceIdOf(json);
   if (expected && respWs && respWs !== expected) {
-    const msg = `response came from workspace ${respWs}, expected ${expected}`;
+    const msg = classified.cls === "sizing" ? `search response came from a different workspace, expected ${expected}` : `response came from workspace ${respWs}, expected ${expected}`;
     result = denial(o, classified, EXIT_WORKSPACE, "workspace_mismatch", msg, {
       retryable: false,
       hint: `stop and record it as a risk; a person checks the client's Clay login (\`gw client login ${o.client.id}\`)`,

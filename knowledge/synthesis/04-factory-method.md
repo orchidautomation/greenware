@@ -18,6 +18,8 @@
 
 ## 1. The method in one page
 
+Choose the route by the requested output, not by which Clay primitives it uses. A standalone saved segment over existing records takes a standards-mapped filter contract, an independent membership count, and Gate A to save it. A standalone reusable workflow function takes an interface and test contract, Gate A, draft group Build, independent Verify, then Gate B to extract the tested group with `workflows groups publish-as-function`. Don't manufacture a trigger, Audit or deployment of the parent workflow for either native deliverable. A workflow that merely consumes a segment or a function still follows the full workflow path.
+
 ### 1.1 Outcome vocabulary (every stage ends in exactly one)
 
 | Outcome | Meaning | What happens next |

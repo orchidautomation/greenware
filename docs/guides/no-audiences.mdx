@@ -7,7 +7,7 @@ sidebar:
 
 Some Clay plans don't include querying Audiences from the CLI, MCP or API. Clay answers every Audiences call with `plan_upgrade_required`. Greenware treats that as a fact about the workspace, not an error, and builds plays that don't need Audiences.
 
-Greenware builds on Clay's current primitives: Audiences, Workflows and Functions. Clay tables are inventory at most, on every plan: Decompose rejects a table as a play's destination, because the CLI can't create one and a workflow can't write its rows.
+Greenware never creates Clay tables. On any plan, a workflow can use a named existing table with explicit Gate A consent. A source permits single-table reads; a destination produces a CSV for a person to import, because Clay Workflows can't append table rows. These choices don't replace the required run export or suppression lists on a workspace without Audiences.
 
 ## Onboarding
 

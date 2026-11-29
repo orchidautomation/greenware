@@ -1,0 +1,9 @@
+{
+  "requestType": "segment",
+  "blueprint": null,
+  "blueprintConfidence": "high",
+  "job": "Save a company audience restricted to the approved source.",
+  "trigger": "None: the deliverable is a saved filter.",
+  "destinations": ["Clay Audiences"],
+  "unknowns": []
+}

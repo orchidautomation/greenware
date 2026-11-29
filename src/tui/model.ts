@@ -103,6 +103,12 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
       return [{ text: built ? "Built draft (from clay workflows diagram)" : "Planned graph", tone: "heading" }, ...graphAscii(src).split("\n").map((text) => ({ text }))];
     }
     case "Contract": {
+      if (play.deliverable === "segment") {
+        return ["segment.json", "segment-count.json"].flatMap((file) => [
+          { text: file, tone: "heading" as const },
+          ...(read(dir, file) ?? "Not yet recorded.").trim().split("\n").map((text) => ({ text })),
+        ]);
+      }
       const raw = read(dir, "contract.json");
       if (!raw) return [{ text: "No contract yet. Spec writes it; it is frozen at Gate A.", tone: "dim" }];
       try {
