@@ -424,6 +424,8 @@ export const SetupRecord = z.object({
   audiences: z.record(z.string(), z.string()),
   /** Each audience's filter as saved at setup (`audiences get`): Gate B and Publish re-read the live filters and compare. */
   audienceFilters: z.record(z.string(), z.unknown()).default({}),
+  /** Audience ids this play's plan reuses as `existing` (it didn't create them): other plays' cleanup keeps them. */
+  existingAudiences: z.array(z.string()).default([]),
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
   audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
   records: z.record(z.string(), z.number()),
