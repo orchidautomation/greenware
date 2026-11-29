@@ -8,7 +8,7 @@ import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prer
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
   "breakdown.md": ["## Job", "## Trigger", "## Inputs", "## Decisions", "## Outputs", "## Destinations", "## Unknowns", "## Blueprint match"],
-  "research.md": ["## Client context", "## Existing data", "## Workspace catalog", "## Prior builds", "## Corpus notes", "## Risks"],
+  "research.md": ["## Client context", "## Existing data", "## Decision field profiles", "## Activities and signals", "## Workspace catalog", "## Prior builds", "## Corpus notes", "## Risks"],
   "spec.md": ["## Goal", "## Scope", "## Acceptance criteria", "## Out of scope", "## Assumptions"],
   "plan.md": ["## Blueprint", "## Audiences", "## Function reuse", "## Primitives", "## Graph", "## Gates", "## Cost estimate", "## Risks", "## Build steps"],
   "build.md": ["## Built", "## Deviations from plan", "## Open issues"],
@@ -136,7 +136,7 @@ export function audienceOrigin(cell: string): (typeof AUDIENCE_ORIGINS)[number] 
  * Existing audiences (audseg_ ids) must exist in the client's workspace snapshot; a net-new origin (Clay
  * Search) must say why the CRM doesn't already hold the cut.
  */
-function checkAudiencePlan(dir: string, errors: string[]): void {
+function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return;
   const body = section(readFileSync(plan, "utf8"), "## Audiences");
@@ -169,8 +169,9 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
   for (const row of rows) {
     // Markdown escapes a literal pipe inside a cell as "\\|".
     const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
-    const [role, audience = "", origin = ""] = cells;
-    if (!AUDIENCE_ROLES.includes((role ?? "").toLowerCase() as (typeof AUDIENCE_ROLES)[number])) {
+    const [rawRole = "", audience = "", origin = ""] = cells;
+    const role = rawRole.toLowerCase();
+    if (!AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number])) {
       errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")}`);
     }
     for (const id of audience.match(/audseg_[A-Za-z0-9]+/g) ?? []) {
@@ -180,6 +181,12 @@ function checkAudiencePlan(dir: string, errors: string[]): void {
     const kind = audienceOrigin(origin);
     if (!kind) {
       errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
+    } else if (kind === "new" && prereqs) {
+      const name = audience.replace(/^`|`$/g, "");
+      const entry = prereqs.audiences.find((a) => a.name === name);
+      if (!entry || ((role === "source" || role === "suppression") && !entry.query)) {
+        errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry with a DSL query and AST (only new staging/held/output fields can use a symbolic filter)");
+      }
     } else if (kind === "net-new" && !/because|why|not in|no crm|isn't in|doesn't/i.test(cells.slice(2).join(" "))) {
       errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a reason the CRM doesn't already hold it (Audiences → Search escalation)`);
     }
@@ -273,8 +280,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "plan": {
       checkHeadings(dir, "plan.md", errors);
       checkFunctionReuse(dir, errors);
-      checkAudiencePlan(dir, errors);
-      checkJson(dir, "prereqs.json", Prereqs, errors);
+      checkAudiencePlan(dir, errors, checkJson(dir, "prereqs.json", Prereqs, errors));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), section));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");

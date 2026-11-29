@@ -27,9 +27,9 @@ export interface StageDef {
 export const PIPELINE: StageDef[] = [
   { id: "decompose", title: "Decompose", prompt: "decompose.md", tier: "strong", clay: ["read"], outputs: ["breakdown.md", "breakdown.json"], implemented: true },
   { id: "clarify", title: "Clarify", prompt: "clarify.md", tier: "strong", clay: ["read"], outputs: ["questions.json"], implemented: true },
-  { id: "research", title: "Research", prompt: "research.md", tier: "mid", clay: ["read", "segment"], outputs: ["research.md", "requirements.json"], implemented: true },
-  { id: "spec", title: "Spec + Contract", prompt: "spec.md", tier: "strong", clay: ["read", "segment"], outputs: ["spec.md", "contract.json"], implemented: true },
-  { id: "plan", title: "Plan", prompt: "plan.md", tier: "strong", clay: ["read", "segment"], outputs: ["plan.md", "workflow.mmd", "prereqs.json"], implemented: true },
+  { id: "research", title: "Research", prompt: "research.md", tier: "mid", clay: ["read"], outputs: ["research.md", "requirements.json"], implemented: true },
+  { id: "spec", title: "Spec + Contract", prompt: "spec.md", tier: "strong", clay: ["read"], outputs: ["spec.md", "contract.json"], implemented: true },
+  { id: "plan", title: "Plan", prompt: "plan.md", tier: "strong", clay: ["read"], outputs: ["plan.md", "workflow.mmd", "prereqs.json"], implemented: true },
   { id: "gate_a", title: "Gate A", tier: "strong", clay: ["read", "segment", "schema"], outputs: [], gate: "A", implemented: true },
   { id: "build", title: "Build", prompt: "build.md", tier: "mid", clay: ["read", "segment", "build"], outputs: ["build.json", "build.md"], implemented: true },
   { id: "verify", title: "Verify", prompt: "verify.md", tier: "mid", clay: ["read", "segment", "build", "spend"], outputs: ["verification.json", "verification.md"], implemented: true },
@@ -65,13 +65,3 @@ export const STAGE_SHORT: Record<StageId, string> = {
   publish: "PUB",
   document: "DOC",
 };
-
-/**
- * Whether a stage gets the factory's MCP (web) tools: it must be listed in agents.mcpStages and must not
- * be able to build, spend or publish in Clay. Such a stage also may not read record contents (clayx).
- */
-export function webEnabledStage(config: { agents: { mcpAllow: string[]; mcpStages: string[] } }, stage: string): boolean {
-  if (!config.agents.mcpAllow.length || !config.agents.mcpStages.includes(stage)) return false;
-  const def = PIPELINE.find((p) => p.id === stage);
-  return !!def && !def.clay.some((c) => c === "build" || c === "spend" || c === "gated");
-}

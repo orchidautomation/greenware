@@ -32,6 +32,7 @@ export function interactiveClaudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
+    "--strict-mcp-config",
     "--settings",
     settings,
   ];

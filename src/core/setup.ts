@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, writeJson } from "./fsutil.ts";
+import { nowIso, readJson, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir } from "./play.ts";
-import { Prereqs, SetupRecord } from "./schemas.ts";
+import { AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 
 /**
  * Applying a play's approved prerequisites (prereqs.json → setup.json). Runs inside the Gate A approval,
@@ -16,7 +17,7 @@ import { Prereqs, SetupRecord } from "./schemas.ts";
 
 export function loadPrereqs(dir: string): Prereqs | null {
   const p = join(dir, "prereqs.json");
-  return existsSync(p) ? Prereqs.parse(JSON.parse(readFileSync(p, "utf8"))) : null;
+  return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
 }
 
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
@@ -32,10 +33,37 @@ const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }
   companies: { path: "account_entity_field_values", entity: "ACCOUNT" },
 };
 
-export function applySetup(f: Factory, ref: PlayRef): SetupRecord | null {
+const CUT_SAMPLE_SIZE = 10;
+
+function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[]) => unknown) {
+  if (!a.query) return;
+  const scope = ["--entity-type", a.entityType, "--filter", JSON.stringify(a.filter)];
+  const fail = (why: string): never => {
+    throw new FactoryError("Gate A can't approve " + JSON.stringify(a.name) + ": " + why + ". Fix the DSL/AST pair in Plan, then approve again.");
+  };
+  const count = (args: string[]) => {
+    const n = (call(["audiences", "records", "search-count", ...args]) as { count?: unknown } | undefined)?.count;
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : fail("Clay did not return a valid count");
+  };
+  const dslCount = count(["--query", a.query]);
+  const astCount = count(scope);
+  if (dslCount !== astCount) fail("DSL count " + dslCount + " differs from AST count " + astCount);
+  if (!astCount) return;
+
+  const limit = Math.min(astCount, CUT_SAMPLE_SIZE);
+  const sample = ClayRecordIds.safeParse(call(["audiences", "records", "search-ids", ...scope, "--limit", String(limit)]));
+  const ids = sample.success ? sample.data.data : fail("Clay did not return a valid AST record ID sample");
+  if (ids.length !== limit || new Set(ids).size !== limit) fail("Clay did not return a valid AST record ID sample");
+  const [, , predicate] = AUDIENCE_COUNT_QUERY.exec(a.query) ?? [];
+  const samplePredicate = "id in (" + ids.join(", ") + ")";
+  const sampleQuery = "count from " + a.entityType + " where " + (predicate ? "(\n" + predicate + "\n) and " : "") + samplePredicate;
+  if (count(["--query", sampleQuery]) !== ids.length) fail("the DSL does not match all sampled AST record IDs despite equal counts");
+}
+
+export function applySetup(f: Factory, ref: PlayRef): SetupRecord {
   const dir = playDir(f, ref);
   const prereqs = loadPrereqs(dir);
-  if (!prereqs) return null;
+  if (!prereqs) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
@@ -50,6 +78,25 @@ export function applySetup(f: Factory, ref: PlayRef): SetupRecord | null {
     }
     return r.json;
   };
+
+  const saved = new Map<string, string>();
+  for (const entityType of ["people", "companies"] as const) {
+    const wanted = prereqs.audiences.filter((a) => a.entityType === entityType);
+    if (!wanted.length) continue;
+    const existing = (call(["audiences", "list", "--entity-type", entityType]) as { data?: Array<{ id: string; name: string }> }).data ?? [];
+    for (const a of wanted) {
+      verifyAudienceCut(a, call);
+      const match = existing.find((candidate) => candidate.name === a.name);
+      if (!match) continue;
+      if (a.query) {
+        const result = call(["audiences", "get", match.id]) as { filter?: unknown } | undefined;
+        if (!isDeepStrictEqual(result?.filter, a.filter)) {
+          throw new FactoryError("Gate A can't reuse " + JSON.stringify(a.name) + ": the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or choose a new name in Plan.");
+        }
+      }
+      saved.set(entityType + ":" + a.name, match.id);
+    }
+  }
 
   // Fields: reuse by exact name, otherwise create.
   const fields: Record<string, string> = {};
@@ -68,7 +115,6 @@ export function applySetup(f: Factory, ref: PlayRef): SetupRecord | null {
   for (const entityType of ["people", "companies"] as const) {
     const wanted = prereqs.audiences.filter((x) => x.entityType === entityType);
     if (!wanted.length) continue;
-    const existing = new Map(((call(["audiences", "list", "--entity-type", entityType]) as { data?: Array<{ id: string; name: string }> }).data ?? []).map((x) => [x.name, x.id]));
     for (const a of wanted) {
       let filter: unknown = a.filter;
       if (typeof a.filter === "string") {
@@ -83,7 +129,7 @@ export function applySetup(f: Factory, ref: PlayRef): SetupRecord | null {
         };
       }
       const id =
-        existing.get(a.name) ??
+        saved.get(entityType + ":" + a.name) ??
         (call(["audiences", "create", "--entity-type", entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]) as { id: string }).id;
       audiences[a.name] = id;
     }

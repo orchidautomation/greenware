@@ -1,1 +1,1 @@
-{"fields":[],"audiences":[],"records":[],"external":[]}
+{"fields":[{"entityType":"companies","name":"[GREENWARE] lookalikes: status","purpose":"Queue qualified companies for AE review"}],"audiences":[{"entityType":"companies","name":"[GREENWARE] lookalikes: qualified","description":"Qualified companies awaiting AE review","role":"output","filter":"field:[GREENWARE] lookalikes: status=pending_ae_review"}],"records":[],"external":[]}

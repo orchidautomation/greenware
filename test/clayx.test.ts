@@ -146,22 +146,22 @@ describe("clayx", () => {
       const client = loadClient(t.f, "acme");
       const p1 = createPlay(t.f, "acme", "play one", { id: "p1" });
       const p2 = createPlay(t.f, "acme", "play two", { id: "p2" });
-      expect(clayx(create("[GREENWARE] p1: suppression"), { factory: t.f, client, stage: "research", play: p1, mode: "twin" }).exitCode).toBe(0);
+      expect(clayx(create("[GREENWARE] p1: suppression"), { factory: t.f, client, stage: "build", play: p1, mode: "twin" }).exitCode).toBe(0);
       const upd = ["audiences", "update", "audseg_twin_new", "--filter", "{}"];
-      const other = clayx(upd, { factory: t.f, client, stage: "research", play: p2, mode: "twin" });
+      const other = clayx(upd, { factory: t.f, client, stage: "build", play: p2, mode: "twin" });
       expect(other.exitCode).toBe(EXIT_DENIED);
       expect(other.stderr).toContain("belongs to acme/p1");
       expect(clayx(upd, { factory: t.f, client, stage: "build", play: p1, mode: "twin" }).exitCode).toBe(0);
       expect(clayx(upd, { factory: t.f, client, stage: "human", mode: "twin" }).exitCode).toBe(0);
     });
 
-    test("stages that only read (decompose, clarify, audit) cannot save audiences; research can", () => {
+    test("pre-approval stages cannot save audiences; Gate A can", () => {
       t = tempFactory();
       const client = loadClient(t.f, "acme");
-      for (const stage of ["decompose", "clarify", "audit"] as const) {
+      for (const stage of ["decompose", "clarify", "research", "spec", "plan", "audit"] as const) {
         expect(clayx(create("[GREENWARE] X"), { factory: t.f, client, stage, mode: "twin" }).exitCode).toBe(EXIT_DENIED);
       }
-      expect(clayx(create("[GREENWARE] X"), { factory: t.f, client, stage: "research", mode: "twin" }).exitCode).toBe(0);
+      expect(clayx(create("[GREENWARE] X"), { factory: t.f, client, stage: "gate_a", mode: "twin" }).exitCode).toBe(0);
     });
 
     test("saving an audience needs a pinned workspace", () => {
@@ -309,21 +309,16 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
   });
 });
 
-describe("web-enabled stages can't read record contents", () => {
-  test("Research (web tools) is refused record reads; Build, Verify and people aren't", () => {
-    t = tempFactory();
-    const client = loadClient(t.f, "acme");
-    const get = ["audiences", "records", "get", "--entity-type", "people", "--ids", "101"];
-    const r = clayx(get, { factory: t.f, client, stage: "research", mode: "twin" });
-    expect(r.exitCode).toBe(EXIT_DENIED);
-    expect(r.stderr).toContain("record_read_denied");
-    expect(clayx(["audiences", "records", "search-count", "--entity-type", "people"], { factory: t.f, client, stage: "research", mode: "twin" }).exitCode).toBe(0);
-    expect(clayx(get, { factory: t.f, client, stage: "verify", mode: "twin" }).exitCode).toBe(0);
-    expect(clayx(get, { factory: t.f, client, stage: "human", mode: "twin" }).exitCode).toBe(0);
-    // With MCP off for research, the read is allowed again.
-    t.f.config.agents.mcpStages = [];
-    expect(clayx(get, { factory: t.f, client, stage: "research", mode: "twin" }).exitCode).toBe(0);
-  });
+test("Research can read Clay records, deal distributions, counts and activity summaries", () => {
+  t = tempFactory();
+  const call = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" });
+  expect(call(["audiences", "records", "get", "--entity-type", "people", "--ids", "101"]).exitCode).toBe(0);
+  expect(call(["audiences", "records", "search-count", "--entity-type", "people"]).json).toMatchObject({ count: 3 });
+  expect(call(["audiences", "fields", "list-values", "stage", "--entity-type", "deals"]).json).toMatchObject({ data: [{ value: "Closed Won", count: 2 }, { value: "Rejected", count: 1 }] });
+  expect(call(["audiences", "activities", "summary", "--entity-type", "companies", "--entity-ids", "101"]).json).toMatchObject({ data: [{ activityType: "call", source: "GONG" }] });
+  for (const args of [["audiences", "archive", "audseg_old"], ["workflows", "delete", "wf_old"], ["workflows", "unpublish", "wf_old"]]) {
+    expect(call(args).exitCode).toBe(EXIT_DENIED);
+  }
 });
 
 describe("Verify approves its own test runs", () => {
@@ -537,11 +532,11 @@ describe("denials are actionable", () => {
     const client = loadClient(t.f, "acme");
     const e = errorOf(clayx(["workflows", "create", "--name", "x"], { factory: t.f, client, stage: "research", mode: "twin" }));
     expect(e.code).toBe("stage_permission_denied");
-    expect(e.message).toContain("stage research may run read/segment Clay commands");
+    expect(e.message).toContain("stage research may run read Clay commands");
     expect(e.details).toMatchObject({
       stage: "research",
       class: "build",
-      allowedClasses: ["read", "segment"],
+      allowedClasses: ["read"],
       permittedStages: ["build", "verify"],
       retryable: false,
     });
@@ -556,17 +551,13 @@ describe("denials are actionable", () => {
     expect(never.details).toMatchObject({ class: "never", permittedStages: [] });
   });
 
-  test("argument problems are retryable; record reads and workspace problems aren't", () => {
+  test("argument problems are retryable; workspace problems aren't", () => {
     t = tempFactory();
     const client = loadClient(t.f, "acme");
-    const seg = errorOf(clayx(["audiences", "create", "--entity-type", "companies", "--name", "Customers"], { factory: t.f, client, stage: "research", mode: "twin" }));
+    const seg = errorOf(clayx(["audiences", "create", "--entity-type", "companies", "--name", "Customers"], { factory: t.f, client, stage: "build", mode: "twin" }));
     expect(seg).toMatchObject({ code: "segment_denied", details: { retryable: true } });
     const path = errorOf(clayx(["workflows", "get", "/etc/passwd"], { factory: t.f, client, stage: "research", mode: "twin" }));
     expect(path).toMatchObject({ code: "path_outside_play", details: { retryable: true } });
-    const rec = errorOf(clayx(["audiences", "records", "get", "--entity-type", "people", "--ids", "1"], { factory: t.f, client, stage: "research", mode: "twin" }));
-    expect(rec).toMatchObject({ code: "record_read_denied", details: { retryable: false } });
-    expect(rec.details!.permittedStages).toContain("verify");
-    expect(rec.details!.permittedStages).not.toContain("research");
     t.cleanup();
     t = tempFactory({ workspaceId: null });
     const unpinned = errorOf(clayx(["workflows", "create"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" }));

@@ -1,6 +1,6 @@
 ---
 title: "Security model"
-description: "What Greenware's agents can and can't touch: stage permissions in clayx, the Claude Code tool rules, protected paths, the record-content rule for web-enabled stages, holdouts, signed records and the gates."
+description: "What Greenware's agents can and can't touch: stage permissions in clayx, the Claude Code tool rules, web and record isolation, protected paths, holdouts, signed records and the gates."
 sidebar:
   icon: shield
 ---
@@ -18,7 +18,7 @@ Every stage agent runs Claude Code with `--permission-mode dontAsk`: a tool not 
 
 **Allowed:** `Read`, `Write`, `Edit`, `Glob`, `Grep`, and `Bash(gw clay …)`. That last one is the only way to reach Clay.
 
-**Always denied:** raw `clay`, `curl`, `WebFetch`, and slash commands and skills (`--disable-slash-commands`).
+**Always denied:** raw `clay`, `curl`, `WebFetch`, `WebSearch`, and slash commands and skills (`--disable-slash-commands`).
 
 **Protected paths** a stage can neither read nor edit:
 
@@ -41,7 +41,7 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | Class | Examples | Who may run it |
 | --- | --- | --- |
 | read | `… list`, `… get`, `graph validate`, `estimate-credits`, `whoami` | every stage, people |
-| segment | `audiences create`, `audiences update` (saved filters: free, change no records) | Research, Spec, Plan, Build, Verify, people |
+| segment | `audiences create`, `audiences update` (saved filters: free, change no records) | Gate A, Build, Verify, people |
 | schema | `audiences fields create` | Gate A (the engine applying `prereqs.json`), people |
 | build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` (draft edits only) | Build, Verify |
 | spend | `runs test`, `nodes test`, `test-data run`, `triggers csv` (cost credits or execute steps) | Verify |
@@ -63,12 +63,10 @@ So the planner can't build, the builder can't spend or publish, and nothing can 
 
 Pages read from the web are untrusted. A prompt-injected page must never be able to send client data out or change Clay. So:
 
-- MCP tools (`agents.mcpAllow`, default Firecrawl) run only in stages listed in `agents.mcpStages` (default Research).
-- A stage that can build, spend or publish never gets them, even if you list it.
-- A stage that has them **can't read record contents** from Clay (people, companies, rows, run inputs and outputs). clayx denies those reads as `record_read_denied`; the stage sizes lists with counts (`audiences records search-count`, `search-ids`) instead, and record reads stay with Build and Verify.
-- Onboarding research has web access but no shell and no Clay access; the engine reads the workspace for it.
+- Client onboarding is the web research step. It has no shell or Clay access, and only the MCP servers in `agents.mcpAllow` (default Firecrawl) may run. The engine reads workspace facts for it, but collects record-derived profile files separately for offline play stages.
+- Play stages, including Research, run without web tools or configured MCP servers in both headless and Herdr modes. Research can use clayx to read workspace records, not to write or spend. Other stages still follow their Clay command classes.
 
-Agents load your Claude Code MCP servers, but in `dontAsk` mode only allowed tools run. Leave connectors that send or write (mail, LinkedIn, CRM) out of `mcpAllow`.
+Leave connectors that send or write (mail, LinkedIn, CRM) out of `mcpAllow`.
 
 ## Holdouts
 

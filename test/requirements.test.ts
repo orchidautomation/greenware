@@ -113,7 +113,12 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
     "| source | `audseg_real1` | existing: a saved filter over CRM data. It was saved in Research, and the CRM already holds every record in it, so no Clay Search or net-new step is needed | 1,292 companies |";
   expect(check(live)).toEqual([]);
   expect(check("| source | `audseg_real1` | **Existing** | 40 |")).toEqual([]);
-  expect(check("| source | `audseg_real1` | existing | 40 |\n| output | [GREENWARE] x: y | new (prereqs.json) | 0 |")).toEqual([]);
+  const newAudience = "| source | `audseg_real1` | existing | 40 |\n| output | [GREENWARE] x: y | new (prereqs.json) | 0 |";
+  expect(check(newAudience)).toContainEqual(expect.stringContaining("needs a matching prereqs.json entry"));
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
+    audiences: [{ entityType: "companies", name: "[GREENWARE] x: y", description: "qualified records", query: "count from companies", filter: { type: "GroupOp", combinationMode: "And", items: [] } }],
+  }));
+  expect(check(newAudience)).toEqual([]);
   expect(check("| source | lookalikes | Net-new (Clay Search) | 200 |")[0]).toContain("needs a reason");
   expect(check("| source | `audseg_real1` | saved in Research | 40 |")[0]).toContain("must start with existing, new, net-new");
   // An escaped pipe stays inside its cell.

@@ -95,8 +95,8 @@ test("plan validation rejects function ids that aren't in the client's catalog",
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   writeFileSync(join(dir, "plan.md"), plan);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
-  writeFileSync(join(dir, "prereqs.json"), "{}");
-  // No catalog in the context: only the headings are checked.
+  writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
+  // Without a catalog, there are no known IDs to check against.
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
   writeFileSync(join(dir, ".greenware", "context", "client", "functions.json"), JSON.stringify(catalog(["t_suppress"])));
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);

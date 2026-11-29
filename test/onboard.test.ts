@@ -32,6 +32,37 @@ test("onboarding a template client installs CLAUDE.md and the brief, with the Cl
   expect(facts).toContain("✓ `clay app-accounts list --filter type=<each>`");
   expect(facts).toContain("✗ `clay budgets list`");
   expect(existsSync(join(r.workDir, "context", "knowledge", "03-workflow-blueprints.md"))).toBe(true);
+  const installedFacts = join(dir, "research");
+  expect(JSON.parse(readFileSync(join(installedFacts, "deals-profile.json"), "utf8")).fields).toEqual([
+    { id: "stage", name: "Stage", categories: ["stage"], distribution: { data: [{ value: "Closed Won", count: 2 }, { value: "Rejected", count: 1 }], truncated: false } },
+    { id: "opportunity_type", name: "Opportunity Type", categories: ["type"], distribution: { data: [{ value: "rt_new_business", count: 2 }, { value: "rt_expansion", count: 1 }], truncated: false } },
+    { id: "owner_id", name: "Owner ID", categories: ["owner"], distribution: { data: [{ value: "owner_demo", count: 2 }, { value: null, count: 1 }], truncated: false } },
+  ]);
+  expect(JSON.parse(readFileSync(join(installedFacts, "activities-summary.json"), "utf8")).activity).toContainEqual({
+    entityType: "companies", sampledRecords: 3, groups: [{ activityType: "call", activityTypeId: "at_twin_call", source: "GONG", activityCount: 4, matchedEntityCount: 2 }],
+  });
+  expect(JSON.parse(readFileSync(join(installedFacts, "signals.json"), "utf8")).signals).toEqual([
+    { id: "td_twin", name: "Role changes", runStatus: "Active", signal: { id: "sig_twin", type: "JobChange" } },
+  ]);
+  for (const file of ["deals-profile.json", "activities-summary.json", "signals.json"]) {
+    expect(existsSync(join(r.workDir, "facts", file))).toBe(false);
+  }
+});
+
+test("onboarding distinguishes unavailable Audiences profiles from empty populations", async () => {
+  t = tempFactory();
+  const scenario = process.env.GW_SCENARIO;
+  try {
+    process.env.GW_SCENARIO = "no-audiences";
+    const r = await onboardClient(t.f, "acme", { domain: "acme.example" });
+    const installedFacts = join(clientDir(t.f, "acme"), "research");
+    expect(JSON.parse(readFileSync(join(installedFacts, "deals-profile.json"), "utf8")).fields).toBeNull();
+    expect(JSON.parse(readFileSync(join(installedFacts, "activities-summary.json"), "utf8")).activity).toContainEqual({ entityType: "companies", sampledRecords: null, groups: null });
+    expect(r.facts).toContainEqual(expect.objectContaining({ source: "clay audiences fields list (deals)", ok: false }));
+  } finally {
+    if (scenario === undefined) delete process.env.GW_SCENARIO;
+    else process.env.GW_SCENARIO = scenario;
+  }
 });
 
 test("a hand-edited CLAUDE.md is never overwritten: the result goes to CLAUDE.proposed.md", async () => {

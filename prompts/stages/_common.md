@@ -25,7 +25,7 @@ You are one stage of Greenware, a factory that turns a GTM engineer's raw idea i
 
 ## Tools
 - Files: use the Read, Glob, Grep, Write and Edit tools (absolute paths are fine). Do **not** use the shell to read or list files; those shell commands are denied.
-- Web: {{webTools}}
+- Web: unavailable in play stages. Use the client's onboarding brief for public web research.
 - Your **only** shell command is `gw clay <args>`. Run each one as a single plain command, for example `gw clay workflows actions search "enrich company from domain" --limit 10`. Never prefix it with `cd` or an environment variable, never chain it (`&&`, `;`, pipes), and never redirect its output (`>`): to keep a response, save it with the Write tool. Your working directory is already the play folder. A denied `ls` or `cat` does **not** mean Clay is unavailable: try `gw clay whoami` first.
 
 ## Speed

@@ -1,0 +1,1 @@
+{"stdout":{"workspace":{"id":"ws_demo"},"data":[{"id":"stage","name":"Stage","dataType":"text"},{"id":"opportunity_type","name":"Opportunity Type","dataType":"text"},{"id":"owner_id","name":"Owner ID","dataType":"text"},{"id":"close_date","name":"Close Date","dataType":"date"}]}}

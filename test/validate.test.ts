@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FactoryConfig } from "../src/core/schemas.ts";
@@ -62,4 +62,23 @@ test("plan rejects a workflow.mmd that is not a Mermaid flowchart", () => {
   const d = stageDir("plan");
   writeFileSync(join(d, "workflow.mmd"), "sequenceDiagram\n A->>B: hi\n");
   expect(validateStage("plan", d, config)).toContain("workflow.mmd must start with a Mermaid `flowchart LR` (or TD) declaration");
+});
+
+test("Research must report decision field profiles and activity/signal evidence", () => {
+  const d = stageDir("research");
+  const path = join(d, "research.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace(/^## (Decision field profiles|Activities and signals).*$/gm, ""));
+  expect(validateStage("research", d, config)).toEqual(expect.arrayContaining([
+    'research.md is missing the heading "## Decision field profiles"',
+    'research.md is missing the heading "## Activities and signals"',
+  ]));
+});
+
+test("Plan requires an AST twin and a canonical DSL query on the same entity type", () => {
+  const d = stageDir("plan");
+  const a = { entityType: "companies", name: "[GREENWARE] Test cut", description: "Test", query: "count from companies", filter: { type: "GroupOp", combinationMode: "And", items: [] } };
+  for (const invalid of [{ ...a, query: undefined }, { ...a, filter: undefined }, { ...a, query: "count from people" }]) {
+    writeFileSync(join(d, "prereqs.json"), JSON.stringify({ audiences: [invalid] }));
+    expect(validateStage("plan", d, config)).toContainEqual(expect.stringMatching(/prereqs.json: audiences\.0/));
+  }
 });

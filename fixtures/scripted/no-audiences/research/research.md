@@ -7,6 +7,12 @@
 ## Existing data
 - Audiences has companies and deals synced from the CRM; closed-won deals have close dates and owners (`gw clay audiences list`). [verified in twin]
 
+## Decision field profiles
+- Audiences is unavailable. Deal dates and stages come from the supplied CSV; Clay distributions are unavailable, not zero.
+
+## Activities and signals
+- Not used; Audiences activities cannot be read on this plan.
+
 ## Workspace catalog
 - Find similar companies action available (`gw clay workflows actions list`). [verified in twin]
 - Custom function "suppression_check" exists (`gw clay functions list`). Reuse it. [verified in twin]

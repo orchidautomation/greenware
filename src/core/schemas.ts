@@ -214,6 +214,26 @@ export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
  * their ids in setup.json. External items (a sequencer campaign, a Slack channel) are for people.
  */
 const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[GREENWARE] \"");
+export const AUDIENCE_COUNT_QUERY = /^count\s+from\s+(people|companies)(?:\s+where\s+(\S[\s\S]*))?$/i;
+const AudiencePrereq = z.object({
+  entityType: z.enum(["people", "companies"]),
+  name: GreenwareName,
+  description: z.string().min(1),
+  role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
+  expectedCount: z.string().optional(),
+}).and(z.union([
+  z.object({
+    query: z.string().trim().regex(AUDIENCE_COUNT_QUERY, "use count from people|companies [where …]"),
+    filter: z.looseObject({ type: z.literal("GroupOp"), combinationMode: z.enum(["And", "Or"]), items: z.array(z.unknown()) }),
+  }),
+  z.object({
+    query: z.never().optional(),
+    filter: z.string().regex(/^field:.+=.*$/),
+  }),
+])).refine((a) => !a.query || AUDIENCE_COUNT_QUERY.exec(a.query)?.[1]?.toLowerCase() === a.entityType, {
+  message: "query must count the same entity type as the saved audience",
+  path: ["query"],
+});
 export const Prereqs = z.object({
   fields: z
     .array(
@@ -225,29 +245,45 @@ export const Prereqs = z.object({
       }),
     )
     .default([]),
-  audiences: z
-    .array(
-      z.object({
-        entityType: z.enum(["people", "companies"]),
-        name: GreenwareName,
-        description: z.string().min(1),
-        /** Its role in the play's audience plan (plan.md ## Audiences). */
-        role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
-        /** What Plan expects it to hold; setup.json records the real count next to it. */
-        expectedCount: z.string().optional(),
-        /** A filter AST, or "field:<prereq field name>=<value>" for a filter on a field created above. */
-        filter: z.union([z.record(z.string(), z.unknown()), z.string().regex(/^field:.+=.*$/)]),
-      }),
-    )
-    .default([]),
+  audiences: z.array(AudiencePrereq).default([]),
   records: z
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
     .default([]),
   external: z
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: z.enum(["build", "verify", "gate_b", "launch"]) }))
     .default([]),
+}).superRefine((p, ctx) => {
+  for (const [i, a] of p.audiences.entries()) {
+    if (typeof a.filter !== "string") continue;
+    const fieldName = /^field:(.+?)=/.exec(a.filter)?.[1];
+    if (!p.fields.some((field) => field.name === fieldName && field.entityType === a.entityType)) {
+      ctx.addIssue({ code: "custom", path: ["audiences", i, "filter"], message: "the symbolic filter must use a field created by this plan on the same entity type" });
+    } else if (a.role === "source" || a.role === "suppression") {
+      ctx.addIssue({ code: "custom", path: ["audiences", i, "filter"], message: "a source or suppression cut needs a DSL query and a verified AST" });
+    }
+  }
 });
 export type Prereqs = z.infer<typeof Prereqs>;
+
+export const ClayRecordIds = z.object({ data: z.array(z.number().int().positive()) });
+export const ClayFields = z.object({ data: z.array(z.object({ id: z.string(), name: z.string() })) });
+export const ClayFieldValues = z.object({
+  data: z.array(z.object({ value: z.union([z.string(), z.number(), z.null()]), count: z.number().int().nonnegative() })),
+  truncated: z.boolean(),
+});
+export const ClayActivitySummary = z.object({ data: z.array(z.object({
+  activityType: z.string(),
+  activityTypeId: z.string().nullable(),
+  source: z.string().nullable(),
+  activityCount: z.number().int().nonnegative(),
+  matchedEntityCount: z.number().int().nonnegative(),
+})) });
+export const ClaySignals = z.object({ data: z.array(z.object({
+  id: z.string(),
+  name: z.string(),
+  runStatus: z.string(),
+  signal: z.object({ id: z.string(), type: z.string() }),
+})) });
 
 /** The engine's record of an applied prereqs.json (setup.json). */
 export const SetupRecord = z.object({
@@ -382,8 +418,7 @@ export const FactoryConfig = z.object({
     .object({
       /**
        * MCP tools agents may call, as Claude Code permission rules ("mcp__<server>" allows a whole server).
-       * Agents load your MCP servers, but only these run. Web-reading agents get them only in stages that
-       * cannot build or spend in Clay. Leave out connectors that send or write (mail, LinkedIn, CRM).
+       * MCP tools allowed for client onboarding. Leave out connectors that send or write (mail, LinkedIn, CRM).
        */
       mcpAllow: z.array(z.string().regex(/^mcp__[A-Za-z0-9_-]+$/)).default(["mcp__firecrawl"]),
       /**
@@ -394,17 +429,12 @@ export const FactoryConfig = z.object({
        */
       effort: settingsMap(z.enum(EFFORT_LEVELS)).default({}),
       /**
-       * Stages that get the MCP tools above. Default: Research only. A stage with web tools can't read
-       * record contents from Clay (it could send them out); it sizes cuts with counts instead.
-       */
-      mcpStages: z.array(z.string()).default(["research"]),
-      /**
        * How long a headless stage agent (`claude -p`) may run before the engine kills it and blocks the
        * stage (ms). Unset: no limit. Herdr stages use herdr.stageTimeoutMs.
        */
       stageTimeoutMs: z.number().int().positive().optional(),
     })
-    .default({ mcpAllow: ["mcp__firecrawl"], effort: {}, mcpStages: ["research"] }),
+    .default({ mcpAllow: ["mcp__firecrawl"], effort: {} }),
   herdr: z
     .object({
       /** Named Herdr session; empty means the default session (or HERDR_SESSION). */

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
-import { type ClayClass, PIPELINE, stageDef, webEnabledStage } from "../core/pipeline.ts";
+import { type ClayClass, PIPELINE, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { isGateApproved } from "../core/gates.ts";
@@ -179,9 +179,15 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
   if (o.mode === "twin") {
     const simulated = new ClayTwin(o.factory.root).exec(args, process.cwd());
     if (simulated) return simulated;
-    const key = classify(args).path.join("_") || "help";
+    const path = classify(args).path;
+    const key = path.join("_") || "help";
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const candidates = [join(TWIN_DIR, scenario, "clay", `${key}.json`), join(TWIN_DIR, "default", "clay", `${key}.json`)];
+    const parts = argParts(args, path.length);
+    const type = parts.flags.get("--entity-type");
+    const field = parts.positionals[0];
+    const scoped = type === "deals" && key === "audiences_fields_list" ? key + "_deals" :
+      type === "deals" && key === "audiences_fields_list-values" && field && /^[a-zA-Z0-9_-]+$/.test(field) ? key + "_deals_" + field : null;
+    const candidates = [scenario, "default"].flatMap((name) => (scoped ? [scoped, key] : [key]).map((file) => join(TWIN_DIR, name, "clay", file + ".json")));
     const hit = candidates.find((p) => existsSync(p));
     if (!hit) {
       return {
@@ -427,23 +433,6 @@ function approvalDenial(o: ClayCallOptions, args: string[], path: string[]): str
   return null;
 }
 
-/** Reads that return record contents (people, companies, rows, run inputs): denied to web-enabled stages. */
-export const RECORD_CONTENT_READS = [
-  "audiences records get",
-  "audiences activities get",
-  "audiences activities list",
-  "audiences activities search",
-  "tables rows",
-  "tables query",
-  "workflows runs get",
-  "workflows runs steps",
-  "workflows runs export",
-  "workflows runs query",
-  "workflows test-data list",
-  "routines runs get",
-  "searches query-mode run",
-];
-
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
 function prepare(args: string[], o: ClayCallOptions): Prepared {
   let classified = classify(args);
@@ -494,20 +483,6 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
         hint: "write the file inside the play folder and pass its relative path (e.g. build/node.json), or pass inline JSON",
       });
     }
-  }
-
-  // A stage with web tools must not read record contents: it could send client data out through them.
-  if (o.stage !== "human" && webEnabledStage(o.factory.config, o.stage) && RECORD_CONTENT_READS.some((p) => classified.path.join(" ").startsWith(p))) {
-    return deny(
-      EXIT_DENIED,
-      "record_read_denied",
-      `stage ${o.stage} has web tools, so it can't read record contents ("clay ${classified.path.join(" ")}"); size cuts with "audiences records search-count" or "search-ids", and leave record reads to Build and Verify`,
-      {
-        retryable: false,
-        permittedStages: [...PIPELINE.filter((s) => s.clay.includes("read") && !webEnabledStage(o.factory.config, s.id)).map((s) => s.id), "human"],
-        hint: "count or list ids with `gw clay audiences records search-count` / `search-ids` instead; Build and Verify read records",
-      },
-    );
   }
 
   if (!allowed.includes(classified.cls)) {
