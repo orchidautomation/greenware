@@ -33,5 +33,5 @@ export default defineConfig({
         "Greenware's documentation: the gw CLI, factory.yaml, stages and gates, client onboarding, Herdr and the Claude Code plugin. Check commands against the CLI reference page before running them.",
     },
   },
-  deployment: vercel(),
+  deployment: vercel({ site: "https://docs.greenware.sh" }),
 });

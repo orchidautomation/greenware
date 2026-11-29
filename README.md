@@ -20,7 +20,7 @@ Publish (never launches sequences) → Document
 
 You make the decisions: answers to the few questions that block the plan, and the two approvals. Everything else is the agents' job.
 
-**Docs: [greenware-docs.vercel.app](https://greenware-docs.vercel.app)**
+**Docs: [docs.greenware.sh](https://docs.greenware.sh)**
 
 ## Why
 
@@ -53,14 +53,14 @@ You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Re
 
 | | |
 | --- | --- |
-| [Install and first run](https://greenware-docs.vercel.app/install) | The installer, `gw start`, the demo, twin mode step by step |
-| [Concepts](https://greenware-docs.vercel.app/concepts) | Factory, client, play, stages, gates, contract, clayx, twin, runners, the maestro |
-| [Onboarding a client](https://greenware-docs.vercel.app/guides/onboarding) | Clay login, research, standards, decisions, holdouts |
-| [Running plays](https://greenware-docs.vercel.app/guides/running-plays) | Questions, both gates, accept, reopen, retry, the board |
-| [Herdr](https://greenware-docs.vercel.app/guides/herdr) and [Claude Code](https://greenware-docs.vercel.app/guides/claude-code) | The two ways to drive it |
-| [CLI](https://greenware-docs.vercel.app/reference/cli) and [configuration](https://greenware-docs.vercel.app/reference/configuration) | Every command, flag and `factory.yaml` key |
-| [Security model](https://greenware-docs.vercel.app/reference/security) | What agents can and can't touch |
-| [Troubleshooting](https://greenware-docs.vercel.app/reference/troubleshooting) | Fixes for problems people have hit |
+| [Install and first run](https://docs.greenware.sh/install) | The installer, `gw start`, the demo, twin mode step by step |
+| [Concepts](https://docs.greenware.sh/concepts) | Factory, client, play, stages, gates, contract, clayx, twin, runners, the maestro |
+| [Onboarding a client](https://docs.greenware.sh/guides/onboarding) | Clay login, research, standards, decisions, holdouts |
+| [Running plays](https://docs.greenware.sh/guides/running-plays) | Questions, both gates, accept, reopen, retry, the board |
+| [Herdr](https://docs.greenware.sh/guides/herdr) and [Claude Code](https://docs.greenware.sh/guides/claude-code) | The two ways to drive it |
+| [CLI](https://docs.greenware.sh/reference/cli) and [configuration](https://docs.greenware.sh/reference/configuration) | Every command, flag and `factory.yaml` key |
+| [Security model](https://docs.greenware.sh/reference/security) | What agents can and can't touch |
+| [Troubleshooting](https://docs.greenware.sh/reference/troubleshooting) | Fixes for problems people have hit |
 
 The docs are also here in the repo under [docs/](docs/), and the site serves `llms.txt` and an MCP server at `/mcp` for coding agents.
 

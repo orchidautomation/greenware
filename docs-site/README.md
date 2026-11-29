@@ -1,6 +1,6 @@
 # Greenware docs site
 
-The docs at [greenware-docs.vercel.app](https://greenware-docs.vercel.app), built with [Blume](https://useblume.dev) 2.2.7. The content is the Markdown and MDX in [`../docs`](../docs); this folder only holds the Blume config, so the CLI's own `package.json` never pulls in Blume or Astro.
+The docs at [docs.greenware.sh](https://docs.greenware.sh), built with [Blume](https://useblume.dev) 2.2.7. The content is the Markdown and MDX in [`../docs`](../docs); this folder only holds the Blume config, so the CLI's own `package.json` never pulls in Blume or Astro.
 
 ```bash
 cd docs-site
@@ -14,7 +14,7 @@ Navigation comes from the folders under `docs/` and their `meta.ts` files. A new
 
 ## Deploy
 
-Vercel project `greenware-docs` (Root Directory `docs-site`, Node 22, Bun install), connected to this GitHub repository:
+Vercel project `greenware-docs` (Root Directory `docs-site`, Node 22, Bun install), at docs.greenware.sh (also greenware-docs.vercel.app), connected to this GitHub repository:
 
 - **A push to `main` redeploys production** through Vercel's Git integration. Pull requests and branches get preview deployments (behind Vercel login).
 - The Ignored Build Step (`git diff --quiet HEAD^ HEAD -- . ../docs`) skips the build when the pushed commit touches neither `docs/` nor `docs-site/`. It compares the last commit only: on `main` that's the whole squash-merged PR, but a branch whose latest push changes only code gets no new docs preview.
