@@ -136,7 +136,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   3. Pick a node type for each node. Prefer `code`, `conditional` in rules mode and `merge` over LLM nodes wherever the logic is deterministic (`clay/workflows-simplify/SKILL.md`). Use Classify for fixed categories.
   4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `--audience-segment` or `test-data add --rows '[{"recordId":…}]'`. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
   5. Choose a shadow strategy for every outside write (section 5.3).
-  6. Build the estimate skeleton and run `clay workflows estimate-credits <wf>` plus `--node <id>` for each waterfall. That costs nothing, and it is the only way the plan can quote supported numbers. Monthly projection = per-run estimate × expected runs from `search-count`. It is labeled an estimate, and flagged as a per-item floor when `hasFanOut` is true.
+  6. Before the draft exists, project cost from verified catalog prices and run volume (use `search-count` for the cut). Report an incomplete estimate as unknown so Gate A can flag it. After Build, the engine runs `gw clay workflows estimate-credits <wf> --snapshot-id <id>` on the draft under review. It is a per-item floor when `hasFanOut` is true.
   7. The verifier reviews `contract.json` against `plan.md` for testability and objects to any assertion it cannot check. Allow at most two rounds.
 - **Done when:** every assertion has a verification step and a credit allowance in the plan; `clay workflows graph validate` on the skeleton passes; the monthly projection sits inside `budget.md`.
 - **Failures:** `flawed` if an estimate is null (an unpriceable step; the plan must add a single-item probe and must not quote a figure); `blocked`; `needs-clarification` if the budget is exceeded by an order of magnitude.
@@ -159,7 +159,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   - Before each mutation, record `before_id`, following the snapshots skill: walk `snapshots list` for the row that matches the current graph. Don't assume `data[0]`.
   - Run `clay workflows code test --output-schema` before saving any code node.
   - After each group, run `graph validate`, then `nodes test --inputs` on a real test-data row. Never run a write node this way (section 5.3).
-  - Finish with `graph format`, then one end-to-end smoke run on a real record that stops before any outside write. Re-run `estimate-credits` and compare it with the Gate A ceiling.
+  - Use `gw clay workflows diagram <wf>` to show the graph. Verify owns the smoke run on a real record that stops before any outside write. Compare the engine's snapshot estimate with the Gate A ceiling; if pricing is unavailable, Gate B warns instead of treating the estimate as zero.
 - **Exit-code policy** (from `cli-ref`):
 
 | Exit / code | Builder action |

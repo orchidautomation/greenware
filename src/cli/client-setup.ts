@@ -20,7 +20,7 @@ export interface LoginOptions {
 }
 
 function signIn(f: Factory, c: ClientConfig, log: Log): void {
-  if (!clayVersion()) throw new FactoryError("The Clay CLI isn't installed. Run `gw start`, or install it: bun add -g @clay-run/cli");
+  if (!clayVersion()) throw new FactoryError("The Clay CLI isn't installed. Run `gw doctor --fix` to install the pinned version.");
   log(`Sign in to ${c.name ?? c.id}'s Clay workspace. A browser code follows; this login is used only for ${c.id}.`);
   const r = spawnSync(clayBin(), ["login", "--device"], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, stdio: "inherit" });
   if (r.status !== 0) throw new FactoryError(`Clay sign-in didn't finish. Try again: gw client login ${c.id}`);

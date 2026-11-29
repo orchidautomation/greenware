@@ -13,7 +13,7 @@ Ground truth for how Clay Workflows work mechanically, compiled from Clay's offi
 | `HOOK` | `clay-official/agent-plugins/clay/hooks/approve-cli.sh` |
 | `BLOG/` | `web/clay-and-kiln/` |
 
-**Conventions.** `[inferred]` marks a statement I derived and did not read directly. Where a flag or field shape is not documented, the text says "check `clay <cmd> --help`". Plugin version read: 2.41.0, minimum CLI 1.23.0 (`clay-official/agent-plugins/clay/.claude-plugin/plugin.json`, `cli-min-version`). Some features are enabled per workspace (Classify, merge nodes, message nodes, rep tasks, list mode, native waterfalls, Find leads triggers, run analysis, account agents, saved views). Always handle a "not enabled" rejection the way each section says.
+**Conventions.** `[inferred]` marks a statement I derived and did not read directly. Where a flag or field shape is not documented, check `gw clay <cmd> --help`. Plugin version read: 2.41.0; its minimum CLI is 1.23.0 (`clay-official/agent-plugins/clay/cli-min-version`). Greenware checks the exact version in its generated command catalog. Some features are enabled per workspace (Classify, merge nodes, message nodes, rep tasks, list mode, native waterfalls, Find leads triggers, run analysis, account agents, saved views). Always handle a "not enabled" rejection the way each section says.
 
 ---
 
@@ -740,6 +740,7 @@ Sources: `S/workflows-discover-actions/cost-and-budget.md`, `CLI §workflows est
 | All zeros | Nothing in scope charges credits. |
 
 - Re-run the estimate after every edit. Multiply by the record count **only when each record starts one run**.
+- Gate A warns if the plan has no complete per-run and per-month estimate. After Build, the engine estimates the exact snapshot under review. Gate B warns if the data-credit estimate is unavailable, because an estimate-based ceiling or ratio can't be checked. A missing action-credit estimate alone does not warn on plans that do not bill action credits.
 - Catalog `creditCost` and `usesPrivateKeyCost` are plan base prices, not configured-run quotes. Never sum them into a total. A missing price means unknown, not free.
 
 ### 7.2 Disclosure policy

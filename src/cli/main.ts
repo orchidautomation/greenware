@@ -6,6 +6,7 @@ import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { gateCreditWarning } from "../core/checks.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -30,7 +31,7 @@ import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
 Usage:
-  gw doctor [--fix]                 check bun, Claude Code, the Clay CLI and logins, Herdr, the factory (--fix installs the Clay CLI)
+  gw doctor [--fix]                 check Bun, Claude Code, the pinned Clay CLI and logins, Herdr, and the factory
   gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main (alias: gw upgrade)
   gw update --check [--json]        is a newer release out? (installs nothing; same as gw version --check)
   gw upgrade [vX.Y.Z]               same as gw update
@@ -215,6 +216,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const say = io.print;
   const run = inspectRun(f, play);
   say(playLine(play));
+  const gate = stageDef(play.stage).gate;
+  const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
+  if (creditWarning && !play.statusMessage?.includes(creditWarning)) say(creditWarning);
   for (const l of runLines(play, run)) say(l);
   say(`idea: ${play.idea}`);
   say(`blueprint: ${play.blueprint ?? "(none yet)"}`);
@@ -330,12 +334,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "doctor") {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (p.bool("fix")) {
-      // The one fix that needs no decision: the Clay CLI (Bun install into ~/.greenware, no sudo).
-      const { clayVersion, installClayCli, launcherDir } = await import("./claycli.ts");
-      if (!clayVersion()) {
-        console.log(`✓ Clay CLI installed → ${installClayCli((l) => console.log(l))}`);
-        process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
-      }
+      const { ensureClayCli } = await import("./claycli.ts");
+      ensureClayCli(console.log);
       // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
       const root = findFactoryRoot();
       const { factoryTrustCheck } = await import("./doctor.ts");

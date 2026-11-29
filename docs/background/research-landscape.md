@@ -12,7 +12,7 @@ Compiled 2026-11-26 from web research, Clay's official repos and docs, and the i
 - **Output is built for agents.** Results go to stdout as JSON and errors to stderr as an envelope. Exit codes: 2 validation, 3 auth, 4 rate limit (with `retryAfter`), 5 network, 6 not found. There is no interactive output.
 - **What it can build: Workflows.**
   - Build commands: `create/update/publish`, `nodes create/insert/update/test`, `triggers`, `graph`, `groups`, `test-data` (up to 50 real rows, run against the draft), `runs` (test/get/steps/rerun/bulk/export), `analysis`, `snapshots list/get/restore`, `versions`, `estimate-credits`, `diagram` (Mermaid), `alerts`, `code test` (a Python sandbox).
-  - The full `--help` tree covers 287 commands: `knowledge/clay-official/cli-reference.md`.
+  - `gw upgrade` captures the full help tree as `knowledge/clay-official/cli-reference.md`. Greenware records the exact reviewed version and command paths in `src/clay/commands.json`.
 - **What it reads and runs.** Tables (read-only), Functions and Routines (run only), Audiences (read and write), Signals, Searches, Sequences, Claygents, Schedules, Webhooks, Credits, Budgets, Approvals and Knowledge Hub (business context and skills).
 - **What it cannot do.** It cannot create tables, columns or custom Functions; Clay says there are "no current plans". Workflows can't use a search as a source; go through Audiences instead. Workflows can't add rows to a table.
 - **Gates built into Clay.**

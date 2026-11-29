@@ -3,9 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userInfo } from "node:os";
+import catalog from "../src/clay/commands.json" with { type: "json" };
+import { advance } from "../src/core/engine.ts";
 import { loadFactory } from "../src/core/factory.ts";
-import { loadPlay, parseRef, savePlay, setStatus } from "../src/core/play.ts";
-import { tempFactory } from "./helpers.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { loadPlay, parseRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { fakeClayBin, tempFactory } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 let root = "";
@@ -132,6 +136,70 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   expect(raw).not.toContain("test-row.example");
   expect(readFileSync(join(dir, "events.jsonl"), "utf8")).not.toContain("test-row.example");
 }, 30_000);
+
+test("gw doctor requires an exact Clay version and won't replace GW_CLAY_BIN", () => {
+  twinPlay();
+  const factoryFile = join(root, "factory.yaml");
+  writeFileSync(factoryFile, readFileSync(factoryFile, "utf8").replace("maestro: true", "maestro: false"));
+  const check = (v: string, fix = false) => {
+    const bin = fakeClayBin(root, `"--version ") echo '${v}';;`);
+    return gwEnv({ GW_CLAY_BIN: bin, GW_CLAUDE_BIN: bin }, "doctor", ...(fix ? ["--fix"] : []));
+  };
+  const wrong = check("1.20.0");
+  expect(wrong.code).toBe(1);
+  expect(wrong.out).toContain(`1.20.0; commands.json requires exactly ${catalog.version}`);
+  expect(wrong.out).toContain("gw doctor --fix");
+  expect(check(`${catalog.version}-dev`).code).toBe(1);
+  expect(check("1.20.0", true).err).toContain("GW_CLAY_BIN points to");
+  const exact = check(catalog.version);
+  expect(exact.code).toBe(0);
+  expect(exact.out).toContain(`${catalog.version} (matches commands.json)`);
+});
+
+test("gw shows missing credit estimates at both twin approval gates without treating them as zero", async () => {
+  const target = twinPlay();
+  expect(gw("answer", target, "--defaults").out).not.toContain("no complete plan credit estimate");
+  expect(gw("reject", target, "--gate", "A", "--comment", "Recheck pricing", "--no-run").code).toBe(0);
+  const ref = { client: "acme", id: "p-01" };
+  const f = loadFactory(root);
+  const dir = playDir(f, ref);
+  const scripted = new ScriptedRunner();
+  const gatedA = await advance(f, ref, {
+    runner: {
+      name: "scripted",
+      async runStage(ctx) {
+        const result = await scripted.runStage(ctx);
+        if (ctx.stage === "plan" && result.ok) {
+          const plan = join(dir, "plan.md");
+          writeFileSync(plan, readFileSync(plan, "utf8").replace(/^Estimate: .*$/m, "Estimate: unknown"));
+        }
+        return result;
+      },
+    },
+  });
+  expect(gatedA.statusMessage).toContain("Warning: no complete plan credit estimate");
+  expect(gw("show", target).out).toContain("Warning: no complete plan credit estimate");
+  expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toContain("credit ceiling is unverified");
+
+  expect(gw("approve", target, "--gate", "A").out).toContain("Gate B · gate");
+  expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toBeNull();
+  const snapshot = join(dir, "snapshot.json");
+  const known = JSON.parse(readFileSync(snapshot, "utf8"));
+  writeFileSync(snapshot, JSON.stringify(signRecord(f.root, { ...known, estimatedCredits: null })));
+  writeFileSync(join(dir, "audit.json"), JSON.stringify({
+    verdict: "changes_requested",
+    findings: [{ area: "credits", severity: "needs_human", finding: "Draft credit pricing missing" }],
+  }));
+  setStatus(f, savePlay(f, { ...loadPlay(f, ref), stage: "audit" }), "manual", "Needs a human: F1");
+  const stop = gw("accept", target, "--comment", "Proceed with the stated cost uncertainty");
+  expect(stop.code).toBe(0);
+  expect(stop.out).toContain("Gate B · gate");
+  expect(stop.out).toContain("Warning: no draft credit estimate");
+  const show = JSON.parse(gw("show", target, "--json").out);
+  expect(show.gate.approved).toBe(false);
+  expect(show.gate.creditWarning).toContain("spending limits relative to the estimate could not be checked");
+  expect(existsSync(join(dir, "published.json"))).toBe(false);
+}, 60_000);
 
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
@@ -275,10 +343,18 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   await Bun.write(join(root, "a.ts"), "1\n");
   sh("add", "."), sh("commit", "-qm", "one");
   const onMain = updatePlan(root);
-  expect(onMain.ok && onMain.steps.map((x) => x.argv.slice(3).join(" "))).toEqual(["pull --ff-only", ""]);
+  const refresh = [
+    { argv: ["bun", "install", "--frozen-lockfile"], cwd: root },
+    { argv: [process.execPath, join(root, "src/cli/clay-maintenance.ts")], cwd: root },
+  ];
+  expect(onMain.ok && onMain.steps).toEqual([{ argv: ["git", "-C", root, "pull", "--ff-only"] }, ...refresh]);
   sh("checkout", "-q", "--detach");
   const detached = updatePlan(root);
-  expect(detached.ok && detached.steps.map((x) => x.argv.slice(3).join(" "))).toEqual(["fetch origin", "checkout --detach origin/main", ""]);
+  expect(detached.ok && detached.steps).toEqual([
+    { argv: ["git", "-C", root, "fetch", "origin"] },
+    { argv: ["git", "-C", root, "checkout", "--detach", "origin/main"] },
+    ...refresh,
+  ]);
   sh("checkout", "-qb", "greenware/x");
   const branch = updatePlan(root);
   expect(!branch.ok && branch.reason).toContain("on branch greenware/x");

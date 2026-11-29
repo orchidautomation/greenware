@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { isGateApproved, pendingRulings } from "../core/gates.ts";
-import { stoppedOn } from "../core/checks.ts";
+import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -93,12 +93,13 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; approved: boolean; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[] } | undefined;
+  let gateJson: { id: "A" | "B"; approved: boolean; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[] } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
+      creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
     };

@@ -47,7 +47,7 @@ gw demo
 
 You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Real workspaces need a Clay account. [Herdr](https://herdr.dev) is optional.
 
-> Status: early. Everything runs end to end on the twin, and with real Claude Code agents in Herdr. Live Clay builds need your Clay CLI sign-in; `gw doctor` tells you what's missing.
+> Status: early. Everything runs end to end on the twin, and with real Claude Code agents in Herdr. Live Clay builds need a signed-in Clay CLI that matches the exact version in [the command catalog](src/clay/commands.json). `gw doctor` checks the version and offers `--fix`.
 
 ## Read more
 

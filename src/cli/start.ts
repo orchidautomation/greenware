@@ -5,7 +5,7 @@ import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loa
 import { clientReadiness, factoryOnboarded } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
 import type { Asker } from "../herdr/interactive.ts";
-import { clayVersion, installClayCli, launcherDir } from "./claycli.ts";
+import { CLAY_VERSION, clayVersion, ensureClayCli, launcherDir } from "./claycli.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
 import { ttyAsker } from "./tty.ts";
@@ -61,12 +61,15 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(bold("1. Tools"));
     const claude = (deps.hasClaude ?? (() => has("claude")))();
     log(claude ? "  ✓ Claude Code" : "  ✗ Claude Code isn't installed. Agents run on it: install it from https://code.claude.com and sign in, then run gw start again.");
-    let clay = (deps.hasClay ?? (() => clayVersion() !== null))();
+    let clay = (deps.hasClay ?? (() => clayVersion() === CLAY_VERSION))();
     if (clay) log("  ✓ Clay CLI");
-    else if (await yes("  The Clay CLI isn't installed (needed to work in real Clay workspaces). Install it now?")) {
-      const at = (deps.installClay ?? (() => installClayCli((l) => log(`  ${l}`))))();
-      process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
-      log(`  ✓ Clay CLI → ${at}`);
+    else if (await yes("  The pinned Clay CLI is needed for real Clay workspaces. Install it now?")) {
+      if (deps.installClay) {
+        log(`  ✓ Clay CLI → ${deps.installClay()}`);
+        process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
+      } else {
+        ensureClayCli((l) => log(`  ${l}`));
+      }
       clay = true;
     }
     const herdr = (deps.hasHerdr ?? (() => has("herdr")))();

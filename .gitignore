@@ -5,6 +5,8 @@ knowledge/web/
 knowledge/newsletters/
 knowledge/clay-official/agent-plugins/
 knowledge/clay-official/cli-reference.md
+knowledge/clay-official/commands.json
+knowledge/clay-official/.refresh-*/
 knowledge/clay-official/developers/
 # Private: your own notes and source material
 knowledge/private/

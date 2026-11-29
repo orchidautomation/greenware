@@ -80,8 +80,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const snaps = clay(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
-  const est = clay(f, play, "build", ["workflows", "estimate-credits", wf]);
-  const ec = (est.json as { estimatedCredits?: { data: number; action: number | null; hasFanOut: boolean } | null } | undefined)?.estimatedCredits;
+  const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
+  const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeJson(
     join(dir, "snapshot.json"),
     signSnapshot(f, {
@@ -90,7 +90,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       snapshotId: latest.id,
       hash: latest.hash,
       takenAt: nowIso(),
-      estimatedCredits: ec ? { data: ec.data ?? null, action: ec.action ?? null, hasFanOut: ec.hasFanOut } : null,
+      estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
   );
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
@@ -161,6 +161,19 @@ export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
   if (!existsSync(p)) return null;
   const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
   return verifyRecord(f.root, raw) ? SnapshotRecord.parse(raw) : null;
+}
+
+/** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
+export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
+  if (gate === "A") {
+    const path = join(playDir(f, ref), "plan.md");
+    const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
+    const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
+    if (totals && totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
+    return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+  }
+  if (snapshotOf(f, ref)?.estimatedCredits?.data != null) return null;
+  return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";
 }
 
 /**
