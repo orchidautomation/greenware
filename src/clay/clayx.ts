@@ -11,6 +11,8 @@ import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, newRunId } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
+import known from "./commands.json" with { type: "json" };
+import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
@@ -529,6 +531,13 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
+/** `<bin> --version`, asked once per process for each binary. */
+const clayVersions = new Map<string, string | null>();
+function installedClayVersion(bin: string): string | null {
+  if (!clayVersions.has(bin)) clayVersions.set(bin, readClayVersion(bin));
+  return clayVersions.get(bin)!;
+}
+
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   let classified = classify(args);
   const allowed = classesForCall(o);
@@ -694,6 +703,23 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
     if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
       return scopeDenied("this command must target a trigger of a workflow owned by this play");
+    }
+  }
+
+  // clayx's classes, sizing guards and output parsing come from the reviewed command tree of the pinned CLI;
+  // another version's writes were never reviewed, so only reads run against it.
+  if (o.mode === "live" && classified.cls !== "read") {
+    const bin = process.env.GW_CLAY_BIN ?? "clay";
+    const found = installedClayVersion(bin);
+    if (found !== known.version) {
+      return deny(EXIT_DENIED, "clay_version_mismatch", `\`${bin}\` is ${found ? `Clay CLI ${found}` : "not a Clay CLI that reports its version"}; Greenware's reviewed commands are for ${known.version}, so it only runs reads against it`, {
+        retryable: false,
+        installed: found,
+        required: known.version,
+        hint: process.env.GW_CLAY_BIN !== undefined
+          ? `a person sets GW_CLAY_BIN to Clay ${known.version}, or unsets it and runs \`gw doctor --fix\`; record it as a blocker`
+          : "a person runs `gw doctor --fix` to install the pinned Clay CLI; record it as a blocker",
+      });
     }
   }
 

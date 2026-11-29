@@ -19,7 +19,7 @@ import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -254,6 +254,7 @@ describe("bulk reads", () => {
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 sleep 0.2
 echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
@@ -330,6 +331,7 @@ describe("Verify approves its own test runs", () => {
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 ws='"workspace":{"id":"ws_demo"}'
 case "$1 $2" in

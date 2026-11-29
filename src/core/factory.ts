@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
-import { FactoryError, readYaml, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
@@ -63,12 +63,35 @@ export function loadFactory(start?: string): Factory {
     const issues = e instanceof z.ZodError ? zodIssues(e) : (e as Error).message.split("\n")[0];
     throw new FactoryError(`factory.yaml in ${root} is invalid: ${issues}. Fix it by hand, or restore it from git.`);
   }
-  // Environment overrides make tests and twin demos easy without editing files.
+  // Environment overrides make tests and twin demos easy without editing files. A value that isn't one of
+  // the choices is refused: a mistyped GW_CLAY must not leave a rehearsal running against the live workspace.
   const runner = process.env.GW_RUNNER;
-  if (runner === "headless" || runner === "herdr" || runner === "scripted") config.runner = runner;
+  if (runner !== undefined && runner !== "") {
+    if (!RUNNER_MODES.includes(runner as FactoryConfig["runner"])) throw new UsageError(`GW_RUNNER must be one of ${RUNNER_MODES.join(", ")}; got "${runner}"`);
+    config.runner = runner as FactoryConfig["runner"];
+  }
   const clay = process.env.GW_CLAY;
-  if (clay === "live" || clay === "twin") config.clay = clay;
+  if (clay !== undefined && clay !== "") {
+    if (!CLAY_MODES.includes(clay as FactoryConfig["clay"])) throw new UsageError(`GW_CLAY must be one of ${CLAY_MODES.join(", ")}; got "${clay}"`);
+    config.clay = clay as FactoryConfig["clay"];
+  }
   return { root, config };
+}
+
+export const RUNNER_MODES: readonly FactoryConfig["runner"][] = ["headless", "herdr", "scripted"];
+export const CLAY_MODES: readonly FactoryConfig["clay"][] = ["live", "twin"];
+
+/** What factory.yaml says on disk, before GW_RUNNER and GW_CLAY apply. */
+export function diskRunner(root: string): FactoryConfig["runner"] {
+  return FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8"))).runner;
+}
+
+/** Change the `runner` key of the factory.yaml on disk, and nothing else (comments and other keys stay as they are). */
+export function setDiskRunner(root: string, runner: FactoryConfig["runner"]): void {
+  const path = join(root, "factory.yaml");
+  const doc = parseDocument(readFileSync(path, "utf8"));
+  doc.set("runner", runner);
+  writeAtomic(path, String(doc));
 }
 
 /**

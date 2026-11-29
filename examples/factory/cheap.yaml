@@ -22,8 +22,6 @@ agents:
     verify: medium           # a stage key wins over its tier: keep the independent check thinking
     # v0.8.0 rejects an unknown key here (v0.7.0 ignored a typo silently). Keys: strong, mid, a stage
     # (decompose, clarify, research, spec, plan, build, verify, audit, document), onboarding, shortlist, maestro.
-  mcpStages:
-    - research
 herdr:
   stageTimeoutMs: 2700000
   maestro: true
