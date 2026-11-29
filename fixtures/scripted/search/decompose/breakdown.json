@@ -1,0 +1,1 @@
+{"requestType":"one_off_search","blueprint":null,"blueprintConfidence":"high","job":"Find US and Canadian financial services companies once, as a list","trigger":"None: a one-off search","destinations":["Run output (results.json)"],"unknowns":[]}

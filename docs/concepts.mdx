@@ -65,10 +65,12 @@ One idea on its way to a workflow, saved segment or workflow function, addressed
 
 ## Stages
 
-Decompose classifies the deliverable and the engine records it in the signed play state. A **workflow** uses the twelve stages below. A standalone one-off search or routine stops for a person.
+Decompose classifies the deliverable and the engine records it in the signed play state. A **workflow** uses the twelve stages below. Segments, workflow functions, routines and one-off searches take shorter gated routes:
 
 - **Saved segment:** Spec writes the canonical DSL `query`, its savable AST `filter`, an inclusive count range, and the client standards it must satisfy. The engine checks that the DSL and AST counts match and that sampled AST record IDs all match the DSL, then measures membership before Gate A. It repeats the DSL/AST check at approval, before anything is saved. Review `spec.md`, `segment.json` and `segment-count.json`; approval saves the counted filter as an audience and records its ID in `segment-saved.json`. There is no workflow to build or publish.
 - **Workflow function:** Gate A reviews the function interface, standards and test contract before a draft is built. Verify tests the draft. Gate B reviews the tested group and snapshot; Publish extracts that group with `workflows groups publish-as-function`, without publishing the enclosing workflow. The new function's receipt is in `published.json`.
+- **Routine:** the function route, plus `routine.json` (the routine's name and description) at Gate A. After Gate B, the engine publishes the tested group as a workflow function and registers that function with `routines create workflow <functionId>`. It reads the routine first, so a retry never registers twice. `published.json` names the function and the routine. Running the routine on real items is yours to start (`clay routines runs start`, or the public API).
+- **One-off search:** Spec writes `search.json` (one `select from people|companies` query and `maxResults`, capped by `maxSearchResultsPerPlay`). The engine sizes it with a preview count, or records the size as unknown, and signs `search-size.json`. Gate A approves running it. Run search then pages the search once, up to the cap, and stops before the period's results quota would fall under 15%. Records land in `deliverables/results.json` and `results.csv`, and nothing is written to Clay. A run that started is never paged again automatically, because each page counts against the quota.
 
 | Stage | Writes | Model tier | Clay access |
 | --- | --- | --- | --- |

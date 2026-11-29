@@ -45,7 +45,18 @@ export function stageDef(id: StageId, kind: Deliverable = "workflow"): StageDef 
   return s;
 }
 
+/** Kinds that build, test and publish one draft group as a workflow function (a routine then registers it). */
+export function buildsFunction(kind: Deliverable): boolean {
+  return kind === "function" || kind === "routine";
+}
+
 const base = (id: StageId) => PIPELINE.find((s) => s.id === id)!;
+const FUNCTION_BUILD = [
+  { ...base("gate_a"), clay: [] },
+  { ...base("build"), prompt: "function-build.md", clay: ["read", "build"] },
+  { ...base("verify"), prompt: "function-verify.md", clay: ["read", "build", "spend"] },
+  base("gate_b"),
+] satisfies StageDef[];
 const ROUTES: Record<Deliverable, StageDef[]> = {
   workflow: PIPELINE,
   segment: [
@@ -56,14 +67,21 @@ const ROUTES: Record<Deliverable, StageDef[]> = {
   function: [
     base("decompose"),
     { ...base("spec"), prompt: "function-spec.md", clay: ["read"] },
-    { ...base("gate_a"), clay: [] },
-    { ...base("build"), prompt: "function-build.md", clay: ["read", "build"] },
-    { ...base("verify"), prompt: "function-verify.md", clay: ["read", "build", "spend"] },
-    base("gate_b"),
+    ...FUNCTION_BUILD,
     { ...base("publish"), title: "Publish as function", outputs: ["published.json"] },
   ],
-  one_off_search: [base("decompose")],
-  routine: [base("decompose")],
+  routine: [
+    base("decompose"),
+    { ...base("spec"), title: "Routine contract", prompt: "routine-spec.md", clay: ["read"], outputs: ["spec.md", "contract.json", "routine.json"] },
+    ...FUNCTION_BUILD,
+    { ...base("publish"), title: "Publish function and register routine", outputs: ["published.json"] },
+  ],
+  one_off_search: [
+    base("decompose"),
+    { ...base("spec"), title: "Search contract and size", prompt: "search-spec.md", clay: ["read", "sizing"], outputs: ["spec.md", "search.json"] },
+    { ...base("gate_a"), clay: [] },
+    { ...base("publish"), title: "Run search", clay: ["read", "sizing", "spend"], outputs: ["published.json", "deliverables/results.json"] },
+  ],
 };
 
 export function pipelineFor(kind: Deliverable = "workflow"): readonly StageDef[] {

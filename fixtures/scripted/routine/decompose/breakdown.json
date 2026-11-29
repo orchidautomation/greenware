@@ -1,0 +1,1 @@
+{"requestType":"routine","blueprint":null,"blueprintConfidence":"high","job":"Run domain normalization on demand as a routine over a list of domains","trigger":"Routine run (manual inputs)","destinations":["Routine run results"],"unknowns":[]}

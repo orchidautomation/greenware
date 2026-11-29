@@ -12,7 +12,9 @@ import { signRecord } from "./integrity.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
-import { AuditRecord, BuildRecord, Contract, type PlayState, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { buildsFunction } from "./pipeline.ts";
+import { runSearch } from "./searches.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -85,8 +87,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const errors: string[] = [];
   const wf = build.workflowId;
   if (!workflowScope(f, loadClient(f, play.client), play).ids.has(wf)) return [`workflow ${wf} does not belong to this play; use the workflow created by this play`];
-  const members = play.deliverable === "function" ? functionGroup(f, play, build) : null;
-  if (play.deliverable === "function" && !members) return ["build.json: functionGroupId must name a group created by this play in its own unpublished workflow; list its member nodes"];
+  const members = buildsFunction(play.deliverable) ? functionGroup(f, play, build) : null;
+  if (buildsFunction(play.deliverable) && !members) return ["build.json: functionGroupId must name a group created by this play in its own unpublished workflow; list its member nodes"];
 
   const v = clay(f, play, "build", ["workflows", "graph", "validate", wf]);
   if (members && (v.json as { valid?: boolean } | undefined)?.valid !== true) errors.push("Clay did not confirm the function draft is valid");
@@ -356,10 +358,44 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     return { ok: false, error: `Cannot confirm that function ${fn.id} is published and its conversion immediately followed source snapshot ${snap.snapshotId}. Inspect both workflows in Clay; no resubmission.` };
   }
   writeJson(join(dir, "published.json"), {
-    deliverable: "function", functionId: fn.id, functionName: fn.name, publishedSnapshotId: confirmed.data.publishedSnapshotId,
+    deliverable: play.deliverable, functionId: fn.id, functionName: fn.name, publishedSnapshotId: confirmed.data.publishedSnapshotId,
     sourceWorkflowId: snap.workflowId, functionGroupId: target.groupId, testedSnapshotId: snap.snapshotId,
     publishedAt: nowIso(), approvedBy: approval.by, clayApprovalId: submission.requestId,
   });
+  return { ok: true, versionNumber: null };
+}
+
+const PublishedFunction = z.looseObject({ functionId: z.string().min(1), sourceWorkflowId: z.string(), testedSnapshotId: z.string() });
+const RoutineReceipt = z.object({ id: z.string(), type: z.literal("workflow"), name: z.string() });
+
+/**
+ * A routine play registers its published workflow function as a Clay routine (`routines create workflow`),
+ * covered by the same Gate B approval. The routine id is fixed by the function id, so a retry reads it first
+ * and never registers twice.
+ */
+function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
+  const dir = playDir(f, play);
+  const published = readJson(join(dir, "published.json"), PublishedFunction);
+  const routine = readJson(join(dir, "routine.json"), RoutineContract);
+  if (published.sourceWorkflowId !== snap.workflowId || published.testedSnapshotId !== snap.snapshotId) {
+    return { ok: false, error: "published.json does not name the function tested at Gate B; inspect it before registering a routine" };
+  }
+  const id = `workflow:${published.functionId}`;
+  let read = clay(f, play, "publish", ["routines", "get", id]);
+  if (read.exitCode === 6) {
+    const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
+      factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
+    });
+    if (created.exitCode) {
+      return { ok: false, error: `Function ${published.functionId} is published, but registering routine ${id} failed: ${errorMessage(created.stderr)}. If Clay asked for approval, decide it in Clay; gw retry reads the routine before registering again.` };
+    }
+    read = clay(f, play, "publish", ["routines", "get", id]);
+  }
+  const confirmed = RoutineReceipt.safeParse(read.json);
+  if (read.exitCode || !confirmed.success || confirmed.data.id !== id || confirmed.data.name !== routine.name) {
+    return { ok: false, error: `Cannot confirm routine ${id} named "${routine.name}" for function ${published.functionId}. Inspect routines in Clay; Greenware will not rename or replace one.` };
+  }
+  writeJson(join(dir, "published.json"), { ...published, routineId: id, routineName: routine.name, registeredAt: nowIso() });
   return { ok: true, versionNumber: null };
 }
 
@@ -381,10 +417,21 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
  */
 export function runPublish(f: Factory, play: PlayState): PublishResult {
+  if (play.deliverable === "one_off_search") {
+    try {
+      const error = runSearch(f, play);
+      return error ? { ok: false, error } : { ok: true, versionNumber: null };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
   if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
-  if (play.deliverable === "function") return publishFunction(f, play, snap);
+  if (buildsFunction(play.deliverable)) {
+    const published = publishFunction(f, play, snap);
+    return published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
+  }
   const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
   if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {

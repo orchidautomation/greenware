@@ -8,10 +8,10 @@ import type { Runner, StageContext } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson } from "./fsutil.ts";
-import { nextStage, pipelineFor, stageDef } from "./pipeline.ts";
+import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
-import { Breakdown, type Outcome, type PlayState, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -40,6 +40,7 @@ import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { checkSegmentCount } from "./segments.ts";
+import { sizeSearch } from "./searches.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -211,7 +212,18 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       const { count } = readJson(join(dir, "segment-count.json"), SegmentCount);
       return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.`);
     }
-    if (play.deliverable === "function") return setStatus(f, moved, "gate", "Gate A: review the function spec, standards, and test contract before building the draft");
+    if (buildsFunction(play.deliverable)) {
+      const routine = play.deliverable === "routine" ? " and routine.json (how the tested function will be registered)" : "";
+      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft`);
+    }
+    if (play.deliverable === "one_off_search") {
+      const dir = playDir(f, moved);
+      const { query, maxResults } = readJson(join(dir, "search.json"), SearchContract);
+      const { totalCount, unknownReason } = readJson(join(dir, "search-size.json"), SearchSize);
+      const size = totalCount === null ? `size unknown (${unknownReason ?? "no preview"})` : `preview count ${totalCount}`;
+      const cap = Math.min(maxResults, f.config.maxSearchResultsPerPlay);
+      return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.`);
+    }
     const dir = playDir(f, moved);
     const { needsRuling: ruling, blocked } = pendingRulings(f, moved);
     const reqs = loadRequirements(dir);
@@ -248,7 +260,7 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
-  const target = play.deliverable === "function" ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function` : (snap?.workflowId ?? "the workflow");
+  const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${coverage.requiresAcceptance && play.deliverable === "workflow" ? ' · --accept-unverified "<reason>" required' : ""}${unchanged}`;
 }
@@ -279,14 +291,6 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "decompose") {
     const b = readJson(join(dir, "breakdown.json"), Breakdown);
     play = savePlay(f, { ...play, blueprint: b.blueprint, deliverable: b.requestType });
-    if (b.requestType === "one_off_search" || b.requestType === "routine") {
-      return setStatus(
-        f,
-        play,
-        "manual",
-        `This reads as a ${b.requestType.replace(/_/g, " ")}, not a workflow. Rephrase the idea or run it outside the factory.`,
-      );
-    }
   }
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
@@ -395,7 +399,7 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
   const title = stageDef(play.stage).title;
-  if (play.deliverable === "function" && lastAttempt(play)?.outcome !== "success") {
+  if (buildsFunction(play.deliverable) && lastAttempt(play)?.outcome !== "success") {
     throw new FactoryError("Function testing did not complete successfully; retry Verify instead of accepting invalid or missing test evidence.");
   }
   if (play.attempts.at(-1)?.outcome === "flawed" || (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play)))) {
@@ -459,7 +463,7 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
 function runSystemStage(f: Factory, ref: PlayRef): PlayState {
   let play = loadPlay(f, ref);
   if (play.stage === "publish") {
-    play = setStatus(f, play, "running", "Publishing the approved snapshot");
+    play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
@@ -610,11 +614,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   let errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
   if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
+  if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
   if (!errors.length && play.stage === "build") {
     const started = play.attempts.at(-1)?.startedAt ?? nowIso();
     errors = postBuildChecks(f, play, started);
   }
-  if (!errors.length && play.deliverable === "function" && play.stage === "verify") {
+  if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
     errors = postFunctionVerifyChecks(f, play, play.attempts.at(-1)!.startedAt);
   } else if (!errors.length && play.stage === "verify") {
     try {

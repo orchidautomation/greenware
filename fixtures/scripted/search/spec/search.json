@@ -1,0 +1,1 @@
+{"entityType":"companies","query":"select from companies where industry = \"Financial Services\" and country in (\"United States\", \"Canada\")","maxResults":50}

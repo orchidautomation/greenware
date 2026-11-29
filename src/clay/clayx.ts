@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
-import { type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
+import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
@@ -45,6 +45,8 @@ export interface ClayCallOptions {
   /** Overrides the time limit for the Clay CLI call (default: from `--wait`, see commandTimeoutMs). */
   timeoutMs?: number;
   engineSubmission?: true;
+  /** The engine's Run search step paging the search handle it just created (only `searches query-mode run <id>`). */
+  engineSearchId?: string;
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -299,7 +301,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
         typeof r?.row?.id === "string" && typeof r.run?.id === "string" ? [{ rowId: r.row.id, runId: r.run.id }] : [])
     : [];
   const functionTest = r.classified.path.join(" ") === "workflows test-data run" && !r.classified.help && o.stage === "verify" &&
-    o.play && loadPlay(o.factory, o.play).deliverable === "function";
+    o.play && buildsFunction(loadPlay(o.factory, o.play).deliverable);
   const datasetRun = functionTest && r.exitCode === 0
     ? z.object({ trigger: z.object({ id: z.string() }), data: z.array(z.object({ row: z.object({ id: z.string() }), run: z.object({ id: z.string() }) })), failedRows: z.array(z.unknown()).max(0) }).safeParse(r.json)
     : undefined;
@@ -593,7 +595,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       : personActionDenial(o.factory, o.play, classified.path, args);
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
-    !(o.engineSubmission && classified.path.join(" ") === "workflows groups publish-as-function")) {
+    !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
     return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: CLASS_HINTS.gated });
   } else if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
@@ -618,7 +620,23 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       retryable: false, hint: "Review spec.md, segment.json and segment-count.json, then approve or reject Gate A.",
     });
   }
-  const functionPlay = writingPlay?.deliverable === "function" ? o.play : undefined;
+  const functionPlay = writingPlay && buildsFunction(writingPlay.deliverable) ? o.play : undefined;
+  if (command === "routines create" && writingPlay?.deliverable === "routine" && (!o.engineSubmission || o.stage !== "publish")) {
+    return deny(EXIT_DENIED, "routine_register_denied", "Only the engine registers a routine play's tested function, after Gate B", { retryable: false, hint: "Finish Verify and approve Gate B." });
+  }
+  const searchPlay = writingPlay?.deliverable === "one_off_search" ? writingPlay : undefined;
+  const engineSearch = command === "searches query-mode run" && !!o.engineSearchId;
+  if (engineSearch || (searchPlay && classified.cls === "spend")) {
+    const { flags, positionals } = argParts(args, classified.path.length);
+    const limit = Number(flags.get("--limit"));
+    if (!engineSearch || !searchPlay || o.stage !== "publish" || searchPlay.stage !== "publish" || searchPlay.status !== "running" || o.client.id !== searchPlay.client ||
+      !isGateApproved(o.factory, searchPlay, "A") || positionals.length !== 1 || positionals[0] !== o.engineSearchId || flags.size !== 1 ||
+      args.slice(classified.path.length).filter((a) => a.startsWith("-")).length !== 1 || !Number.isInteger(limit) || limit < 1 || limit > 500) {
+      return deny(EXIT_DENIED, "search_run_denied", "Only the engine pages a one-off search, after Gate A, within the approved maximum", {
+        retryable: false, hint: "Size the search with searches preview create or query-mode create; approve Gate A to run it.",
+      });
+    }
+  }
   if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay) &&
     (!o.engineSubmission || !functionPlay || o.stage !== "publish" || classified.path.join(" ") !== "workflows groups publish-as-function")) {
     return deny(EXIT_DENIED, "function_publish_denied", "Only the engine publishes a verified function group after Gate B", { retryable: false, hint: "Finish Verify and approve Gate B." });
@@ -655,7 +673,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "spend");
+  const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "spend") && !engineSearch;
   const creates = command === "workflows create";
   const sandbox = command === "workflows code test";
   const triggerTarget = command === "workflows triggers update" || command === "workflows triggers delete" || command.startsWith("workflows triggers csv ");
@@ -755,6 +773,21 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
             isGateApproved(o.factory, functionPlay, "B") && target.tested.artifactsHash === functionEvidenceHash(playDir(o.factory, functionPlay))) {
           const latest = exec(["workflows", "snapshots", "list", snap.workflowId], o);
           permitted = latest.exitCode === 0 && (parseJson(latest.stdout) as { data?: { id?: string }[] } | undefined)?.data?.[0]?.id === snap.snapshotId;
+        }
+        if (key === "routines create" && o.engineSubmission && snap && target?.tested && isGateApproved(o.factory, functionPlay, "B")) {
+          const dir = playDir(o.factory, functionPlay);
+          const read = (file: string) => {
+            try {
+              return JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, unknown>;
+            } catch {
+              return {};
+            }
+          };
+          const published = read("published.json");
+          const routine = read("routine.json");
+          const expectedArgs = ["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])];
+          permitted = writingPlay?.deliverable === "routine" && typeof published.functionId === "string" && published.testedSnapshotId === snap.snapshotId &&
+            published.sourceWorkflowId === snap.workflowId && JSON.stringify(args) === JSON.stringify(expectedArgs);
         }
       } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
         const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format"].includes(key);

@@ -294,6 +294,39 @@ export const SegmentContract = z.strictObject({
 });
 export type SegmentContract = z.infer<typeof SegmentContract>;
 
+/** routine.json: how the tested workflow function is registered as a Clay routine (`routines create workflow`). */
+export const RoutineContract = z.strictObject({
+  name: z.string().trim().min(6).max(100),
+  description: z.string().trim().min(1).max(500).optional(),
+});
+export type RoutineContract = z.infer<typeof RoutineContract>;
+
+export const SEARCH_SELECT_QUERY = /^\s*select\s+from\s+(people|companies)\b/i;
+/** search.json: one Clay Search query to page once, up to maxResults records, as run output. */
+export const SearchContract = z.strictObject({
+  entityType: SegmentEntity,
+  query: z.string().trim().regex(SEARCH_SELECT_QUERY, "use select from people|companies where …"),
+  maxResults: z.number().int().positive(),
+}).refine((s) => SEARCH_SELECT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
+  message: "query must select the same entity type as the search",
+  path: ["query"],
+});
+export type SearchContract = z.infer<typeof SearchContract>;
+
+/** Engine-signed sizing of a search contract, bound to the Spec attempt that wrote it. */
+export const SearchSize = z.strictObject({
+  play: z.string(),
+  workspace: z.string(),
+  mode: z.enum(["live", "twin"]),
+  specRun: z.string(),
+  contractHash: z.string(),
+  sizedAt: z.string(),
+  totalCount: z.number().int().nonnegative().nullable(),
+  unknownReason: z.string().optional(),
+  mac: z.string(),
+});
+export type SearchSize = z.infer<typeof SearchSize>;
+
 export const SegmentCount = z.strictObject({
   play: z.string(),
   workspace: z.string(),
@@ -502,6 +535,8 @@ export const FactoryConfig = z.object({
   /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
   maxNewFieldsPerPlay: z.number().int().nonnegative().default(5),
+  /** Hard ceiling on records a one-off search play may page out of Clay Search (each counts against the results quota). */
+  maxSearchResultsPerPlay: z.number().int().positive().default(1000),
   /**
    * Claude Code --model per tier (strong, mid), per agent stage (decompose, clarify, research, spec, plan,
    * build, verify, audit, document) or per agent outside the pipeline: onboarding (`gw client research`,

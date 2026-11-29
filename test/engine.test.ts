@@ -129,7 +129,7 @@ describe("AC1-neg: invalid stage output never advances", () => {
   });
 });
 
-test("a non-workflow request (one-off search) stops as manual after Decompose", async () => {
+test("a one-off search request leaves the workflow route after Decompose: its Spec must write search.json, and Clarify never runs", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "find me 20 series B fintechs in NYC");
   const runner: Runner = {
@@ -143,8 +143,9 @@ test("a non-workflow request (one-off search) stops as manual after Decompose", 
     },
   };
   const play = await advance(t.f, ref, { runner });
-  expect(play.status).toBe("manual");
-  expect(play.statusMessage).toContain("one off search");
+  expect(play).toMatchObject({ deliverable: "one_off_search", stage: "spec", status: "manual" });
+  expect(play.statusMessage).toContain("search.json");
+  expect(play.attempts.map((a) => a.stage)).toEqual(["decompose", "spec", "spec"]);
 });
 
 // ---------------------------------------------------------------------------------------------------------

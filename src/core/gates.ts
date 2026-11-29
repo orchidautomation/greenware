@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
-import { nextStage, pipelineFor, stageDef } from "./pipeline.ts";
+import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
@@ -14,6 +14,7 @@ import { applySetup, FieldBudgetError, loadPrereqs } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
+import { checkSearchSize } from "./searches.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -23,8 +24,9 @@ export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
 
 export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
   if (kind === "segment" && gate === "A") return ["spec.md", "segment.json", "segment-count.json"];
-  if (kind === "function") return gate === "A"
-    ? ["spec.md", "contract.json"]
+  if (kind === "one_off_search" && gate === "A") return ["spec.md", "search.json", "search-size.json"];
+  if (buildsFunction(kind)) return gate === "A"
+    ? ["spec.md", "contract.json", ...(kind === "routine" ? ["routine.json"] : [])]
     : ["build.json", "verification.md", "verification.json", "snapshot.json"];
   return GATE_ARTIFACTS[gate];
 }
@@ -196,13 +198,14 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   const artifactHash = gateHash(f, ref, d.gate, d.decision === "rejected");
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let tableConsent: Approval["tableConsent"];
-  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "function") {
+  if (d.gate === "A" && d.decision === "approved" && buildsFunction(state.deliverable)) {
     const dir = playDir(f, ref);
     if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError("Client standards changed. Reject Gate A and revise the spec.");
     const errors = validateStage("spec", dir, f.config, refString(ref), state.deliverable);
     if (errors.length) throw new FactoryError("Cannot approve the function contract: " + errors.join("; "));
   }
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
+  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow") {
     const gaps = missingGold(f, ref);
     if (gaps.length && !d.waiveGold) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data or approve with --waive-gold "<reason>".`);
