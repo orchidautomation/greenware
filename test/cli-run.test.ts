@@ -156,8 +156,10 @@ test("show, questions, logs, client status, client list and models speak --json"
   expect(logs.code).toBe(0);
   const events = logs.out.trim().split("\n").map((l) => JSON.parse(l));
   expect(events.length).toBeGreaterThan(5);
-  const tool = events.find((e) => e.type === "agent.tool");
-  expect(tool.data).toEqual({ name: "Write", target: "breakdown.md" });
+  // The scripted runner reports its files in directory order, which the filesystem doesn't fix: find the write by target.
+  const tools = events.filter((e) => e.type === "agent.tool");
+  for (const t of tools) expect(Object.keys(t.data).sort()).toEqual(["name", "target"]);
+  expect(tools.map((t) => t.data)).toContainEqual({ name: "Write", target: "breakdown.md" });
   expect(gw("logs", ref).out).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /m);
   expect(gw("logs", ref, "--errors").out).toBe("");
 
