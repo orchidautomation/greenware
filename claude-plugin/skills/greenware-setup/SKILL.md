@@ -1,7 +1,7 @@
 ---
 name: greenware-setup
 description: Set up Greenware for the user, or continue setting it up, by running gw for them. Covers the tools, an optional one-minute demo, the factory folder (and a private git repo for it), Herdr, the first client (Clay sign-in, research, standards) and the first play. Use when the user says "set up greenware", "get me started", "onboard my first client", or asks to build something for a client ("I want to build X for acme") while Greenware isn't set up or the client isn't onboarded yet, or when gw says there's no factory yet.
-allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw demo), Bash(gw init *), Bash(gw herdr setup), Bash(gw client *), Bash(gw status), Bash(gw idea *), Bash(git -C *), Bash(gh auth status), Bash(gh repo create *), Read
+allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw version *), Bash(gw demo), Bash(gw init *), Bash(gw herdr setup), Bash(gw client *), Bash(gw status), Bash(gw idea *), Bash(git -C *), Bash(gh auth status), Bash(gh repo create *), Read
 ---
 
 # Set up Greenware for the user
@@ -9,7 +9,7 @@ allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw demo), Bash(gw init *
 The user talks; you run `gw`. Never ask them to type a command. If they opened with something to build ("lookalikes for acme"), keep it: set up only what that needs, then start exactly that play. Keep each message short: what you did, what you need from them. Every step can be skipped once it's done, so start by finding out where they are.
 
 ## 1. Tools
-Run `gw doctor`.
+Run `gw doctor`. Its `greenware version` line says whether a newer release is out; if so, offer `gw upgrade` before setting anything up (it takes a few seconds).
 - **Clay CLI missing:** run `gw doctor --fix`. It installs the Clay CLI with Bun into `~/.greenware` (no sudo).
 - **Claude Code missing:** you are Claude Code, so this can't happen here.
 - **Herdr missing:** that's fine. It's optional; plays then run in the background and you report on them.
