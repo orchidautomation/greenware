@@ -16,6 +16,7 @@ Run `gw doctor`. Its `greenware version` line says whether a newer release is ou
 - **Claude Code missing:** you are Claude Code, so this can't happen here.
 - **Herdr missing:** that's fine. It's optional; plays then run in the background and you report on them.
 - If doctor shows a factory and clients, skip to the first step that isn't done (`gw client status <id>` tells you).
+- A Greenware update doesn't reset setup. If the factory and client logins already work, don't offer the demo, factory setup, or Clay's starter onboarding after an update. If a login expired, reconnect only that client.
 
 ## 2. Demo (first time only)
 Offer: "Want to see a whole play run on a simulated Clay first? It takes about a minute and costs nothing." If yes, run `gw demo` and explain the output in four lines: the questions, Gate A, the build and checks, Gate B. Say where a person decides.

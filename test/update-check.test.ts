@@ -127,6 +127,7 @@ test("the notice never runs in stage agents, pipes, JSON output, CI, the opt-out
   expect(noticeAllowed(["status"], {}, { stdout: false, stderr: true })).toBe(false);
   expect(noticeAllowed(["status"], {}, { stdout: true, stderr: false })).toBe(false);
   expect(noticeAllowed(["status", "--json"], {}, TTY)).toBe(false);
+  expect(noticeAllowed(["start", "--check"], {}, TTY)).toBe(false);
   for (const cmd of ["clay", "doctor", "update", "upgrade", "version", "--version", "board", "watch", "herdr"]) expect(noticeAllowed([cmd], {}, TTY)).toBe(false);
   expect(noticeAllowed([], {}, TTY)).toBe(false);
 });

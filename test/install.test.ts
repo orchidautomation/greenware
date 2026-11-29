@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { addClient, initFactory } from "../src/core/factory.ts";
 
 const root = join(import.meta.dir, "..");
 
@@ -18,3 +20,130 @@ test("install.sh parses as POSIX sh", () => {
   const r = Bun.spawnSync(["sh", "-n", join(root, "scripts", "install.sh")]);
   expect(r.exitCode).toBe(0);
 });
+
+const install = join(root, "scripts", "install.sh");
+const offer = "set up here in the terminal now (gw start)?";
+
+async function terminal(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<string> {
+  let output = "";
+  let answered = false;
+  const child = Bun.spawn(argv, {
+    cwd, env, timeout: 25_000,
+    terminal: {
+      data(tty, chunk) {
+        output += Buffer.from(chunk).toString();
+        if (!answered && output.includes(offer)) {
+          answered = true;
+          tty.write("n\n");
+        }
+      },
+    },
+  });
+  try {
+    expect(await child.exited, output).toBe(0);
+    return output;
+  } finally {
+    child.terminal?.close();
+  }
+}
+
+test("the release installer and gw upgrade don't offer onboarding for an existing factory", async () => {
+  const home = mkdtempSync(join(tmpdir(), "gw-installed-"));
+  try {
+    const bin = join(home, "bin");
+    const state = join(home, "state");
+    const factory = join(home, "factory");
+    const tarball = join(home, "greenware.tar.gz");
+    const marker = join(factory, ".greenware", "onboarded");
+    const clayCalls = join(home, "clay-calls");
+    mkdirSync(bin);
+    mkdirSync(state);
+    const archive = Bun.spawnSync(["tar", "-czf", tarball, "-C", join(root, ".."), ...["src", "package.json", "bun.lock"].map((file) => join(basename(root), file))]);
+    expect(archive.exitCode).toBe(0);
+    writeFileSync(join(bin, "curl"), '#!/bin/sh\ncase "$2" in */install.sh) cp "$INSTALL_SCRIPT" "$4";; *) exit 1;; esac\n', { mode: 0o755 });
+    writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(bin, "clay"), `#!/bin/sh
+printf '%s:%s\n' "$CLAY_CONFIG_HOME" "$*" >> "$CLAY_CALLS"
+[ "$*" = whoami ] || exit 9
+case "$CLAY_CONFIG_HOME" in
+  */clients/acme/.clay) printf '%s\n' '{"workspace":{"id":"ws-acme"},"onboarded":false}';;
+  */clients/globex/.clay)
+    [ -z "$CLAY_EXPIRED" ] || exit 3
+    printf '{"workspace":{"id":"%s"}}\n' "\${CLAY_GLOBEX_WS:-ws-globex}";;
+  *) exit 3;;
+esac
+`, { mode: 0o755 });
+    const env = {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH}`,
+      BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"),
+      GREENWARE_STATE_DIR: state,
+      GREENWARE_TARBALL: tarball,
+      GREENWARE_HOME: join(home, "app"),
+      GREENWARE_BIN: bin,
+      GREENWARE_NO_PROFILE: "1",
+      GREENWARE_NO_START: "",
+      GREENWARE_SKIP_CLAUDE: "1",
+      GREENWARE_SKIP_HERDR: "1",
+      GREENWARE_SKIP_CLAY: "",
+      GW_HOME: "",
+      GW_CLAY: "live",
+      GW_RUNNER: "scripted",
+      GW_NO_UPDATE_CHECK: "1",
+      GW_CLAY_BIN: join(bin, "clay"),
+      INSTALL_SCRIPT: install,
+      CLAY_CALLS: clayCalls,
+    };
+    const reinstall = (opts: NodeJS.ProcessEnv = {}) => terminal(["sh", install], { ...env, ...opts }, home);
+    const fresh = await reinstall();
+    expect(fresh).toContain(offer);
+    expect(fresh).toContain("set up Greenware");
+    const f = initFactory(factory, { runner: "scripted", clay: "live" });
+    writeFileSync(join(state, "factory"), `${f.root}\n`);
+    expect(await reinstall()).toContain(offer);
+    addClient(f, { id: "acme", clayWorkspaceId: "ws-acme" });
+    addClient(f, { id: "globex", clayWorkspaceId: "ws-globex" });
+
+    const upgraded = await terminal([join(bin, "gw"), "upgrade"], env, home);
+    expect(upgraded).toContain("Done. Plays already running");
+    expect(upgraded).not.toContain("gw start");
+    expect(upgraded).not.toContain("set up Greenware");
+    expect(readFileSync(join(state, "factory"), "utf8").trim()).toBe(factory);
+    expect(existsSync(clayCalls)).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+
+    const check = (opts: NodeJS.ProcessEnv = {}) =>
+      Bun.spawnSync([join(bin, "gw"), "start", "--check"], { cwd: home, env: { ...env, ...opts } });
+    expect(check({ CLAY_EXPIRED: "1" }).exitCode).toBe(1);
+    expect(check({ CLAY_GLOBEX_WS: "wrong-workspace" }).exitCode).toBe(1);
+    expect(existsSync(marker)).toBe(false);
+    rmSync(clayCalls, { force: true });
+
+    const reinstalled = await reinstall();
+    expect(reinstalled).toContain("Update later with: gw update");
+    expect(reinstalled).not.toContain("gw start");
+    expect(reinstalled).not.toContain("set up Greenware");
+    expect(readFileSync(clayCalls, "utf8").trim().split("\n")).toEqual([
+      join(factory, "clients/acme/.clay:whoami"),
+      join(factory, "clients/globex/.clay:whoami"),
+    ]);
+    expect(existsSync(marker)).toBe(true);
+    const recorded = readFileSync(marker, "utf8");
+    rmSync(clayCalls);
+    expect(await terminal([join(bin, "gw"), "upgrade"], env, home)).not.toContain("gw start");
+    expect(readFileSync(marker, "utf8")).toBe(recorded);
+    expect(check({ CLAY_EXPIRED: "1" }).exitCode).toBe(0);
+    expect(existsSync(clayCalls)).toBe(false);
+
+    const twin = initFactory(join(home, "second"), { runner: "scripted", clay: "twin" });
+    addClient(twin, { id: "example" });
+    expect(check({ GW_HOME: twin.root }).exitCode).toBe(1);
+    const simulated = check({ GW_HOME: twin.root, GW_CLAY: "twin" });
+    expect(simulated.exitCode).toBe(0);
+    expect(simulated.stdout.toString()).toBe("");
+    expect(existsSync(clayCalls)).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60_000);

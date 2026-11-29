@@ -22,7 +22,7 @@ You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Re
 3. **Claude Code** (if installed): adds the release as the `greenware` plugin marketplace and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins`. See [Claude Code plugin](/guides/claude-code).
 4. **Herdr** (if installed): links the Greenware plugin and adds its keys when your Herdr config has none: `prefix+i` idea, `prefix+a` questions, `prefix+y` gates, `prefix+m` board. See [Herdr](/guides/herdr).
 5. **The Clay CLI**, if `clay` isn't already there: installed with Bun into `~/.greenware/clay-cli` (no Node, no sudo).
-6. Offers to run `gw start`.
+6. Offers to run `gw start` if setup hasn't happened. Rerunning the installer recognizes an existing factory with valid client logins and remembers that setup in the factory, outside the app directory it replaces.
 
 Read the script first if you like: [scripts/install.sh](https://github.com/orchidautomation/greenware/blob/main/scripts/install.sh).
 
@@ -152,6 +152,8 @@ gw version --check    # is a newer release out? installs nothing
 ```
 
 `gw upgrade` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` moves to `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. Plays already running keep the code they started with.
+
+Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.
 
 `gw version` says which copy you're running (`gw 0.9.0 · installed release · ~/.greenware/app`); `gw --version` prints just the number. `gw version --check --json` (or `gw update --check --json`) prints the current and newest version as JSON.
 

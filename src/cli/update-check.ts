@@ -129,6 +129,7 @@ export function noticeAllowed(argv: string[], env: Record<string, string | undef
   if (!tty.stdout || !tty.stderr) return false;
   const cmd = argv[0];
   if (!cmd || QUIET.has(cmd)) return false;
+  if (cmd === "start" && argv.includes("--check")) return false;
   return !argv.includes("--json");
 }
 

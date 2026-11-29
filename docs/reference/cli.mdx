@@ -63,6 +63,8 @@ Only one process runs a play at a time: a run holds a lease on it (`.greenware/l
 
 Guided setup: tools, a demo, your factory, your first client and play. Run it again to continue where you left off. Needs a terminal; without one it prints the same steps as commands. See [Install](/install#guided-setup-gw-start).
 
+`gw start --check` is a noninteractive check for the installer's setup offer. It exits 0 if setup is recorded for the selected factory or if the factory has clients signed in to their pinned workspaces, and 1 if setup isn't detected. A twin factory with clients needs no Clay login. The marker records past setup, not current login health; use `gw doctor` to check whether a login still works.
+
 ### gw demo
 
 A full play on a simulated Clay in `~/.greenware/demo`: no account, no model calls, no cost, about a minute.

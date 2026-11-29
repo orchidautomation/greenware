@@ -868,6 +868,7 @@ Source: `CLI §clay` (top level) and per-command help.
 | 6 | `not_found` | A missing id, or a feature not enabled (search, alerts, inspection). |
 
 - Errors go to **stderr** as `{"error":{"code","message","details"?}}`.
+- Greenware and Clay update separately. Greenware doesn't chain into `clay update` or `clay onboard`; after an update, check a suspected login problem with `gw doctor` and reconnect only the affected client.
 - Successful JSON carries `workspace:{id,name}`. Use it internally; do not announce it.
 - Run analysis disabled: `auth_forbidden` on every subcommand.
 - Enroll-in-sequence failure codes include `campaign_not_workflow`, `campaign_not_active`, `invalid_input` (usually `sourcePath` was `$.result` instead of `$.result.entityId`), and `lead_in_cooldown`. The full list is in `S/workflows-sequence-enrollment/SKILL.md`.

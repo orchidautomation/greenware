@@ -14,7 +14,7 @@
 #   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
 #      (prefix+i idea, prefix+a questions, prefix+y gates, prefix+m board) if your config has none.
 #   5. The Clay CLI, if it's missing: installed with Bun into ~/.greenware/clay-cli (no Node, no sudo).
-#   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers to run `gw start`.
+#   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers `gw start` if needed.
 #
 # Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
 # fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1, GREENWARE_SKIP_HERDR=1,
@@ -152,12 +152,14 @@ if [ -z "${GREENWARE_SKIP_CLAY:-}" ] && ! command -v clay >/dev/null 2>&1 && [ !
 fi
 
 say ""
-command -v claude >/dev/null 2>&1 && say "Easiest: open Claude Code anywhere and say \"set up Greenware\". It runs everything for you."
-if [ -z "${GREENWARE_NO_START:-}" ] && [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
-  printf 'Or set up here in the terminal now (gw start)? [Y/n] '
-  read -r ans </dev/tty || ans=n
-  case "$ans" in [nN]*) ;; *) "$BIN_DIR/gw" start </dev/tty; exit 0;; esac
+if [ -z "${GREENWARE_NO_START:-}" ] && ! "$BIN_DIR/gw" start --check; then
+  command -v claude >/dev/null 2>&1 && say "Easiest: open Claude Code anywhere and say \"set up Greenware\". It runs everything for you."
+  if [ -t 1 ] && (exec </dev/tty) 2>/dev/null; then
+    printf 'Or set up here in the terminal now (gw start)? [Y/n] '
+    read -r ans </dev/tty || ans=n
+    case "$ans" in [nN]*) ;; *) "$BIN_DIR/gw" start </dev/tty; exit 0;; esac
+  fi
+  say "Or in a terminal: gw start   (the same guided setup)"
 fi
-say "Or in a terminal: gw start   (the same guided setup)"
 [ -n "$NEW_PATH" ] && say "      In this terminal first: export PATH=\"$BIN_DIR:\$PATH\""
 say "Update later with: gw update"
