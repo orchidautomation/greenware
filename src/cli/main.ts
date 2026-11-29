@@ -120,9 +120,11 @@ Usage:
                                     manage the play's own unpublished draft; delete requires --confirm
                                     replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
                                     (a held test run is approved here, never by Verify; it is priced against maxCreditsPerPlay)
-  gw action <client>/<play> --confirm -- <clay command and arguments>
-                                    run a supported gated action as a person in the play's pinned workspace;
-                                    new signals start paused. The action is recorded in your name
+  gw action <client>/<play> --confirm [--acknowledge-unowned <id>] -- <clay command and arguments>
+                                    run a supported gated action as a person in the play's pinned workspace,
+                                    on resources that play owns (--acknowledge-unowned <id> for an id no
+                                    play owns); new signals start paused and new schedules are paused
+                                    right after creation. The action is recorded in your name
   gw retire <client>/<play> [--confirm]
                                     preview owned resources. After unpublishing in Clay, confirm to
                                     archive audiences and hide private fields; shared fields stay in use
@@ -605,7 +607,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
       }
       const { runPersonAction } = await import("../core/actions.ts");
-      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"));
+      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
       if (r.stdout) process.stdout.write(r.stdout);
       if (r.stderr) process.stderr.write(r.stderr);
       return r.exitCode;
