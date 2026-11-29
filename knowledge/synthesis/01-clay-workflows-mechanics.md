@@ -601,7 +601,7 @@ gw clay workflows versions list <wf>                     # published versions (V
 
 ### Verify (spends credits or executes steps)
 
-Full tests run in Verify, within the play's combined data and action credit budget. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
+Full tests run in Verify, and each is priced (estimate times runs) before it starts against the play's hard ceiling on combined data and action credits; unbounded calls are refused. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
 
 ```bash
 # ── 9. Unit checks ────────────────────────────────────────────────────────

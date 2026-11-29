@@ -28,7 +28,7 @@ next: 2 questions are waiting for you → gw questions acme/lookalikes-01
 
 Decompose breaks the idea into a job, a trigger and destinations and matches it to a blueprint. Workflow plays continue to Clarify. Ask for a **saved segment of existing records**, a **reusable workflow function**, a **routine** people run on demand, or a **one-off search** to use a shorter native path instead. Run `gw show <client>/<play> --json` and use `next.review` to find the files for that gate. Rejecting Gate A on either path goes back to Spec; a revised contract needs fresh approval.
 
-For a segment, review the DSL query, its AST filter and the measured count before approving. A missing count is never zero, an out-of-range count or a DSL/AST count or sample mismatch stops Spec (and blocks the save at Gate A), and an existing audience with the same name is not overwritten. If Clay doesn't confirm whether it created the segment, reconcile that name in Clay before trying again. For a function, review the input/output contract at Gate A, then the tested group, snapshot and unverified assertions at Gate B. The new function's ID is in `published.json`; the source workflow stays unpublished. A routine adds `routine.json` at Gate A, and Gate B's approval also covers registering the published function as that routine. For a one-off search, Gate A shows the query, the cap and the preview count (or why it's unknown); approving it runs the search, and the records are in `deliverables/results.json`.
+For a segment, review the DSL query, its AST filter and the measured count before approving. A missing count is never zero, an out-of-range count or a DSL/AST count or sample mismatch stops Spec (and blocks the save at Gate A), and an existing audience with the same name is not overwritten. If Clay doesn't confirm whether it created the segment, approving again lists audiences by that exact name: an audience that matches the counted filter is adopted, none means nothing was created and the save runs again, and several matches stop it for you to clean up in Clay. For a function, review the input/output contract at Gate A, then the tested group, snapshot and unverified assertions at Gate B. The new function's ID is in `published.json`; the source workflow stays unpublished. A routine adds `routine.json` at Gate A, and Gate B's approval also covers registering the published function as that routine. For a one-off search, Gate A shows the query, the cap and the preview count (or why it's unknown); approving it runs the search, and the records are in `deliverables/results.json`.
 
 If Clay holds a function conversion for a second approval, check the source group and snapshot in Clay before deciding that request. Then run `gw retry <client>/<play>` to read back the decision. Greenware won't submit a second conversion when the first result is uncertain. The workspace must have workflow functions enabled.
 
@@ -120,7 +120,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 ## Build, Verify, Audit
 
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, and records the exact snapshot under review (`snapshot.json`).
-- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests within the play's credit budget, and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
+- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) times. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
@@ -139,6 +139,16 @@ gw approve acme/lookalikes-01 --gate B
 ```
 
 Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Above the unverified-share limit, publishing also needs `--accept-unverified "<reason>"`. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+
+### Changing a published workflow
+
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):
+
+```txt
+Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1
+```
+
+Unpublish the old workflow in Clay, then approve. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
 
 ## When a play stops for you
 

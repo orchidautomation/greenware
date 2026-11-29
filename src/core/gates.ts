@@ -16,6 +16,7 @@ import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { draftDrift } from "./freeze.ts";
+import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -111,6 +112,8 @@ export interface GateDecision {
   to?: string;
   waiveGold?: string;
   acceptUnverified?: string;
+  /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
+  ackLive?: string[];
 }
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
@@ -183,6 +186,9 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   if (d.to === "verify" && state.goLive === "done") throw new FactoryError("This is the go-live draft. Reject to Build to restore test mode before running rows.");
   if (d.waiveGold !== undefined && (d.gate !== "A" || d.decision !== "approved" || !d.waiveGold.trim())) throw new FactoryError('--waive-gold "<reason>" applies only to approval at Gate A');
   if (d.acceptUnverified !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptUnverified.trim())) throw new FactoryError('--accept-unverified "<reason>" applies only to approval at Gate B');
+  if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
+    throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
+  }
   const expected = d.approveReplan ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment!) : undefined;
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
   const pending = d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] };
@@ -199,6 +205,7 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   const artifactHash = gateHash(f, ref, d.gate, d.decision === "rejected");
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let tableConsent: Approval["tableConsent"];
+  let acknowledgedLive: Approval["acknowledgedLive"];
   if (d.gate === "A" && d.decision === "approved" && buildsFunction(state.deliverable)) {
     const dir = playDir(f, ref);
     if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError("Client standards changed. Reject Gate A and revise the spec.");
@@ -216,6 +223,17 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
     if (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
     const coverage = gateBCoverage(f, ref);
     if (coverage.requiresAcceptance && !d.acceptUnverified) throw new FactoryError(`Gate B: ${coverage.unverifiedIds.length}/${coverage.total} assertions unverified. Review ${coverage.unverifiedIds.join(", ")} and pass --accept-unverified "<reason>" to publish.`);
+    // Publishing adds a workflow; it never replaces one. Anything of this client's that stays live next to it is the person's call.
+    const siblings = liveSiblingsAtGateB(f, ref);
+    const acked = new Set(d.ackLive ?? []);
+    const open = siblings.filter((s) => !acked.has(s.id));
+    if (open.length) {
+      const them = open.length === 1 ? "it" : "them";
+      throw new FactoryError(
+        `Gate B: ${open.length === 1 ? "another workflow" : "other workflows"} of this client would stay live next to this one: ${open.map(describeSibling).join("; ")}. Greenware cannot unpublish: unpublish ${them} in Clay and approve again, or approve with ${open.map((s) => `--ack-live ${s.id}`).join(" ")} to keep ${them} live.`,
+      );
+    }
+    if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const drift = draftDrift(f, ref, "human");
@@ -231,10 +249,11 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
     fieldBudgetWaiver,
     waiveGold: d.waiveGold?.trim(),
     acceptUnverified: d.acceptUnverified?.trim(),
+    acknowledgedLive,
     tableConsent,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id) }, gateStage);
   // What this play verified or heard from the client becomes precedent for the client's next plays.
   if (state.deliverable === "workflow" && d.gate === "A" && d.decision === "approved") recordPrecedent(f, ref);
   if (d.decision === "approved" && hasPendingRulings(pending)) {

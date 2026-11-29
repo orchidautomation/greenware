@@ -101,6 +101,15 @@ test("stopped needs the person's OK to resume; done has nothing to run", () => {
   expect(nextStep(t!.f, s)).toEqual({ action: "resume", command: `gw retry acme/${s.id}`, needsHuman: true, reason: "a person stopped it (client paused); resume only with their OK" });
   const d = play("document", "done");
   expect(nextStep(t!.f, d)).toMatchObject({ action: "none", command: null, needsHuman: false });
+  expect(renderNext(nextStep(t!.f, d))).toBe("next: done; read deliverables/README.md");
+});
+
+test("done points at gw export only when the built workflow has a [GREENWARE] result node", () => {
+  const d = play("document", "done");
+  const build = (nodes: string[]) => writeFileSync(join(playDir(t!.f, d), "build.json"), JSON.stringify({ workflowId: "wf_1", workflowName: "W", triggerIds: ["trg_1"], nodes: nodes.map((name, i) => ({ id: `n${i}`, name, nodeType: "code" })) }));
+  build(["Score", "[GREENWARE] Play receipt"]);
+  expect(renderNext(nextStep(t!.f, d))).toBe("next: done; read deliverables/README.md");
+  build(["Score", "[GREENWARE] result"]);
   expect(renderNext(nextStep(t!.f, d))).toBe(`next: done; read deliverables/README.md; results: gw export acme/${d.id}`);
 });
 

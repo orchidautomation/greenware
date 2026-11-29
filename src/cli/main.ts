@@ -6,7 +6,7 @@ import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
-import { gateCreditWarning } from "../core/checks.ts";
+import { gateCreditWarning, planEstimate } from "../core/checks.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -81,7 +81,7 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
@@ -117,6 +117,7 @@ Usage:
   gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
                                     manage the play's own unpublished draft; delete requires --confirm
                                     replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
+                                    (a held test run is approved here, never by Verify; it is priced against maxCreditsPerPlay)
   gw action <client>/<play> --confirm -- <clay command and arguments>
                                     run a supported gated action as a person in the play's pinned workspace;
                                     new signals start paused. The action is recorded in your name
@@ -258,7 +259,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     say(`last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
     for (const e of last.errors) say(`  error: ${e}`);
   }
-  say(`credits: ~${play.spend.estimatedCredits === null ? "?" : Math.round(play.spend.estimatedCredits * 10) / 10}/run estimated · ${Math.round(play.spend.actualCredits * 10) / 10} spent in tests · build loops ${play.buildLoops}`);
+  const draftEstimate = play.spend.estimatedCredits === null ? null : Math.round(play.spend.estimatedCredits * 10) / 10;
+  const planned = planEstimate(f, play)?.perRun;
+  const estimate = draftEstimate !== null ? `~${draftEstimate}/run estimated` : planned !== undefined ? `~${planned}/run planned` : "~?/run estimated";
+  say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}`);
   for (const l of nextLines(f, play, nextStep(f, play, run))) say(l);
   return 0;
 }
@@ -617,6 +621,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         to: cmd === "reject" ? p.str("to") : undefined,
         waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+        ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
         allowTables: cmd === "approve" ? p.list("allow-table") : [],
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);

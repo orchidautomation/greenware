@@ -182,7 +182,7 @@ describe("the full factory on the Clay twin", () => {
     // Before Gate B: refused even for the Publish stage; Verify can never approve a publish.
     const r0 = clayx(["approvals", "approve", req], { ...o, stage: "publish" });
     expect(r0.stderr).toContain("Gate B is not approved");
-    expect(clayx(["approvals", "approve", req], { ...o, stage: "verify" }).stderr).toContain("not a test run");
+    expect(clayx(["approvals", "approve", req], { ...o, stage: "verify" }).stderr).toContain("Verify may not approve credit spend");
     expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
   }, 30_000);
 
