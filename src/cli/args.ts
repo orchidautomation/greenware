@@ -74,7 +74,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { boolean: ["json"], positionals: ["<client>/<play>"] },
   answer: { boolean: ["defaults", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
-  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified"], repeatable: ["allow-table"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified"], repeatable: ["allow-table", "ack-live"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
