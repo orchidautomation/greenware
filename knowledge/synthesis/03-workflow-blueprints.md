@@ -36,7 +36,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 | **Write to Audiences** | `upsert-audiences-record` (`CONTACT`/`ACCOUNT`) | Do not add it to Audiences *export* workflows. For segment-triggered enrichment, look records up by `id`. |
 | **Look up in Audiences** | `lookup-in-audiences` | No output schema, returns a list (`records[0]`), cannot create records. |
 | **Enroll in sequence** | `enroll-lead-in-sequence` | `campaignId` must be **static**, so you need one node per sequence. Needs an Audiences `entityId`. **Sends real email.** |
-| **CRM / Slack / sequencer actions** | `clay_action` from the workspace catalog | Verify each with `clay workflows actions list` before naming a provider. If no native action exists, fall back to a webhook out. |
+| **CRM / Slack / sequencer actions** | `clay_action` from the workspace catalog | Verify each with `gw clay workflows actions search "<capability>" --limit 10` before naming a provider. If no native action exists, fall back to a webhook out. |
 
 ### 0.2 House doctrine applied to every card
 
