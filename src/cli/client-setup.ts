@@ -123,18 +123,23 @@ export async function clientLogin(f: Factory, id: string, opts: LoginOptions = {
   return pinClientWorkspace(f, id, { ...opts, log });
 }
 
-/** Everything `gw client research` does: company and workspace research, workspace facts, the function shortlist. */
-export async function researchClient(f: Factory, id: string, opts: { domain?: string; model?: string; skipFunctions?: boolean; log?: Log } = {}): Promise<void> {
+/**
+ * Everything `gw client research` does: company and workspace research, workspace facts, the function shortlist.
+ * Result lines go to `log` (stdout by default); progress goes to `progress` (stderr by default, or `log` when
+ * only `log` is given), so a script reading stdout gets just the result.
+ */
+export async function researchClient(f: Factory, id: string, opts: { domain?: string; model?: string; skipFunctions?: boolean; log?: Log; progress?: Log } = {}): Promise<void> {
   const log = opts.log ?? console.log;
+  const progress = opts.progress ?? opts.log ?? console.error;
   const r = await onboardClient(f, id, {
     domain: opts.domain,
     model: opts.model,
-    log,
+    log: progress,
     onEvent: (type, data) => {
       if (type !== "agent.tool") return;
       const input = (data.input ?? {}) as Record<string, unknown>;
       const what = input.url ?? input.query ?? input.file_path ?? input.pattern ?? "";
-      log(`  · ${String(data.name)} ${String(what).slice(0, 110)}`);
+      progress(`  · ${String(data.name)} ${String(what).slice(0, 110)}`);
     },
   });
   const dir = join(f.root, "clients", id);
@@ -152,20 +157,21 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
   if (note) log(`  ! ${note}`);
   if (!opts.skipFunctions) {
     log("");
-    await runShortlist(f, id, opts.model, false, log);
+    await runShortlist(f, id, opts.model, false, log, progress);
   }
 }
 
-export async function runShortlist(f: Factory, clientId: string, model?: string, force = false, log: Log = console.log): Promise<void> {
+/** `gw client functions`: result lines to `log` (stdout), progress to `progress` (stderr unless a `log` is given). */
+export async function runShortlist(f: Factory, clientId: string, model?: string, force = false, log: Log = console.log, progress: Log = log === console.log ? console.error : log): Promise<void> {
   const { shortlistFunctions } = await import("../core/functions.ts");
   const r = await shortlistFunctions(f, clientId, {
     model,
     force,
-    log,
+    log: progress,
     onEvent: (type, data) => {
       if (type !== "agent.tool") return;
       const input = (data.input ?? {}) as Record<string, unknown>;
-      log(`  · ${String(data.name)} ${String(input.file_path ?? input.pattern ?? "").slice(0, 110)}`);
+      progress(`  · ${String(data.name)} ${String(input.file_path ?? input.pattern ?? "").slice(0, 110)}`);
     },
   });
   log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${r.path}`);
