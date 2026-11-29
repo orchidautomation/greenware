@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
+import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
@@ -115,6 +115,19 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
   }
 }
 
+/** Every audience of one entity type whose trimmed, case-folded name is nameKey. */
+function audiencesNamed(options: ClayCallOptions, entity: string, nameKey: string) {
+  const found: { id: string; name: string }[] = [];
+  for (const data of pages((cursor) => {
+    const page = ListPage.safeParse(call(options, ["audiences", "list", "--entity-type", entity, ...cursor]));
+    if (!page.success) throw new FactoryError("Clay did not return a valid audiences list; cannot check for duplicate segment names.");
+    return page.data;
+  })) {
+    found.push(...data.filter((a) => a.name.trim().toLowerCase() === nameKey));
+  }
+  return found;
+}
+
 const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()) });
 const Claim = z.object({ intent: z.string(), id: z.string().min(1).optional() });
 
@@ -143,14 +156,8 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
   }
   const reservation = { play: binding.play, workspace: binding.workspace, mode: binding.mode, name: contract.name, intent };
   for (const entity of ["companies", "people"]) {
-    for (const data of pages((cursor) => {
-      const page = ListPage.safeParse(call(options, ["audiences", "list", "--entity-type", entity, ...cursor]));
-      if (!page.success) throw new FactoryError("Clay did not return a valid audiences list; cannot check for duplicate segment names.");
-      return page.data;
-    })) {
-      if (data.some((a) => a.name.trim().toLowerCase() === nameKey && a.id !== claim?.id)) {
-        throw new FactoryError(`An audience named "${contract.name}" already exists. Choose a new segment name; no audience was changed.`);
-      }
+    if (audiencesNamed(options, entity, nameKey).some((a) => a.id !== claim?.id)) {
+      throw new FactoryError(`An audience named "${contract.name}" already exists. Choose a new segment name; no audience was changed.`);
     }
   }
   let result: unknown;
@@ -165,11 +172,26 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
       throw new FactoryError(`Another approval reserved segment "${contract.name}". No create was sent.`);
     }
     const r = clayx(["audiences", "create", "--entity-type", contract.entityType, "--name", contract.name, "--filter", JSON.stringify(contract.filter)], { ...options, engineSegmentSave: true });
-    if (r.exitCode !== 0) {
-      if ([2, 3, 4, 77].includes(r.exitCode)) rmSync(path, { force: true });
-      throw new FactoryError(`Segment creation failed (exit ${r.exitCode}): ${r.stderr.trim()}. Nothing was approved.`);
+    if (r.exitCode === 0) result = r.json;
+    else {
+      const failed = `Segment creation failed (exit ${r.exitCode}): ${r.stderr.trim()}`;
+      if (definitelyNotAccepted(r)) {
+        rmSync(path, { force: true });
+        throw new FactoryError(`${failed}. Nothing was approved.`);
+      }
+      const named = audiencesNamed(options, contract.entityType, nameKey);
+      if (named.length > 1) throw new FactoryError(`${failed}. Clay now holds ${named.length} audiences named "${contract.name}" (${named.map((a) => a.id).join(", ")}); remove the extras in Clay, then approve again. No create was retried.`);
+      if (!named.length) {
+        rmSync(path, { force: true });
+        throw new FactoryError(`${failed}. Clay has no audience named "${contract.name}", so nothing was created. Nothing was approved.`);
+      }
+      result = call(options, ["audiences", "get", named[0]!.id]);
+      const exact = SavedAudience.safeParse(result);
+      if (!exact.success || exact.data.name !== contract.name || exact.data.entityType !== contract.entityType || canonical(exact.data.filter) !== canonical(contract.filter)) {
+        rmSync(path, { force: true });
+        throw new FactoryError(`${failed}. An audience named "${contract.name}" (${named[0]!.id}) exists in Clay but isn't the counted segment; it wasn't changed. Choose a new segment name.`);
+      }
     }
-    result = r.json;
   }
   const saved = SavedAudience.safeParse(result);
   if (!saved.success || saved.data.name !== contract.name || saved.data.entityType !== contract.entityType ||

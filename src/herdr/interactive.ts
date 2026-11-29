@@ -7,6 +7,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
@@ -148,6 +149,22 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         const coverage = gate === "B" && play.deliverable === "workflow" ? gateBCoverage(f, play) : null;
         const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${coverage.unverifiedIds.join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) continue;
+        let ackLive: string[] | undefined;
+        if (gate === "B" && play.deliverable === "workflow") {
+          let live: ReturnType<typeof liveSiblingsAtGateB>;
+          try {
+            live = liveSiblingsAtGateB(f, play);
+          } catch (e) {
+            console.log((e as Error).message);
+            continue;
+          }
+          if (live.length) {
+            for (const s of live) console.log(`Still published next to this play's workflow: ${describeSibling(s)}`);
+            const keep = ((await r.question("Greenware can't unpublish. Unpublish in Clay and approve again, or type keep to approve with these still live (blank = wait) › ")) ?? "").trim().toLowerCase();
+            if (keep !== "keep") continue;
+            ackLive = live.map((s) => s.id);
+          }
+        }
         if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
           console.log("Table use was not approved; leaving Gate A open.");
           continue;
@@ -156,9 +173,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables });
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables, ackLive });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables });
+        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables, ackLive });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();
