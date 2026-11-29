@@ -1,5 +1,7 @@
 # The docs project (greenware-docs) deploys from the repo root with Root Directory docs-site.
 # Leave out what the docs build never reads. Keep .git: the Ignored Build Step runs git diff.
+# This file also applies to greenware-sh (Root Directory site), so never list /site here:
+# that ships greenware.sh empty and `curl greenware.sh | sh` returns 404.
 /.claude-plugin
 /.github
 /.agent-artifacts
@@ -11,7 +13,6 @@
 /knowledge
 /prompts
 /scripts
-/site
 /src
 /test
 /node_modules
