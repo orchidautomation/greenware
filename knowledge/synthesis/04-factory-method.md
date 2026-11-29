@@ -97,7 +97,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 
 - **Role:** clarifier, strong tier.
 - **Inputs:** `brief.md`, the question bank (section 3), the client pack, and a free *pre-read* of read-only sources. The pre-read uses the same commands as Research but only for the questions in the bank.
-- **Outputs:** `questions.md` with at most five blocking questions per round. Each question has a recommended default, its options and "what changes if you pick another". The file also lists the auto-answered items with their sources, and assumptions waiting for Gate A. The questions go up as one Linear comment.
+- **Outputs:** `questions.md` with every P0 question it couldn't answer itself, plus at most five P1/P2 questions per round. Each question has a recommended default, its options and "what changes if you pick another". The file also lists the auto-answered items with their sources, and assumptions waiting for Gate A. The questions go up as one Linear comment.
 - **Done when:** no P0 item is unknown, and every P1 item is either answered or turned into an explicit assumption.
 - **Tools:** Read, Linear comment, read-only `clay` (see Research).
 - **Failures:** `needs-clarification` (waiting on a human); `manual` when only the client's stakeholder can answer, in which case the question goes into `deliverables/client-questions.md` for the account lead.

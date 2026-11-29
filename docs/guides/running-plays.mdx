@@ -68,18 +68,18 @@ If the agent misread the idea, correct the reading while Clarify waits on you:
 gw answer acme/lookalikes-01 reading "Daily, not weekly; results go to a Salesforce task, not an audience"
 ```
 
-When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
+When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
 ## Gate A
 
 Gate A is where you approve the plan before anything is built:
 
 ```txt
-acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · requirements: 2 verified · 1 inferred · 1 guesses · 0 blocked
+acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · requirements: 2 verified · 1 inferred · 1 guesses · 0 blocked · 2 assumed answers to check (gw show acme/lookalikes-01)
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
-Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd` and `prereqs.json`. `gw show acme/lookalikes-01` lists what's there and what's next. Then:
+Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd` and `prereqs.json`. `gw show acme/lookalikes-01` lists what's there and what's next, including every answer Clarify assumed instead of asking you: `assumed: <answer> (default)`, or `(agent)` when it found the answer in your client context or Clay. To change one, reject with it, for example `gw reject acme/lookalikes-01 --gate A --comment "Q4: route to the account owner's manager"`; Plan replans with your answer. Then:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A

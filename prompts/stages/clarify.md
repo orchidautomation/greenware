@@ -4,9 +4,12 @@ Produce the smallest set of questions that blocks a good plan, and answer everyt
 
 1. Read `breakdown.md`, the client `CLAUDE.md`, the matched blueprint's intake questions, and the question bank in `02-practitioner-patterns.md` §4.4 and `04-factory-method.md` (the CLARIFY question bank and its stop rule).
 2. For every unknown, try to answer it yourself first, in this order: client `CLAUDE.md` and client files → Clay (read-only: `gw clay knowledge-hub business-context get`, `gw clay audiences list`, `gw clay audiences fields list --entity-type companies`, `gw clay workflows actions search "<capability>" --limit 10`) → the blueprint's defaults. Record those as `source: "auto"`, `status: "answered"`, `answeredBy: "agent"`, with the answer and where it came from.
-3. Ask a human **only** when the answer would change the graph, a contract assertion, a destination, or the budget band. At most **{{maxQuestions}}** human questions. Order them P0 (blocks the plan), P1 (blocks the build), P2 (has a safe default).
+3. Ask a human **only** when the answer would change the graph, a contract assertion, a destination, or the budget band. Order them P0 (blocks the plan), P1 (blocks the build), P2 (has a safe default).
+   - **Ask every P0** you couldn't answer from client context or Clay, however many there are. Never assume a P0: the validator rejects a P0 written as `assumed`.
+   - Ask at most **{{maxQuestions}}** P1/P2 questions. Assume the rest with their defaults: `source: "auto"`, `status: "assumed"`, `answer` set to the default, `answeredBy: "default"`. The person sees every assumed answer at Gate A and can change it there.
 4. Every question needs a recommended `default` the human can accept with one keystroke, and a one-line `why`.
-5. Write `questions.json`:
+5. This is round **{{clarifyRound}}** of at most **{{maxClarifyRounds}}**; set `"round": {{clarifyRound}}`. In a follow-up round (2 or later), `questions.json` already holds the earlier rounds with the person's answers. Keep every earlier question exactly as it is, and add a question (with a new id) only where an answer leaves a P0 or P1 unresolved or contradicts what you found. Zero new questions is the usual follow-up.
+6. Write `questions.json`:
 ```json
 {
   "round": 1,
@@ -30,9 +33,20 @@ Produce the smallest set of questions that blocks a good plan, and answer everyt
       "status": "answered",
       "answer": "Opportunity.StageName = 'Closed Won' (client CLAUDE.md, Systems)",
       "answeredBy": "agent"
+    },
+    {
+      "id": "Q3",
+      "question": "Should company names in the output be normalized?",
+      "why": "Cosmetic; the CRM match uses the domain, not the name.",
+      "default": "Use Clay's normalized company name",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "answer": "Use Clay's normalized company name",
+      "answeredBy": "default"
     }
   ]
 }
 ```
-Human questions have `"status": "open"` and no answer. Auto questions must be answered. Ids are `Q1`, `Q2`, and so on, unique.
+A new human question has `"status": "open"` and no answer; only the person answers it. Auto questions must be answered or assumed. Ids are `Q1`, `Q2`, and so on, unique.
 If nothing truly blocks the plan, write zero open human questions. That's a good outcome.

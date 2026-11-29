@@ -4,6 +4,7 @@ import { checkStandards } from "./standards.ts";
 import { planFieldBudget } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
+import { lastRound } from "./questions.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join } from "node:path";
 import type { z } from "zod";
@@ -277,13 +278,30 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (q) {
         const ids = q.questions.map((x) => x.id);
         if (new Set(ids).size !== ids.length) errors.push("questions.json: question ids must be unique");
-        const human = q.questions.filter((x) => x.source === "human" && x.status === "open");
-        if (human.length > config.maxQuestionsPerRound) {
-          errors.push(`questions.json: ${human.length} open human questions; the limit per round is ${config.maxQuestionsPerRound}. Keep only what blocks the plan; assume the rest with defaults.`);
+        // Every P0 is asked; the per-round limit applies to the P1/P2 questions only.
+        const capped = q.questions.filter((x) => x.source === "human" && x.status === "open" && x.priority !== "P0");
+        if (capped.length > config.maxQuestionsPerRound) {
+          errors.push(`questions.json: ${capped.length} open human questions at P1/P2; the limit per round is ${config.maxQuestionsPerRound} (P0s are always asked and don't count). Assume the rest with their defaults (source auto, status assumed, answeredBy default).`);
         }
+        const before = lastRound(dir);
+        const round = (before?.round ?? 0) + 1;
+        if (q.round !== round) errors.push(`questions.json: round is ${q.round}; this is round ${round}`);
         for (const x of q.questions) {
           if (x.source === "auto" && x.status === "open") errors.push(`questions.json: ${x.id} is source=auto but still open; answer it or mark it human`);
           if (x.status !== "open" && !x.answer) errors.push(`questions.json: ${x.id} is ${x.status} but has no answer`);
+          if (x.priority === "P0" && x.source === "auto" && x.status === "assumed") {
+            errors.push(`questions.json: ${x.id} is a P0 you assumed; every P0 is asked: make it a human question (status open), or answer it from client context or Clay and say where the answer came from`);
+          }
+          if (x.source === "human" && x.status !== "open" && !before?.questions.some((b) => b.id === x.id && b.status !== "open")) {
+            errors.push(`questions.json: ${x.id} is a human question marked ${x.status}; only the person answers those, so leave it open`);
+          }
+        }
+        for (const b of before?.questions ?? []) {
+          if (b.source !== "human" || b.status === "open") continue;
+          const now = q.questions.find((x) => x.id === b.id);
+          if (now?.status !== b.status || now.answer !== b.answer || now.answeredBy !== b.answeredBy) {
+            errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was`);
+          }
         }
       }
       break;

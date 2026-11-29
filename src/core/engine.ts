@@ -10,7 +10,7 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson } from "./fsutil.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -236,8 +236,10 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const gold = missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
     const request = loadPrereqs(dir)?.fieldBudgetRequest;
+    const assumed = assumedAnswers(loadQuestions(f, moved)).length;
     const notes = [
       message,
+      assumed && `${assumed} assumed answer${assumed === 1 ? "" : "s"} to check (gw show ${refString(moved)})`,
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
@@ -297,7 +299,9 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     play = savePlay(f, { ...play, clarifyRounds: play.clarifyRounds + 1 });
     const open = openQuestions(loadQuestions(f, play));
     if (open.length > 0) {
-      return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you`);
+      const max = f.config.maxClarifyRounds;
+      const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
+      return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
     }
   }
   if (play.stage === "research") renderRequirementsFiles(dir);
@@ -536,7 +540,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
     ],
   });
-  play = setStatus(f, play, "running", `${def.title} (attempt ${attempt})`);
+  const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
+  play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);
   appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
 
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -681,16 +686,28 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  const freshRounds = from === "decompose" || from === "clarify";
+  if (freshRounds) clearRounds(playDir(f, play));
   const kept = play.attempts.filter((a) => a.stage !== stage || a.outcome === "success");
-  return setStatus(f, { ...play, stage, attempts: kept, buildLoops: 0 }, "ready", `Retrying ${stageDef(stage).title}`);
+  return setStatus(f, { ...play, stage, attempts: kept, buildLoops: 0, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}`);
 }
 
-/** Resume a clarify stage whose questions have all been answered: move on without re-running it. */
+/**
+ * Resume a clarify stage whose questions have all been answered. Clarify runs another round (up to
+ * maxClarifyRounds) when the person answered in their own words, so it can follow up on those answers;
+ * otherwise the play moves on without re-running it. Null means Clarify runs now.
+ */
 function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
   if (play.stage !== "clarify") return null;
   if (lastAttempt(play)?.outcome !== "needs_clarification") return null;
-  if (openQuestions(loadQuestions(f, play)).length) return null;
-  return moveOn(f, play);
+  const q = loadQuestions(f, play);
+  if (openQuestions(q).length) return null;
+  const dir = playDir(f, play);
+  if (lastRound(dir)?.round === play.clarifyRounds) return null; // the follow-up round already started
+  if (play.clarifyRounds >= f.config.maxClarifyRounds || !newPersonAnswers(dir, q).length) return moveOn(f, play);
+  startFollowUpRound(f, play);
+  return null;
 }
 
 /**

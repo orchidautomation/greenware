@@ -26,7 +26,7 @@ If the ask is for a **saved segment**, the factory checks the proposed filter's 
 
 ## Why
 
-- **Asks only what blocks the plan.** At most 5 questions, each with a recommended default you can accept with one key.
+- **Asks only what blocks the plan.** Every question that changes the plan, plus at most 5 smaller ones, each with a recommended default you can accept with one key. Gate A shows every answer it assumed.
 - **Agents propose, the engine verifies.** Deterministic code checks every stage's output, never an LLM.
 - **The verifier is independent.** It never sees the builder's reasoning, and only it can read your holdout data. Failures go back to Build with a fix list.
 - **Safe by construction.** Every Clay call goes through `clayx`: permissions per stage, scoped workflow writes, one client per login per workspace, a per-play data and action credit budget, a ledger of every call, and publish only with Gate B approval of the current snapshot.

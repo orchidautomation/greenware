@@ -4,8 +4,8 @@
 schema: greenware.factory/v1
 runner: herdr                # each client a Herdr workspace, each play a tab; cron can still use GW_RUNNER=headless
 clay: live
-maxClarifyRounds: 2
-maxQuestionsPerRound: 5
+maxClarifyRounds: 2          # a second round follows up on the answers you type
+maxQuestionsPerRound: 5      # P1/P2 questions a round; every P0 is asked
 maxStageAttempts: 2
 maxBuildLoops: 3
 maxCreditsPerPlay: 250       # per play, for every client in this factory

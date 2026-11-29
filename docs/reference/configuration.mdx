@@ -45,8 +45,8 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | `schema` | `greenware.factory/v1` | Required, exactly this value |
 | `runner` | `headless` | How stages run: `headless` (`claude -p`), `herdr` (live panes) or `scripted` (fixtures). See [runners](/concepts#runners). `GW_RUNNER` overrides it |
 | `clay` | `live` | `live` uses the real Clay CLI; `twin` uses the [twin](/concepts#twin). `GW_CLAY` overrides it |
-| `maxClarifyRounds` | `2` | Rounds of questions Clarify may ask before it must plan with what it has |
-| `maxQuestionsPerRound` | `5` | Questions per Clarify round |
+| `maxClarifyRounds` | `2` | Clarify rounds per play. A round after the first follows up on answers you typed (taking defaults doesn't start one). The last round says it's the last; after it the play goes on to Research. `1` keeps Clarify to a single round |
+| `maxQuestionsPerRound` | `5` | P1/P2 questions per Clarify round; Clarify assumes the rest with their defaults and shows them at Gate A. P0 questions are always asked and don't count |
 | `maxStageAttempts` | `2` | Attempts per stage; an invalid artifact gets one retry with the validation errors, then the play goes to `manual` |
 | `maxBuildLoops` | `3` | Verify/Audit build loops and Gate B rejections share this limit. Reaching it stops the play for a person. |
 | `maxUnverifiedShare` | `0.3` | Fraction from 0 through 1. Gate B requires a separate reason to approve when the unverified fraction is **above** this value. |

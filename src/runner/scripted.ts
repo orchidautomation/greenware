@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "../core/factory.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -15,10 +15,26 @@ export class ScriptedRunner implements Runner {
   constructor(private readonly scenario = process.env.GW_SCENARIO ?? "lookalikes") {}
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
-    const src = join(SCRIPTED_DIR, this.scenario, ctx.stage);
+    let src = join(SCRIPTED_DIR, this.scenario, ctx.stage);
+    // A scenario that records only some stages names the scenario that plays the rest in its `base` file.
+    const base = join(SCRIPTED_DIR, this.scenario, "base");
+    if (!existsSync(src) && existsSync(base)) src = join(SCRIPTED_DIR, readFileSync(base, "utf8").trim(), ctx.stage);
     if (!existsSync(src)) return { ok: false, error: `no scripted fixture for ${this.scenario}/${ctx.stage}` };
+    // A Clarify follow-up round plays clarify/round-<n>/ when the scenario records one; otherwise it asks
+    // nothing new and keeps the person's answers.
+    const round = ctx.play.clarifyRounds + 1;
+    if (ctx.stage === "clarify" && round > 1) {
+      src = join(src, `round-${round}`);
+      if (!existsSync(src)) {
+        const file = join(ctx.dir, "questions.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), round }, null, 2));
+        ctx.onEvent?.("agent.tool", { name: "Write", input: { file_path: "questions.json" } });
+        ctx.onEvent?.("agent.result", { ok: true, scripted: true });
+        return { ok: true, sessionId: `scripted-${ctx.stage}-${ctx.attempt}` };
+      }
+    }
     for (const name of readdirSync(src)) {
-      if (name === "script.ts") continue;
+      if (name === "script.ts" || /^round-\d+$/.test(name)) continue;
       cpSync(join(src, name), join(ctx.dir, name), { recursive: true });
       ctx.onEvent?.("agent.tool", { name: "Write", input: { file_path: name } });
     }

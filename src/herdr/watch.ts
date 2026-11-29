@@ -6,7 +6,7 @@ import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, readingLines, refString } from "../core/play.ts";
-import { loadQuestions, openQuestions } from "../core/questions.ts";
+import { assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { gateArtifacts, pendingRulings } from "../core/gates.ts";
@@ -102,6 +102,13 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     lines.push(`${c.bold}Questions for you${c.reset}`);
     for (const q of open) lines.push(`  ${c.cyan}${q.id}${c.reset} [${q.priority}] ${q.question}`, `     ${c.dim}default: ${q.default}${c.reset}`);
     lines.push(`  ${c.dim}answer: gw answer ${refString(play)} Q1 "…"   ·   accept defaults: gw answer ${refString(play)} --defaults${c.reset}`, "");
+  }
+  const assumed = assumedAnswers(loadQuestions(f, play));
+  const change = changeAssumed(play);
+  if (assumed.length && change) {
+    lines.push(`${c.bold}Assumed answers${c.reset} ${c.dim}(defaults and the agent's own answers)${c.reset}`);
+    for (const x of assumed) lines.push(`  ${assumedLine(x)}`);
+    lines.push(`  ${c.dim}change one: ${change}${c.reset}`, "");
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) {
