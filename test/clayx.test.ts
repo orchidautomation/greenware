@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import {
@@ -14,7 +14,8 @@ import {
   EXIT_WORKSPACE,
   factoryAudiences,
 } from "../src/clay/clayx.ts";
-import { clientDir, loadClient } from "../src/core/factory.ts";
+import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
+import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
@@ -602,3 +603,89 @@ describe("Clay call time limit", () => {
   });
 });
 
+describe("resolveClayTarget", () => {
+  const err = (fn: () => unknown): ClayTargetError => {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof ClayTargetError) return e;
+      throw e;
+    }
+    throw new Error("expected a ClayTargetError");
+  };
+
+  test("one client, no env: that client, as a person", () => {
+    t = tempFactory();
+    const r = resolveClayTarget(t.f, {});
+    expect(r.client.id).toBe("acme");
+    expect(r.stage).toBe("human");
+    expect(r.play).toBeUndefined();
+  });
+
+  test("an unknown or miscased GW_STAGE is refused, never downgraded to human", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    for (const s of ["Research", "reserch", "VERIFY"]) {
+      const e = err(() => resolveClayTarget(t.f, { GW_STAGE: s, GW_PLAY: `acme/${play.id}` }));
+      expect(e.code).toBe("unknown_stage");
+      expect(e.message).toContain("research");
+    }
+  });
+
+  test("a stage without GW_PLAY is refused (no play means no budget); human needs none", () => {
+    t = tempFactory();
+    expect(err(() => resolveClayTarget(t.f, { GW_STAGE: "verify" })).code).toBe("stage_without_play");
+    expect(resolveClayTarget(t.f, { GW_STAGE: "human" }).stage).toBe("human");
+    const play = createPlay(t.f, "acme", "lookalikes");
+    expect(resolveClayTarget(t.f, { GW_STAGE: "verify", GW_PLAY: `acme/${play.id}` })).toMatchObject({ stage: "verify", play: { client: "acme", id: play.id }, client: { id: "acme" } });
+  });
+
+  test("several clients and none named is client_ambiguous; --client beats GW_CLIENT; unknown ids are refused", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const e = err(() => resolveClayTarget(t.f, {}));
+    expect(e.code).toBe("client_ambiguous");
+    expect(e.details.clients).toEqual(["acme", "beta"]);
+    expect(e.details.hint).toContain("gw clay --client <id>");
+    expect(e.details.hint).toContain("GW_CLIENT=<id>");
+    expect(resolveClayTarget(t.f, { GW_CLIENT: "beta" }).client.id).toBe("beta");
+    expect(resolveClayTarget(t.f, { GW_CLIENT: "beta" }, { client: "acme" }).client.id).toBe("acme");
+    expect(err(() => resolveClayTarget(t.f, { GW_CLIENT: "gamma" })).code).toBe("unknown_client");
+    expect(err(() => resolveClayTarget(t.f, {}, { client: "../acme" })).code).toBe("unknown_client");
+  });
+
+  test("GW_PLAY decides the client: a different client is a mismatch; a bad or missing play is refused", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const play = createPlay(t.f, "acme", "lookalikes");
+    expect(resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}` }).client.id).toBe("acme");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}`, GW_CLIENT: "beta" })).code).toBe("client_mismatch");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "acme/nope" })).code).toBe("unknown_play");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "not a ref" })).code).toBe("invalid_play");
+  });
+
+  test("a factory with no clients says how to add one", () => {
+    t = tempFactory();
+    rmSync(join(t.f.root, "clients", "acme"), { recursive: true });
+    expect(err(() => resolveClayTarget(t.f, {})).code).toBe("no_client");
+  });
+
+  test("errors render as the clayx {error:{code,message,details}} line: 77 for stage problems, 2 for client choice", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const amb = renderClayTargetError(err(() => resolveClayTarget(t.f, {})));
+    expect(amb.exitCode).toBe(2);
+    expect(JSON.parse(amb.stderr)).toMatchObject({ error: { code: "client_ambiguous", details: { retryable: true, clients: ["acme", "beta"] } } });
+    expect(amb.stderr.endsWith("\n")).toBe(true);
+    const stage = renderClayTargetError(err(() => resolveClayTarget(t.f, { GW_STAGE: "Research" })));
+    expect(stage.exitCode).toBe(EXIT_DENIED);
+    expect(JSON.parse(stage.stderr).error.code).toBe("unknown_stage");
+  });
+
+  test("splitClientFlag takes only a leading --client", () => {
+    expect(splitClientFlag(["--client", "beta", "whoami"])).toEqual({ client: "beta", rest: ["whoami"] });
+    expect(splitClientFlag(["--client=beta", "whoami"])).toEqual({ client: "beta", rest: ["whoami"] });
+    expect(splitClientFlag(["workflows", "list", "--client", "x"])).toEqual({ rest: ["workflows", "list", "--client", "x"] });
+    expect(() => splitClientFlag(["--client"])).toThrow(ClayTargetError);
+  });
+});
