@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { Breakdown, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
