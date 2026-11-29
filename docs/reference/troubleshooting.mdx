@@ -70,7 +70,15 @@ gw client suppression acme customers --csv customers.csv
 
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs. Raise it in `factory.yaml` if the spend is expected, then `gw retry`.
+The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself or raise the ceiling knowingly.
+
+### `approval_requires_person` (exit 77)
+
+Clay is holding a test run for approval and Verify may not approve credit spend. Approve the held run yourself: `gw test-data <client>/<play> run --approve <aar_id>` (the error and Verify's notes name the id), then `gw retry <client>/<play>` so Verify cites the finished runs.
+
+### `go_live_no_spend` (exit 77)
+
+A test run, node test or seeding was tried during the go-live pass. The draft is in production mode, so the call is refused. To test again, reject Gate B to Build.
 
 ### `stage_permission_denied` (exit 77)
 
