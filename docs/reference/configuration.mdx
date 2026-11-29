@@ -36,7 +36,7 @@ herdr:
   maestro: true
 ```
 
-The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out takes its default. An invalid file stops every command with `factory.yaml in <root> is invalid: …`. Stage agents can't read or edit `factory.yaml`.
+The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out takes its default. An invalid file stops every command with `factory.yaml in <root> is invalid: …`. A key the schema doesn't know is invalid too, with the nearest valid one named, so a misspelled cap can't silently leave the default in force: `maxCreditPerPlay: 50` stops with `unknown key "maxCreditPerPlay"; did you mean "maxCreditsPerPlay"?`. The retired `agents.mcpStages` is still accepted and ignored; `gw doctor` names it so you can delete it. Stage agents can't read or edit `factory.yaml`.
 
 ### Top level
 
@@ -51,7 +51,7 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | `maxBuildLoops` | `3` | Verify/Audit build loops and Gate B rejections share this limit. Reaching it stops the play for a person. |
 | `maxUnverifiedShare` | `0.3` | Fraction from 0 through 1. Gate B requires a separate reason to approve when the unverified fraction is **above** this value. |
 | `minRealRowsPerAssertion` | `3` | Positive integer. Distinct real rows that must have completed the assertion's approved path node before Verify can pass it. |
-| `maxCreditsPerPlay` | `500` | Ceiling on the sum of metered Clay data and action credits for the play's tests. Once settled spend reaches it, clayx refuses new spend (`budget_exhausted`). Clay reports final cost after execution, so in-flight runs can take the total past the cap. |
+| `maxCreditsPerPlay` | `500` | Hard ceiling on the sum of Clay data and action credits for the play's tests. clayx refuses any spend call whose estimate (`estimate-credits` times the runs it starts) could cross what is left, counting unfinished runs at their estimate (`budget_would_exceed`), refuses calls it can't bound (`budget_unbounded`) or can't meter or price (`budget_unverifiable`), and refuses everything once settled spend reaches it (`budget_exhausted`). An estimate is Clay's own forecast, so actual credits can differ from it, but a call is never started on a guess that already crosses the cap. |
 | `maxSearchResultsPerPlay` | `1000` | Most records a one-off search play may page out of Clay Search. Each record counts against the workspace's results quota |
 | `maxNewFieldsPerPlay` | `5` | Number of new Audiences fields a play may create across people and companies without an [explicit Gate A waiver](/reference/cli#gw-approve). Reusing an existing compatible field does not spend another slot |
 
@@ -115,6 +115,7 @@ Until `onboarding` is set, client research keeps reading an older `agents.effort
 | Key | Default | What it does |
 | --- | --- | --- |
 | `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools client onboarding may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Leave out connectors that send or write (mail, LinkedIn, CRM). Play stages never load MCP; the old `agents.mcpStages` setting has no effect. |
+| `agents.stageTimeoutMs` | `2700000` (45 min) | How long a headless stage agent (`claude -p`) may run before the engine stops it and blocks the stage; `gw retry` runs it again. Herdr stages use `herdr.stageTimeoutMs` |
 | `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per agent: see [models and effort](#models-and-effort) |
 
 ### herdr
@@ -156,11 +157,11 @@ clayConfigHome: .clay
 | Variable | What it does |
 | --- | --- |
 | `GW_HOME` | The factory root to use, instead of searching up from the current folder or the remembered factory |
-| `GW_RUNNER` | Override `runner` for this command: `headless`, `herdr` or `scripted` |
-| `GW_CLAY` | Override `clay` for this command: `live` or `twin` |
+| `GW_RUNNER` | Override `runner` for this command: `headless`, `herdr` or `scripted`; any other value is an error (exit 2) |
+| `GW_CLAY` | Override `clay` for this command: `live` or `twin`; any other value is an error (exit 2) |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
 | `GW_TWIN_RUN_TICKS` | Twin only: how many later reads a new workflow run stays pending or running for (default 0, runs finish at once). The `runTicks` setting in `.greenware/twin/config.json` wins |
-| `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess |
+| `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess. Stage agents and Herdr panes get their play's client here whatever your shell exported, so an exported `GW_CLIENT` never reaches them |
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
 | `GREENWARE_STATE_DIR` | Per-user state: the remembered factory, the demo factory and the Clay CLI install (default `~/.greenware`) |
 | `GW_CLAUDE_BIN` | The Claude Code binary (default `claude`) |

@@ -41,6 +41,27 @@ if ! command -v bun >/dev/null 2>&1; then
   export PATH="$HOME/.bun/bin:$PATH"
 fi
 
+# Plays with a live run hold a lease in <factory>/.greenware/locks (pid and host in the file). Their engines and
+# stage agents read prompts and call gw from $DEST, so swapping it in place would change the code under them.
+STATE="${GREENWARE_STATE_DIR:-$HOME/.greenware}"
+FACTORY="$(cat "$STATE/factory" 2>/dev/null || true)"
+if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; then
+  RUNNING=""
+  THIS_HOST="$(hostname 2>/dev/null || true)"
+  for lock in "$FACTORY"/.greenware/locks/*.lock; do
+    [ -f "$lock" ] || continue
+    pid="$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lock" | head -n 1)"
+    host="$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
+    [ -n "$pid" ] && [ "$host" = "$THIS_HOST" ] && kill -0 "$pid" 2>/dev/null || continue
+    play="$(basename "$lock" .lock)"
+    play="${play%.build-test}"
+    RUNNING="$RUNNING
+  ${play%%--*}/${play#*--} (pid $pid)"
+  done
+  [ -z "$RUNNING" ] || die "not while plays are running; the new code would replace what they run on:$RUNNING
+Let them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment \"<why>\"), then run this again."
+fi
+
 # 2. The release
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

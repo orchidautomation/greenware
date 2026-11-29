@@ -9,6 +9,7 @@ import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
+import known from "../src/clay/commands.json" with { type: "json" };
 import { tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -122,6 +123,7 @@ function fakeClay() {
   writeFileSync(executable, `#!${process.execPath}
 import { ClayTwin } from ${JSON.stringify(join(import.meta.dir, "../src/clay/twin.ts"))};
 const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log(${JSON.stringify(known.version)}); process.exit(0); }
 const responses = await Bun.file(${JSON.stringify(override)}).json();
 const key = Object.keys(responses).find((k) => args.join(" ").startsWith(k));
 if (key) { const r = responses[key]; console.log(JSON.stringify(r.out)); console.error(JSON.stringify(r.err)); process.exit(r.code || 0); }

@@ -11,7 +11,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { stageDisallowedTools } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -30,7 +30,7 @@ describe("clayx: --help can't smuggle a real command", () => {
     t = tempFactory();
     const argvLog = join(t.f.root, "clay-argv.log");
     const fake = join(t.f.root, "fake-clay");
-    writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${argvLog}"\nif [ "$1" = whoami ]; then echo '{"workspace":{"id":"ws_demo"}}'; else echo '{}'; fi\n`);
+    writeFileSync(fake, `#!/usr/bin/env bash\n${CLAY_VERSION_LINE}\nprintf '%s\\n' "$@" > "${argvLog}"\nif [ "$1" = whoami ]; then echo '{"workspace":{"id":"ws_demo"}}'; else echo '{}'; fi\n`);
     chmodSync(fake, 0o755);
     process.env.GW_CLAY_BIN = fake;
     try {
@@ -182,16 +182,17 @@ test("stage agents can't write feedback/, which later stages obey as the person'
   expect(rules).toContain(`Edit(/${playDir(t.f, play)}/feedback/**)`);
 });
 
-test("spend is metered before every spend command, even when the agent never polls its runs", () => {
+test("spend is metered after every spend command and before the next, even when the agent never polls its runs", () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes");
   const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "twin" as const };
   const wf = (clayx(["workflows", "create"], o).json as { id: string }).id;
   const trig = clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], o).json as { workflowNodeId: string };
   clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Enrich", tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }], incomingEdges: [{ sourceNode: trig.workflowNodeId }] })], o);
-  clayx(["workflows", "test-data", "seed", wf], o);
-  clayx(["workflows", "test-data", "run", wf], o); // never followed by runs get
-  expect(loadPlay(t.f, play).spend.actualCredits).toBe(0);
-  clayx(["workflows", "test-data", "run", wf], o); // the next spend command meters the earlier runs first
-  expect(loadPlay(t.f, play).spend.actualCredits).toBeGreaterThan(0);
+  const rows = (clayx(["workflows", "test-data", "seed", wf], o).json as { data: { id: string }[] }).data.map((r) => r.id).join(",");
+  expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // never followed by runs get
+  const first = loadPlay(t.f, play).spend.actualCredits;
+  expect(first).toBeGreaterThan(0); // metered right after the call
+  expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // and the next spend command meters whatever is left first
+  expect(loadPlay(t.f, play).spend.actualCredits).toBe(first * 2);
 });
