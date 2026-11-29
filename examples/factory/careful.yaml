@@ -1,6 +1,6 @@
 # Careful profile: more thinking where judgment matters (spec, plan, verify, audit), a modest credit
 # ceiling, and the default question budget. For enterprise clients and plays that send or write.
-# Valid on v0.7.0.
+# Valid on v0.8.0 (v0.7.0 ignores the per-stage lines).
 schema: greenware.factory/v1
 runner: headless
 clay: live
@@ -12,7 +12,7 @@ maxCreditsPerPlay: 300       # careful about judgment, and about spend: raise it
 models:
   strong: opus
   mid: sonnet
-  # New in the next release (per-stage models, `gw models`); v0.7.0 ignores these keys:
+  # Per-stage models (v0.8.0; check with `gw models`). v0.7.0 ignores these keys:
   # verify: opus             # the independent verifier on the strong model
 agents:
   mcpAllow:

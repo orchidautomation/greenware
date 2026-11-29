@@ -1,6 +1,6 @@
 # Agency profile: one factory, many clients, run in Herdr. Every client gets its own Clay login and
 # pinned workspace (clients/<id>/.clay/); these settings are shared by all of them. Clients that need a
-# different credit ceiling or models belong in a second factory (GW_HOME picks it). Valid on v0.7.0.
+# different credit ceiling or models belong in a second factory (GW_HOME picks it). Valid on v0.7.0 and later.
 schema: greenware.factory/v1
 runner: herdr                # each client a Herdr workspace, each play a tab; cron can still use GW_RUNNER=headless
 clay: live

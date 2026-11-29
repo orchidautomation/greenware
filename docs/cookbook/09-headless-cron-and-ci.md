@@ -100,7 +100,7 @@ The machine also needs each client's Clay login (`clients/<id>/.clay/`, gitignor
 
 Your factory repo is your audit trail, so check it on every push. [`examples/automation/factory-check.yml`](https://github.com/orchidautomation/greenware/blob/main/examples/automation/factory-check.yml) is a GitHub Actions workflow that:
 
-1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.7.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
+1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.8.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
 2. **Loads every factory file.** `gw status` fails if `factory.yaml` or any `state.json` doesn't parse. Then `gw client standards` and `gw client decisions` for each client. A hand edit that breaks a file fails the push, not next morning's cron.
 3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine.
 
@@ -115,7 +115,7 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `state.json was modified outside the engine (signature mismatch)` | A clone without the original secret, or a hand edit of `state.json` | Run from the factory's own machine; never hand-edit play state |
-| `factory.yaml in … is invalid: [` | A hand edit broke the schema; v0.7.0 cuts the message at its first line (the next release prints the failing path) | Check the field you changed against `examples/factory/*.yaml` |
+| `factory.yaml in … is invalid: [` | A hand edit broke the schema; v0.7.0 cut the message at its first line; v0.8.0 prints the failing path | Check the field you changed against `examples/factory/*.yaml` |
 
 ## Verification
 

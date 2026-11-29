@@ -1,9 +1,9 @@
 # Cheap profile: fewer questions, fewer retries, a lower credit ceiling, and less thinking where it
-# matters least. Valid on v0.7.0. Copy over your factory.yaml (keep your own runner and clay lines).
+# matters least. Valid on v0.8.0 (v0.7.0 ignores the per-stage lines). Copy over your factory.yaml (keep your own runner and clay lines).
 schema: greenware.factory/v1
 runner: headless
 clay: live
-maxClarifyRounds: 2          # in the schema, but v0.7.0's engine doesn't read it yet
+maxClarifyRounds: 2          # in the schema, but the engine doesn't read it yet
 maxQuestionsPerRound: 3      # Clarify may leave at most 3 open questions; it assumes the rest with defaults
 maxStageAttempts: 2          # an invalid artifact gets one retry with the errors, then stops for you
 maxBuildLoops: 2             # Build → Verify/Audit → Build loops before the play stops for you
@@ -11,7 +11,7 @@ maxCreditsPerPlay: 150       # hard ceiling on Clay credits a play may spend bef
 models:
   strong: sonnet             # decompose, clarify, spec, plan (and client research)
   mid: sonnet                # research, build, verify, audit, document (and the shortlist, the maestro)
-  # New in the next release (per-stage models, `gw models`); v0.7.0 ignores these keys:
+  # Per-stage models (v0.8.0; check with `gw models`). v0.7.0 ignores these keys:
   # document: haiku
 agents:
   mcpAllow:
@@ -20,8 +20,8 @@ agents:
     strong: medium
     mid: low
     verify: medium           # a stage key wins over its tier: keep the independent check thinking
-    # v0.7.0 accepts any key here and ignores a typo silently; check spelling (decompose, clarify,
-    # research, spec, plan, build, verify, audit, document). The next release rejects unknown keys.
+    # v0.8.0 rejects an unknown key here (v0.7.0 ignored a typo silently). Keys: strong, mid, a stage
+    # (decompose, clarify, research, spec, plan, build, verify, audit, document), onboarding, shortlist, maestro.
   mcpStages:
     - research
 herdr:
