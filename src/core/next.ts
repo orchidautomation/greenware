@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
+import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions } from "./questions.ts";
-import type { PlayState } from "./schemas.ts";
-import { planSuppressionLists } from "./validate.ts";
+import { BuildRecord, type PlayState } from "./schemas.ts";
+import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
 import { loadPrereqs } from "./setup.ts";
 
 /**
@@ -53,6 +55,16 @@ const GATE_B_FILES = ["verification.md", "audit.md"];
 function existing(f: Factory, play: PlayState, files: string[]): string[] {
   const dir = playDir(f, play);
   return files.filter((x) => existsSync(join(dir, x)));
+}
+
+/** `gw export` reads the [GREENWARE] result node: a play whose workflow has none writes its results elsewhere (README). */
+function exportsResults(f: Factory, play: PlayState): boolean {
+  try {
+    const build = BuildRecord.parse(JSON.parse(readFileSync(join(playDir(f, play), "build.json"), "utf8")));
+    return build.nodes.some((n) => n.name.startsWith(RESULT_NODE));
+  } catch {
+    return false;
+  }
 }
 
 function cut(text: string, max = 300): string {
@@ -177,11 +189,12 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         };
       }
       const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
+      const live = recordedLiveSiblings(f, play);
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}`,
+        command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
         needsHuman: true,
-        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them verification.md and audit.md, every unverified assertion included`,
+        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them verification.md and audit.md, every unverified assertion included${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: existing(f, play, GATE_B_FILES),
         alternatives: [reject],
       };
@@ -225,6 +238,19 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, GATE_A_FILES),
         };
       }
+      const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
+      if (unconfirmed) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate ${unconfirmed} --comment "<what Clay shows>"`,
+          needsHuman: true,
+          reason: `Clay may have accepted the submission, so a retry never resends it: check Clay for it, and if it isn't there the user reopens Gate ${unconfirmed} and re-approves to send it once more`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
+      if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
+        return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
+      }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {
           action: "retry",
@@ -249,7 +275,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
-      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md; results: gw export ${ref}` };
+      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}` };
   }
 }
 

@@ -37,7 +37,7 @@ export const EXIT_WORKSPACE_UNAVAILABLE = 82;
 /** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. Exit 3 (auth) is left out on purpose: it needs a person to sign in again, and a segment count that fails on it is still scored as a failed count. */
 const UNAVAILABLE_EXITS = new Set([4, 5, EXIT_WORKSPACE, EXIT_TIMEOUT, EXIT_WORKSPACE_UNAVAILABLE]);
 
-/** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, login). The stage is blocked, not flawed. */
+/** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, timeout, workspace check). The stage is blocked, not flawed. */
 export class ClayUnavailableError extends FactoryError {
   constructor(message: string) {
     super(message);
@@ -45,10 +45,22 @@ export class ClayUnavailableError extends FactoryError {
   }
 }
 
-/** Throws ClayUnavailableError when a failed call was a transport or login failure; returns normally for anything the caller should score as a validation problem. */
+/** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
 export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
   if (!UNAVAILABLE_EXITS.has(r.exitCode)) return;
   throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`);
+}
+
+/** The CLI's own exits that mean the request was refused or never found its target: validation 2, auth 3, rate limit 4, not found 6. */
+const REFUSED_EXITS = new Set([2, 3, 4, 6]);
+
+/**
+ * True when a failed call certainly changed nothing in Clay: a clayx refusal (denied, 77-80 and 82, all before Clay is
+ * called) or a CLI refusal (2, 3, 4, 6). Exit 1, 5 (network) and 81 (timeout) are ambiguous: Clay may have accepted
+ * the request. A write-ahead journal or claim is released on this and kept otherwise.
+ */
+export function definitelyNotAccepted(r: Pick<ClayCallResult, "exitCode" | "denied">): boolean {
+  return r.exitCode !== 0 && (r.denied !== undefined || REFUSED_EXITS.has(r.exitCode) || (r.exitCode >= EXIT_DENIED && r.exitCode <= EXIT_TWIN_UNSUPPORTED));
 }
 
 export interface ClayCallOptions {
@@ -959,7 +971,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
   if (raw.exitCode !== 0) {
     const err = parseJson(raw.stderr) as { error?: { code?: string } } | undefined;
     const code = err?.error?.code ?? "";
-    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "not_found", "validation_error", "twin_unsupported", "timeout"];
+    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "rate_limited", "not_found", "validation_error", "twin_unsupported", "timeout"];
     return failed(raw.exitCode, safe.includes(code) ? code : "search_sizing_failed", "Clay could not size this search; leave the count unknown. Do not fetch records instead.");
   }
   let projected;

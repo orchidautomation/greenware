@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
+import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
+import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type FactoryConfig, SearchContract, SearchSize } from "./schemas.ts";
 
@@ -102,7 +103,8 @@ const Page = z.object({
   exhaustionReason: z.string().optional(),
   periodQuota: Quota.optional(),
 });
-const Journal = z.object({ review: z.string(), searchId: z.string().optional() });
+/** resumable: the first page was refused outright, so the handle's forward-only iterator hasn't moved and the same search can be paged again. */
+const Journal = z.object({ review: z.string(), approvedAt: z.string().optional(), searchId: z.string().optional(), resumable: z.boolean().optional() });
 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -112,7 +114,9 @@ function csvCell(v: unknown): string {
 /**
  * After Gate A (a system stage): page the approved query once, up to its approved cap, stopping before the
  * period's results quota falls under 15%. Clay's iterator is forward-only and every page counts against
- * the quota, so a run that started is never repeated automatically.
+ * the quota, so a run that paged is never repeated automatically. The journal is released when Clay definitely
+ * refused the create and kept when the answer is ambiguous; a new Gate A approval supersedes a journal that holds
+ * no handle (or a handle whose first page was refused).
  */
 export function runSearch(f: Factory, ref: PlayRef): string | null {
   const play = loadPlay(f, ref);
@@ -122,20 +126,33 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   const approval = loadApproval(f, play, "A")!;
   const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
   const journal = join(f.root, ".greenware", "search-runs", play.client, play.id + ".json");
+  let searchId: string | undefined;
   if (existsSync(journal)) {
     const prior = readJson(journal, Journal);
     if (prior.review === approval.artifactHash && existsSync(join(dir, "published.json"))) return null;
-    return "A run of this search already started without finishing. Greenware won't page it again (pages count against the results quota); keep the partial results or reopen Gate A to approve a revised search.";
+    if (prior.resumable && prior.searchId && prior.review === approval.artifactHash) {
+      searchId = prior.searchId;
+      writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId });
+    }
+    else if ((!prior.searchId || prior.resumable) && !sameApproval(prior, approval)) rmSync(journal);
+    else if (!prior.searchId) return unconfirmedMessage("Starting this search", "A", "the create ended without a confirmed handle");
+    else return "A run of this search already started without finishing. Greenware won't page it again (pages count against the results quota); the partial records are in deliverables/results.json (stoppedBecause says why it stopped). To run the search again, start a new play.";
   }
-  mkdirSync(dirname(journal), { recursive: true });
-  writeFileSync(journal, JSON.stringify({ review: approval.artifactHash }), { flag: "wx", mode: 0o600 });
-  const created = clayx(["searches", "query-mode", "create", "--query", contract.query], options);
-  const handle = Handle.safeParse(created.json);
-  if (created.exitCode !== 0 || !handle.success || handle.data.sourceType !== contract.entityType) {
-    return `Clay did not start the search (${created.exitCode ? errorCode(created.stderr) : "unexpected response"}). Nothing was paged.`;
+  if (!searchId) {
+    mkdirSync(dirname(journal), { recursive: true });
+    writeFileSync(journal, JSON.stringify({ review: approval.artifactHash, approvedAt: approval.at }), { flag: "wx", mode: 0o600 });
+    const created = clayx(["searches", "query-mode", "create", "--query", contract.query], options);
+    const handle = Handle.safeParse(created.json);
+    if (created.exitCode !== 0 && definitelyNotAccepted(created)) {
+      rmSync(journal);
+      return `Clay did not start the search (${errorCode(created.stderr)}). Nothing was started or paged; gw retry runs it again.`;
+    }
+    if (created.exitCode !== 0 || !handle.success || handle.data.sourceType !== contract.entityType) {
+      return unconfirmedMessage("Starting this search", "A", created.exitCode ? `${errorCode(created.stderr)}, exit ${created.exitCode}` : "an unexpected response");
+    }
+    searchId = handle.data.searchId;
+    writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId });
   }
-  const searchId = handle.data.searchId;
-  writeJson(journal, { review: approval.artifactHash, searchId });
   const records: Record<string, unknown>[] = [];
   let quota: z.infer<typeof Quota> | undefined;
   let stoppedBecause = "max_results";
@@ -149,6 +166,10 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
     const r = clayx(["searches", "query-mode", "run", searchId, "--limit", String(limit)], { ...options, engineSearchId: searchId });
     const page = Page.safeParse(r.json);
     if (r.exitCode !== 0 || !page.success || page.data.sourceType !== contract.entityType) {
+      if (!records.length && r.exitCode !== 0 && definitelyNotAccepted(r)) {
+        writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId, resumable: true });
+        return `Clay refused the first page of the search (${errorCode(r.stderr)}); no page was used. gw retry pages the same search again.`;
+      }
       failure = `Clay stopped the search after ${records.length} records (${r.exitCode ? errorCode(r.stderr) : "unexpected page"}); the partial results are saved and the search is not repeated.`;
       stoppedBecause = "error";
       break;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, ClayUnavailableError, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { clayx, ClayUnavailableError, definitelyNotAccepted, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -56,6 +56,7 @@ test("a whoami that Clay could not answer is a retryable workspace_check_unavail
     const e = JSON.parse(r.stderr).error;
     expect(r.exitCode).toBe(82);
     expect(r.denied).toBeDefined();
+    expect(definitelyNotAccepted(r)).toBe(true);
     expect(e.code).toBe("workspace_check_unavailable");
     expect(e.details.retryable).toBe(true);
   }
