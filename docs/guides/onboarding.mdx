@@ -39,8 +39,8 @@ gw client login acme
 Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two clients can never share a session. Login opens Clay's device sign-in (the one link you click), then pins the workspace the login resolves to in `client.yaml`.
 
 - **Several workspaces signed in?** At a terminal you pick one by number. Without one, pass `--workspace <id>`. If the one you pick isn't active, the client's own login is switched to it.
-- **Name doesn't look like the client's?** A workspace whose name contains "personal" or shares no word with the client's name, id or domain is in doubt. Login warns and asks `[y/N]`; without a terminal it refuses and tells you to add `--yes`. A yes is recorded as `clayWorkspaceConfirmed: true`, so you're asked once.
-- `gw client pin acme` re-pins whatever workspace the client's login now resolves to.
+- **Name doesn't look like the client's?** A workspace whose name contains "personal" or shares no word with the client's name, id or domain is in doubt. Login warns and asks `[y/N]`. Only a person at a terminal can answer: without one, login refuses and prints the command to run, and `--yes` is refused too, so an agent can't confirm a workspace for you. A yes is recorded as `clayWorkspaceConfirmed: true`, so you're asked once.
+- `gw client pin acme` re-pins whatever workspace the client's login now resolves to, with the same name check. `gw client research` and `gw idea` apply it too: none of them pins or uses a workspace that doesn't look like the client's until you've confirmed it with `gw client login`.
 
 From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call.
 

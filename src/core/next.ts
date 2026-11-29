@@ -117,9 +117,9 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const name = names[0] ?? "<name>";
         return {
           action: "supply_list",
-          command: `gw client suppression ${play.client} ${name} --csv <file> --yes`,
+          command: `gw client suppression ${play.client} ${name} --csv <file>`,
           needsHuman: true,
-          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV and their OK on what every play will exclude; saving the last one moves the play to Gate A`,
+          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
         };
       }
       return {

@@ -44,7 +44,8 @@ test("missing suppression lists are the user's to supply", () => {
   const p = play("plan", "waiting_human", "lists");
   const n = nextStep(t!.f, p);
   expect(n).toMatchObject({ action: "supply_list", needsHuman: true });
-  expect(n.command).toBe("gw client suppression acme <name> --csv <file> --yes");
+  expect(n.command).toBe("gw client suppression acme <name> --csv <file>");
+  expect(n.reason).toContain("in their own terminal");
 });
 
 test("gates are the user's decision: review files, approve or reject; rulings go in --comment", () => {

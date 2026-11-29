@@ -48,6 +48,8 @@ gw client login acme --workspace <the client's workspace id>
 gw client status acme      # shows "workspace <id> (<name>)"
 ```
 
+`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal.
+
 ### "workspace check failed" / `workspace_mismatch` (exit 78)
 
 The client's Clay login now resolves to a different workspace than the one pinned in `client.yaml`. Every non-read call checks this. Sign the client in again with `gw client login <id>` (each client has its own login in `clients/<id>/.clay`), or re-pin with `gw client pin <id>` if the new workspace is right.
