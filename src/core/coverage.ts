@@ -1,0 +1,122 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { FactoryError } from "./fsutil.ts";
+import type { Assertion, Verification } from "./schemas.ts";
+
+export const DEFAULT_MAX_UNVERIFIED_SHARE = 0.3;
+export const DEFAULT_MIN_REAL_ROWS = 3;
+
+function hasCsvRecords(text: string): boolean {
+  const cell = /("(?:[^"]|"")*"|[^",\r\n]*)(,|\r\n|[\r\n]|$)/y;
+  let width = 0;
+  let hasData = false;
+  let row: string[] = [];
+  for (;;) {
+    const match = cell.exec(text);
+    if (!match) return false;
+    const field = match[1]!;
+    row.push((field.startsWith('"') ? field.slice(1, -1).replaceAll('""', '"') : field).trim());
+    if (match[2] === ",") continue;
+    if (row.some(Boolean)) {
+      if (!width) {
+        if (!row.every(Boolean) || new Set(row).size !== row.length) return false;
+        width = row.length;
+      } else {
+        if (row.length !== width) return false;
+        hasData = true;
+      }
+    }
+    if (!match[2]) return hasData;
+    row = [];
+  }
+}
+
+function hasJsonlRecords(text: string): boolean {
+  const lines = text.split("\n").filter((line) => line.trim());
+  return lines.length > 0 && lines.every((line) => {
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    return row !== null && typeof row === "object" && !Array.isArray(row) &&
+      Object.entries(row).some(([key, value]) => key.trim() && value != null && (typeof value !== "string" || value.trim()));
+  });
+}
+
+function checkGoldFile(dir: string, name: string): string | null {
+  const unavailable = `provide gold/${name} as a readable regular file in this client's gold/ directory (not a link)`;
+  let fd: number | undefined;
+  try {
+    if (!lstatSync(dir).isDirectory()) return "gold/ must be a local directory, not a link";
+    fd = openSync(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return unavailable;
+    const text = readFileSync(fd, "utf8").replace(/^\uFEFF/, "");
+    const csv = name.endsWith(".csv");
+    if (csv ? hasCsvRecords(text) : hasJsonlRecords(text)) return null;
+    return csv
+      ? `provide gold/${name} with a named CSV header and at least one data row of matching width`
+      : `provide gold/${name} with one nonempty JSON record per line`;
+  } catch {
+    return unavailable;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+export function holdoutGoldGaps(clientPath: string, assertions: readonly Pick<Assertion, "id" | "kind" | "evidence">[]): string[] {
+  const gaps: string[] = [];
+  const checked = new Map<string, string | null>();
+  for (const { id, kind, evidence } of assertions) {
+    if (kind !== "holdout") continue;
+    const issues = new Set<string>();
+    const refs = [...evidence.matchAll(/gold\/[^\s`"'()\[\]{},;]*/g)];
+    if (!refs.length) issues.add("name the required gold/<name>.csv or gold/<name>.jsonl file in contract.json evidence");
+    for (const ref of refs) {
+      const name = ref[0].slice("gold/".length).replace(/\.$/, "");
+      if ((ref.index > 0 && !/[\s`"'(\[{]/.test(evidence.charAt(ref.index - 1))) || !/^[a-z0-9][a-z0-9_-]{0,63}\.(?:csv|jsonl)$/.test(name)) {
+        issues.add("use client-relative gold/<name>.csv or gold/<name>.jsonl references (lowercase names, no subdirectories)");
+        continue;
+      }
+      if (!checked.has(name)) checked.set(name, checkGoldFile(join(clientPath, "gold"), name));
+      const issue = checked.get(name);
+      if (issue) issues.add(issue);
+    }
+    if (issues.size) gaps.push(`${id}: ${[...issues].join("; ")}`);
+  }
+  return gaps;
+}
+
+type Verdict = Pick<Verification["verdicts"][number], "id" | "status">;
+
+export function unverifiedCoverage(verdicts: readonly Verdict[], maxShare = DEFAULT_MAX_UNVERIFIED_SHARE) {
+  if (!Number.isFinite(maxShare) || maxShare < 0 || maxShare > 1) throw new FactoryError("maxUnverifiedShare must be between 0 and 1");
+  if (!verdicts.length) throw new FactoryError("verification.json has no verdicts");
+  const seen = new Set<string>();
+  const unverifiedIds: string[] = [];
+  for (const { id, status } of verdicts) {
+    if (seen.has(id)) throw new FactoryError(`verification.json: duplicate verdict for ${id}`);
+    seen.add(id);
+    if (status === "unverified") unverifiedIds.push(id);
+  }
+  return { total: seen.size, unverifiedIds, requiresAcceptance: unverifiedIds.length / seen.size > maxShare };
+}
+
+export function passingRowErrors(
+  verdicts: readonly (Verdict & { nodeId?: string; rowIds?: readonly string[] })[],
+  realRowsByNode: ReadonlyMap<string, ReadonlySet<string>>,
+  minRows = DEFAULT_MIN_REAL_ROWS,
+): string[] {
+  if (!Number.isSafeInteger(minRows) || minRows < 1) throw new FactoryError("minRealRows must be a positive integer");
+  const errors: string[] = [];
+  for (const { id, status, nodeId, rowIds } of verdicts) {
+    if (status !== "passed") continue;
+    const real = nodeId ? realRowsByNode.get(nodeId) : undefined;
+    const n = new Set(rowIds?.filter((row) => row && row === row.trim() && real?.has(row))).size;
+    if (n < minRows) {
+      errors.push(`verification.json: ${id} cites ${n} distinct verified real rows on its path; a pass needs ${minRows}. Cite the nodeId and real rowIds that reached it, or mark it unverified.`);
+    }
+  }
+  return errors;
+}

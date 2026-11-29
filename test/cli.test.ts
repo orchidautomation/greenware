@@ -67,7 +67,7 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(clay.exitCode).toBe(77);
   expect(JSON.parse(clay.stderr.toString()).error.code).toBe("untrusted_stage");
 
-  const approved = gw("approve", "acme/lookalikes-01", "--gate", "A");
+  const approved = gw("approve", "acme/lookalikes-01", "--gate", "A", "--waive-gold", "Fixture without holdouts");
   expect(approved.code).toBe(0);
   expect(approved.out).toContain("Gate B · gate"); // Build → Verify → Audit ran on the twin
 
@@ -85,13 +85,13 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
   const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "is_won", dataPath: ["opportunity", "field", "is_won"], operator: "True", entityType: "CUSTOM" }] };
   for (const invalid of [a, { ...a, filter, query: undefined }]) {
     writeFileSync(pre, JSON.stringify({ audiences: [invalid] }));
-    const blocked = gw("approve", ref, "--gate", "A");
+    const blocked = gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts");
     expect(blocked.code).not.toBe(0);
     expect(oneLine(blocked.err)).toContain("prereqs.json");
     expect(existsSync(join(dir, "approvals", "A.json"))).toBe(false);
   }
   writeFileSync(pre, JSON.stringify({ audiences: [{ ...a, filter }] }));
-  expect(gw("approve", ref, "--gate", "A").out).toContain("Gate B · gate");
+  expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("Gate B · gate");
   expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(3);
 }, 60_000);
 
@@ -99,7 +99,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const playRef = twinPlay();
   expect(gw("answer", playRef, "--defaults").code).toBe(0);
   expect(gw("test-data", playRef, "run", "--rows", "wfts_unowned").err).toContain("workflow_scope_denied");
-  expect(gw("approve", playRef, "--gate", "A").out).toContain("Gate B · gate");
+  expect(gw("approve", playRef, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("Gate B · gate");
   const f = loadFactory(root);
   const ref = parseRef(playRef);
   const tested = loadPlay(f, ref);
@@ -181,7 +181,7 @@ test("gw shows missing credit estimates at both twin approval gates without trea
   expect(gw("show", target).out).toContain("Warning: no complete plan credit estimate");
   expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toContain("credit ceiling is unverified");
 
-  expect(gw("approve", target, "--gate", "A").out).toContain("Gate B · gate");
+  expect(gw("approve", target, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("Gate B · gate");
   expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toBeNull();
   const snapshot = join(dir, "snapshot.json");
   const known = JSON.parse(readFileSync(snapshot, "utf8"));
@@ -201,6 +201,22 @@ test("gw shows missing credit estimates at both twin approval gates without trea
   expect(existsSync(join(dir, "published.json"))).toBe(false);
 }, 60_000);
 
+test("gw reject --to verify runs the named row again; publishing uncovered assertions takes its own reason", () => {
+  const ref = twinPlay();
+  const config = join(root, "factory.yaml");
+  writeFileSync(config, readFileSync(config, "utf8").replace("maxUnverifiedShare: 0.3", "maxUnverifiedShare: 0"));
+  expect(gw("answer", ref, "--defaults").out).toContain("gold/closed_won.csv");
+  expect(gw("approve", ref, "--gate", "A").err).toContain("--waive-gold");
+  expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("Gate B · gate");
+  const file = join(root, "plays", ref, "verification.json");
+  const first = JSON.parse(readFileSync(file, "utf8")).runs[0];
+  expect(gw("reject", ref, "--gate", "B", "--to", "verify", "--comment", `Retest ${first.rowId}`).out).toContain("Gate B · gate");
+  const second = JSON.parse(readFileSync(file, "utf8")).runs.find((r: { rowId: string }) => r.rowId === first.rowId);
+  expect(second.runId).not.toBe(first.runId);
+  expect(gw("approve", ref, "--gate", "B").err).toContain("--accept-unverified");
+  expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot only; no recall claim").out).toContain("done");
+}, 60_000);
+
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   gw("init", "--runner", "scripted", "--clay", "twin");
@@ -208,7 +224,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "p-01");
   gw("answer", "acme/p-01", "--defaults");
   expect(gw("accept", "acme/p-01", "--fix", "all", "--comment", "fix them").err).toContain("accept applies to a play that Verify or Audit stopped for a human");
-  expect(gw("approve", "acme/p-01", "--gate", "A").out).toContain("Gate B · gate");
+  expect(gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("Gate B · gate");
   // Put the play where Audit stops for a person (state.json is signed, so through the engine).
   const factoryMod = require("../src/core/factory.ts");
   const playMod = require("../src/core/play.ts");
@@ -443,7 +459,7 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   expect(gw("status", "--plain").code).toBe(2);
   expect(gw("board", "--plain").code).toBe(0);
   // A value that starts with -- is still the value.
-  const ok = gw("approve", ref, "--gate", "a", "--comment", "--skip enrichment", "--no-run");
+  const ok = gw("approve", ref, "--gate", "a", "--waive-gold", "Fixture without holdouts", "--comment", "--skip enrichment", "--no-run");
   expect(ok.code).toBe(0);
   expect(gw("logs", ref).out).toContain('"comment":"--skip enrichment"');
   const missing = gw("approve", ref);

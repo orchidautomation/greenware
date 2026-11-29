@@ -190,7 +190,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const r = json(last.out);
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
-  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A`, needsHuman: true });
+  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A --waive-gold "<the user's reason>"`, needsHuman: true });
   expect(r.next.reason).toContain("Gate A is the user's decision");
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");

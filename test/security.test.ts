@@ -107,7 +107,7 @@ describe("engine-owned records can't be forged by a stage agent", () => {
   test("an agent that edits the approved plan after Gate A blocks every later stage", async () => {
     t = tempFactory();
     const ref = await atGateA();
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
     writeFileSync(join(playDir(t.f, ref), "contract.json"), readFileSync(join(playDir(t.f, ref), "contract.json"), "utf8").replace(">= 60%", ">= 5%"));
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.stage).toBe("build");
@@ -118,7 +118,7 @@ describe("engine-owned records can't be forged by a stage agent", () => {
   test("an unsigned (agent-written) approval file does not count", async () => {
     t = tempFactory();
     const ref = await atGateA();
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
     const p = join(playDir(t.f, ref), "approvals", "A.json");
     const a = JSON.parse(readFileSync(p, "utf8"));
     delete a.mac;
@@ -129,7 +129,7 @@ describe("engine-owned records can't be forged by a stage agent", () => {
   test("verdict evidence written by the engine does not void Gate A", async () => {
     t = tempFactory();
     const ref = await atGateA();
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.stage).toBe("gate_b"); // verify wrote verdicts into contract.json; Gate A still holds
     expect(isGateApproved(t.f, ref, "A")).toBe(true);
@@ -140,7 +140,7 @@ describe("findings only a human can resolve stop the play instead of looping", (
   test("a failed verdict with needsHuman goes straight to manual", async () => {
     t = tempFactory();
     const ref = await atGateA();
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
     const runner: Runner = {
       name: "s",
       runStage: async (ctx: StageContext) => {

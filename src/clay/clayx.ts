@@ -266,7 +266,8 @@ function falseSuccess(path: string[], json: unknown): string | null {
 }
 
 function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData): void {
-  const testDataAdd = r.classified.path.join(" ") === "workflows test-data add";
+  const path = r.classified.path.join(" ");
+  const testDataAdd = path === "workflows test-data add";
   const loggedArgs = testDataAdd ? args.map((arg, i) =>
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
       arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
@@ -278,6 +279,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(target && /^(audseg|audf|td|wf)_[a-zA-Z0-9_-]+$/.test(target) ? { targetId: target } : {}),
     argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
   } : {};
+  const response = r.json as { data?: unknown; result?: { data?: unknown; body?: { data?: unknown } } } | undefined;
+  const rows = path === "workflows test-data run" ? response?.data : path === "approvals approve" ? response?.result?.body?.data ?? response?.result?.data : undefined;
+  const testRuns = o.stage === "verify" && !r.classified.help && r.exitCode === 0 && Array.isArray(rows)
+    ? rows.flatMap((r: { row?: { id?: string }; run?: { id?: string } } | null) =>
+        typeof r?.row?.id === "string" && typeof r.run?.id === "string" ? [{ rowId: r.row.id, runId: r.run.id }] : [])
+    : [];
   const entry = {
     ts: nowIso(),
     play: o.play ? refString(o.play) : null,
@@ -289,6 +296,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     class: r.classified.cls,
     exitCode: r.exitCode,
     denied: r.denied ?? null,
+    ...(testRuns.length ? { testRuns } : {}),
+    ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => typeof row?.id === "string") ? { changedRows: true } : {}),
   };
   appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
   if (o.play) {
@@ -630,6 +639,11 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   if (classified.cls === "segment" || classified.cls === "schema") {
+    if (o.stage === "plan" && o.play && loadPlay(o.factory, o.play).gateFeedback) {
+      return deny(EXIT_DENIED, "replan_needs_review", "A replan cannot change workspace resources before review", {
+        retryable: false, hint: "Put the requested audience in prereqs.json for Gate A to review.",
+      });
+    }
     const why = segmentDenial(o, args, classified.path);
     if (why) {
       return deny(EXIT_DENIED, "segment_denied", why, {

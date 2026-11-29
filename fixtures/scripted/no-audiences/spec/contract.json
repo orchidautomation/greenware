@@ -2,9 +2,9 @@
   "schema": "greenware.contract/v1",
   "play": "acme/lookalikes-01",
   "assertions": [
-    {"id": "A1", "statement": "Suppression runs before any paid enrichment node", "kind": "deterministic", "evidence": "graph: every paid node is downstream of the suppression conditional", "tool": "gw clay workflows graph get", "status": "pending"},
-    {"id": "A2", "statement": "Temporal backtest: >= 60% of last-45-day closed-won rank in top 20% when seeded from 46-135 days ago", "kind": "holdout", "evidence": "verification over gold/closed_won.csv", "tool": "gw clay workflows test-data run", "threshold": "recall@20% >= 0.60", "status": "pending"},
-    {"id": "A3", "statement": "Zero existing customers or open opportunities surface", "kind": "deterministic", "evidence": "leak test against CRM customer + open-opp export", "tool": "gw clay workflows runs entries", "status": "pending"},
-    {"id": "A4", "statement": "No CRM write, enrollment or send without an approval branch", "kind": "deterministic", "evidence": "graph: write nodes only on the approved-trigger branch", "tool": "gw clay workflows graph get", "status": "pending"}
+    {"id": "A1", "pathNode": "[GREENWARE] suppress: customers", "statement": "Suppression runs before any paid enrichment node", "kind": "deterministic", "evidence": "graph: every paid node is downstream of the suppression conditional", "tool": "gw clay workflows graph get", "status": "pending"},
+    {"id": "A2", "pathNode": "Not suppressed, hard ICP filters, fit >= 70", "statement": "Temporal backtest: >= 60% of last-45-day closed-won rank in top 20% when seeded from 46-135 days ago", "kind": "holdout", "evidence": "verification over gold/closed_won.csv", "tool": "gw clay workflows test-data run", "threshold": "recall@20% >= 0.60", "status": "pending"},
+    {"id": "A3", "pathNode": "Find buyers by persona (max 3)", "statement": "Zero existing customers or open opportunities surface", "kind": "deterministic", "evidence": "leak test against CRM customer + open-opp export", "tool": "gw clay workflows runs entries", "status": "pending"},
+    {"id": "A4", "pathNode": "[GREENWARE] result", "statement": "No CRM write, enrollment or send without an approval branch", "kind": "deterministic", "evidence": "graph: write nodes only on the approved-trigger branch", "tool": "gw clay workflows graph get", "status": "pending"}
   ]
 }

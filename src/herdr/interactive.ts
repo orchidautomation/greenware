@@ -6,7 +6,7 @@ import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadCl
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { decideGate, hasPendingRulings, pendingRulings } from "../core/gates.ts";
+import { decideGate, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { answerQuestion, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
@@ -131,20 +131,27 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       }
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
+        const gaps = gate === "A" ? missingGold(f, play) : [];
+        const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
+        if (gaps.length && !waiveGold) continue;
+        const coverage = gate === "B" ? gateBCoverage(f, play) : null;
+        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${coverage.unverifiedIds.join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
+        if (coverage?.requiresAcceptance && !acceptUnverified) continue;
         if (hasPendingRulings(pending)) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment });
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved" });
+        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();
         if (!comment) console.log("No comment, so nothing was rejected.");
         else {
-          const auto = gate === "A" && ((await r.question("approve the replan for you if it raises nothing new? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
-          decideGate(f, play, { gate, decision: "rejected", comment, approveReplan: auto });
+          const auto = gate === "A" && ((await r.question("approve a first-pass replan within this exact ruling? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
+          const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
+          decideGate(f, play, { gate, decision: "rejected", comment, approveReplan: auto, to });
         }
       }
     }

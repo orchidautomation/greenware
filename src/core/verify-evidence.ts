@@ -1,0 +1,113 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, clayxReads } from "../clay/clayx.ts";
+import { snapshotOf } from "./checks.ts";
+import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { readJson, sha256 } from "./fsutil.ts";
+import { playDir, refString, type PlayRef } from "./play.ts";
+import { Contract, type PlayState, Verification } from "./schemas.ts";
+import { holdoutGoldGaps, passingRowErrors } from "./coverage.ts";
+
+export function reportHash(f: Factory, ref: PlayRef): string {
+  return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
+}
+
+function readClay(f: Factory, play: PlayState, args: string[]) {
+  const r = clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+  if (r.exitCode !== 0) throw new FactoryError(`Cannot read verification evidence: gw clay ${args.join(" ")} (exit ${r.exitCode})`);
+  return r.json;
+}
+
+export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
+  const snap = snapshotOf(f, play);
+  if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
+  const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string }[] } } | undefined;
+  if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
+  const rows = new Map<string, string>();
+  for (const { id: trigger } of graph.summary.triggers) {
+    if (!trigger) throw new FactoryError("Missing trigger id while recording the test dataset");
+    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger]) as { data?: { id: string; origin: string }[] } | undefined;
+    if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read the test dataset for ${trigger}`);
+    for (const r of result.data) {
+      if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
+      rows.set(r.id, r.origin);
+    }
+  }
+  return rows;
+}
+
+export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<string[]> {
+  const v = readJson(join(playDir(f, play), "verification.json"), Verification);
+  const snap = snapshotOf(f, play);
+  if (!snap || v.snapshotId !== snap.snapshotId) return ["Verify needs the engine-recorded draft snapshot"];
+  const feedback = play.gateFeedback;
+  const tested = play.goLive === "applying" ? play.testedDraft : snap;
+  if (!tested || tested.workflowId !== snap.workflowId) return ["Go-live read-back needs the previously tested workflow"];
+  const latest = Math.max(Date.parse(feedback?.at ?? tested.takenAt), Date.parse(tested.takenAt));
+  const path = join(clientDir(f, play.client), "ledger.jsonl");
+  const receipts = new Map<string, string>();
+  for (const line of (existsSync(path) ? readFileSync(path, "utf8") : "").split("\n").filter(Boolean)) {
+    const entry = JSON.parse(line) as { stage: string; play: string; testRuns?: { runId: string; rowId: string }[]; ts: string };
+    if (entry.stage === "verify" && entry.play === refString(play) && Date.parse(entry.ts) >= latest) {
+      for (const r of entry.testRuns ?? []) receipts.set(r.runId, r.rowId);
+    }
+  }
+  const errors: string[] = [];
+  const covered = new Set<string>();
+  const real = new Set<string>();
+  const byNode = new Map<string, Set<string>>();
+  const nodeNames = new Map<string, string>();
+  const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
+  for (const [id, origin] of verifyRows(f, play)) dataset.set(id, origin);
+  const cited = new Map<string, string>();
+  for (const { runId, rowId } of v.runs) {
+    if (receipts.get(runId) === rowId) cited.set(runId, rowId);
+    else errors.push(`No matching test run for ${runId} on ${rowId} since the latest gate feedback or snapshot`);
+  }
+  const pairs = [...cited];
+  const results = await clayxReads(pairs.map(([id]) => ["workflows", "runs", "get", id, "--nodes"]), {
+    factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
+  });
+  for (const [i, [runId, rowId]] of pairs.entries()) {
+    if (results[i]!.exitCode !== 0) {
+      errors.push(`Could not read cited run ${runId}`);
+      continue;
+    }
+    const result = results[i]!.json as
+      { runId?: string; workflow?: { id?: string }; snapshotId?: string; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
+    const started = Date.parse(result?.startedAt ?? "");
+    if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || (result.snapshotId && result.snapshotId !== tested.snapshotId) || !Number.isFinite(started) || started < latest || (play.goLive === "applying" && started > Date.parse(play.testedDraft!.verifiedAt))) {
+      errors.push(`${runId} is stale, from another draft, or has no verifiable start time`);
+      continue;
+    }
+    if (!["completed", "failed"].includes(result.status ?? "")) {
+      errors.push(`${runId} hasn't finished`);
+      continue;
+    }
+    if (!dataset.has(rowId)) {
+      errors.push(`${runId}: ${rowId} was not in this draft's test dataset at the start or end of Verify`);
+      continue;
+    }
+    covered.add(rowId);
+    if (!["source", "search", "csv", "record", "run"].includes(dataset.get(rowId)!)) continue;
+    real.add(rowId);
+    for (const n of result.nodes ?? []) {
+      if (!n.nodeId || !n.nodeName || n.status !== "completed") continue;
+      nodeNames.set(n.nodeId, n.nodeName);
+      const set = byNode.get(n.nodeId) ?? new Set<string>();
+      set.add(rowId);
+      byNode.set(n.nodeId, set);
+    }
+  }
+  for (const id of feedback?.rowIds ?? []) if (!covered.has(id)) errors.push(`Gate feedback requires a fresh test run on row ${id}`);
+  if (v.realRecordsTested !== real.size) errors.push(`verification.json: realRecordsTested must equal the ${real.size} distinct real rows tested`);
+  const contract = readJson(join(playDir(f, play), "contract.json"), Contract);
+  for (const assertion of contract.assertions) {
+    const verdict = v.verdicts.find((x) => x.id === assertion.id);
+    if (verdict?.status !== "passed") continue;
+    if (!assertion.pathNode || nodeNames.get(verdict.nodeId ?? "") !== assertion.pathNode) errors.push(`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`);
+    errors.push(...holdoutGoldGaps(clientDir(f, play.client), [assertion]));
+  }
+  errors.push(...passingRowErrors(v.verdicts, byNode, f.config.minRealRowsPerAssertion));
+  return errors;
+}

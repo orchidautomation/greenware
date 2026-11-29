@@ -99,10 +99,10 @@ Reject with what to change and the play goes back to Plan:
 gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 lookalikes per seed; drop the competitor branch"
 ```
 
-Add `--approve` when your comment is the whole ruling: the replan is approved on your behalf, unless the planner raises something new (it writes `needs-ruling.md` again and the play waits for you).
+Add `--approve` only to authorize an unchanged plan or an exact primitive limit change. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play before setup.
 
 ```bash
-gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 per seed" --approve
+gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
 ```
 
 ## Build, Verify, Audit
@@ -126,7 +126,7 @@ Read `verification.md` (every assertion's verdict and evidence, and anything tha
 gw approve acme/lookalikes-01 --gate B
 ```
 
-Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Rejecting at Gate B sends the play back to Build with your comment; there is no `--approve` at Gate B, it always needs your explicit approval.
+Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Above the unverified-share limit, publishing also needs `--accept-unverified "<reason>"`. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ## When a play stops for you
 
@@ -165,7 +165,7 @@ When a later stage shows the approved plan or contract was wrong, reopen the gat
 gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days" --approve
 ```
 
-`--approve` (Gate A only) lets your ruling approve the replan, unless the planner raises something new.
+`--approve` (Gate A only) is limited to the exact scope described above. A holdout-file change needs a fresh review.
 
 ### Retry
 

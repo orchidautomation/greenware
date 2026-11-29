@@ -125,7 +125,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   acceptAllDefaults(t.f, ref);
   let play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_a");
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
   decideGate(t.f, ref, { gate: "B", decision: "approved" });

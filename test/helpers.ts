@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
@@ -9,10 +9,11 @@ export interface TempFactory {
 }
 
 /** A throwaway factory with one client pinned to the twin workspace (ws_demo). */
-export function tempFactory(opts: { workspaceId?: string | null } = {}): TempFactory {
+export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean } = {}): TempFactory {
   const root = mkdtempSync(join(tmpdir(), "gw-test-"));
   const f = initFactory(root, { runner: "scripted", clay: "twin" });
   addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: opts.workspaceId === undefined ? "ws_demo" : opts.workspaceId });
+  if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthbeam.io,2026-11-01\nledgerly.com,2026-11-02\npathwise.ai,2026-11-03\n");
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 

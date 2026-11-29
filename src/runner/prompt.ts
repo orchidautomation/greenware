@@ -64,6 +64,7 @@ export function renderStagePrompt(
     blueprintFile: blueprint && existsSync(blueprint) ? blueprint : "(no blueprint matched yet)",
     blueprints: listBlueprints().join(", ") || "(none)",
     maxQuestions: String(f.config.maxQuestionsPerRound),
+    minRealRows: String(f.config.minRealRowsPerAssertion),
     headings: headingsBlock(),
     clayClasses: def.clay.join(", ") || "none",
   };

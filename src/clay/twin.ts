@@ -21,7 +21,7 @@ const Edge = z.object({ sourceNode: z.string(), ruleId: z.string().optional(), r
 const NodeRec = z.record(z.string(), z.unknown()).and(z.object({ id: z.string(), nodeType: z.string(), name: z.string() }));
 const Trigger = z.object({ id: z.string(), nodeId: z.string(), triggerType: z.string() });
 const Row = z.object({ id: z.string(), origin: z.string(), data: z.record(z.string(), z.unknown()) });
-const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), status: z.string(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number() });
+const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number() });
 const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number() });
 const Workflow = z.object({
   id: z.string(),
@@ -598,6 +598,7 @@ export class ClayTwin {
             workflowId: w.id,
             rowId: r.id,
             snapshotId: snap,
+            startedAt: new Date().toISOString(),
             status: broken ? "failed" : "completed",
             error: errors[0]?.message ?? (broken ? "no default route connected" : undefined),
             dataCreditsUsed: broken ? 0 : est.data,
@@ -617,7 +618,8 @@ export class ClayTwin {
           runId: run.id,
           workflow: { id: w.id, name: w.name },
           status: run.status,
-          startedAt: new Date().toISOString(),
+          startedAt: run.startedAt,
+          snapshotId: run.snapshotId,
           duration: "4s",
           error: run.error,
           dataCreditsUsed: run.dataCreditsUsed,

@@ -1,5 +1,5 @@
 // Scripted Build: drives the Clay twin through `gw clay` exactly like a build agent would.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadFactory } from "../../../../src/core/factory.ts";
 import { isSharedLedgerField } from "../../../../src/core/field-budget.ts";
 import { parseRef } from "../../../../src/core/play.ts";
@@ -21,6 +21,14 @@ const fieldIds = new Map(wanted.map((f) => {
   if (!id) throw new Error(`No signed setup id for companies:${f.name}`);
   return [f.name, id] as const;
 }));
+const state = JSON.parse(readFileSync("state.json", "utf8"));
+if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
+  const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
+  const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
+  gw("workflows", "nodes", "update", workflowId, nodes[0].id, "--input", JSON.stringify({ description }));
+  gw("workflows", "nodes", "get", workflowId, nodes[0].id);
+  process.exit(0);
+}
 const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
 const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });

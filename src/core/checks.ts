@@ -59,9 +59,11 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // by a read of that node (or the graph) before the stage ends. Read from the client's ledger, which clayx
   // writes outside the play folder (the play's events.jsonl is agent-writable).
   const ledgerPath = join(clientDir(f, play.client), "ledger.jsonl");
-  const calls = (existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean) : [])
-    .map((l) => JSON.parse(l) as { ts: string; play: string | null; stage: string; args: string[]; exitCode: number })
-    .filter((e) => e.play === refString(play) && e.stage === "build" && e.ts >= attemptStartedAt);
+  const buildCalls = (existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean) : [])
+    .map((l) => JSON.parse(l) as { ts: string; play: string | null; stage: string; args: string[]; class: string; exitCode: number; changedRows?: boolean })
+    .filter((e) => e.play === refString(play) && e.stage === "build");
+  const feedback = play.gateFeedback;
+  const calls = buildCalls.filter((e) => e.ts >= attemptStartedAt);
   calls.forEach((e, i) => {
     const args = e.args ?? [];
     // A help call (`nodes update --help`) edits nothing; only a real update with a node id needs a read-back.
@@ -80,6 +82,13 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const snaps = clay(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
+  if (feedback?.buildPending) {
+    const before = snapshotOf(f, play);
+    const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+    const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
+      (e.class === "segment" || (e.class === "build" && e.args.includes(wf) && (changedDraft || e.changedRows))));
+    if (!changed) return ["No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back."];
+  }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeJson(

@@ -37,8 +37,8 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   acceptAllDefaults(f, ref);
   play = await advance(f, ref);
   step(play, "Research → Spec → Plan done: a spec, a pass/fail contract, the workflow graph and its credit cost");
-  log(`            → you approve the plan and budget (Gate A); the demo approves`);
-  decideGate(f, ref, { gate: "A", decision: "approved", by: "demo" });
+  log(`            → you approve the plan and budget (Gate A); the demo explicitly waives its missing holdout`);
+  decideGate(f, ref, { gate: "A", decision: "approved", by: "demo", waiveGold: "Simulated play without client holdouts; leave the backtest unverified." });
   play = await advance(f, ref);
   step(play, "Build → Verify → Audit done: built through the Clay CLI, tested against the contract, audited");
   log(`            → you approve publishing this exact version (Gate B); the demo approves`);

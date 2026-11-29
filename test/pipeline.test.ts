@@ -22,7 +22,7 @@ async function toGateA() {
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
   return ref;
 }
 
@@ -63,8 +63,7 @@ describe("the full factory on the Clay twin", () => {
   }, 30_000);
 
   test("the builder never sees holdouts; the verifier does", async () => {
-    t = tempFactory();
-    writeFileSync(join(t.f.root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthbeam.io,2026-11-01\n");
+    t = tempFactory({ gold: true });
     const ref = await toGateA();
     const seen: Record<string, boolean> = {};
     const runner = withOverrides({});
@@ -200,7 +199,7 @@ describe("the full factory on the Clay twin", () => {
       },
     });
     await advance(t.f, ref, { runner: planWithGolive });
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Test the go-live read-back without holdouts" });
     const seen: string[] = [];
     const prompts: Record<string, string> = {};
     const tracking = withOverrides(

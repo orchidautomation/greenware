@@ -1,5 +1,6 @@
 // Scripted Verify: independent checks on the twin draft named in snapshot.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { parseCsv } from "../../../../src/core/suppression.ts";
 
 function gw(...args: string[]) {
   const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -8,15 +9,32 @@ function gw(...args: string[]) {
 }
 const snap = JSON.parse(readFileSync("snapshot.json", "utf8"));
 const graph = gw("workflows", "graph", "get", snap.workflowId, "--mode", "full");
+const state = JSON.parse(readFileSync("state.json", "utf8"));
+if (state.goLive === "applying") {
+  const previous = JSON.parse(readFileSync("verification.json", "utf8"));
+  writeFileSync("verification.md", readFileSync("verification.md", "utf8").replace(previous.snapshotId, snap.snapshotId));
+  writeFileSync("verification.json", JSON.stringify({ ...previous, snapshotId: snap.snapshotId }));
+  process.exit(0);
+}
 const edges = graph.summary.edges as Array<{ sourceNodeId: string; targetNodeId: string; routingCriteria?: string }>;
-const seeded = gw("workflows", "test-data", "seed", snap.workflowId).data as Array<{ id: string }>;
-const runs = gw("workflows", "test-data", "run", snap.workflowId, "--rows", seeded.slice(0, 3).map((r) => r.id).join(",")).data as Array<{ run: { id: string } }>;
+let dataset = gw("workflows", "test-data", "list", snap.workflowId).data;
+if (!dataset.length) {
+  gw("workflows", "test-data", "seed", snap.workflowId);
+  dataset = gw("workflows", "test-data", "list", snap.workflowId).data;
+}
+const rowIds = [...new Set([...dataset.slice(0, 3).map((r) => r.id), ...(state.gateFeedback?.rowIds ?? [])])];
+const runs = gw("workflows", "test-data", "run", snap.workflowId, "--rows", rowIds.join(",")).data as Array<{ row: { id: string }; run: { id: string } }>;
 let credits = 0;
 for (const r of runs) {
   const run = gw("workflows", "runs", "get", r.run.id);
   credits += run.dataCreditsUsed + run.actionCreditsUsed;
 }
-const hasGold = existsSync(".greenware/context/client/gold/closed_won.csv");
+const goldFile = ".greenware/context/client/gold/closed_won.csv";
+const domains = new Set(existsSync(goldFile) ? parseCsv(readFileSync(goldFile, "utf8")).slice(1).map(([domain]) => domain) : []);
+const goldRows = dataset.filter((r) => rowIds.includes(r.id) && domains.has(r.data.domain)).map((r) => r.id);
+const hasGold = goldRows.length >= 3;
+const contract = JSON.parse(readFileSync("contract.json", "utf8"));
+const path = (id: string) => graph.summary.nodes.find((n) => n.name === contract.assertions.find((a) => a.id === id).pathNode)?.id;
 const latest = gw("workflows", "snapshots", "list", snap.workflowId).data[0].id;
 if (latest !== snap.snapshotId) throw new Error("draft changed under verification");
 writeFileSync(
@@ -24,15 +42,16 @@ writeFileSync(
   JSON.stringify(
     {
       snapshotId: snap.snapshotId,
+      runs: runs.map(({ row, run }) => ({ rowId: row.id, runId: run.id })),
       realRecordsTested: runs.length,
       creditsUsed: credits,
       verdicts: [
-        { id: "A1", status: "passed", evidence: `graph get: suppression precedes the paid nodes on every path (${edges.length} edges)` },
+        { id: "A1", status: "passed", nodeId: path("A1"), rowIds, evidence: `graph get: suppression precedes the paid nodes on every path (${edges.length} edges)` },
         hasGold
-          ? { id: "A2", status: "passed", evidence: "backtest over gold/closed_won.csv" }
-          : { id: "A2", status: "unverified", evidence: "no gold/closed_won.csv provided for the temporal backtest" },
-        { id: "A3", status: "passed", evidence: `${runs.length} real-origin rows ran; no customer or open-opp domains surfaced` },
-        { id: "A4", status: "passed", evidence: "graph get: no CRM write, enrollment or send node in the draft" },
+          ? { id: "A2", status: "passed", nodeId: path("A2"), rowIds: goldRows, evidence: "scripted backtest over matching gold/closed_won.csv rows" }
+          : { id: "A2", status: "unverified", evidence: "insufficient matching gold/closed_won.csv rows for the temporal backtest" },
+        { id: "A3", status: "passed", nodeId: path("A3"), rowIds, evidence: `${runs.length} real-origin rows ran; no customer or open-opp domains surfaced` },
+        { id: "A4", status: "passed", nodeId: path("A4"), rowIds, evidence: "graph get: no CRM write, enrollment or send node in the draft" },
       ],
     },
     null,
