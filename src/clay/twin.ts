@@ -247,6 +247,8 @@ export class ClayTwin {
 
   /** Simulate a `clay` call. Returns null when the twin has no model of the command (caller falls back to fixtures). */
   exec(args: string[], cwd: string): TwinResult | null {
+    // Help is answered by clayx from the command list; the twin never runs a command for a help request.
+    if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
     const path = commandPath(args);
     const key = path.join(" ");
     const cat = twinCatalog();

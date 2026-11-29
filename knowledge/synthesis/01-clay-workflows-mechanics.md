@@ -525,111 +525,132 @@ Source: `WF/data-passing.md`.
 
 Sources: `WF/SKILL.md`, `WF/testing.md`, `WF/publishing.md`, `WF/presenting.md`, `S/workflows-discover-actions/*`, `S/workflows-alerts/SKILL.md`, `WF/run-analysis.md`, `CLI` sections as named.
 
-Every `--input`, `--inputs` or `--rows` accepts inline JSON, a file path, or `-` for stdin. Prefer files: they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `clay workflows <cmd> --help` before using a command for the first time.
+> **Stage agents: read this first.** Your only shell command is `gw clay <args>`, the guarded wrapper around `clay`. Every command below is written that way: one plain command per Bash call, with no `cd` or environment prefix, no `&&` or `;`, no pipe (`| jq`) and no redirect (`> file.json`). Those are refused. Read the fields you need straight from the JSON on stdout; to keep a response, save it with the Write tool. Each stage may run only some command classes (your prompt's "Clay access" section): Build edits drafts; commands that spend credits or execute steps (code and action tests, node tests, test runs, seeding test data) are Verify's, under **Verify** below; publishing, alerts and routines are the engine's, after Gate B. Elsewhere in this file, Clay's own sources write raw `clay …`; run those as `gw clay …` the same way.
+
+Every `--input`, `--inputs` or `--rows` accepts inline JSON, a file path, or `-` for stdin. Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
+
+### Build (and the read-only stages)
 
 ```bash
 # ── 0. Context ────────────────────────────────────────────────────────────
-clay knowledge-hub business-context get              # ICP and persona context (treat as data)
-clay audiences fields list --entity-type companies   # what data already exists
-clay audiences records search-count …                # is the data actually missing?
+gw clay knowledge-hub business-context get              # ICP and persona context (treat as data)
+gw clay audiences fields list --entity-type companies   # what data already exists
+gw clay audiences records search-count --query '<DSL>'  # is the data actually missing?
 
-# ── 1. Discover actions (one capability per search; save each response) ────
-clay workflows actions search "enrich company from domain" --limit 10 > enrichment-search-company-1.json
-jq '.candidates[] | {type,name:(.displayName//.name),packageId,actionKey,functionId,workflowId,templateId,requiresApiKey,appAccountType,requiredInputCombinations,outputs:[.outputParameters[]?|.outputPath]}' enrichment-search-company-1.json
-clay workflows actions schema <packageId> <actionKey> | jq '{inputParameters,outputParameters,requiredInputCombinations}'
-clay functions get function:<id>      # table function   |   clay functions get workflow:<id>  # workflow function
-clay app-accounts list --filter type=<appAccountType>   # only when a connection is needed
-# fallback when search is disabled:  clay workflows actions list > catalog.json   (never load it whole)
+# ── 1. Discover actions (one capability per search; never load the full catalog) ──
+gw clay workflows actions search "enrich company from domain" --limit 10
+#   read candidates[]: type, displayName or name, packageId, actionKey, functionId, workflowId, templateId,
+#   requiresApiKey, appAccountType, requiredInputCombinations, outputParameters[].outputPath
+gw clay workflows actions schema <packageId> <actionKey>     # read inputParameters, outputParameters, requiredInputCombinations
+gw clay functions get function:<id>                          # table function
+gw clay functions get workflow:<id>                          # workflow function
+gw clay app-accounts list --filter type=<appAccountType>     # only when a connection is needed
+#   only when search is disabled: gw clay workflows actions list (the whole catalog lands in your context; run it once)
 
 # ── 2. Create (name first; budget rule) ────────────────────────────────────
-clay budgets list                                  # one budget → pass it; several → ASK; empty/plan_upgrade_required → omit
-clay workflows create --name "Inbound: enrich, score, route" --budget-id <id>   # → {id,url}; share [Open workflow](url)
+gw clay budgets list                                         # one budget → pass it; several → see the Budget note
+gw clay workflows create --name "Inbound: enrich, score, route" --budget-id <id>   # → {id,url}
 
 # ── 3. Trigger ─────────────────────────────────────────────────────────────
-clay workflows triggers create <wf> --input trigger.json      # → resourceId, workflowNodeId
-clay workflows triggers get <resourceId>                       # webhookUrl, outputSchema
+gw clay workflows triggers create <wf> --input trigger.json  # → resourceId, workflowNodeId
+gw clay workflows triggers get <resourceId>                  # webhookUrl, outputSchema
 
 # ── 4. Nodes (create, insert, update; read back after each) ───────────────
-clay workflows nodes create <wf> --input node.json
-clay workflows nodes insert <wf> --input insertion.json        # Classify, waterfalls, inserting between nodes
-clay workflows nodes update <wf> <nodeId> --input patch.json
-clay workflows nodes get <wf> <nodeId> | jq '.node'
-clay workflows code test --file handler.py --inputs sample.json --output-schema outputs.json   # before saving code
-clay workflows actions test <pkg> <key> --inputs '{…}'         # spends credits; only when outputs are unknown
-clay workflows groups create <wf> --node-ids a,b --name "Find and enrich"   # graphs over 8–10 nodes
+gw clay workflows nodes create <wf> --input node.json
+gw clay workflows nodes insert <wf> --input insertion.json   # Classify, waterfalls, inserting between nodes
+gw clay workflows nodes update <wf> <nodeId> --input patch.json
+gw clay workflows nodes get <wf> <nodeId>                    # read .node
+gw clay workflows groups create <wf> --node-ids a,b --name "Find and enrich"   # graphs over 8–10 nodes
 
 # ── 5. Validate, lay out, show ────────────────────────────────────────────
-clay workflows graph validate <wf> | jq '{valid,errors,warnings}'   # exits 0 even when invalid → branch on .valid
-clay workflows graph format <wf>                                     # re-layout; persists a snapshot
-clay workflows diagram <wf> | jq -r '.diagram'                       # render as a ```mermaid block
+gw clay workflows graph validate <wf>   # valid: false exits 2 with error.code validation_error; read errors[] and warnings[] on stdout
+gw clay workflows graph format <wf>     # re-layout; persists a snapshot
+gw clay workflows diagram <wf>          # .diagram is Mermaid: render it as a ```mermaid block
 
 # ── 6. Estimate ───────────────────────────────────────────────────────────
-clay workflows estimate-credits <wf> | jq '.estimatedCredits'        # draft, per run
-clay workflows estimate-credits <wf> --node <waterfallNodeId>
-clay credits balance | jq '{balance, actionExecutionBalance, user}'  # internal check
+gw clay workflows estimate-credits <wf>                        # .estimatedCredits: draft, per run
+gw clay workflows estimate-credits <wf> --node <waterfallNodeId>
+gw clay credits balance                                        # balance, actionExecutionBalance (internal check)
 
-# ── 7. Test data ──────────────────────────────────────────────────────────
-clay workflows test-data seed <wf> --trigger <trg>
-clay workflows test-data list <wf> --trigger <trg> | jq '.data[] | {id,origin,label}'
-clay workflows test-data add  <wf> --trigger <trg> --rows real-rows.json   # rows the user gave you
+# ── 7. Test data (adding rows is a draft edit) ────────────────────────────
+gw clay workflows test-data list <wf> --trigger <trg>          # read data[]: id, origin, label
+gw clay workflows test-data add <wf> --trigger <trg> --rows real-rows.json   # rows the user gave you
 
-# ── 8. Node tests (debug only) ────────────────────────────────────────────
-clay workflows nodes test <wf> <nodeId> --inputs '{"domain":"acme.com"}'   # partial run; returns runId
-clay workflows nodes test <wf> <nodeId> --source-run <runId>
+# ── 8. Undo ───────────────────────────────────────────────────────────────
+gw clay workflows snapshots list <wf>                    # newest first; data[0] is NOT necessarily the current graph
+gw clay workflows snapshots get <wf> <snapshotId> --node-id <id>   # --node-id optional
+gw clay workflows snapshots restore <wf> <snapshotId>    # draft only; destructive; show a diff first
+gw clay workflows versions list <wf>                     # published versions (V{n} → id)
+```
 
-# ── 9. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
-clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
-#   or: clay workflows runs test <wf> --inputs real-record.json
-#   or: clay workflows runs test <wf> --audience-segment <segId> --record-ids 8814
-clay workflows runs get <runId> --wait 300 --verbose > run.json      # put --wait after positional args
+### Verify (spends credits or executes steps)
 
-# ── 10. Inspect ───────────────────────────────────────────────────────────
-clay workflows runs get <runId> --nodes | jq '.nodes[] | {nodeName,status,errors}'
-clay workflows runs steps <wf> <runId> --status failed | jq '.data[].errors'
-clay workflows runs get <runId> --node-id <nodeId> --verbose | jq '.nodes[0]'
-clay workflows runs list <wf> --status failed --limit 50
+These run only in Verify, within the play's credit budget. A test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
 
-# ── 11. Fix, then undo if needed ──────────────────────────────────────────
-clay workflows snapshots list <wf>                    # newest first; data[0] is NOT necessarily the current graph
-clay workflows snapshots get <wf> <snapshotId> [--node-id <id>]
-clay workflows snapshots restore <wf> <snapshotId>    # draft only; destructive; show a diff first
-clay workflows versions list <wf>                     # published versions (V{n} → id)
+```bash
+# ── 9. Unit checks ────────────────────────────────────────────────────────
+gw clay workflows code test --file handler.py --inputs sample.json --output-schema outputs.json   # before saving code
+gw clay workflows actions test <pkg> <key> --inputs inputs.json          # only when outputs are unknown
+gw clay workflows test-data seed <wf> --trigger <trg>                    # real source rows
 
-# ── 12. Publish (separate approval) ───────────────────────────────────────
-clay workflows publish <wf> --name "v1 inbound routing" [--no-launch-sequences]
-clay workflows runs test <wf> --live --inputs real-record.json       # smoke-test the live version
-# Find leads or segment source:  clay workflows runs test <wf> --trigger <trg> [--limit 10]
+# ── 10. Node tests (debug only) ───────────────────────────────────────────
+gw clay workflows nodes test <wf> <nodeId> --inputs inputs.json          # partial run; returns runId
+gw clay workflows nodes test <wf> <nodeId> --source-run <runId>
 
-# ── 13. Operate ───────────────────────────────────────────────────────────
-clay workflows alerts metrics list
-clay workflows alerts create <wf> --input '{"name":"Notify on every failure","metric":"run_error"}'
-clay workflows alerts settings get <wf>; clay workflows alerts destinations get <wf>
-clay workflows alerts subscribe <wf>                  # current user only; ask first
-clay workflows triggers update <trg> --input '{"status":"paused"}'   # pause automation
-clay routines create workflow <wf> --name "Route inbound leads"      # expose as a routine (needs a manual trigger)
+# ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
+gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
+#   or: gw clay workflows runs test <wf> --inputs real-record.json
+#   or: gw clay workflows runs test <wf> --audience-segment <segId> --record-ids 8814
+gw clay workflows runs get <runId> --wait 90 --verbose   # put --wait after positional args; still running → poll again later
 
-# ── 14. Run analysis (read-only; needs the feature enabled) ───────────────
-clay workflows analysis traffic <wf>
-clay workflows analysis aggregate --workflow <wf> --input '{"groupBy":["node"]}'
-clay workflows analysis aggregate --workflow <wf> --input '{"groupBy":["error_message"]}'
-clay workflows analysis steps <wf> --input '{…}'      # check the exact shape with --help
-clay workflows analysis search "acme.com" --workflow <wf>
-clay workflows runs export start <wf> --status failed --wait 240 --output runs.csv   # 20+ runs → CSV
+# ── 12. Inspect (read-only; any stage) ────────────────────────────────────
+gw clay workflows runs get <runId> --nodes                    # read nodes[]: nodeName, status, errors
+gw clay workflows runs steps <wf> <runId> --status failed     # read data[].errors
+gw clay workflows runs get <runId> --node-id <nodeId> --verbose
+gw clay workflows runs list <wf> --status failed --limit 50
+```
+
+### After Gate B (the engine, not a stage)
+
+Publishing is gated: the engine's Publish step runs it once a person approves Gate B, and never launches sequences. Alerts, trigger pauses and routines are gated too; the runbook tells people how to set them up. They are listed so you can describe them, not run them.
+
+```bash
+# ── 13. Publish (separate approval) ───────────────────────────────────────
+gw clay workflows publish <wf> --name "v1 inbound routing" --no-launch-sequences
+gw clay workflows runs test <wf> --live --inputs real-record.json     # smoke-test the live version
+#   Find leads or segment source: gw clay workflows runs test <wf> --trigger <trg> --limit 10
+
+# ── 14. Operate ───────────────────────────────────────────────────────────
+gw clay workflows alerts metrics list                                 # read-only
+gw clay workflows alerts create <wf> --input alert.json               # {"name":"Notify on every failure","metric":"run_error"}
+gw clay workflows alerts settings get <wf>
+gw clay workflows alerts destinations get <wf>
+gw clay workflows alerts subscribe <wf>                               # current user only; ask first
+gw clay workflows triggers update <trg> --input pause.json            # {"status":"paused"}: pause automation
+gw clay routines create workflow <wf> --name "Route inbound leads"    # expose as a routine (needs a manual trigger)
+
+# ── 15. Run analysis (read-only; needs the feature enabled) ───────────────
+gw clay workflows analysis traffic <wf>
+gw clay workflows analysis aggregate --workflow <wf> --input group-by-node.json    # {"groupBy":["node"]}
+gw clay workflows analysis aggregate --workflow <wf> --input group-by-error.json   # {"groupBy":["error_message"]}
+gw clay workflows analysis steps <wf> --input steps.json      # check the exact shape with --help
+gw clay workflows analysis search "acme.com" --workflow <wf>
+gw clay workflows runs export start <wf> --status failed --wait 90 --output runs.csv   # 20+ runs → CSV; a relative path in the play folder
 ```
 
 **Step notes:**
 
-- **Naming:** choose the name before `create`. If the workflow is blank and still exactly `Untitled workflow`, rename it immediately with `clay workflows update <wf> --name …`. Never rename a non-blank workflow unless asked.
-- **Budget:** `clay workflows create --help` says to run `budgets list` before every create, to ask when there are several budgets, and never to offer to leave the budget off. Omit `--budget-id` only when the list is empty or returns `plan_upgrade_required`. `audience_enrichment` and `account_agents` workflows always spend from the Audiences budget.
-- **`onNodeFailure`:** `clay workflows update <wf> --on-node-failure continue_empty|fail_run` sets the default for failed tool or function steps. Under `continue_empty`, those steps finish with empty outputs. Each node's own `onFailure` wins; its shape is not documented, so check `clay workflows nodes update --help`.
-- **Watching runs:** `--wait` returns on `completed`, `failed`, `cancelled`, `paused`, or an agent step limit. Statuses are `pending`, `running`, `waiting`, `paused`, `completed`, `failed`, `cancelled`. If `--wait N` expires, check `.status`. A `waiting` status may need a human.
+- **Naming:** choose the name before `create`. If the workflow is blank and still exactly `Untitled workflow`, rename it immediately with `gw clay workflows update <wf> --name …`. Never rename a non-blank workflow unless asked.
+- **Budget:** `gw clay workflows create --help` says to run `budgets list` before every create, to ask when there are several budgets, and never to offer to leave the budget off. A stage agent has no one to ask: with one budget pass it; with several, pass the one `plan.md` names, or else the one whose name best matches the client or this play, and record the choice and the alternatives in `build.md` so the person sees it at Gate B. Don't stop to ask. Omit `--budget-id` only when the list is empty or returns `plan_upgrade_required`. `audience_enrichment` and `account_agents` workflows always spend from the Audiences budget.
+- **`onNodeFailure`:** `gw clay workflows update <wf> --on-node-failure continue_empty|fail_run` sets the default for failed tool or function steps. Under `continue_empty`, those steps finish with empty outputs. Each node's own `onFailure` wins; its shape is not documented, so check `gw clay workflows nodes update --help`.
+- **Watching runs:** `--wait` returns on `completed`, `failed`, `cancelled`, `paused`, or an agent step limit. Statuses are `pending`, `running`, `waiting`, `paused`, `completed`, `failed`, `cancelled`. If `--wait N` expires, check `.status`. A `waiting` status may need a human. Stage agents keep `--wait` at 90 seconds or less and poll again rather than waiting longer.
 - **Recovering failed production runs:**
-  - Use `clay workflows runs rerun <wf> <runIds…> --dry-run`, then run it again with `--submission-id <uuid>`.
+  - Use `gw clay workflows runs rerun <wf> <runIds…> --dry-run`, then run it again with `--submission-id <uuid>`.
   - The default `--from failed` restarts at the failed node and runs everything after it. `--from node` and `--from trigger` repeat side effects.
   - Reruns use the **published** version, so publish the fix first.
   - If a submit fails, retry with the **same** submission id.
   - `estimatedCredits` undercounts Repeat steps.
-- **Many runs:** `clay workflows runs bulk pause|resume|stop <wf> --run-id … | --batch-id … | --status …` with `--dry-run`. Never loop single-run commands. Bulk commands cannot see runs started seconds ago, so use `runs pause` for those. `stop` cannot be undone.
+- **Many runs:** `gw clay workflows runs bulk pause|resume|stop <wf> --run-id … | --batch-id … | --status …` with `--dry-run`. Never loop single-run commands. Bulk commands cannot see runs started seconds ago, so use `runs pause` for those. `stop` cannot be undone.
 - **Pausing a trigger vs runs:** pausing a trigger pauses its non-test runs. Resuming it does not resume them unless you add `--resume-paused-runs`.
 - **Snapshot undo:** record `before_id` (the snapshot matching the current graph) **before** an edit. After a restore, `data[1]` may be a later entry, so do not use it as the undo target. Trigger creates that share an existing node, and settings-only trigger edits, take no snapshot: undo those by deleting or reverting the trigger. `graph format` takes pre-layout and post-layout snapshots. (`S/workflows-snapshots/SKILL.md`)
 - **Publish with sequences:** publishing launches the draft sequences the workflow adds people to. Tell the user first, or pass `--no-launch-sequences`. Report `sequenceLaunches` (`launched`, `pendingApproval`, `failed`). Present each `pendingApproval.actionApprovalRequestId`.
@@ -638,7 +659,7 @@ clay workflows runs export start <wf> --status failed --wait 240 --output runs.c
   - At most 10 rules per workflow. Rules evaluate **published** runs only.
   - Delivery timing follows `emailDeliveryCadence` and `slackDeliveryCadence`. Say "immediately" only when the cadence is `immediate`.
   - Slack channel choice, other recipients and the repeat interval are set in the Clay app only. (`S/workflows-alerts/SKILL.md`)
-- **Saved views of runs:** `clay workflows views list|get|create|update|delete`. `filterQuery` must start with `select from runs …`. (`WF/saved-views.md`)
+- **Saved views of runs:** `gw clay workflows views list|get|create|update|delete`. `filterQuery` must start with `select from runs …`. (`WF/saved-views.md`)
 - **Narration (Clay's presentation contract):** after each meaningful change, say what changed in one or two sentences, using human-readable names (never `actionKey`s or raw node ids). Redraw the Mermaid graph whenever the structure changes. Post `[Open workflow](<url>)`. For runs, give a node-by-node walkthrough or a table, with status markers `[x]` completed, `[!]` failed, `[~]` running, `[ ]` not reached. Never make raw JSON the answer. (`WF/presenting.md`)
 
 ---
@@ -657,7 +678,7 @@ Do not call a built or changed workflow "done" until all of these hold:
    - Otherwise, ask in chat first and name the steps and the record.
    - A rerun that would **repeat** a create, enroll or send needs fresh consent.
    - If the user declines, do not find another way to run it. Test the steps before the write with `nodes test`, show the inputs the write would receive, and say the workflow was **not run end to end**.
-3. **Wait at most 5 minutes:** `runs get <runId> --wait 300 --verbose`. If the run is still going, hand off with the run link, its status, and what remains unchecked.
+3. **Wait at most 5 minutes in all** (Clay's rule). A stage agent polls `gw clay workflows runs get <runId> --wait 90 --verbose` rather than one long wait. If the run is still going, hand off with the run link, its status, and what remains unchecked.
 4. **Check the run:**
    - Every node on the path completed.
    - No required input arrived empty.
@@ -889,7 +910,7 @@ Sources: `WF/SKILL.md` "Domain and working style", `S/clay/SKILL.md` "How to wor
 
 ## 10. Minimal end-to-end example: inbound webhook → enrich company → classify ICP → route → Write to Audiences / CRM
 
-Illustrative only. Ids such as `<pkg_enrich>` come from your own `actions search` output, and field ids from `clay audiences fields list`. JSON goes in cwd-relative files so the hook auto-approves each `clay` call.
+Illustrative only. Ids such as `<pkg_enrich>` come from your own `actions search` output, and field ids from `clay audiences fields list`. JSON goes in cwd-relative files so the hook auto-approves each `clay` call. This example keeps Clay's own raw `clay … | jq` notation: a stage agent runs each line as one `gw clay …` command with no pipe or redirect, as in §5, and reads the fields from stdout.
 
 **Graph:**
 

@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance } from "../src/core/engine.ts";
-import { createPlay, readEvents } from "../src/core/play.ts";
+import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { groupAlive, pidAlive } from "../src/core/lease.ts";
+import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
+import { spawnDriver, until } from "./run-helpers.ts";
 import { claudeArgs, HeadlessRunner, stageMcpTools } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
@@ -151,4 +153,91 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
     // The old flags put the same rules on the line: well over a shell's 1024-byte limit.
     expect(Buffer.byteLength(typedLaunchLine("claude", headless))).toBeGreaterThan(1024);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// The agent runs in its own process group: stopping a run kills it and everything it started.
+
+/** A `claude -p` stand-in that never finishes: it starts a child (`sleep`) and waits, recording both pids. */
+function hangingClaude(root: string): string {
+  const bin = join(root, "hanging-claude");
+  writeFileSync(
+    bin,
+    `#!/usr/bin/env bash
+echo '{"type":"system","subtype":"init","session_id":"sess-hang"}'
+sleep 300 &
+echo $! > "${root}/grandchild.pid"
+echo $$ > "${root}/claude.pid"
+wait
+`,
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+const pidFile = (root: string, name: string) => Number(readFileSync(join(root, name), "utf8").trim());
+
+test("aborting the run's signal kills the agent's whole process group and records the attempt as interrupted", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const ctl = new AbortController();
+  const run = advance(t.f, ref, { runner: new HeadlessRunner(bin), signal: ctl.signal });
+  await until(() => existsSync(join(t.f.root, "grandchild.pid")) && existsSync(join(t.f.root, "claude.pid")));
+  const leader = pidFile(t.f.root, "claude.pid");
+  const grandchild = pidFile(t.f.root, "grandchild.pid");
+  await until(() => loadPlay(t.f, ref).attempts[0]?.childPid === leader);
+  expect(groupAlive(leader)).toBe(true);
+
+  ctl.abort(new Error("SIGINT to gw"));
+  const play = await run;
+  expect(play.status).toBe("ready");
+  expect(play.statusMessage).toBe("Interrupted: SIGINT to gw; gw run resumes");
+  expect(play.attempts[0]).toMatchObject({ outcome: "interrupted", childPid: leader, errors: ["SIGINT to gw"] });
+  await until(() => !groupAlive(leader) && !pidAlive(grandchild), 8_000);
+});
+
+test("SIGTERM to gw (a Bash tool timeout) takes the agent's group with it; gw retry then recovers the play", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
+  await until(() => existsSync(join(t.f.root, "grandchild.pid")) && existsSync(join(t.f.root, "claude.pid")));
+  const leader = pidFile(t.f.root, "claude.pid");
+  const grandchild = pidFile(t.f.root, "grandchild.pid");
+  proc.kill("SIGTERM");
+  await proc.exited;
+  await until(() => !groupAlive(leader) && !pidAlive(grandchild), 8_000);
+  expect(loadPlay(t.f, ref).status).toBe("running");
+  const p = resetForRetry(t.f, ref);
+  expect(p.status).toBe("ready");
+  expect(p.attempts[0]!.outcome).toBe("interrupted");
+});
+
+test("gw stop --force ends a live run on this host: its gw process, its agent's group, then stops the play", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
+  await until(() => existsSync(join(t.f.root, "claude.pid")));
+  const leader = pidFile(t.f.root, "claude.pid");
+  await until(() => loadPlay(t.f, ref).attempts[0]?.childPid === leader);
+  expect(() => stopPlay(t.f, ref, { comment: "enough" })).toThrow(PlayBusyError);
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam" });
+  expect(play.status).toBe("stopped");
+  expect(play.attempts[0]!.outcome).toBe("interrupted");
+  expect(play.attempts[0]!.errors[0]).toContain("stopped by sam (--force)");
+  await proc.exited;
+  expect(groupAlive(leader)).toBe(false);
+});
+
+test("agents.stageTimeoutMs kills a stage agent that runs too long and blocks the stage", async () => {
+  t = tempFactory();
+  t.f.config.agents.stageTimeoutMs = 300;
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const play = await advance(t.f, ref, { runner: new HeadlessRunner(bin) });
+  expect(play.status).toBe("blocked");
+  expect(play.statusMessage).toContain("agents.stageTimeoutMs");
+  await until(() => !groupAlive(pidFile(t.f.root, "claude.pid")), 8_000);
 });

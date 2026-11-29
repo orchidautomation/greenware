@@ -20,7 +20,9 @@ test("every command gw handles has a usage line (gw rejects anything that doesn'
 });
 
 test("gw help <command> prints just that command, with its continuation lines", () => {
-  expect(commandHelp(HELP, ["status"])).toBe("  gw status [<client>] [--json]     the board");
+  expect(commandHelp(HELP, ["status"])).toBe(
+    "  gw status [<client>] [--json [--full]] [--watch]\n                                    the board; --json: one compact item per play with its next step; --full:\n                                    every play's full state; --watch redraws every 2s (terminal only)",
+  );
   const login = commandHelp(HELP, ["client", "login"])!;
   expect(login.split("\n")[0]).toStartWith("  gw client login <id>");
   expect(login).toContain("--yes pins one");
@@ -40,8 +42,23 @@ test("the real CLI: help, --help, typos without a factory, and gw clay --help le
   expect(gw("help", "logs").out).toContain("gw logs <client>/<play>");
   expect(gw("retry", "--help").out).toContain("gw retry <client>/<play>");
   const typo = gw("stauts");
-  expect(typo.code).toBe(1);
+  expect(typo.code).toBe(2); // a usage error
   expect(typo.err).toContain('Unknown command "stauts". Did you mean `gw status`?');
   expect(gw("help", "nope").err).toContain('No command "nope"');
   expect(gw("clay", "--help").out).not.toContain("the board"); // not gw's help
 });
+
+test("help covers every command and form an agent may type", () => {
+  // `herdr inbox|gates|idea|client` is one entry that each name finds.
+  for (const w of ["inbox", "gates", "idea", "client"]) expect(commandHelp(HELP, ["herdr", w])).toStartWith("  gw herdr inbox|gates|idea|client");
+  expect(commandHelp(HELP, ["herdr", "view"])).toContain("internal");
+  expect(commandHelp(HELP, ["herdr", "open-pane"])).toContain("internal");
+  expect(commandHelp(HELP, ["upgrade"])).toContain("same as gw update");
+  expect(commandHelp(HELP, ["--version"])).toContain("gw --version|-V");
+  expect(commandHelp(HELP, ["init"])).toContain("--remember");
+  for (const c of ["answer", "approve", "reject", "accept", "reopen"]) expect(commandHelp(HELP, [c])).toContain("[--no-run | --detach]");
+  expect(commandHelp(HELP, ["watch"])).toContain("Terminal only");
+  expect(gw("help", "herdr", "gates").code).toBe(0);
+  expect(gw("help", "upgrade").out).toContain("gw upgrade");
+  expect(suggestCommand(HELP, "stauts")).toBe("status"); // swapped letters are one edit
+}, 30_000);

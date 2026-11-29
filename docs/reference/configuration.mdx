@@ -154,7 +154,8 @@ clayConfigHome: .clay
 | `GW_RUNNER` | Override `runner` for this command: `headless`, `herdr` or `scripted` |
 | `GW_CLAY` | Override `clay` for this command: `live` or `twin` |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
-| `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play (default: the first client) |
+| `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess |
+| `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
 | `GREENWARE_STATE_DIR` | Per-user state: the remembered factory, the demo factory and the Clay CLI install (default `~/.greenware`) |
 | `GW_CLAUDE_BIN` | The Claude Code binary (default `claude`) |
 | `GW_CLAY_BIN` | The Clay CLI binary (default `clay`) |

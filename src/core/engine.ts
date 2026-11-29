@@ -13,6 +13,25 @@ import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, re
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { Breakdown, Contract, type Outcome, type PlayState, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
+import {
+  acquireLease,
+  breakLease,
+  heldLease,
+  hostName,
+  inspectRun,
+  KILL_GRACE_MS,
+  killGroupSync,
+  type Lease,
+  newRunId,
+  openAttempt,
+  PlayBusyError,
+  pidAlive,
+  readLease,
+  type RunInspection,
+  signalGroup,
+  waitForExitSync,
+} from "./lease.ts";
+export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
@@ -28,17 +47,149 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   };
 }
 
+/** The current stage's last attempt that ran to an outcome (an interrupted one says nothing about the stage). */
 function lastAttempt(play: PlayState) {
-  return [...play.attempts].reverse().find((a) => a.stage === play.stage);
+  return [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome !== "interrupted");
 }
 
-function finishAttempt(f: Factory, ref: PlayRef, outcome: Outcome, errors: string[], sessionId?: string): PlayState {
+/**
+ * This run's result reached a play another process has taken over (it recovered the run as interrupted, or
+ * took the lease after this process stopped heartbeating). The result is discarded; nothing was written.
+ */
+export class RunSupersededError extends FactoryError {
+  readonly code = "run_superseded";
+}
+
+/** One `advance` (or `runCurrentStage`) run: the lease it holds and the signal that stops its agent. */
+interface Run {
+  lease: Lease;
+  runId: string;
+  /** Aborted by the caller's signal or when the lease is lost. */
+  signal: AbortSignal;
+  /** Aborted only when the lease is lost. */
+  lost: AbortSignal;
+}
+
+/** The attempt one run started: runs match by runId, so a late writer can never close someone else's attempt. */
+interface AttemptKey {
+  runId: string;
+  stage: StageId;
+  attempt: number;
+}
+
+function findAttempt(play: PlayState, k: AttemptKey): number {
+  for (let i = play.attempts.length - 1; i >= 0; i--) {
+    const a = play.attempts[i]!;
+    if (a.runId === k.runId && a.stage === k.stage && a.attempt === k.attempt) return i;
+  }
+  return -1;
+}
+
+/** The play, if this run still owns it and its attempt is open; otherwise RunSupersededError. */
+function ownedPlay(f: Factory, ref: PlayRef, run: Run, k: AttemptKey): PlayState {
   const play = loadPlay(f, ref);
+  const i = findAttempt(play, k);
+  if (!run.lease.held() || i < 0 || play.attempts[i]!.endedAt || play.stage !== k.stage) {
+    throw new RunSupersededError(`${refString(ref)}: another process took over this run of ${stageDef(k.stage).title} (attempt ${k.attempt}); its result was discarded. gw status ${refString(ref)} shows where the play is.`);
+  }
+  return play;
+}
+
+function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcome: Outcome, errors: string[], sessionId?: string): PlayState {
+  const play = ownedPlay(f, ref, run, k);
   const attempts = [...play.attempts];
-  const i = attempts.map((a) => a.stage).lastIndexOf(play.stage);
-  if (i >= 0) attempts[i] = { ...attempts[i]!, endedAt: nowIso(), outcome, errors, sessionId: sessionId ?? attempts[i]!.sessionId };
+  const i = findAttempt(play, k);
+  attempts[i] = { ...attempts[i]!, endedAt: nowIso(), outcome, errors, sessionId: sessionId ?? attempts[i]!.sessionId };
   appendEvent(f, ref, "stage.ended", { outcome, errors }, play.stage);
   return savePlay(f, { ...play, attempts });
+}
+
+/**
+ * Close the open attempt as `interrupted` and make the play ready to resume. With `kill`, a stage agent
+ * still alive on this host (its own process group) is killed first: SIGTERM, then SIGKILL after 5 s.
+ * The caller must hold the play's lease (or be the process that owns the run).
+ */
+function closeInterrupted(f: Factory, play: PlayState, reason: string, kill: boolean): PlayState {
+  const open = openAttempt(play);
+  if (kill && open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid);
+  const attempts = [...play.attempts];
+  if (open) {
+    const i = attempts.lastIndexOf(open);
+    attempts[i] = { ...open, endedAt: nowIso(), outcome: "interrupted", errors: [reason] };
+    appendEvent(f, play, "stage.ended", { outcome: "interrupted", errors: [reason] }, play.stage);
+  }
+  return setStatus(f, { ...play, attempts, attention: undefined }, "ready", `Interrupted: ${reason}; gw run resumes`);
+}
+
+/** Why a play left `running` is stale, in words a person can check. */
+function staleReason(play: PlayState, run?: RunInspection): string {
+  const owner = openAttempt(play)?.owner;
+  if (run?.lease) return run.reason;
+  if (owner) return `the gw process (pid ${owner.pid} on ${owner.host}) running ${stageDef(play.stage).title} stopped without finishing`;
+  return `the process running ${stageDef(play.stage).title} stopped without finishing`;
+}
+
+function takeLease(f: Factory, ref: PlayRef, runId: string, onLost?: (reason: string) => void): Lease {
+  const got = acquireLease(f, ref, runId, { onLost });
+  if ("busy" in got) throw new PlayBusyError(ref, got.busy);
+  return got;
+}
+
+/** Start a run: take the lease (busy → PlayBusyError) and wire its loss to the run's abort signal. */
+function startRun(f: Factory, ref: PlayRef, signal?: AbortSignal): Run {
+  const runId = newRunId();
+  const lost = new AbortController();
+  const lease = takeLease(f, ref, runId, (reason) => lost.abort(new Error(reason)));
+  return { lease, runId, lost: lost.signal, signal: signal ? AbortSignal.any([signal, lost.signal]) : lost.signal };
+}
+
+/** A play the caller found `running` while holding its lease: nobody else runs it, so recover it. */
+function recoverIfRunning(f: Factory, play: PlayState, before?: RunInspection): PlayState {
+  return play.status === "running" ? closeInterrupted(f, play, staleReason(play, before), true) : play;
+}
+
+/**
+ * Recover a play left `running` by a process that is gone (`inspectRun` says stale): kill its stage agent
+ * if it is still alive on this host, close the open attempt as `interrupted` with the reason, and set the
+ * play `ready` ("Interrupted: <reason>; gw run resumes"). A play that isn't running is returned as is.
+ * Throws PlayBusyError when a live process runs it. `gw retry`, `gw run` and `gw watch --drive` call this
+ * (retry and run through resetForRetry / advance, which do it automatically).
+ */
+export function recoverInterrupted(f: Factory, ref: PlayRef, reason?: string): PlayState {
+  const before = loadPlay(f, ref);
+  if (before.status !== "running") return before;
+  const run = inspectRun(f, before);
+  if (run.state === "live") throw new PlayBusyError(ref, run.lease!);
+  const lease = takeLease(f, ref, newRunId());
+  try {
+    const play = loadPlay(f, ref);
+    if (play.status !== "running") return play;
+    const why = staleReason(play, run);
+    return closeInterrupted(f, play, reason ? `${reason} (${why})` : why, true);
+  } finally {
+    lease.release();
+  }
+}
+
+/**
+ * For the CLI's SIGINT/SIGTERM/SIGHUP handlers: synchronously mark the run this process holds on `ref` as
+ * interrupted (attempt closed with `reason`, play `ready`) and release its lease. It sends SIGTERM to the
+ * stage agent's process group but doesn't wait; the CLI aborts the signal it passed to `advance` to stop the
+ * runner. Returns null when this process holds no run on the play.
+ */
+export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): PlayState | null {
+  const lease = heldLease(f, ref);
+  if (!lease) return null;
+  try {
+    const play = loadPlay(f, ref);
+    if (play.status !== "running") return play;
+    const open = openAttempt(play);
+    if (open?.runId && open.runId !== lease.info.runId) return play;
+    if (open?.childPid && open.owner?.host === hostName()) signalGroup(open.childPid, "SIGTERM");
+    return closeInterrupted(f, play, reason, false);
+  } finally {
+    lease.release();
+  }
 }
 
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
@@ -245,6 +396,7 @@ function trailingFlawed(play: PlayState): number {
   let n = 0;
   for (let i = play.attempts.length - 1; i >= 0; i--) {
     const a = play.attempts[i]!;
+    if (a.stage === play.stage && a.outcome === "interrupted") continue; // a killed run isn't a failed one
     if (a.stage !== play.stage || a.outcome !== "flawed") break;
     n++;
   }
@@ -254,10 +406,27 @@ function trailingFlawed(play: PlayState): number {
 export interface RunStageOptions {
   runner?: Runner;
   onEvent?: StageContext["onEvent"];
+  /** Abort to stop the run: the stage agent is killed and its attempt recorded as `interrupted`. */
+  signal?: AbortSignal;
 }
 
-/** Run the current stage once (one attempt) and apply the transition. */
+/**
+ * Run the current stage once (one attempt) and apply the transition, holding the play's lease. Throws
+ * PlayBusyError when another live process runs the play.
+ */
 export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOptions = {}): Promise<PlayState> {
+  const before = loadPlay(f, ref);
+  const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
+  const run = startRun(f, ref, opts.signal);
+  try {
+    recoverIfRunning(f, loadPlay(f, ref), inspected);
+    return await runStageHeld(f, ref, opts, run);
+  } finally {
+    run.lease.release();
+  }
+}
+
+async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = loadPlay(f, ref);
   const def = stageDef(play.stage);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
@@ -267,16 +436,24 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
   if (order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
     return setStatus(f, play, "blocked", "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
   }
-  if (def.system) return runSystemStage(f, ref);
+  if (def.system) {
+    run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
+    return runSystemStage(f, ref);
+  }
 
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
-  const previousErrors = prior.at(-1)?.outcome === "flawed" ? (prior.at(-1)?.errors ?? []) : [];
+  const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
+  const previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
   const runner = opts.runner ?? createRunner(f);
+  const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
 
   play = savePlay(f, {
     ...play,
-    attempts: [...play.attempts, { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name }],
+    attempts: [
+      ...play.attempts,
+      { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
+    ],
   });
   play = setStatus(f, play, "running", `${def.title} (attempt ${attempt})`);
   appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
@@ -301,21 +478,43 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
       opts.onEvent?.(type, data);
     },
     setAttention: (message) => {
+      if (!run.lease.held()) return; // superseded: this run no longer writes the play
       const cur = loadPlay(f, ref);
       savePlay(f, { ...cur, attention: message ?? undefined });
       appendEvent(f, ref, "note", { attention: message }, cur.stage);
     },
     updateHerdr: (patch) => {
+      if (!run.lease.held()) return;
       const cur = loadPlay(f, ref);
       savePlay(f, { ...cur, herdr: { ...cur.herdr, ...patch } });
     },
+    signal: run.signal,
+    onChildPid: (pid) => {
+      if (!run.lease.held()) return;
+      const cur = loadPlay(f, ref);
+      const i = findAttempt(cur, key);
+      if (i < 0 || cur.attempts[i]!.endedAt) return;
+      const attempts = [...cur.attempts];
+      attempts[i] = { ...attempts[i]!, childPid: pid };
+      savePlay(f, { ...cur, attempts });
+    },
+    timeoutMs: f.config.agents.stageTimeoutMs,
   };
 
   const result = await runner.runStage(ctx);
-  play = loadPlay(f, ref);
+  if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
+  if (result.interrupted || run.signal.aborted) {
+    // Stopped by the caller's signal. interruptCurrentRun may have recorded it already (and released the lease).
+    const cur = loadPlay(f, ref);
+    const i = findAttempt(cur, key);
+    if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
+    const why = run.signal.reason instanceof Error ? run.signal.reason.message : typeof run.signal.reason === "string" ? run.signal.reason : (result.error ?? "the run was stopped");
+    return closeInterrupted(f, cur, why, false);
+  }
+  play = ownedPlay(f, ref, run, key);
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   if (!result.ok) {
-    play = finishAttempt(f, ref, "blocked", [result.error ?? "runner failed"], result.sessionId);
+    play = finishAttempt(f, ref, run, key, "blocked", [result.error ?? "runner failed"], result.sessionId);
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
@@ -325,7 +524,7 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
     errors = postBuildChecks(f, play, started);
   }
   if (errors.length) {
-    play = finishAttempt(f, ref, "flawed", errors, result.sessionId);
+    play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);
     const flawed = trailingFlawed(loadPlay(f, ref));
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);
@@ -335,18 +534,35 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
   }
 
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
-  play = finishAttempt(f, ref, outcome, [], result.sessionId);
+  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId);
   return afterSuccess(f, play);
 }
 
 /**
  * Make a blocked or manual play ready to re-run with a fresh retry and build-loop budget.
  * `from` restarts at an earlier agent stage (never before a gate the play has already passed).
+ * A play left `running` by a process that is gone is recovered first (its attempt closed as interrupted);
+ * a live run throws PlayBusyError naming its pid, host and start time.
  */
 export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId): PlayState {
-  const play = loadPlay(f, ref);
+  const before = loadPlay(f, ref);
+  const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
+  const lease = takeLease(f, ref, newRunId());
+  try {
+    return resetHeld(f, ref, from, inspected);
+  } finally {
+    lease.release();
+  }
+}
+
+function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection): PlayState {
+  let play = loadPlay(f, ref);
+  const recovered = play.status === "running";
+  play = recoverIfRunning(f, play, inspected);
+  // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
+  if (recovered && !from) return play;
   if (play.status === "stopped" && !from) return resumeStopped(f, play);
-  if (play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
+  if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.`);
   }
   let stage = play.stage;
@@ -371,32 +587,87 @@ function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
   return moveOn(f, play);
 }
 
-/** Advance a play until it needs a human, finishes, or hits a stop. */
+/**
+ * Advance a play until it needs a human, finishes, or hits a stop. Holds the play's run lease throughout:
+ * a second concurrent advance throws PlayBusyError (CLI exit 4). A play left `running` by a dead process
+ * is recovered first. Aborting `opts.signal` kills the stage agent and leaves the play `ready` with the
+ * attempt recorded as `interrupted`.
+ */
 export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & { maxSteps?: number } = {}): Promise<PlayState> {
-  let play = loadPlay(f, ref);
-  for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
-    if (play.status !== "ready") return play;
-    const resumed = resumeAnsweredClarify(f, play);
-    play = resumed ?? (await runCurrentStage(f, ref, opts));
+  const before = loadPlay(f, ref);
+  const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
+  const run = startRun(f, ref, opts.signal);
+  try {
+    let play = recoverIfRunning(f, loadPlay(f, ref), inspected);
+    for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
+      if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
+      const resumed = resumeAnsweredClarify(f, play);
+      play = resumed ?? (await runStageHeld(f, ref, opts, run));
+    }
+    return play;
+  } finally {
+    run.lease.release();
   }
-  return play;
 }
 
 /**
  * Stop a play (`gw stop`): it leaves the board's active set and no driver advances it until `gw retry`.
- * Refused while a stage agent is running, so the agent's result can't overwrite the stop.
+ * A play left `running` by a dead process is recovered, then stopped. A live run is refused with
+ * PlayBusyError, unless `force`: then its gw process and stage agent (same host only) get SIGTERM (SIGKILL
+ * after 5 s), the attempt is recorded as interrupted, and the play stops.
  */
-export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string }): PlayState {
-  const play = loadPlay(f, ref);
-  if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
-  if (play.status === "running") {
-    throw new FactoryError(`${refString(play)} is running ${stageDef(play.stage).title}; stop it when the stage finishes (or close its pane first).`);
-  }
+export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean }): PlayState {
+  const before = loadPlay(f, ref);
+  if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
   const by = d.by ?? process.env.USER ?? "human";
-  appendEvent(f, ref, "note", { stopped: { by, comment: d.comment.trim(), from: play.status, message: play.statusMessage ?? null } }, play.stage);
-  // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
-  return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${d.comment.trim()}`);
+  const inspected = inspectRun(f, before);
+  let reason: string | undefined;
+  if (inspected.state === "live") {
+    const lease = inspected.lease!;
+    if (!d.force) throw new PlayBusyError(ref, lease, `stop it when the stage finishes, or force it: gw stop ${refString(ref)} --force --comment "<why>"`);
+    if (lease.host !== hostName()) {
+      throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
+    }
+    forceEnd(f, before, lease.pid);
+    reason = `stopped by ${by} (--force)`;
+  }
+  const lease = takeLease(f, ref, newRunId());
+  try {
+    let play = loadPlay(f, ref);
+    if (play.status === "running") play = closeInterrupted(f, play, reason ?? staleReason(play, inspected), true);
+    if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
+    appendEvent(f, ref, "note", { stopped: { by, comment: d.comment.trim(), from: play.status, message: play.statusMessage ?? null } }, play.stage);
+    // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
+    return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${d.comment.trim()}`);
+  } finally {
+    lease.release();
+  }
+}
+
+/** `gw stop --force`: end a live same-host run (its gw process, then its stage agent's group) and drop its lease. */
+function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
+  const open = openAttempt(play);
+  const runId = readLease(f, play)?.runId;
+  const other = ownerPid !== process.pid && pidAlive(ownerPid);
+  if (other) {
+    try {
+      process.kill(ownerPid, "SIGTERM");
+    } catch {
+      /* already gone */
+    }
+  }
+  if (open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid);
+  if (other && !waitForExitSync(ownerPid, KILL_GRACE_MS)) {
+    try {
+      process.kill(ownerPid, "SIGKILL");
+    } catch {
+      /* gone */
+    }
+    waitForExitSync(ownerPid, 1_000);
+  }
+  if (ownerPid === process.pid) heldLease(f, play)?.release();
+  if (readLease(f, play)?.runId === runId) breakLease(f, play);
 }
 
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */

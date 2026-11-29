@@ -120,7 +120,7 @@ The latest value per key wins. Every stage reads `decisions.md`; the history is 
 Labeled records Verify scores the build against, and that no other stage can read. Your CRM sync already lives in Clay Audiences, so save the cut as an audience and export it:
 
 ```bash
-gw clay audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
+gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
 gw client gold acme closed_won_12m --audience <audience-id>    # → clients/acme/gold/closed_won_12m.jsonl
 ```
 

@@ -1,16 +1,33 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
-import { clayx, clayxReads, EXIT_BUDGET, EXIT_DENIED, EXIT_WORKSPACE, factoryAudiences } from "../src/clay/clayx.ts";
-import { clientDir, loadClient } from "../src/core/factory.ts";
+import {
+  type ClayCallResult,
+  clayx,
+  clayxReads,
+  commandTimeoutMs,
+  EXIT_BUDGET,
+  EXIT_DENIED,
+  EXIT_TIMEOUT,
+  EXIT_TWIN_UNSUPPORTED,
+  EXIT_WORKSPACE,
+  factoryAudiences,
+} from "../src/clay/clayx.ts";
+import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
+import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
+
+/** The `{"error":{…}}` line clayx writes on stderr. */
+function errorOf(r: { stderr: string }): { code: string; message: string; details?: Record<string, any> } {
+  return (JSON.parse(r.stderr.trim()) as { error: { code: string; message: string; details?: Record<string, any> } }).error;
+}
 
 describe("classify (fails closed)", () => {
   const cases: Array<[string, string]> = [
@@ -55,6 +72,11 @@ describe("classify (fails closed)", () => {
     ["workflows -- publish wf_1", "gated"],
     ["workflows groups create wf_1 --node-ids n1", "build"],
     ["workflows groups add-nodes wf_1 g_1", "build"],
+    // Typos and bare groups stay fail-closed (refused as unknown_command by clayx).
+    ["workflow list", "gated"],
+    ["workflows lst", "gated"],
+    ["workflows", "gated"],
+    ["credits top-up oncee", "never"], // a typo under a never family stays never
   ];
   for (const [cmd, cls] of cases) {
     test(`clay ${cmd} → ${cls}`, () => expect(classify(cmd.split(" ")).cls).toBe(cls as never));
@@ -202,11 +224,24 @@ describe("clayx", () => {
     expect(r.stderr).toContain("valid=false");
   });
 
-  test("a twin miss is a clean not_found, not a crash", () => {
+  test("a command the twin doesn't model is twin_unsupported (its own exit code), never Clay's not_found", () => {
     t = tempFactory();
-    const r = clayx(["claygents", "list"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" });
-    expect(r.exitCode).toBe(6);
-    expect(r.stderr).toContain("twin has no recording");
+    const client = loadClient(t.f, "acme");
+    for (const [stage, args] of [
+      ["research", ["claygents", "list"]],
+      ["research", ["budgets", "list"]],
+      ["verify", ["workflows", "runs", "test", "wf_x"]],
+    ] as Array<["research" | "verify", string[]]>) {
+      const r = clayx(args, { factory: t.f, client, stage, mode: "twin" });
+      expect(r.exitCode).toBe(EXIT_TWIN_UNSUPPORTED);
+      expect(r.exitCode).not.toBe(6);
+      const e = errorOf(r);
+      expect(e.code).toBe("twin_unsupported");
+      expect(e.message).toContain("simulated Clay doesn't model");
+      expect(e.message).toContain("treat the result as unknown");
+    }
+    // routines list now has a recording.
+    expect(clayx(["routines", "list"], { factory: t.f, client, stage: "research", mode: "twin" }).exitCode).toBe(0);
   });
 });
 
@@ -382,5 +417,275 @@ esac
     const p = loadPlay(t.f, play);
     savePlay(t.f, { ...p, spend: { ...p.spend, actualCredits: t.f.config.maxCreditsPerPlay } });
     expect(clayx(["approvals", "approve", "aar_test"], o).exitCode).toBe(EXIT_BUDGET);
+  });
+});
+
+describe("help is inert", () => {
+  const twin = (stage: "research" | "decompose" | "build" | "human", extra: Partial<Parameters<typeof clayx>[1]> = {}) => ({
+    factory: t.f,
+    client: loadClient(t.f, "acme"),
+    stage,
+    mode: "twin" as const,
+    ...extra,
+  });
+
+  test("twin: every help form for `workflows create` from Research answers from the command list and creates nothing", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const forms = [
+      ["workflows", "create", "--help"],
+      ["workflows", "create", "-h"],
+      ["help", "workflows", "create"],
+      ["workflows", "create", "--name", "--help"],
+    ];
+    for (const args of forms) {
+      const r = clayx(args, twin("research", { play }));
+      expect(r.exitCode).toBe(0);
+      expect(r.json).toMatchObject({ command: "clay workflows create", simulated: true, class: "build", thisStageMayRun: false, permittedStages: ["build", "verify"] });
+    }
+    expect((clayx(["workflows", "list"], twin("research")).json as { data: unknown[] }).data).toEqual([]);
+    expect(existsSync(join(t.f.root, ".greenware", "twin", "state.json"))).toBe(false);
+    expect(loadResources(t.f, loadClient(t.f, "acme"))).toEqual([]);
+    expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
+    // Logged as reads, never as builds.
+    const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(ledger.filter((e) => e.args.includes("create")).every((e) => e.class === "read" && e.exitCode === 0)).toBe(true);
+  });
+
+  test("twin: `gw clay --help` and `help` list the top-level commands; a group lists its subcommands", () => {
+    t = tempFactory();
+    for (const args of [["--help"], ["help"], ["-h"]]) {
+      const r = clayx(args, twin("human"));
+      expect(r.exitCode).toBe(0);
+      expect((r.json as { subcommands: string[] }).subcommands).toContain("workflows");
+    }
+    const g = clayx(["workflows", "runs", "--help"], twin("research"));
+    expect(g.exitCode).toBe(0);
+    expect((g.json as { subcommands: string[] }).subcommands).toContain("workflows runs list");
+  });
+
+  test("negative: without --help Research still can't create, and Build still can", () => {
+    t = tempFactory();
+    const r = clayx(["workflows", "create", "--name", "x"], twin("research"));
+    expect(r.exitCode).toBe(EXIT_DENIED);
+    expect(errorOf(r).code).toBe("stage_permission_denied");
+    expect(clayx(["workflows", "create", "--name", "x"], twin("build")).exitCode).toBe(0);
+  });
+
+  test("live: help output is never metered or recorded as a resource, whatever the CLI prints", () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  *) echo '{"workspace":{"id":"ws_demo"},"id":"wf_live1","runId":"run_1","status":"completed","dataCreditsUsed":50}';;`);
+    try {
+      const play = createPlay(t.f, "acme", "lookalikes");
+      const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "live" as const };
+      expect(clayx(["workflows", "create", "--help"], o).exitCode).toBe(0);
+      expect(clayx(["workflows", "runs", "get", "run_1", "--help"], o).exitCode).toBe(0);
+      expect(loadResources(t.f, o.client)).toEqual([]);
+      expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
+      const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
+      expect(calls).toContain("workflows create --help");
+      // Control: the same answer to the real command is metered.
+      expect(clayx(["workflows", "runs", "get", "run_1"], o).exitCode).toBe(0);
+      expect(loadPlay(t.f, play).spend.actualCredits).toBe(50);
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  });
+});
+
+describe("unknown commands", () => {
+  test("a typo is unknown_command (exit 77, retryable, did-you-mean), not a permission denial", () => {
+    t = tempFactory();
+    const r = clayx(["workflow", "list"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" });
+    expect(r.exitCode).toBe(EXIT_DENIED);
+    const e = errorOf(r);
+    expect(e.code).toBe("unknown_command");
+    expect(e.message).toContain("Did you mean `clay workflows list`");
+    expect(e.details).toMatchObject({ retryable: true, stage: "research", suggestions: ["clay workflows list"], permittedStages: [] });
+    const lst = errorOf(clayx(["workflows", "lst"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
+    expect(lst.code).toBe("unknown_command");
+    expect(lst.details!.suggestions[0]).toBe("clay workflows list");
+    const bare = errorOf(clayx(["workflows"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
+    expect(bare.code).toBe("unknown_command");
+    expect(bare.details!.subcommands).toContain("list");
+  });
+
+  test("negative: unknown commands call nothing, in every stage (even Publish, which may run gated) and with --help", () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, "");
+    try {
+      const client = loadClient(t.f, "acme");
+      for (const stage of ["human", "research", "build", "verify", "publish"] as const) {
+        for (const args of [["frobnicate", "everything"], ["workflow", "list"], ["workflows", "lst"], ["frobnicate", "--help"], ["help", "workflow", "list"]]) {
+          const r = clayx(args, { factory: t.f, client, stage, mode: "live" });
+          expect(r.exitCode).toBe(EXIT_DENIED);
+          expect(errorOf(r).code).toBe("unknown_command");
+        }
+      }
+      // A typo under a never family stays a never refusal.
+      expect(errorOf(clayx(["credits", "top-up", "oncee"], { factory: t.f, client, stage: "publish", mode: "live" })).details).toMatchObject({ class: "never" });
+      expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  });
+});
+
+describe("denials are actionable", () => {
+  test("stage_permission_denied keeps code+message and adds stage, class, allowed and permitted stages, retryable and a hint", () => {
+    t = tempFactory();
+    const client = loadClient(t.f, "acme");
+    const e = errorOf(clayx(["workflows", "create", "--name", "x"], { factory: t.f, client, stage: "research", mode: "twin" }));
+    expect(e.code).toBe("stage_permission_denied");
+    expect(e.message).toContain("stage research may run read/segment Clay commands");
+    expect(e.details).toMatchObject({
+      stage: "research",
+      class: "build",
+      allowedClasses: ["read", "segment"],
+      permittedStages: ["build", "verify"],
+      retryable: false,
+    });
+    expect(e.details!.hint).toContain("Build stage does this");
+    const spend = errorOf(clayx(["workflows", "runs", "test", "wf_1"], { factory: t.f, client, stage: "build", mode: "twin" }));
+    expect(spend.details).toMatchObject({ class: "spend", permittedStages: ["verify"] });
+    expect(spend.details!.hint).toContain("Verify stage does this");
+    const gated = errorOf(clayx(["workflows", "publish", "wf_1"], { factory: t.f, client, stage: "build", mode: "twin" }));
+    expect(gated.details).toMatchObject({ class: "gated", permittedStages: ["publish"] });
+    expect(gated.details!.hint).toContain("after Gate B");
+    const never = errorOf(clayx(["credits", "top-up", "once"], { factory: t.f, client, stage: "build", mode: "twin" }));
+    expect(never.details).toMatchObject({ class: "never", permittedStages: [] });
+  });
+
+  test("argument problems are retryable; record reads and workspace problems aren't", () => {
+    t = tempFactory();
+    const client = loadClient(t.f, "acme");
+    const seg = errorOf(clayx(["audiences", "create", "--entity-type", "companies", "--name", "Customers"], { factory: t.f, client, stage: "research", mode: "twin" }));
+    expect(seg).toMatchObject({ code: "segment_denied", details: { retryable: true } });
+    const path = errorOf(clayx(["workflows", "get", "/etc/passwd"], { factory: t.f, client, stage: "research", mode: "twin" }));
+    expect(path).toMatchObject({ code: "path_outside_play", details: { retryable: true } });
+    const rec = errorOf(clayx(["audiences", "records", "get", "--entity-type", "people", "--ids", "1"], { factory: t.f, client, stage: "research", mode: "twin" }));
+    expect(rec).toMatchObject({ code: "record_read_denied", details: { retryable: false } });
+    expect(rec.details!.permittedStages).toContain("verify");
+    expect(rec.details!.permittedStages).not.toContain("research");
+    t.cleanup();
+    t = tempFactory({ workspaceId: null });
+    const unpinned = errorOf(clayx(["workflows", "create"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" }));
+    expect(unpinned).toMatchObject({ code: "workspace_unpinned", details: { retryable: false } });
+    expect(unpinned.details!.hint).toContain("gw client login acme");
+    expect(unpinned.details!.hint).toContain("gw client pin acme");
+  });
+});
+
+describe("Clay call time limit", () => {
+  test("--wait sets the limit: wait + 30 s, never below 120 s or above 600 s", () => {
+    expect(commandTimeoutMs(["workflows", "runs", "get", "run_1"])).toBe(120_000);
+    expect(commandTimeoutMs(["workflows", "runs", "get", "run_1", "--wait", "300"])).toBe(330_000);
+    expect(commandTimeoutMs(["workflows", "runs", "export", "start", "wf_1", "--wait=240"])).toBe(270_000);
+    expect(commandTimeoutMs(["workflows", "runs", "get", "run_1", "--wait", "3600"])).toBe(600_000);
+    expect(commandTimeoutMs(["workflows", "runs", "get", "run_1", "--wait", "10"])).toBe(120_000);
+    expect(commandTimeoutMs(["workflows", "runs", "get", "run_1", "--wait", "soon"])).toBe(120_000);
+  });
+
+  test("a call that runs out of time is `timeout` (its own exit code), not a network error", async () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "workflows runs") sleep 5; echo '{}';;`);
+    try {
+      const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "human" as const, mode: "live" as const, timeoutMs: 400 };
+      const r = clayx(["workflows", "runs", "get", "run_1"], o);
+      expect(r.exitCode).toBe(EXIT_TIMEOUT);
+      expect(errorOf(r)).toMatchObject({ code: "timeout", details: { retryable: false } });
+      const [a] = await clayxReads([["workflows", "runs", "list", "wf_1"]], o);
+      expect(a!.exitCode).toBe(EXIT_TIMEOUT);
+      expect(errorOf(a!).code).toBe("timeout");
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  });
+});
+
+describe("resolveClayTarget", () => {
+  const err = (fn: () => unknown): ClayTargetError => {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof ClayTargetError) return e;
+      throw e;
+    }
+    throw new Error("expected a ClayTargetError");
+  };
+
+  test("one client, no env: that client, as a person", () => {
+    t = tempFactory();
+    const r = resolveClayTarget(t.f, {});
+    expect(r.client.id).toBe("acme");
+    expect(r.stage).toBe("human");
+    expect(r.play).toBeUndefined();
+  });
+
+  test("an unknown or miscased GW_STAGE is refused, never downgraded to human", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    for (const s of ["Research", "reserch", "VERIFY"]) {
+      const e = err(() => resolveClayTarget(t.f, { GW_STAGE: s, GW_PLAY: `acme/${play.id}` }));
+      expect(e.code).toBe("unknown_stage");
+      expect(e.message).toContain("research");
+    }
+  });
+
+  test("a stage without GW_PLAY is refused (no play means no budget); human needs none", () => {
+    t = tempFactory();
+    expect(err(() => resolveClayTarget(t.f, { GW_STAGE: "verify" })).code).toBe("stage_without_play");
+    expect(resolveClayTarget(t.f, { GW_STAGE: "human" }).stage).toBe("human");
+    const play = createPlay(t.f, "acme", "lookalikes");
+    expect(resolveClayTarget(t.f, { GW_STAGE: "verify", GW_PLAY: `acme/${play.id}` })).toMatchObject({ stage: "verify", play: { client: "acme", id: play.id }, client: { id: "acme" } });
+  });
+
+  test("several clients and none named is client_ambiguous; --client beats GW_CLIENT; unknown ids are refused", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const e = err(() => resolveClayTarget(t.f, {}));
+    expect(e.code).toBe("client_ambiguous");
+    expect(e.details.clients).toEqual(["acme", "beta"]);
+    expect(e.details.hint).toContain("gw clay --client <id>");
+    expect(e.details.hint).toContain("GW_CLIENT=<id>");
+    expect(resolveClayTarget(t.f, { GW_CLIENT: "beta" }).client.id).toBe("beta");
+    expect(resolveClayTarget(t.f, { GW_CLIENT: "beta" }, { client: "acme" }).client.id).toBe("acme");
+    expect(err(() => resolveClayTarget(t.f, { GW_CLIENT: "gamma" })).code).toBe("unknown_client");
+    expect(err(() => resolveClayTarget(t.f, {}, { client: "../acme" })).code).toBe("unknown_client");
+  });
+
+  test("GW_PLAY decides the client: a different client is a mismatch; a bad or missing play is refused", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const play = createPlay(t.f, "acme", "lookalikes");
+    expect(resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}` }).client.id).toBe("acme");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}`, GW_CLIENT: "beta" })).code).toBe("client_mismatch");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "acme/nope" })).code).toBe("unknown_play");
+    expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "not a ref" })).code).toBe("invalid_play");
+  });
+
+  test("a factory with no clients says how to add one", () => {
+    t = tempFactory();
+    rmSync(join(t.f.root, "clients", "acme"), { recursive: true });
+    expect(err(() => resolveClayTarget(t.f, {})).code).toBe("no_client");
+  });
+
+  test("errors render as the clayx {error:{code,message,details}} line: 77 for stage problems, 2 for client choice", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    const amb = renderClayTargetError(err(() => resolveClayTarget(t.f, {})));
+    expect(amb.exitCode).toBe(2);
+    expect(JSON.parse(amb.stderr)).toMatchObject({ error: { code: "client_ambiguous", details: { retryable: true, clients: ["acme", "beta"] } } });
+    expect(amb.stderr.endsWith("\n")).toBe(true);
+    const stage = renderClayTargetError(err(() => resolveClayTarget(t.f, { GW_STAGE: "Research" })));
+    expect(stage.exitCode).toBe(EXIT_DENIED);
+    expect(JSON.parse(stage.stderr).error.code).toBe("unknown_stage");
+  });
+
+  test("splitClientFlag takes only a leading --client", () => {
+    expect(splitClientFlag(["--client", "beta", "whoami"])).toEqual({ client: "beta", rest: ["whoami"] });
+    expect(splitClientFlag(["--client=beta", "whoami"])).toEqual({ client: "beta", rest: ["whoami"] });
+    expect(splitClientFlag(["workflows", "list", "--client", "x"])).toEqual({ rest: ["workflows", "list", "--client", "x"] });
+    expect(() => splitClientFlag(["--client"])).toThrow(ClayTargetError);
   });
 });

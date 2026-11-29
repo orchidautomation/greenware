@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { STATUS_GLYPH, stageCells } from "../cli/board.ts";
-import { advance } from "../core/engine.ts";
+import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, readingLines, refString, setStatus } from "../core/play.ts";
+import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, readingLines, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
@@ -58,29 +58,19 @@ export function attentionFor(play: PlayState, openCount: number): Attention {
   }
 }
 
-function pidAlive(pid: number): boolean {
+/**
+ * A play left `running` with nobody running it (pane closed, Herdr restarted, gw killed) is recovered so
+ * the driver can resume it; a live run (another gw, another host) is left alone. One driver at a time is
+ * the engine's run lease (src/core/lease.ts): advance() refuses a play another process is running.
+ */
+function recoverIfStale(f: Factory, ref: PlayRef): void {
+  const p = loadPlay(f, ref);
+  if (p.status !== "running" || inspectRun(f, p).state !== "stale") return;
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+    recoverInterrupted(f, ref, "resumed by gw watch");
+  } catch (e) {
+    if (!(e instanceof PlayBusyError)) throw e; // someone else took it meanwhile
   }
-}
-
-/** One driver per play: the engine must never run the same play twice at once. */
-export function acquireDriverLock(f: Factory, ref: PlayRef): boolean {
-  const lock = join(playDir(f, ref), ".driver.lock");
-  if (existsSync(lock)) {
-    const pid = Number(readFileSync(lock, "utf8").trim());
-    if (pid && pid !== process.pid && pidAlive(pid)) return false;
-  }
-  writeFileSync(lock, String(process.pid));
-  return true;
-}
-
-export function releaseDriverLock(f: Factory, ref: PlayRef): void {
-  const lock = join(playDir(f, ref), ".driver.lock");
-  if (existsSync(lock) && readFileSync(lock, "utf8").trim() === String(process.pid)) rmSync(lock);
 }
 
 const C = { dim: "\x1b[2m", bold: "\x1b[1m", reset: "\x1b[0m", yellow: "\x1b[33m", green: "\x1b[32m", red: "\x1b[31m", cyan: "\x1b[36m" };
@@ -162,12 +152,8 @@ export interface WatchOptions {
  * advance the engine whenever the play is ready.
  */
 export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promise<void> {
-  const driving = o.drive && acquireDriverLock(f, ref);
-  if (driving) {
-    // A play left "running" with no live driver was interrupted (pane closed, Herdr restarted): resume it.
-    const p = loadPlay(f, ref);
-    if (p.status === "running") setStatus(f, { ...p, attention: undefined }, "ready", `Resumed ${stageDef(p.stage).title} after an interrupted run`);
-  }
+  const driving = o.drive;
+  if (driving) recoverIfStale(f, ref);
   let last = "";
   let lastState: Attention | null = null;
   let advancing: Promise<unknown> | null = null;
@@ -213,30 +199,32 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
     }
+    if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
     if (mayAdvance && driving && play.status === "ready" && !advancing) {
-      advancing = advance(f, ref).finally(() => {
-        advancing = null;
-      });
+      advancing = advance(f, ref)
+        .catch((e) => {
+          // Another process runs it (or took it over): this viewer keeps watching.
+          if (!(e instanceof PlayBusyError) && !(e instanceof RunSupersededError)) throw e;
+        })
+        .finally(() => {
+          advancing = null;
+        });
     }
   };
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
-  try {
-    for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
-      // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
-      await tick(n > 0 || !wantMaestro);
-      if (n === 0 && wantMaestro) {
-        try {
-          maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
-        } catch (e) {
-          maestro = null; // the play runs without one: stages split off the viewer as before
-          appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
-        }
-        continue;
+  for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
+    // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
+    await tick(n > 0 || !wantMaestro);
+    if (n === 0 && wantMaestro) {
+      try {
+        maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
+      } catch (e) {
+        maestro = null; // the play runs without one: stages split off the viewer as before
+        appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
       }
-      await Bun.sleep(o.intervalMs ?? 1000);
+      continue;
     }
-    if (advancing) await advancing;
-  } finally {
-    if (driving) releaseDriverLock(f, ref);
+    await Bun.sleep(o.intervalMs ?? 1000);
   }
+  if (advancing) await advancing; // advance() releases the run lease itself
 }

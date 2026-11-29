@@ -44,6 +44,23 @@ describe("clayx: --help can't smuggle a real command", () => {
   });
 });
 
+describe("clayx: --help can't smuggle a real command in twin mode either", () => {
+  test("`workflows publish <wf> --name --help` from Decompose answers help and leaves the draft unpublished", () => {
+    t = tempFactory();
+    const client = loadClient(t.f, "acme");
+    const wf = (clayx(["workflows", "create", "--name", "x"], { factory: t.f, client, stage: "build", mode: "twin" }).json as { id: string }).id;
+    for (const args of [["workflows", "publish", wf, "--name", "--help"], ["workflows", "publish", wf, "-h"], ["help", "workflows", "publish", wf]]) {
+      const r = clayx(args, { factory: t.f, client, stage: "decompose", mode: "twin" });
+      expect(r.exitCode).toBe(0);
+      expect(r.json).toMatchObject({ command: "clay workflows publish", simulated: true, class: "gated", thisStageMayRun: false });
+    }
+    const got = clayx(["workflows", "get", wf], { factory: t.f, client, stage: "decompose", mode: "twin" }).json as { publishedSnapshotId: string | null };
+    expect(got.publishedSnapshotId).toBeNull();
+    // Negative: without --help, Decompose still can't publish.
+    expect(clayx(["workflows", "publish", wf], { factory: t.f, client, stage: "decompose", mode: "twin" }).exitCode).toBe(EXIT_DENIED);
+  });
+});
+
 describe("clayx: no file arguments outside the play folder", () => {
   test("absolute, home, parent-relative and symlinked-out paths are refused; inline JSON and relative files pass", () => {
     t = tempFactory();

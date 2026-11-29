@@ -112,7 +112,7 @@ export function runDoctor(): Check[] {
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
   const clients = listClients(f);
-  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --workspace-id <clay-workspace-id>" });
+  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
   for (const id of clients) {
     const c = loadClient(f, id);
     const home = clayConfigHome(f, c);
@@ -121,7 +121,7 @@ export function runDoctor(): Check[] {
       continue;
     }
     if (!c.clayWorkspaceId) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `set clayWorkspaceId in clients/${id}/client.yaml` });
+      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id} (checklist: gw client status ${id})` });
       continue;
     }
     if (!clay) {

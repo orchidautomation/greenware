@@ -18,7 +18,12 @@ export interface ReadinessItem {
   state: "done" | "pending" | "missing";
   detail: string;
   next?: string;
+  /** Whether `next` is the user's to take (a login, a rule, a decision) rather than a command an agent can run. */
+  needsHuman?: boolean;
 }
+
+/** Commands an agent can run on its own; everything else in the checklist needs the user. */
+const AGENT_RUNNABLE = /^gw client (research|refresh|functions)\b/;
 
 /** The standards every client should have; plays stop mid-build when these are left to chance. */
 export const CORE_STANDARDS = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
@@ -63,7 +68,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: template ? "missing" : has("CLAUDE.proposed.md") ? "pending" : "done",
     detail: template ? "still the blank template" : has("CLAUDE.proposed.md") ? "a newer research proposal is waiting (CLAUDE.proposed.md)" : "written",
-    next: template ? `gw client research ${clientId}` : has("CLAUDE.proposed.md") ? `diff clients/${clientId}/CLAUDE.md clients/${clientId}/CLAUDE.proposed.md, then merge` : undefined,
+    next: template ? `gw client research ${clientId}` : has("CLAUDE.proposed.md") ? `merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor` : undefined,
   });
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
@@ -83,7 +88,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: has("functions.md") ? (has("functions.proposed.md") ? "pending" : "done") : "missing",
     detail: has("functions.md") ? (has("functions.proposed.md") ? "a refreshed proposal is waiting (functions.proposed.md)" : `${ageDays(join(dir, "functions.md"))} days old`) : "none",
-    next: !has("functions.md") ? (first ?? `gw client functions ${clientId}`) : has("functions.proposed.md") ? `diff and merge clients/${clientId}/functions.proposed.md` : undefined,
+    next: !has("functions.md") ? (first ?? `gw client functions ${clientId}`) : has("functions.proposed.md") ? `merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor` : undefined,
   });
   const standards = loadStandards(f, clientId);
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
@@ -120,5 +125,6 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
   add({ key: "gold", title: "Holdouts for backtests (Verify only)", required: false, state: gold.length ? "done" : "missing", detail: gold.length ? gold.join(", ") : "none", next: gold.length ? undefined : `gw client gold ${clientId} <name> --audience <audience id>` });
 
+  for (const i of items) if (i.next) i.needsHuman = !AGENT_RUNNABLE.test(i.next);
   return { ready: items.filter((i) => i.required).every((i) => i.state === "done"), items };
 }

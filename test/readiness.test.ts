@@ -44,3 +44,20 @@ test("gw init's factory .gitignore keeps logins, holdouts, ledgers and the secre
     expect(FACTORY_GITIGNORE).toContain(p);
   }
 });
+
+test("proposals name absolute paths to merge by hand, and each next step says whether it needs the user", () => {
+  t = tempFactory();
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "CLAUDE.md"), "# Acme: client context\n\nEdited by hand.\n");
+  writeFileSync(join(dir, "CLAUDE.proposed.md"), "# proposal\n");
+  writeFileSync(join(dir, "functions.md"), "# functions\n");
+  writeFileSync(join(dir, "functions.proposed.md"), "# proposal\n");
+  const byKey = Object.fromEntries(clientReadiness(t.f, "acme").items.map((i) => [i.key, i]));
+  expect(byKey.context!.next).toBe(`merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor`);
+  expect(byKey.functions!.next).toBe(`merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor`);
+  expect(byKey.context!.needsHuman).toBe(true);
+  expect(byKey.workspace!).toMatchObject({ next: "gw client refresh acme", needsHuman: false });
+  expect(byKey.golden!.needsHuman).toBe(true);
+  expect(byKey.decisions!.needsHuman).toBe(true);
+  expect(byKey.gold!.needsHuman).toBe(true);
+});

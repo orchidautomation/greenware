@@ -12,7 +12,7 @@ gw client decide "$c" routing.owner "existing account owner, then territory (bil
 gw client decide "$c" budget.credits "2,000 data+action credits per month across factory plays" --note "kickoff, $when"
 gw client decide "$c" schedule.cadence "weekly, Monday 06:00 client time" --note "kickoff, $when"
 gw client decide "$c" workflow.read_back "no read-back nodes after Clay actions; a successful action is the receipt" --note "factory rule"
-# Check the tenant before recording a Slack connection: gw clay app-accounts list --filter type=slack
+# Check the tenant before recording a Slack connection: gw clay --client "$c" app-accounts list --filter type=slack
 # gw client decide "$c" alerts.slack.connection "<connection id>, the client's own Slack tenant" --note "checked $when"
 
 gw client decisions "$c"

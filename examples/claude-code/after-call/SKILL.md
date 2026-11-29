@@ -9,6 +9,8 @@ allowed-tools: Read, Bash(gw client list), Bash(gw client status *), Bash(gw cli
 
 An example skill you add to your own Claude Code (for instance `~/.claude/skills/after-call/SKILL.md`). It is not part of Greenware; it only calls `gw`.
 
+Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
+
 1. Find the client: the one the user named, or `gw client list` and ask. Run `gw client status <client>` and `gw client decisions <client>` so you know what's already decided.
 2. Read the notes. Pull out two lists, and keep the client's own words:
    - **Asks**: things the client wants built ("lookalikes off our last 45 days of wins, routed to AEs"). One play per ask. Don't merge, expand or improve them; Decompose and Clarify do that.

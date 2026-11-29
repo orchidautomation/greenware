@@ -1,14 +1,15 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { FactoryError, readYaml, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-export class FactoryError extends Error {}
+export { FactoryError };
 
 export interface Factory {
   root: string;
@@ -57,10 +58,10 @@ export function loadFactory(start?: string): Factory {
   if (!root) throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
   let config: FactoryConfig;
   try {
-    config = readYaml(join(root, "factory.yaml"), FactoryConfig);
+    config = FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8")));
   } catch (e) {
-    const issues = e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join(".") || "(top level)"}: ${i.message}`).join("; ") : (e as Error).message.split("\n")[0];
-    throw new FactoryError(`factory.yaml in ${root} is invalid: ${issues}`);
+    const issues = e instanceof z.ZodError ? zodIssues(e) : (e as Error).message.split("\n")[0];
+    throw new FactoryError(`factory.yaml in ${root} is invalid: ${issues}. Fix it by hand, or restore it from git.`);
   }
   // Environment overrides make tests and twin demos easy without editing files.
   const runner = process.env.GW_RUNNER;
@@ -115,7 +116,7 @@ export function clientDir(f: Factory, id: string): string {
 export function loadClient(f: Factory, id: string): ClientConfig {
   const path = join(clientDir(f, id), "client.yaml");
   if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
-  return readYaml(path, ClientConfig);
+  return readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
 }
 
 export function listClients(f: Factory): string[] {

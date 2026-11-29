@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tempFactory } from "./helpers.ts";
@@ -9,10 +9,31 @@ let root = "";
 afterEach(() => root && rmSync(root, { recursive: true, force: true }));
 
 function gw(...args: string[]) {
+  return gwEnv({}, ...args);
+}
+
+function gwEnv(env: Record<string, string>, ...args: string[]) {
   const r = Bun.spawnSync(["bun", MAIN, ...args], {
-    env: { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin" },
+    env: { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", ...env },
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+/** A twin factory with client acme and a play acme/p-01 waiting at Clarify. */
+function twinPlay(): string {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+  expect(gw("client", "add", "acme", "--workspace-id", "ws_demo").code).toBe(0);
+  expect(gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "p-01").code).toBe(0);
+  return "acme/p-01";
+}
+
+/** stderr is one `gw: …` line with no stack trace. */
+function oneLine(err: string): string {
+  expect(err.trim().split("\n")).toHaveLength(1);
+  expect(err).toStartWith("gw: ");
+  expect(err).not.toContain("    at ");
+  return err.trim();
 }
 
 test("gw end to end in twin mode: init → client → idea → answer → approve", () => {
@@ -91,6 +112,7 @@ test("gw doctor reports what is missing and how to fix it", () => {
   expect(out).toContain("✓ factory");
   expect(out).toContain("✗ client acme");
   expect(out).toContain("no clayWorkspaceId pinned");
+  expect(out).toContain("gw client login acme (checklist: gw client status acme)");
 });
 
 test("gw idea refuses an unpinned client; reading, stop and retry are wired", () => {
@@ -99,7 +121,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   gw("client", "add", "nopin");
   const refused = gw("idea", "nopin", "lookalikes");
   expect(refused.code).toBe(1);
-  expect(refused.err).toContain("gw client pin nopin");
+  expect(refused.err).toContain("gw client login nopin (checklist: gw client status nopin)");
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
   const idea = gw("idea", "acme", "start a play where we target software companies for their new MCP launch");
   expect(idea.out).toContain("acme/target-software-companies-for-their-new-01  Clarify · waiting_human");
@@ -109,7 +131,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   expect(gw("questions", ref).out).toContain("answer:  the client's own MCP launch");
   const stopped = gw("stop", ref, "--comment", "practice run");
   expect(stopped.out).toContain("stopped · Stopped by");
-  expect(stopped.out).toContain(`next: Resume: gw retry ${ref}`);
+  expect(stopped.out).toContain(`next: a person stopped it (practice run); resume only with their OK → gw retry ${ref}`);
   expect(gw("retry", ref).out).toContain("Clarify · waiting_human");
 });
 
@@ -183,3 +205,200 @@ test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silent
   expect(herdrCheck("herdr 0.10.0", false).detail).not.toContain("older");
   expect(herdrCheck(null, false).detail).toBe("not installed (optional)");
 });
+
+test("gw init reads --flag=value (it used to make a live factory) and refuses bad values up front", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  const f = join(root, "f");
+  expect(gw("init", f, "--runner=herdr", "--clay=twin").code).toBe(0);
+  const yaml = readFileSync(join(f, "factory.yaml"), "utf8");
+  expect(yaml).toContain("runner: herdr");
+  expect(yaml).toContain("clay: twin");
+  const bad = gw("init", join(root, "bad"), "--runner", "bogus");
+  expect(bad.code).toBe(2);
+  expect(oneLine(bad.err)).toBe('gw: --runner must be one of headless, herdr, scripted; got "bogus"');
+  expect(existsSync(join(root, "bad"))).toBe(false); // no empty folder left behind
+  expect(gw("init", join(root, "bad"), "--clay=nope").err).toContain("--clay must be one of live, twin");
+}, 60_000);
+
+test("gw init keeps the remembered factory unless --remember (test runs used to clobber the real one)", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  const state = join(root, "state");
+  const env = { GREENWARE_STATE_DIR: state };
+  const remembered = () => readFileSync(join(state, "factory"), "utf8").trim();
+  expect(gwEnv(env, "init", join(root, "a")).out).toContain("gw now uses it from any folder.");
+  expect(remembered()).toBe(join(root, "a"));
+  const second = gwEnv(env, "init", join(root, "b"));
+  expect(second.code).toBe(0);
+  expect(second.out).toContain(`Your remembered factory stays ${join(root, "a")}; use GW_HOME=${join(root, "b")} or gw init ${join(root, "b")} --remember`);
+  expect(remembered()).toBe(join(root, "a"));
+  // The hint works: an existing factory with --remember just becomes the remembered one.
+  expect(gwEnv(env, "init", join(root, "b"), "--remember").code).toBe(0);
+  expect(remembered()).toBe(join(root, "b"));
+  expect(gwEnv(env, "init", join(root, "c"), "--remember").code).toBe(0);
+  expect(remembered()).toBe(join(root, "c"));
+  // A remembered factory that is gone no longer counts.
+  rmSync(join(root, "c"), { recursive: true });
+  expect(gwEnv(env, "init", join(root, "d")).out).toContain("gw now uses it from any folder.");
+  expect(remembered()).toBe(join(root, "d"));
+}, 60_000);
+
+test("unknown flags and extra arguments are usage errors (exit 2) that change nothing", () => {
+  const ref = twinPlay();
+  gw("answer", ref, "--defaults");
+  expect(gw("show", ref).out).toContain("Gate A · gate");
+  const typo = gw("approve", ref, "--gate", "A", "--commnet", "ok");
+  expect(typo.code).toBe(2);
+  expect(oneLine(typo.err)).toBe("gw: unknown flag --commnet for gw approve (did you mean --comment?)");
+  const extra = gw("approve", ref, "--gate", "A", "rulings: keep it");
+  expect(extra.code).toBe(2);
+  expect(extra.err).toContain('unexpected argument "rulings: keep it" for gw approve');
+  expect(extra.err).toContain("--comment");
+  const dry = gw("run", "--dry-run", ref);
+  expect(dry.code).toBe(2);
+  expect(gw("status", "--jsno").code).toBe(2);
+  expect(gw("show", ref).out).toContain("Gate A · gate"); // still waiting: nothing was approved or run
+  expect(gw("status", "--plain").code).toBe(2);
+  expect(gw("board", "--plain").code).toBe(0);
+  // A value that starts with -- is still the value.
+  const ok = gw("approve", ref, "--gate", "a", "--comment", "--skip enrichment", "--no-run");
+  expect(ok.code).toBe(0);
+  expect(gw("logs", ref).out).toContain('"comment":"--skip enrichment"');
+  const missing = gw("approve", ref);
+  expect(missing.code).toBe(2);
+  expect(missing.err).toContain("Missing --gate");
+}, 60_000);
+
+test("gw answer: -- for dash-leading text, -n kept inside free text, --defaults refuses a question id", () => {
+  const ref = twinPlay();
+  const both = gw("answer", ref, "Q1", "--defaults");
+  expect(both.code).toBe(2);
+  expect(both.err).toContain("--defaults takes every open question's default");
+  expect(gw("questions", ref).out).toContain("Q1 [P0, open]"); // nothing was accepted
+  expect(gw("answer", ref, "Q1", "no,", "top", "-n", "5", "only", "--no-run").code).toBe(0);
+  expect(gw("answer", ref, "Q2", "--", "--no competitors").code).toBe(0);
+  const q = gw("questions", ref).out;
+  expect(q).toContain("answer:  no, top -n 5 only");
+  expect(q).toContain("answer:  --no competitors");
+}, 60_000);
+
+test("free text and repeated flags are kept whole", () => {
+  const ref = twinPlay();
+  expect(gw("client", "decide", "acme", "outreach.sequencer", "Outreach", "dot", "io", "only", "--note=from the kickoff").code).toBe(0);
+  expect(gw("client", "decisions", "acme").out).toContain("outreach.sequencer\tOutreach dot io only\t(from the kickoff)");
+  const std = gw("client", "standard", "acme", "customer.definition", "--rule", "paying", "--golden", "companies:1=excluded as customer", "--golden", "companies:2=excluded as customer");
+  expect(std.out).toContain("its 2 golden record(s)");
+  expect(gw("client", "standard", "acme", "x.y", "--rule", "a", "--rule", "b").err).toContain("--rule given twice");
+  expect(gw("idea", "acme", "route", "inbound", "--id=route-01", "--no-run").out).toContain("Created acme/route-01");
+  expect(gw("retry", ref, "--from", "Plan").err).toContain("only blocked, manual or stopped"); // stage names in any case
+  const stage = gw("retry", ref, "--from", "plann");
+  expect(stage.code).toBe(2);
+  expect(stage.err).toContain("--from must be a stage: decompose, clarify, research, spec, plan, build, verify, audit, document");
+}, 60_000);
+
+test("integer flags are validated: --limit ten leaves the gold holdout untouched, logs -n abc fails", () => {
+  const ref = twinPlay();
+  const csv = join(root, "cw.csv");
+  writeFileSync(csv, "domain\na.com\nb.com\nc.com\n");
+  expect(gw("client", "gold", "acme", "closed_won", "--csv", csv, "--limit", "2").code).toBe(0);
+  const gold = join(root, "clients", "acme", "gold", "closed_won.jsonl");
+  const before = readFileSync(gold, "utf8");
+  expect(before.trim().split("\n")).toHaveLength(2);
+  const bad = gw("client", "gold", "acme", "closed_won", "--csv", csv, "--limit", "ten");
+  expect(bad.code).toBe(2);
+  expect(oneLine(bad.err)).toContain('--limit must be a positive whole number, got "ten"');
+  expect(readFileSync(gold, "utf8")).toBe(before);
+  expect(gw("logs", ref, "-n", "abc").code).toBe(2);
+  expect(gw("logs", ref, "-n2").out.trim().split("\n")).toHaveLength(2);
+  expect(gw("logs", ref, "-n=1").out.trim().split("\n")).toHaveLength(1);
+}, 60_000);
+
+test("reads of a missing play or client fail instead of looking like success", () => {
+  twinPlay();
+  for (const args of [["logs", "acme/nope"], ["questions", "acme/nope"], ["answer", "acme/nope", "Q1", "x"], ["watch", "acme/nope"]]) {
+    const r = gw(...args);
+    expect(r.code).toBe(1);
+    expect(oneLine(r.err)).toStartWith("gw: No play acme/nope");
+  }
+  for (const args of [["client", "standards", "nope"], ["client", "decisions", "nope"], ["client", "suppression", "nope"], ["status", "nope"], ["status", "nope", "--json"]]) {
+    const r = gw(...args);
+    expect(r.code).toBe(1);
+    // With --json the same error is also the one line on stdout.
+    if (args.includes("--json")) expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"') } });
+    else expect(r.out).toBe("");
+    expect(oneLine(r.err)).toStartWith('gw: Unknown client "nope"');
+  }
+}, 60_000);
+
+test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {
+  const ref = twinPlay();
+  const id = gw("client", "add", "Bad_Id");
+  expect(id.code).toBe(2);
+  expect(oneLine(id.err)).toBe('gw: client ids are lowercase letters, digits and dashes, e.g. "acme"; got "Bad_Id"');
+  expect(oneLine(gw("idea", "acme", "x", "--id", "My_Play").err)).toContain("play ids are lowercase letters, digits and dashes");
+  const domain = gw("client", "add", "beta", "--domain", "not a domain");
+  expect(domain.code).toBe(2);
+  expect(oneLine(domain.err)).toStartWith("gw: invalid domain: ");
+  // Not a user mistake: a directory where a file should be.
+  const internal = gw("client", "gold", "acme", "cw", "--csv", root);
+  expect(internal.code).toBe(1);
+  expect(oneLine(internal.err)).toBe("gw: internal error: EISDIR: illegal operation on a directory, read (set GW_DEBUG=1 for the stack)");
+  const debug = gwEnv({ GW_DEBUG: "1" }, "client", "gold", "acme", "cw", "--csv", root);
+  expect(debug.err).toContain("    at ");
+  // A corrupt play file is still one line.
+  writeFileSync(join(root, "plays", "acme", "p-01", "state.json"), "{not json");
+  const corrupt = gw("show", ref);
+  expect(corrupt.code).toBe(1);
+  oneLine(corrupt.err);
+}, 60_000);
+
+test("client usage comes from the help text; empty and unconfirmed results say so on the right stream", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  gw("init");
+  const frob = gw("client", "frob");
+  expect(frob.code).toBe(2);
+  expect(frob.err).toStartWith('gw: Unknown client subcommand "frob".');
+  for (const sub of ["add", "research", "login", "pin", "functions", "status", "refresh", "standard", "standards", "decide", "decisions", "gold", "suppression", "list"]) {
+    expect(frob.err).toContain(`gw client ${sub}`);
+  }
+  expect(gw("client", "lst").err).toContain("Did you mean `gw client list`?");
+  expect(gw("client", "list").out).toBe("No clients yet. Add one: gw client add <id> --domain <company.com>\n");
+  gw("client", "add", "acme", "--workspace-id", "ws_demo");
+  const csv = join(root, "s.csv");
+  writeFileSync(csv, "domain\na.com\n");
+  const unsaved = gw("client", "suppression", "acme", "customers", "--csv", csv);
+  expect(unsaved.code).toBe(1);
+  expect(unsaved.err).toBe("gw: Not saved: confirm with --yes.\n");
+  expect(unsaved.out).not.toContain("Not saved");
+}, 60_000);
+
+test("terminal-only commands refuse without a terminal instead of hanging an agent", () => {
+  const ref = twinPlay();
+  const watch = gw("watch", ref);
+  expect(watch.code).toBe(2);
+  expect(oneLine(watch.err)).toBe(`gw: watch needs a terminal; poll gw show ${ref} (or gw status --json)`);
+  expect(gw("status", "--watch").code).toBe(2);
+  expect(gw("status", "--watch").err).toContain("gw status --json");
+  for (const popup of ["inbox", "gates", "idea", "client"]) {
+    const r = gw("herdr", popup);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("needs a terminal; use gw answer / gw approve / gw idea");
+  }
+  // herdr open on a factory that doesn't run in Herdr would open a real tab: refused.
+  const open = gw("herdr", "open", ref);
+  expect(open.code).toBe(1);
+  expect(open.err).toContain("herdr open needs runner=herdr");
+}, 60_000);
+
+test("gw client research and functions keep progress off stdout", () => {
+  twinPlay();
+  const r = gw("client", "research", "acme", "--domain", "acme.com");
+  expect(r.code).toBe(0);
+  expect(r.err).toContain("Checking the Clay login for acme");
+  expect(r.out).not.toContain("Checking the Clay login");
+  expect(r.out).toContain("Research brief:");
+  expect(r.out).toContain("Function shortlist");
+  const fns = gw("client", "functions", "acme", "--force");
+  expect(fns.out).toContain("Function shortlist");
+  expect(fns.out).not.toContain("Reading acme's Clay functions");
+  expect(fns.err).toContain("Reading acme's Clay functions");
+}, 60_000);

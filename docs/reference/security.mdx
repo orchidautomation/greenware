@@ -48,7 +48,7 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | gated | `workflows publish`, `workflows delete`, `sequences`, `webhooks`, `schedules`, `signals` changes, `audiences archive`, … | Publish only, for publishing the Gate B-approved draft |
 | never | `login`, `logout`, `update`, `feedback`, `api-keys`, `credits top-up`, `workspaces switch` | nobody, from the factory |
 
-So the planner can't build, the builder can't spend or publish, and nothing can launch sequences. Denied calls exit `77` with a JSON error naming the rule.
+So the planner can't build, the builder can't spend or publish, and nothing can launch sequences. Denied calls exit `77` with a JSON error naming the rule; its `details` give the stage, the command's class, the classes this stage may run, the stages that may run it, whether a retry can help and a `hint`. A command clayx doesn't recognise is refused too (`unknown_command`, with the closest real command), never passed through. `GW_STAGE` must name a real stage and comes with `GW_PLAY`, so a call can't skip a play's budget cap.
 
 ### Guards on top of the class
 
