@@ -13,7 +13,7 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
-import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
 
@@ -409,6 +409,18 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   return { ok: true, versionNumber: null };
 }
 
+/** ops.md lines for workflows a person kept live at Gate B: this publish added a workflow, it replaced none. */
+function stillLive(approval: Approval | null): string {
+  const kept = approval?.acknowledgedLive ?? [];
+  if (!kept.length) return "";
+  return `
+## Still live; unpublish in Clay
+
+These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+
+${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+}
+
 /** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   if (gate === "A") {
@@ -477,7 +489,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   });
   writeAtomic(
     join(dir, "ops.md"),
-    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n`,
+    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
   );
   return { ok: true, versionNumber: out.publishedVersion?.number ?? null };
 }
