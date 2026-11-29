@@ -10,7 +10,7 @@ Weekly segment schedule → similar companies → suppression → ICP and fit ru
 Roughly 2 data credits per candidate company plus contact lookups for qualified ones. Lower the per-seed cap to spend less.
 
 ## Runbook
-Watch runs with `gw clay workflows runs list <workflow>`. If runs fail, check the suppression function and the segment. To pause, unpublish or pause the schedule in Clay.
+Watch runs with `gw clay --client <client> workflows runs list <workflow>`. If runs fail, check the suppression function and the segment. To pause, unpublish or pause the schedule in Clay.
 
 ## How to change it
-Edit the draft, run Greenware's Verify again, then publish through Gate B. The temporal backtest (A2) is still unverified until gold data is provided.
+Start a new play (`gw idea <client> "change <workflow> to …"`); the published version stays live until a new one passes Gate B. The temporal backtest (A2) is still unverified until gold data is provided.
