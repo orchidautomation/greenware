@@ -1,0 +1,9 @@
+{
+  "schema": "greenware.contract/v1",
+  "play": "acme/routine-01",
+  "assertions": [
+    {"id":"A1","statement":"The group configures a trim and lowercase normalization step.","kind":"deterministic","evidence":"Read back the normalization handler.","tool":"gw clay workflows graph get","status":"pending"},
+    {"id":"A2","statement":"The group configures an empty-domain default and a presence indicator.","kind":"deterministic","evidence":"Read back the missing-input behavior and downstream mapping.","tool":"gw clay workflows graph get","status":"pending"},
+    {"id":"A3","statement":"Holdout outputs match labeled examples.","kind":"holdout","evidence":"Compare holdout expectations with run outputs.","tool":"gw clay workflows runs get","status":"pending"}
+  ]
+}

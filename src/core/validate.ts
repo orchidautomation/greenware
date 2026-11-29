@@ -3,10 +3,11 @@ import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
 import { planFieldBudget } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
+import { validateSearchContract } from "./searches.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join } from "node:path";
 import type { z } from "zod";
-import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -300,6 +301,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         errors.push(...validateSegmentContract(dir));
         break;
       }
+      if (kind === "one_off_search") {
+        errors.push(...validateSearchContract(dir, config));
+        break;
+      }
+      if (kind === "routine") checkJson(dir, "routine.json", RoutineContract, errors);
       const c = checkJson(dir, "contract.json", Contract, errors);
       if (c) {
         const ids = c.assertions.map((a) => a.id);

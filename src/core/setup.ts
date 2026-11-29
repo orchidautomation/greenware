@@ -39,12 +39,18 @@ const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }
 
 const CUT_SAMPLE_SIZE = 10;
 
-function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[]) => unknown) {
-  if (!a.query) return;
+export interface DslAstCut {
+  entityType: "people" | "companies";
+  query: string;
+  filter: Record<string, unknown>;
+}
+
+/**
+ * The canonical DSL cut and its savable AST twin must describe the same records: equal counts, and every
+ * sampled AST record ID matched by the DSL. Returns the count; `fail` says what to fix and must throw.
+ */
+export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown, fail: (why: string) => never): number {
   const scope = ["--entity-type", a.entityType, "--filter", JSON.stringify(a.filter)];
-  const fail = (why: string): never => {
-    throw new FactoryError("Gate A can't approve " + JSON.stringify(a.name) + ": " + why + ". Fix the DSL/AST pair in Plan, then approve again.");
-  };
   const count = (args: string[]) => {
     const n = (call(["audiences", "records", "search-count", ...args]) as { count?: unknown } | undefined)?.count;
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : fail("Clay did not return a valid count");
@@ -52,7 +58,7 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
   const dslCount = count(["--query", a.query]);
   const astCount = count(scope);
   if (dslCount !== astCount) fail("DSL count " + dslCount + " differs from AST count " + astCount);
-  if (!astCount) return;
+  if (!astCount) return astCount;
 
   const limit = Math.min(astCount, CUT_SAMPLE_SIZE);
   const sample = ClayRecordIds.safeParse(call(["audiences", "records", "search-ids", ...scope, "--limit", String(limit)]));
@@ -62,6 +68,14 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
   const samplePredicate = "id in (" + ids.join(", ") + ")";
   const sampleQuery = "count from " + a.entityType + " where " + (predicate ? "(\n" + predicate + "\n) and " : "") + samplePredicate;
   if (count(["--query", sampleQuery]) !== ids.length) fail("the DSL does not match all sampled AST record IDs despite equal counts");
+  return astCount;
+}
+
+function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[]) => unknown) {
+  if (!a.query) return;
+  verifyDslAstCut({ entityType: a.entityType, query: a.query, filter: a.filter }, call, (why) => {
+    throw new FactoryError("Gate A can't approve " + JSON.stringify(a.name) + ": " + why + ". Fix the DSL/AST pair in Plan, then approve again.");
+  });
 }
 
 const FieldId = z.string().regex(/\S/);

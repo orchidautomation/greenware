@@ -45,7 +45,24 @@ const State = z.object({
   seq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
   fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
   functionApprovals: z.record(z.string(), FunctionApproval).default({}),
+  routines: z.record(z.string(), z.object({ id: z.string(), type: z.literal("workflow"), name: z.string(), description: z.string().nullable() })).default({}),
+  searches: z.record(z.string(), z.object({ sourceType: z.enum(["people", "companies"]), returned: z.number() })).default({}),
+  searchResultsUsed: z.number().default(0),
 });
+
+/** Net-new records the twin's Clay Search returns, in a fixed order. */
+const SEARCH_RECORDS = {
+  companies: [
+    { clay_company_id: 9101, name: "Northwind Pay", domain: "northwindpay.example", industry: "Financial Services", size: "51-200 employees", country: "United States", location: "Austin, TX", type: "Privately Held", description: "Payments for clinics", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
+    { clay_company_id: 9102, name: "Lumen Ledger", domain: "lumenledger.example", industry: "Financial Services", size: "11-50 employees", country: "United States", location: "Denver, CO", type: "Privately Held", description: "Bookkeeping automation", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
+    { clay_company_id: 9103, name: "Fernwood Capital Tools", domain: "fernwood.example", industry: "Financial Services", size: "201-500 employees", country: "Canada", location: "Toronto, ON", type: "Privately Held", description: "Treasury software", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
+  ],
+  people: [
+    { clay_profile_id: 7101, name: "Ada Park", first_name: "Ada", last_name: "Park", linkedin_url: null, location: { name: "Austin, TX", city: "Austin", state_or_province: "TX" }, matched_experiences: [{ company: "Northwind Pay", company_domain: "northwindpay.example", is_current: true, title: "VP Finance", location: null, start_date: null, end_date: null }] },
+    { clay_profile_id: 7102, name: "Ravi Moss", first_name: "Ravi", last_name: "Moss", linkedin_url: null, location: { name: "Denver, CO", city: "Denver", state_or_province: "CO" }, matched_experiences: [{ company: "Lumen Ledger", company_domain: "lumenledger.example", is_current: true, title: "Controller", location: null, start_date: null, end_date: null }] },
+  ],
+};
+const SEARCH_QUOTA = 1000;
 type State = z.infer<typeof State>;
 type Wf = z.infer<typeof Workflow>;
 type NodeT = z.infer<typeof NodeRec>;
@@ -399,6 +416,55 @@ export class ClayTwin {
       }
       case "app-accounts list":
         return ok({ data: cat.appAccounts });
+      case "routines get": {
+        const routine = this.load().routines[pos0[0] ?? ""];
+        return routine ? ok(routine) : fail(6, "not_found", `No routine with id ${pos0[0]}`);
+      }
+      case "routines create": {
+        const s = this.load();
+        const [type, objectId] = pos0;
+        const name = flag(args, "name") ?? "";
+        if (type !== "workflow") return fail(80, "twin_unsupported", "The twin only registers workflow routines");
+        if (name.length < 6 || name.length > 100) return fail(2, "validation_error", "--name must be 6-100 characters");
+        const wf = s.workflows[objectId ?? ""];
+        if (!wf?.publishedSnapshotId) return fail(6, "not_found", `No published workflow ${objectId}`);
+        const id = `workflow:${wf.id}`;
+        if (s.routines[id]) return fail(2, "validation_error", `Routine ${id} already exists`);
+        s.routines[id] = { id, type: "workflow", name, description: flag(args, "description") ?? null };
+        this.save(s);
+        return ok(s.routines[id]);
+      }
+      case "searches preview create": {
+        const entity = flag(args, "entity-type");
+        if (entity !== "people" && entity !== "companies") return fail(2, "validation_error", "--entity-type must be people or companies");
+        return ok({ method: "criteria", provider: "clay", entityType: entity, revision: 1, preview: { totalCount: SEARCH_RECORDS[entity].length, revision: 1 } });
+      }
+      case "searches query-mode create": {
+        const sourceType = /^\s*select\s+from\s+(people|companies)\b/i.exec(flag(args, "query") ?? "")?.[1]?.toLowerCase() as "people" | "companies" | undefined;
+        if (!sourceType) return fail(2, "validation_error", "Only people and companies select queries are supported");
+        const s = this.load();
+        const searchId = this.id(s, "search");
+        s.searches[searchId] = { sourceType, returned: 0 };
+        this.save(s);
+        return ok({ searchId, sourceType });
+      }
+      case "searches query-mode run": {
+        const s = this.load();
+        const search = s.searches[pos0[0] ?? ""];
+        if (!search) return fail(6, "not_found", `No search ${pos0[0]}`);
+        const limit = Number(flag(args, "limit") ?? 20);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) return fail(2, "validation_error", "--limit must be 1-500");
+        const all = SEARCH_RECORDS[search.sourceType];
+        const data = all.slice(search.returned, search.returned + limit);
+        search.returned += data.length;
+        s.searchResultsUsed += data.length;
+        this.save(s);
+        const hasMore = search.returned < all.length;
+        return ok({
+          data, hasMore, sourceType: search.sourceType, ...(hasMore ? {} : { exhaustionReason: "no_more_results" }),
+          periodQuota: { limit: SEARCH_QUOTA, used: s.searchResultsUsed, remaining: Math.max(0, SEARCH_QUOTA - s.searchResultsUsed), resetsAt: "2026-12-01T00:00:00.000Z" },
+        });
+      }
     }
     if (!key.startsWith("workflows") && !key.startsWith("approvals")) return null;
     const s = this.load();

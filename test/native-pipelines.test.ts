@@ -2,10 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runPersonAction } from "../src/core/actions.ts";
+import { runPublish } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { pipelineFor } from "../src/core/pipeline.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { stageCells } from "../src/cli/board.ts";
@@ -117,21 +118,57 @@ test("a signed state from before native routes still uses all workflow stages", 
   ]);
 });
 
-test("a standalone routine stays manual rather than building a workflow or function", async () => {
+test("gw runs a routine play to done: the tested group is published as a function and registered once as a routine", () => {
   t = tempFactory();
-  const ref = createPlay(t.f, "acme", "Register a routine");
-  const fixture = new ScriptedRunner("function");
-  const p = await advance(t.f, ref, {
-    runner: {
-      name: "routine",
-      async runStage(ctx) {
-        const result = await fixture.runStage(ctx);
-        const path = join(ctx.dir, "breakdown.json");
-        writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), requestType: "routine" }));
-        return result;
-      },
-    },
-  });
-  expect(p).toMatchObject({ deliverable: "routine", stage: "decompose", status: "manual" });
-  expect(p.attempts).toHaveLength(1);
-});
+  const ref = createPlay(t.f, "acme", "Let ops run domain normalization on a list", { id: "routine-01" });
+  const name = "acme/routine-01";
+  const dir = playDir(t.f, ref);
+  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  gw("routine", "run", name);
+  const atA = JSON.parse(gw("routine", "show", name, "--json"));
+  expect(atA).toMatchObject({ deliverable: "routine", stage: "gate_a", status: "gate", next: { review: ["spec.md", "contract.json", "routine.json"] } });
+  expect(atA.statusMessage).toContain("routine.json");
+  gw("routine", "approve", name, "--gate", "A");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(loadPlay(t.f, ref).statusMessage).toContain("registering it as a routine");
+  expect(runPersonAction(t.f, ref, ["routines", "create", "workflow", "wf_demo", "--name", "Normalize domains"], true).stderr).toContain("routine_register_denied");
+  gw("routine", "approve", name, "--gate", "B");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done", deliverable: "routine" });
+  const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
+  expect(out).toMatchObject({ deliverable: "routine", routineId: `workflow:${out.functionId}`, routineName: "Normalize domains" });
+  expect(out.functionId).not.toBe(out.sourceWorkflowId);
+  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  expect(ledger.filter((e) => e.args[0] === "routines" && e.args[1] === "create" && e.exitCode === 0).map((e) => e.stage)).toEqual(["publish"]);
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
+  expect(runPublish(t.f, loadPlay(t.f, ref))).toMatchObject({ ok: true });
+  const creates = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    .filter((e) => e.args[0] === "routines" && e.args[1] === "create");
+  expect(creates.map((e) => [e.stage, e.exitCode])).toEqual([["human", 77], ["publish", 0]]);
+  expect(ledger.some((e) => e.args[0] === "workflows" && e.args[1] === "publish")).toBe(false);
+  expect(loadPlay(t.f, ref).attempts.map((a) => a.stage)).toEqual(["decompose", "spec", "build", "verify"]);
+}, 30_000);
+
+test("gw runs a one-off search play to done: sized before Gate A, paged once after it, with no Clay writes", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Find financial services companies in the US and Canada", { id: "search-01" });
+  const name = "acme/search-01";
+  const dir = playDir(t.f, ref);
+  gw("search", "run", name);
+  const atA = JSON.parse(gw("search", "show", name, "--json"));
+  expect(atA).toMatchObject({ deliverable: "one_off_search", stage: "gate_a", status: "gate", next: { review: ["spec.md", "search.json", "search-size.json"] } });
+  expect(atA.statusMessage).toContain("for up to 50 records (preview count 3");
+  expect(JSON.parse(readFileSync(join(dir, "search-size.json"), "utf8"))).toMatchObject({ totalCount: 3, mac: expect.any(String) });
+  expect(existsSync(join(dir, "deliverables", "results.json"))).toBe(false);
+  expect(stageCells(loadPlay(t.f, ref))).toEqual(["✓", "–", "–", "✓", "–", "⛨", "–", "–", "–", "–", " ", "–"]);
+  gw("search", "approve", name, "--gate", "A");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done" });
+  const results = JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"));
+  expect(results).toMatchObject({ entityType: "companies", count: 3, maxResults: 50, stoppedBecause: "no_more_results" });
+  expect(results.records.map((r: { domain: string }) => r.domain)).toEqual(["northwindpay.example", "lumenledger.example", "fernwood.example"]);
+  expect(readFileSync(join(dir, "deliverables", "results.csv"), "utf8").split("\n")[0]).toContain("clay_company_id");
+  expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ deliverable: "one_off_search", count: 3 });
+  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["sizing", "spend"]);
+  expect(ledger.filter((e) => e.class === "spend").map((e) => [e.stage, e.args.slice(0, 3).join(" ")])).toEqual([["publish", "searches query-mode run"]]);
+  expect(JSON.parse(gw("search", "show", name, "--json")).next.reason).toContain("results.json");
+}, 30_000);

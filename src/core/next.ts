@@ -4,7 +4,7 @@ import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
-import { stageDef } from "./pipeline.ts";
+import { buildsFunction, stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { planSuppressionLists } from "./validate.ts";
@@ -136,12 +136,12 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         needsHuman: true,
         reason: play.deliverable === "workflow" ? (gate === "A" ? "the user wants changes: back to Plan" : "back to Build by default; use --to plan for a replan or --to verify for fresh tests") : (gate === "A" ? "the user wants changes: back to Spec" : "the user wants changes: back to Build"),
       };
-      if (play.deliverable === "segment" || play.deliverable === "function") {
+      if (play.deliverable !== "workflow") {
         return {
           action: "approve_gate",
           command: `gw approve ${ref} --gate ${gate}`,
           needsHuman: true,
-          reason: msg || `Review the ${play.deliverable} before approving Gate ${gate}`,
+          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}`,
           review: gateArtifacts(play.deliverable, gate),
           alternatives: [reject],
         };
@@ -185,7 +185,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     }
     case "manual":
     case "blocked": {
-      if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (play.deliverable !== "function" || play.attempts.at(-1)?.outcome === "success")) {
+      if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
         const ids = stoppedOn(f, play).map((x) => x.id);
         const fix: Next[] = ids.length
           ? [
@@ -205,7 +205,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
             ...fix,
-            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"${play.deliverable === "function" ? "" : " --approve"}`, needsHuman: true, reason: "revise the contract with their ruling" },
+            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"${play.deliverable === "workflow" ? " --approve" : ""}`, needsHuman: true, reason: "revise the contract with their ruling" },
             { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" },
           ],
         };
@@ -235,6 +235,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     case "done":
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
+      if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
+      if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
       return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md; results: gw export ${ref}` };
   }
 }
