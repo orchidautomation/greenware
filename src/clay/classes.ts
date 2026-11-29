@@ -14,6 +14,10 @@ export interface Classified {
   /** The subcommand words, flags removed: e.g. ["workflows", "nodes", "create"]. */
   path: string[];
   reason: string;
+  /** A request for help text (`--help`, `-h`, a leading `help`, or no subcommand at all): never runs the command. */
+  help?: boolean;
+  /** The words aren't a Clay command (or a group was given a subcommand it doesn't have). Always refused. */
+  unknown?: boolean;
 }
 
 const NEVER: string[][] = [
@@ -171,11 +175,7 @@ function startsWith(path: string[], prefix: string[]): boolean {
  * Unknown commands fall back to all leading lowercase words, and fail closed in classify().
  */
 export function commandPath(args: string[]): string[] {
-  const words: string[] = [];
-  for (const a of args) {
-    if (a.startsWith("-") || !/^[a-z][a-z-]*$/.test(a)) break;
-    words.push(a);
-  }
+  const words = commandWords(args);
   for (let n = words.length; n > 0; n--) {
     if (KNOWN.has(words.slice(0, n).join(" "))) return words.slice(0, n);
   }
@@ -186,6 +186,73 @@ export function isKnownCommand(path: string[]): boolean {
   return KNOWN.has(path.join(" "));
 }
 
+/** The direct subcommands of a command group (empty for a leaf or an unknown path). */
+export function subcommandsOf(path: string[]): string[] {
+  const prefix = path.length ? `${path.join(" ")} ` : "";
+  const out = new Set<string>();
+  for (const c of KNOWN) {
+    if (!c.startsWith(prefix) || c === path.join(" ")) continue;
+    const next = c.slice(prefix.length).split(" ")[0];
+    if (next) out.add(next);
+  }
+  return [...out].sort();
+}
+
+/** The leading words a person typed as a command (stops at the first flag or non-word argument). */
+function commandWords(args: string[]): string[] {
+  const words: string[] = [];
+  for (const a of args) {
+    if (a.startsWith("-") || !/^[a-z][a-z-]*$/.test(a)) break;
+    words.push(a);
+  }
+  return words;
+}
+
+/**
+ * A word right after a known command group that is not one of its subcommands (`workflows lst`): the
+ * group would otherwise look like a real command to the classifier.
+ */
+function straySubcommand(args: string[], path: string[]): string | null {
+  if (!path.length) return null;
+  const next = args[path.length];
+  if (next === undefined || !/^[a-z][a-z-]*$/.test(next)) return null;
+  const subs = subcommandsOf(path);
+  return subs.length && !subs.includes(next) ? next : null;
+}
+
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0]!;
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cur = row[j]!;
+      row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+  }
+  return row[b.length]!;
+}
+
+/** Known commands closest to what was typed (`workflow list` → `workflows list`), best first, at most 3. */
+export function suggestCommands(args: string[]): string[] {
+  const words = commandWords(args[0] === "help" ? args.slice(1) : args);
+  // Compare only up to the first word that leaves the known command tree: later words are arguments.
+  const known = commandPath(words);
+  const typed = isKnownCommand(known) ? words.slice(0, known.length + 1) : words;
+  for (let k = Math.min(typed.length, 5); k > 0; k--) {
+    const attempt = typed.slice(0, k).join(" ");
+    const hits: Array<{ c: string; d: number }> = [];
+    for (const c of KNOWN) {
+      if (c.split(" ").length !== k || c === attempt) continue;
+      const d = editDistance(c, attempt);
+      if (d <= Math.max(1, Math.floor(c.length / 4))) hits.push({ c, d });
+    }
+    if (hits.length) return hits.sort((x, y) => x.d - y.d || x.c.localeCompare(y.c)).slice(0, 3).map((h) => h.c);
+  }
+  return [];
+}
+
 export function classify(args: string[]): Classified {
   const path = commandPath(args);
   // A bare "--" ends option parsing in the Clay CLI, but the words after it are still dispatched as
@@ -193,11 +260,23 @@ export function classify(args: string[]): Classified {
   if (args.includes("--")) return { cls: "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
   // Publishing a function is gated wherever its words appear, never classified from a shorter prefix.
   if (args.includes("publish-as-function")) return { cls: "gated", path, reason: "publishes a function" };
-  if (path.length === 0) return { cls: "read", path, reason: "help/version" };
-  if (args.includes("--help") || args.includes("-h")) return { cls: "read", path, reason: "help" };
+  if (path.length === 0 && args[0] !== "help") return { cls: "read", path, reason: "help/version", help: true };
+  // `clay help <command…>` is the same request as `clay <command…> --help`.
+  if (args[0] === "help") {
+    const p = commandPath(args.slice(1));
+    const unknown = (p.length > 0 && !isKnownCommand(p)) || straySubcommand(args.slice(1), p) !== null;
+    return { cls: "read", path: p, reason: "help", help: true, ...(unknown ? { unknown } : {}) };
+  }
+  const stray = straySubcommand(args, path);
+  if (args.includes("--help") || args.includes("-h")) {
+    const unknown = !isKnownCommand(path) || stray !== null;
+    return { cls: "read", path, reason: "help", help: true, ...(unknown ? { unknown } : {}) };
+  }
   const match = (table: string[][]) => table.find((p) => startsWith(path, p));
   let m = match(NEVER);
   if (m) return { cls: "never", path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
+  if (!isKnownCommand(path)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
+  if (stray) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);
   if (m) return { cls: "read", path, reason: `read-only clay ${m.join(" ")}` };
@@ -219,9 +298,10 @@ export function classify(args: string[]): Classified {
     if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
     return { cls: "gated", path, reason: `clay ${m.join(" ")} changes something outside a draft` };
   }
-  if (!isKnownCommand(path)) return { cls: "gated", path, reason: "not a known clay command (fail closed)" };
   const verb = path.at(-1) ?? "";
   if (path.length === 1 && path[0] === "whoami") return { cls: "read", path, reason: "identity" };
   if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
+  // A bare group (`clay workflows`) names no command to run.
+  if (subcommandsOf(path).length) return { cls: "gated", path, reason: `clay ${path.join(" ")} needs a subcommand (fail closed)`, unknown: true };
   return { cls: "gated", path, reason: "unclassified clay command (fail closed)" };
 }
