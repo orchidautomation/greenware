@@ -227,12 +227,14 @@ describe("clayx", () => {
   test("a command the twin doesn't model is twin_unsupported (its own exit code), never Clay's not_found", () => {
     t = tempFactory();
     const client = loadClient(t.f, "acme");
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const wf = (clayx(["workflows", "create"], { factory: t.f, client, stage: "build", play, mode: "twin" }).json as { id: string }).id;
     for (const [stage, args] of [
       ["research", ["claygents", "list"]],
       ["research", ["budgets", "list"]],
-      ["verify", ["workflows", "runs", "test", "wf_x"]],
+      ["verify", ["workflows", "runs", "test", wf]],
     ] as Array<["research" | "verify", string[]]>) {
-      const r = clayx(args, { factory: t.f, client, stage, mode: "twin" });
+      const r = clayx(args, { factory: t.f, client, stage, play, mode: "twin" });
       expect(r.exitCode).toBe(EXIT_TWIN_UNSUPPORTED);
       expect(r.exitCode).not.toBe(6);
       const e = errorOf(r);
@@ -359,7 +361,7 @@ esac
     writeFileSync(join(t.f.root, "plays", "acme", play.id, "build.json"), JSON.stringify({ workflowId: "wf_someone" }));
     writeFileSync(
       join(t.f.root, "plays", "acme", play.id, "snapshot.json"),
-      JSON.stringify(signRecord(t.f.root, { workflowId: "wf_own", snapshotId: "wfs_1", takenAt: "2026-11-27T00:00:00Z", estimatedCredits: null })),
+      JSON.stringify(signRecord(t.f.root, { play: `acme/${play.id}`, workflowId: "wf_own", snapshotId: "wfs_1", takenAt: "2026-11-27T00:00:00Z", estimatedCredits: null })),
     );
     return { play, o: { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "live" as const } };
   }
@@ -469,7 +471,7 @@ describe("help is inert", () => {
 
   test("live: help output is never metered or recorded as a resource, whatever the CLI prints", () => {
     t = tempFactory();
-    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  *) echo '{"workspace":{"id":"ws_demo"},"id":"wf_live1","runId":"run_1","status":"completed","dataCreditsUsed":50}';;`);
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  *) echo '{"workspace":{"id":"ws_demo"},"id":"wf_live1","workflow":{"id":"wf_live1"},"runId":"run_1","status":"completed","dataCreditsUsed":50}';;`);
     try {
       const play = createPlay(t.f, "acme", "lookalikes");
       const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "live" as const };
@@ -480,6 +482,7 @@ describe("help is inert", () => {
       const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
       expect(calls).toContain("workflows create --help");
       // Control: the same answer to the real command is metered.
+      expect(clayx(["workflows", "create"], o).exitCode).toBe(0);
       expect(clayx(["workflows", "runs", "get", "run_1"], o).exitCode).toBe(0);
       expect(loadPlay(t.f, play).spend.actualCredits).toBe(50);
     } finally {

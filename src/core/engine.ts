@@ -36,13 +36,16 @@ import { applyVerification, type HumanFinding, humanFindings, postBuildChecks, r
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { signRecord } from "./integrity.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
+  const attempt = openAttempt(play);
   return {
     GW_HOME: f.root,
     GW_PLAY: refString(play),
     GW_STAGE: play.stage,
+    GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
     PATH: `${bin}:${process.env.PATH ?? ""}`,
   };
 }
@@ -278,7 +281,10 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "research") renderRequirementsFiles(dir);
   if (play.stage === "build") {
     const snap = snapshotOf(f, play);
-    play = savePlay(f, { ...play, spend: { ...play.spend, estimatedCredits: snap?.estimatedCredits?.data ?? null } });
+    play = savePlay(f, {
+      ...play,
+      spend: { ...play.spend, estimatedCredits: snap?.estimatedCredits?.data ?? null, estimatedActionCredits: snap?.estimatedCredits?.action ?? null },
+    });
   }
   if (play.stage === "verify") {
     const v = applyVerification(f, play);

@@ -2,6 +2,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
 import { writeJson } from "../core/fsutil.ts";
+import { verifyRecord } from "../core/integrity.ts";
+import { playDir, type PlayRef, refString } from "../core/play.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 
 /**
@@ -46,4 +48,34 @@ export function loadResources(f: Factory, client: ClientConfig): FactoryResource
 export function addResource(f: Factory, client: ClientConfig, r: FactoryResource): void {
   const all = loadResources(f, client).filter((x) => !(x.kind === r.kind && x.id === r.id));
   writeJson(resourcesPath(f, client.id), { resources: [...all, r] });
+}
+
+export function workflowScope(f: Factory, client: ClientConfig, play?: PlayRef) {
+  const ids = new Set<string>();
+  if (!play || client.id !== play.client) return { ids, draft: undefined, snapshot: undefined };
+  const ref = refString(play);
+  for (const r of loadResources(f, client)) {
+    if (r.kind === "workflow" && r.play === ref) ids.add(r.id);
+  }
+  const registered = new Set(ids);
+  const verified = (file: string): string | undefined => {
+    const path = join(playDir(f, play), file);
+    if (!existsSync(path)) return undefined;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      return undefined;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const body = raw as Record<string, unknown>;
+    const id = body.workflowId;
+    if (typeof id !== "string" || !verifyRecord(f.root, body)) return undefined;
+    return body.play === ref || (body.play === undefined && registered.has(id)) ? id : undefined;
+  };
+  const snapshot = verified("snapshot.json");
+  const build = verified("build.json");
+  if (snapshot) ids.add(snapshot);
+  if (build) ids.add(build);
+  return { ids, snapshot, draft: snapshot ?? build ?? (ids.size === 1 ? [...ids][0] : undefined) };
 }

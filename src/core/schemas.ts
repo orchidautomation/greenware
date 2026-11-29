@@ -90,11 +90,14 @@ export const PlayState = z.object({
   spend: z
     .object({
       estimatedCredits: z.number().nullable().default(null),
-      /** Metered data credits from finished runs (each run counted once). */
+      estimatedActionCredits: z.number().nullable().default(null),
+      /** Metered data and action credits from finished runs (each run counted once). */
       actualCredits: z.number().default(0),
       countedRuns: z.array(z.string()).default([]),
+      buildTestCredits: z.number().nonnegative().default(0),
+      buildTestPending: z.object({ workflowId: z.string(), runId: z.string() }).optional(),
     })
-    .default({ estimatedCredits: null, actualCredits: 0, countedRuns: [] }),
+    .prefault({}),
   herdr: z
     .object({
       workspaceId: z.string().optional(),
@@ -199,6 +202,7 @@ export type BuildRecord = z.infer<typeof BuildRecord>;
 
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
+  play: z.string().optional(),
   workflowId: z.string(),
   snapshotId: z.string(),
   hash: z.string().optional(),

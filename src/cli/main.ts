@@ -113,6 +113,9 @@ Usage:
                                     an agent or script polls gw show <client>/<play> (or gw status --json)
   gw clay [--client <id>] <args...> clayx: guarded Clay CLI (stage permissions, workspace check, ledger);
                                     --client (or GW_CLIENT) picks the client when the factory has several
+  gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
+                                    manage the play's own unpublished draft; delete requires --confirm
+                                    replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
@@ -281,10 +284,11 @@ async function main(argv: string[], io: Io): Promise<number> {
   // comes from GW_PLAY/GW_STAGE/GW_CLIENT or --client; an ambiguous factory is refused, never guessed.
   if (cmd === "clay") {
     const f = loadFactory();
-    const { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } = await import("../clay/target.ts");
+    const { assertStageContext, ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } = await import("../clay/target.ts");
     try {
       const { client, rest: args } = splitClientFlag(rest);
       const t = resolveClayTarget(f, { GW_PLAY: process.env.GW_PLAY, GW_STAGE: process.env.GW_STAGE, GW_CLIENT: process.env.GW_CLIENT }, { client });
+      assertStageContext(f, t, process.env.GW_STAGE_PROOF);
       const r = clayx(args, { factory: f, client: t.client, stage: t.stage, play: t.play, mode: f.config.clay });
       if (r.stdout) process.stdout.write(r.stdout);
       if (r.stderr) process.stderr.write(r.stderr);
@@ -302,6 +306,26 @@ async function main(argv: string[], io: Io): Promise<number> {
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, rest, (sub) => unknownSubcommand(cmd, sub));
   const need = needFor(p.command);
+
+  if (cmd === "test-data") {
+    if (process.env.GW_STAGE || process.env.GW_STAGE_PROOF) throw new UsageError("gw test-data is for a person; run it from a shell without GW_STAGE or GW_STAGE_PROOF");
+    const f = loadFactory();
+    const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+    const operation = need(p.positional[1], "add, delete, or run");
+    if (operation !== "add" && operation !== "delete" && operation !== "run") throw new UsageError("test-data needs add, delete, or run");
+    const approvalId = p.str("approve");
+    const trigger = p.str("trigger");
+    const rows = p.str("rows");
+    const confirmed = p.bool("confirm");
+    if (approvalId !== undefined && (trigger !== undefined || rows !== undefined)) throw new UsageError("use --approve instead of --rows and --trigger");
+    if (confirmed && operation !== "delete") throw new UsageError("--confirm is only for test-data delete");
+    const { manageTestData } = await import("../core/test-data.ts");
+    const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
+      : { operation, rows: need(rows, "--rows"), trigger, confirmed });
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    return r.exitCode;
+  }
 
   if (cmd === "doctor") {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
@@ -904,4 +928,3 @@ main(argv, io).then(
     process.exit(code);
   },
 );
-

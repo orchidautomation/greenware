@@ -2,6 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { userInfo } from "node:os";
+import { loadFactory } from "../src/core/factory.ts";
+import { loadPlay, parseRef, savePlay, setStatus } from "../src/core/play.ts";
 import { tempFactory } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -58,6 +61,7 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
     env: { ...process.env, GW_HOME: root, GW_CLAY: "twin", GW_PLAY: "acme/lookalikes-01", GW_STAGE: "plan" },
   });
   expect(clay.exitCode).toBe(77);
+  expect(JSON.parse(clay.stderr.toString()).error.code).toBe("untrusted_stage");
 
   const approved = gw("approve", "acme/lookalikes-01", "--gate", "A");
   expect(approved.code).toBe(0);
@@ -86,6 +90,48 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
   expect(gw("approve", ref, "--gate", "A").out).toContain("Gate B · gate");
   expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(3);
 }, 60_000);
+
+test("gw test-data fixes a manual Verify stop as a person, bills the run and confirms deletes", () => {
+  const playRef = twinPlay();
+  expect(gw("answer", playRef, "--defaults").code).toBe(0);
+  expect(gw("test-data", playRef, "run", "--rows", "wfts_unowned").err).toContain("workflow_scope_denied");
+  expect(gw("approve", playRef, "--gate", "A").out).toContain("Gate B · gate");
+  const f = loadFactory(root);
+  const ref = parseRef(playRef);
+  const tested = loadPlay(f, ref);
+  expect(tested.spend.estimatedActionCredits).toBeGreaterThan(0);
+  const dir = join(root, "plays", playRef);
+  const verification = JSON.parse(readFileSync(join(dir, "verification.json"), "utf8"));
+  verification.verdicts[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "row missing", fix: "Add a supplied test row, then run it" };
+  writeFileSync(join(dir, "verification.json"), JSON.stringify(verification));
+  setStatus(f, savePlay(f, { ...tested, stage: "verify" }), "manual", "Needs a human: A2");
+  const { workflowId } = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
+  expect(gw("show", playRef).out).toContain("Add a supplied test row, then run it");
+  expect(gwEnv({ GW_STAGE: "verify", GW_PLAY: playRef }, "clay", "workflows", "test-data", "run", workflowId).err).toContain("untrusted_stage");
+  expect(gwEnv({ GW_STAGE: "verify" }, "test-data", playRef, "run", "--rows", "test").code).toBe(2);
+  const rows = '[{"inputs":{"domain":"test-row.example"}}]';
+  expect(gw("test-data", playRef, "add", "--workflow", "wf_other", "--rows", rows).code).toBe(2);
+  const added = gw("test-data", playRef, "add", "--rows", rows);
+  expect(added.code).toBe(0);
+  const row = JSON.parse(added.out).data[0].id;
+  const run = gw("test-data", playRef, "run", "--rows", row);
+  expect(run.code).toBe(0);
+  const runId = JSON.parse(run.out).data[0].run.id;
+  const receipt = JSON.parse(gw("clay", "workflows", "runs", "get", runId).out);
+  const after = loadPlay(f, ref);
+  expect(after.spend.actualCredits - tested.spend.actualCredits).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
+  expect(after.spend.countedRuns).toContain(runId);
+  expect(after.status).toBe("manual");
+  expect(gw("test-data", playRef, "delete", "--rows", row).err).toContain("person_confirmation_required");
+  expect(JSON.parse(gw("test-data", playRef, "delete", "--rows", row, "--confirm").out).deletedCount).toBe(1);
+  const raw = readFileSync(join(root, "clients/acme/ledger.jsonl"), "utf8");
+  const ledger = raw.trim().split("\n").map((line) => JSON.parse(line));
+  for (const operation of ["add", "delete", "run"]) {
+    expect(ledger).toContainEqual(expect.objectContaining({ stage: "human", actor: userInfo().username, play: playRef, operation, exitCode: 0 }));
+  }
+  expect(raw).not.toContain("test-row.example");
+  expect(readFileSync(join(dir, "events.jsonl"), "utf8")).not.toContain("test-row.example");
+}, 30_000);
 
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
+import { workflowScope } from "../clay/resources.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
@@ -46,6 +47,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const build = readJson(join(dir, "build.json"), BuildRecord);
   const errors: string[] = [];
   const wf = build.workflowId;
+  if (!workflowScope(f, loadClient(f, play.client), play).ids.has(wf)) return [`workflow ${wf} does not belong to this play; use the workflow created by this play`];
 
   const v = clay(f, play, "build", ["workflows", "graph", "validate", wf]);
   if (v.exitCode !== 0) {
@@ -83,6 +85,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   writeJson(
     join(dir, "snapshot.json"),
     signSnapshot(f, {
+      play: refString(play),
       workflowId: wf,
       snapshotId: latest.id,
       hash: latest.hash,

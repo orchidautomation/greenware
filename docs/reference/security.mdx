@@ -43,19 +43,20 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | read | `… list`, `… get`, `graph validate`, `estimate-credits`, `whoami` | every stage, people |
 | segment | `audiences create`, `audiences update` (saved filters: free, change no records) | Gate A, Build, Verify, people |
 | schema | `audiences fields create` | Gate A (the engine applying `prereqs.json`), people |
-| build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` (draft edits only) | Build, Verify |
-| spend | `runs test`, `nodes test`, `test-data run`, `triggers csv` (cost credits or execute steps) | Verify |
+| build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` | Build and Verify on their own workflow; people can add or confirm deletion of test rows through `gw test-data` |
+| spend | `runs test`, `nodes test`, `test-data run`, `triggers csv` | Verify on its own workflow; Build may run single-node and sandbox code tests; people can run draft rows through `gw test-data` |
 | gated | `workflows publish`, `workflows delete`, `sequences`, `webhooks`, `schedules`, `signals` changes, `audiences archive`, … | Publish only, for publishing the Gate B-approved draft |
 | never | `login`, `logout`, `update`, `feedback`, `api-keys`, `credits top-up`, `workspaces switch` | nobody, from the factory |
 
-So the planner can't build, the builder can't spend or publish, and nothing can launch sequences. Denied calls exit `77` with a JSON error naming the rule; its `details` give the stage, the command's class, the classes this stage may run, the stages that may run it, whether a retry can help and a `hint`. A command clayx doesn't recognise is refused too (`unknown_command`, with the closest real command), never passed through. `GW_STAGE` must name a real stage and comes with `GW_PLAY`, so a call can't skip a play's budget cap.
+The planner can't build, and the builder can't run the full workflow or publish. Denied calls exit `77` with a JSON error naming the rule and a hint. An unknown command is never passed through. The engine signs the context for each active stage attempt; setting `GW_STAGE` and `GW_PLAY` in a terminal doesn't grant stage permissions.
 
 ### Guards on top of the class
 
 - **`[GREENWARE]` names.** Audiences and fields the factory creates must be named `[GREENWARE] …`. Only audiences the factory created (recorded in `resources.json`) can be updated, a stage may update only its own play's audiences, and an update can't drop the prefix.
 - **One client, one login, one workspace.** Each client has its own `CLAY_CONFIG_HOME`. Every non-read call checks that the login still resolves to the pinned `clayWorkspaceId`; a mismatch exits `78` (`workspace_mismatch`), and a client with no pin can only read. `workspaces switch` is never allowed from the factory, so an agent can't move a login.
-- **Budget.** Spend commands are metered per run. Once a play's spend reaches `maxCreditsPerPlay`, spend calls exit `79` (`budget_exhausted`) until a person raises the cap.
-- **Approvals.** When Clay asks for approval before a test run, Verify may approve it only for a pending test run of its own play's unpublished draft (from the engine-signed snapshot). Publish may approve only publishing the Gate B-approved draft, and only with sequences off. `--always-allow` standing rules are never allowed. Anything else a person decides in Clay.
+- **Workflow ownership.** Build and spend need a workflow ID from the play's signed Build or snapshot record, or a registry entry for that same play. Put the workflow or trigger ID before flags; for commands taking only a trigger ID, clayx resolves its actual workflow. New workflow creation and sandbox code testing are the exceptions because Clay takes no workflow ID. Other out-of-band spend is denied.
+- **Budget.** The play counts both data and action credits from settled runs, once per run. Once spend reaches `maxCreditsPerPlay`, spend calls exit `79` (`budget_exhausted`). Build has a separate 10-credit allowance: it checks the single-node estimate before running, waits for the node result before another test, and counts at least one unit per call (including code tests, which provide no credit receipt).
+- **Approvals and deletes.** Verify can approve test runs of its unpublished draft, Build can approve only its single-node tests, and Publish can approve only the Gate B-approved publication with sequences off. Agents cannot delete rows or saved resources or restore a snapshot. A person confirms test row deletions through `gw test-data`; other destructive actions are reviewed and performed in Clay. `--always-allow` standing rules are never permitted.
 - **Hidden subcommands.** A bare `--` and `publish-as-function` anywhere in the arguments are treated as gated, so they can't hide a command behind a shorter prefix.
 - **Ledger.** Every call, allowed or denied, is written to `clients/<id>/ledger.jsonl` and the play's `events.jsonl`.
 

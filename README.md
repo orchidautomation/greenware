@@ -27,7 +27,7 @@ You make the decisions: answers to the few questions that block the plan, and th
 - **Asks only what blocks the plan.** At most 5 questions, each with a recommended default you can accept with one key.
 - **Agents propose, the engine verifies.** Deterministic code checks every stage's output, never an LLM.
 - **The verifier is independent.** It never sees the builder's reasoning, and only it can read your holdout data. Failures go back to Build with a fix list.
-- **Safe by construction.** Every Clay call goes through `clayx`: permissions per stage (the planner can't build, the builder can't publish), one client per login per workspace, a hard credit budget per play, a ledger of every call, and publish only with a Gate B approval of the current snapshot.
+- **Safe by construction.** Every Clay call goes through `clayx`: permissions per stage, scoped workflow writes, one client per login per workspace, a per-play data and action credit budget, a ledger of every call, and publish only with Gate B approval of the current snapshot.
 - **Herdr-native.** Each play is a tab and each stage a live Claude Code pane you can watch or take over.
 - **Twin mode.** A stateful twin of the Clay Workflows CLI runs the whole pipeline with no Clay account and no credits.
 

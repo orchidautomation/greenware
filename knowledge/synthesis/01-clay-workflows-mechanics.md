@@ -109,7 +109,7 @@ General rules for every node:
 - Create with `clay workflows nodes create <wf> --input <json|file|->`. The output is `{nodeId, operation:"created", appliedUpdates[]}`. Use `nodeType` and `name`, not `type` or `title`.
 - Prefer `clay workflows nodes insert <wf> --input '{"target":{…},"step":{…}}'` when inserting relative to an existing node. It rewires edges atomically. Target types: `before-node`, `after-node` (keeps the downstream path), `parallel-after-node`, `conditional-branch` (with `handleId`). Step kinds: `action`, `agent`, `function`, `waterfall`, `utility` (code, conditional, delay, `next_best_action`), `run_condition`.
 - Update with `nodes update <wf> <nodeId> --input …`. **Only the fields you send change**, but `incomingEdges` is a **full replacement**: an edge you omit, including the trigger edge, is silently removed. To send a node back for editing, take `.node` from `nodes get`, not the whole envelope; sending the envelope is a `validation_error`. `null` clears a field.
-- Delete with `nodes delete <wf> <nodeId>`. Edges are cleaned up server-side and the result lists `affectedNodeIds`.
+- In Clay, a person can delete a node with `nodes delete <wf> <nodeId>`. Edges are cleaned up server-side and the result lists `affectedNodeIds`. Greenware's agents can't delete nodes.
 - Test one node with `nodes test <wf> <nodeId> --source-run <runId>` and/or `--inputs <json>`. This is a **partial run**: only that node executes, nothing downstream runs, and it returns at once. Never use it to recover failed runs.
 - After every write, read back with `nodes get` or `graph get --mode full` to confirm the change persisted.
 - Mermaid shapes in `clay workflows diagram`: trigger = stadium, agent = rectangle, tool = rounded, code = subroutine, conditional = diamond, map/fork/join = hexagon, reduce = cylinder, collect = circle.
@@ -464,7 +464,7 @@ Source: `CLI §workflows test-data *`.
 | `test-data seed <wf> [--trigger]` | Fill an **empty** dataset once from the source | About 10 search hits (may spend search credits), the first CSV rows, the first segment records, or **AI rows** for manual and webhook triggers. `seeded:false` with empty data means the source found nothing. |
 | `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. |
 | `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with 2–3 rows.** Can need approval. |
-| `test-data delete <wf> --rows …` | Remove rows | Can need approval. |
+| `gw test-data <client>/<play> delete --rows … --confirm` | A person removes named rows from their draft | Verify asks the person and reads the dataset back. Clay may ask for its own approval. |
 
 **QA rule:** rows with `origin: "ai"` and inputs you made up yourself **do not count** as real-record verification (§6).
 
@@ -539,7 +539,7 @@ Source: `WF/data-passing.md`.
 
 Sources: `WF/SKILL.md`, `WF/testing.md`, `WF/publishing.md`, `WF/presenting.md`, `S/workflows-discover-actions/*`, `S/workflows-alerts/SKILL.md`, `WF/run-analysis.md`, `CLI` sections as named.
 
-> **Stage agents: read this first.** Your only shell command is `gw clay <args>`, the guarded wrapper around `clay`. Every command below is written that way: one plain command per Bash call, with no `cd` or environment prefix, no `&&` or `;`, no pipe (`| jq`) and no redirect (`> file.json`). Those are refused. Read the fields you need straight from the JSON on stdout; to keep a response, save it with the Write tool. Each stage may run only some command classes (your prompt's "Clay access" section): Build edits drafts; commands that spend credits or execute steps (code and action tests, node tests, test runs, seeding test data) are Verify's, under **Verify** below; publishing, alerts and routines are the engine's, after Gate B. Elsewhere in this file, Clay's own sources write raw `clay …`; run those as `gw clay …` the same way.
+> **Stage agents: read this first.** Your only shell command is `gw clay <args>`, the guarded wrapper around `clay`. Use one plain command per Bash call, with no `cd` or environment prefix, no `&&` or `;`, no pipe (`| jq`) and no redirect (`> file.json`). Read JSON on stdout; to keep a response, use the Write tool. Build and Verify can change only workflows owned by their play. Build may use `code test` and `nodes test` under its 10-credit allowance; full test runs and seeding belong to Verify. Out-of-band action tests, search mutations and routine runs have no play workflow to meter and are not available to stage agents. A person confirms destructive operations; only the engine publishes after Gate B.
 
 Every `--input`, `--inputs` or `--rows` accepts inline JSON, a file path, or `-` for stdin. Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
 
@@ -599,12 +599,11 @@ gw clay workflows versions list <wf>                     # published versions (V
 
 ### Verify (spends credits or executes steps)
 
-These run only in Verify, within the play's credit budget. A test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
+Full tests run in Verify, within the play's combined data and action credit budget. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
 
 ```bash
 # ── 9. Unit checks ────────────────────────────────────────────────────────
 gw clay workflows code test --file handler.py --inputs sample.json --output-schema outputs.json   # before saving code
-gw clay workflows actions test <pkg> <key> --inputs inputs.json          # only when outputs are unknown
 gw clay workflows test-data seed <wf> --trigger <trg>                    # real source rows
 
 # ── 10. Node tests (debug only) ───────────────────────────────────────────

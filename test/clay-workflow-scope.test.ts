@@ -1,0 +1,186 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { postBuildChecks } from "../src/core/checks.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { acquireLease, newRunId } from "../src/core/lease.ts";
+import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { manageTestData } from "../src/core/test-data.ts";
+import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => {
+  t?.cleanup();
+  delete process.env.GW_CLAY_BIN;
+});
+
+function setup() {
+  t = tempFactory();
+  const client = loadClient(t.f, "acme");
+  const play = createPlay(t.f, "acme", "Build a play");
+  const other = createPlay(t.f, "acme", "Another play");
+  const o = { factory: t.f, client, play, stage: "build" as const, mode: "twin" as const };
+  const create = (p: typeof play) => (clayx(["workflows", "create"], { ...o, play: p }).json as { id: string }).id;
+  return { o, play, other, wf: create(play), foreign: create(other) };
+}
+
+test("workflow writes and spend use the actual positional workflow id, not flags or the agent's build claim", () => {
+  const { o, play, wf, foreign } = setup();
+  writeFileSync(join(playDir(t.f, play), "build.json"), JSON.stringify({ workflowId: foreign }));
+  for (const [args, stage] of [
+    [["workflows", "update", foreign, "--name", wf], "build"],
+    [["workflows", "update", "--name", wf, foreign], "build"],
+    [["workflows", "test-data", "run", foreign, "--rows", wf], "verify"],
+    [["workflows", "actions", "test", wf, "action"], "verify"],
+    [["routines", "runs", "start", wf], "verify"],
+  ] as const) {
+    const r = clayx([...args], { ...o, stage });
+    expect(r.exitCode).toBe(EXIT_DENIED);
+    expect(r.stderr).toContain("workflow_scope_denied");
+  }
+  expect(clayx(["workflows", "update", wf, "--name", "Own draft"], o).json).toMatchObject({ name: "Own draft" });
+  expect(clayx(["workflows", "get", foreign], o).json).toMatchObject({ name: "Untitled workflow" });
+});
+
+test("trigger-only commands resolve the actual Clay trigger and cannot touch another play's trigger", () => {
+  const { o, other, wf, foreign } = setup();
+  const create = (workflow: string, opts: typeof o) => (clayx(
+    ["workflows", "triggers", "create", workflow, "--input", '{"triggerType":"csv_upload"}'], opts,
+  ).json as { resourceId: string }).resourceId;
+  const trg = create(wf, o);
+  const alien = create(foreign, { ...o, play: other });
+  const args = (id: string) => ["workflows", "triggers", "update", id, "--input", '{"skipWhileRunsActive":true}'];
+  expect(clayx(args(trg), o).json).toMatchObject({ resourceId: trg, operation: "updated" });
+  expect(clayx(args(alien), o).stderr).toContain("workflow_scope_denied");
+  expect(clayx(["workflows", "triggers", "csv", "run", alien], { ...o, stage: "verify" }).stderr).toContain("workflow_scope_denied");
+  expect(clayx(["workflows", "triggers", "delete", trg], o).stderr).toContain("person_confirmation_required");
+  expect(clayx(["workflows", "nodes", "delete", wf, "nd_1"], o).stderr).toContain("person_confirmation_required");
+  expect(clayx(["workflows", "snapshots", "restore", wf, "wfs_1"], o).stderr).toContain("person_confirmation_required");
+});
+
+test("signed ownership works without a registry entry, but copied and tampered records do not confer ownership", () => {
+  const { o, play, other, foreign } = setup();
+  const dir = playDir(t.f, play);
+  const update = ["workflows", "update", foreign, "--name", "Name"];
+  const write = (file: string, body: Record<string, unknown>) => writeFileSync(join(dir, file), JSON.stringify(signRecord(t.f.root, body)));
+  write("snapshot.json", { play: refString(other), workflowId: foreign });
+  expect(clayx(update, o).stderr).toContain("workflow_scope_denied");
+  write("build.json", { play: refString(play), workflowId: foreign });
+  expect(clayx(update, o).exitCode).toBe(0);
+  writeFileSync(join(dir, "build.json"), readFileSync(join(dir, "build.json"), "utf8").replace(foreign, "wf_tampered"));
+  writeFileSync(join(dir, "snapshot.json"), "{");
+  expect(clayx(update, o).stderr).toContain("workflow_scope_denied");
+  write("snapshot.json", { play: refString(play), workflowId: foreign });
+  expect(clayx(update, o).exitCode).toBe(0);
+});
+
+test("an unrelated workflow in a valid Build claim is refused before the engine signs the snapshot", () => {
+  const { play, foreign } = setup();
+  const dir = playDir(t.f, play);
+  writeFileSync(join(dir, "build.json"), JSON.stringify({
+    workflowId: foreign, workflowName: "Someone else's draft", triggerIds: ["trg_1"],
+    nodes: [{ id: "nd_1", name: "Node", nodeType: "tool" }],
+  }));
+  expect(postBuildChecks(t.f, play, play.createdAt)).toEqual([`workflow ${foreign} does not belong to this play; use the workflow created by this play`]);
+  expect(existsSync(join(dir, "snapshot.json"))).toBe(false);
+});
+
+test("runs get counts action-only and mixed credits once, ignores foreign runs, and exhausts the play budget", () => {
+  const { o, play, wf, foreign } = setup();
+  t.f.config.maxCreditsPerPlay = 6;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows runs")
+    case "$3 $4" in
+      "get wfr_action") echo '{"runId":"wfr_action","workflow":{"id":"${wf}"},"status":"completed","actionCreditsUsed":4}';;
+      "get wfr_mix") echo '{"runId":"wfr_mix","workflow":{"id":"${wf}"},"status":"failed","dataCreditsUsed":1,"actionCreditsUsed":1}';;
+      "get wfr_foreign") echo '{"runId":"wfr_foreign","workflow":{"id":"${foreign}"},"status":"completed","dataCreditsUsed":100}';;
+      list*) echo '{"data":[]}';;
+    esac;;
+  `);
+  const live = { ...o, stage: "verify" as const, mode: "live" as const };
+  for (const id of ["wfr_action", "wfr_foreign", "wfr_action", "wfr_mix"]) {
+    expect(clayx(["workflows", "runs", "get", id], live).exitCode).toBe(0);
+  }
+  expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 6, countedRuns: ["wfr_action", "wfr_mix"] });
+  expect(clayx(["workflows", "runs", "test", wf], live).exitCode).toBe(EXIT_BUDGET);
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("workflows runs test");
+});
+
+test("Build can test one persisted node or sandbox code, but spends only within its per-play allowance", () => {
+  const { o, play, wf, foreign } = setup();
+  const n = (clayx(["workflows", "nodes", "create", wf, "--input", '{"name":"Code","nodeType":"code"}'], o).json as { nodeId: string }).nodeId;
+  const nodeTest = ["workflows", "nodes", "test", wf, n, "--inputs", "{}"];
+  const r = clayx(nodeTest, o);
+  expect(r.exitCode).toBe(0);
+  expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 1, buildTestCredits: 1 });
+  expect(clayx(["workflows", "nodes", "test", foreign, n, "--inputs", "{}"], o).stderr).toContain("workflow_scope_denied");
+  expect(clayx(["workflows", "runs", "test", wf], o).stderr).toContain("stage_permission_denied");
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;`);
+  const live = { ...o, mode: "live" as const };
+  const active = acquireLease(t.f, { ...play, id: `${play.id}.build-test` }, newRunId());
+  if ("busy" in active) throw new Error("unexpected Build lease");
+  try {
+    expect(clayx(["workflows", "code", "test", "--file", "handler.py"], live).stderr).toContain("another Build test call is in flight");
+  } finally {
+    active.release();
+  }
+  for (let i = 0; i < 9; i++) expect(clayx(["workflows", "code", "test", "--file", "handler.py"], live).exitCode).toBe(0);
+  expect(clayx(nodeTest, o).stderr).toContain("build_test_allowance");
+  expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 1, buildTestCredits: 10 });
+});
+
+test("a pending Build node test blocks more Build spending until Clay settles it; only partial approvals are accepted", () => {
+  const { o, play, wf } = setup();
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows estimate-credits") echo '{"estimatedCredits":{"data":3,"action":1,"hasFanOut":false}}';;
+  "workflows runs")
+    if [[ "$3" = get ]]; then
+      echo '{"runId":"wfr_partial","workflow":{"id":"${wf}"},"status":"running","dataCreditsUsed":0,"actionCreditsUsed":0}'
+    else echo '{"data":[]}'; fi;;
+  "workflows nodes") echo '{"runId":"wfr_partial"}';;
+  "approvals get")
+    if [[ "$3" = aar_partial ]]; then
+      echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"startingNodeId":"nd_1","inputs":{}}}}'
+    else echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":{}}}}'; fi;;
+  "approvals approve") echo '{"result":{"workflowRun":{"id":"wfr_partial"}}}';;
+`);
+  const live = { ...o, mode: "live" as const };
+  expect(clayx(["approvals", "approve", "aar_full"], live).stderr).toContain("only a pending single-node test");
+  t.f.config.maxCreditsPerPlay = 3;
+  expect(clayx(["approvals", "approve", "aar_partial"], live).stderr).toContain("above Build's remaining 3 credits");
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("approvals approve");
+  t.f.config.maxCreditsPerPlay = 500;
+  expect(clayx(["approvals", "approve", "aar_partial"], live).exitCode).toBe(0);
+  expect(loadPlay(t.f, play).spend.buildTestPending).toEqual({ workflowId: wf, runId: "wfr_partial" });
+  expect(clayx(["workflows", "nodes", "test", wf, "nd_1", "--inputs", "{}"], live).stderr).toContain("has not settled");
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("workflows nodes test");
+});
+
+test("a person can approve only their draft's pending test-data operation and the resulting run is billed", () => {
+  const { play, wf, foreign } = setup();
+  t.f.config.clay = "live";
+  t.f.config.maxCreditsPerPlay = 5;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows runs")
+    if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","actionCreditsUsed":5}';
+    else echo '{"data":[]}'; fi;;
+  "approvals get")
+    case "$3" in
+      aar_delete) echo '{"action":"workflows.test-data.delete","decision":null,"input":{"workflowId":"${wf}"}}';;
+      aar_foreign) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${foreign}"}}';;
+      *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}"}}';;
+    esac;;
+  "approvals approve") echo '{"result":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}]}}';;
+`);
+  expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_foreign", confirmed: false }).stderr).toContain("not this play's draft");
+  expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_delete", confirmed: false }).stderr).toContain("not test-data run");
+  expect(manageTestData(t.f, play, { operation: "delete", approvalId: "aar_delete", confirmed: false }).stderr).toContain("person_confirmation_required");
+  expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_own", confirmed: false }).exitCode).toBe(0);
+  expect(loadPlay(t.f, play).spend.actualCredits).toBe(5);
+  expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_over", confirmed: false }).exitCode).toBe(EXIT_BUDGET);
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").match(/^approvals approve .+$/gm)).toEqual(["approvals approve aar_own"]);
+});
