@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
+import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, newRunId } from "../core/lease.ts";
@@ -14,7 +14,7 @@ import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
-import { personActionDenial } from "./actions.ts";
+import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
 import { z } from "zod";
 
 /**
@@ -38,6 +38,8 @@ export interface ClayCallOptions {
   /** The stage making the call, or "human" for a person at the terminal (reads, plus [GREENWARE] segments). */
   stage: StageId | "human";
   personConfirmed?: true;
+  /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
+  acknowledgedUnowned?: readonly string[];
   play?: PlayRef;
   mode: "live" | "twin";
   scenario?: string;
@@ -288,10 +290,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
       arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
   const auditArgs = o.personConfirmed ? r.classified.path : loggedArgs;
-  const target = args[r.classified.path.length];
+  const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
+  const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
   const confirmation = o.personConfirmed ? {
     confirmedBy: userInfo().username,
-    ...(target && /^(audseg|audf|td|wf)_[a-zA-Z0-9_-]+$/.test(target) ? { targetId: target } : {}),
+    ...(target ? { targetId: target } : {}),
+    ...(typeof created === "string" ? { createdId: created } : {}),
     argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
   } : {};
   const response = r.json as { data?: unknown; result?: { data?: unknown; body?: { data?: unknown } } } | undefined;
@@ -592,7 +596,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   if (o.personConfirmed) {
     const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || classified.cls !== "gated"
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
-      : personActionDenial(o.factory, o.play, classified.path, args);
+      : null;
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
     !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
@@ -637,9 +641,17 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
   }
-  if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay) &&
+  const targetWorkflow = o.personConfirmed && command === "workflows groups publish-as-function" ? actionTarget(classified.path, args)?.id : undefined;
+  const ownerRef = targetWorkflow ? workflowOwner(o.factory, o.client.id, targetWorkflow) : null;
+  const ownerState = ownerRef && existsSync(join(playDir(o.factory, parseRef(ownerRef)), "state.json")) ? loadPlay(o.factory, parseRef(ownerRef)) : undefined;
+  const ownerBuildsFunction = !!ownerState && buildsFunction(ownerState.deliverable);
+  if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay && !ownerBuildsFunction) &&
     (!o.engineSubmission || !functionPlay || o.stage !== "publish" || classified.path.join(" ") !== "workflows groups publish-as-function")) {
     return deny(EXIT_DENIED, "function_publish_denied", "Only the engine publishes a verified function group after Gate B", { retryable: false, hint: "Finish Verify and approve Gate B." });
+  }
+  if (o.personConfirmed && o.play) {
+    const why = personActionDenial(o.factory, o.play, classified.path, args, o.acknowledgedUnowned);
+    if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   }
 
   if (classified.cls === "sizing") {
@@ -888,6 +900,9 @@ function createdKind(path: string[]): ResourceKind | null {
   if (key === "audiences create") return "audience";
   if (key === "audiences fields create") return "field";
   if (key === "workflows create") return "workflow";
+  if (key === "signals create") return "signal";
+  if (key === "schedules create") return "schedule";
+  if (key === "workflows alerts create") return "alert";
   return null;
 }
 
@@ -907,6 +922,7 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
   addResource(o.factory, o.client, {
     kind,
     id: a.id,
+    ...(kind === "alert" ? { workflowId: args[classified.path.length] } : {}),
     name: typeof a.name === "string" ? a.name : (flags.get("--name") ?? ""),
     entityType: typeof a.entityType === "string" ? a.entityType : flags.get("--entity-type"),
     dataType: typeof a.dataType === "string" ? a.dataType : flags.get("--data-type"),
