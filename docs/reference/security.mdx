@@ -93,8 +93,8 @@ Stage agents can write files in their own play folder, so the engine signs what 
 ## What a person still owns
 
 - Launching sequences, deleting workflows, webhooks and connection changes: do these in Clay. Publishing a node group as a function is a separate, confirmed person action. Publishing a reusable function through Greenware requires a function play, a tested draft group and Gate B approval; it does not authorize publishing the parent workflow.
-- Clay sign-in (`gw client login`), and confirming a workspace whose name doesn't match the client.
-- Saving suppression lists (a person confirms each one).
+- Clay sign-in (`gw client login`), and confirming a workspace whose name doesn't match the client. `gw client pin`, `gw client research` and `gw idea` refuse an unconfirmed mismatched workspace, and `--yes` is refused without a terminal, so an agent can't pin another company's workspace or record it as confirmed.
+- Saving suppression lists (a person confirms each one, at a terminal; `--yes` is refused without one).
 - Raising `maxCreditsPerPlay` and changing which MCP tools agents get.
 
 ## Your factory folder
