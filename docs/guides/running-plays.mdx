@@ -135,7 +135,7 @@ Publish is an engine step, not an agent: it publishes the approved snapshot with
 | `waiting_human` at Clarify | `gw questions`, then `gw answer` |
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
-| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling, or `gw reopen` to replan |
+| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (`--fix` sends findings back to Build), or `gw reopen` to replan |
 | `manual` or `blocked` elsewhere | `gw logs`, fix the cause, then `gw retry` |
 
 ### Accept what Verify or Audit stopped on
@@ -147,6 +147,15 @@ gw accept acme/lookalikes-01 --comment "A10: the test-credit overrun is fine for
 ```
 
 The ruling is recorded in your name and shown at Gate B. Accepting never waves defects through: failures the builder can fix still go back to Build, with your ruling beside them. With nothing fixable left, the play moves on.
+
+When a finding should be fixed rather than accepted, send it back to Build with your ruling. `gw show` lists what the stage stopped on with ids (`A3` at Verify, `F1`, `F2` … at Audit):
+
+```bash
+gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score against 20, not 60, and skip the write when the lookup failed"
+gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3; F2's batch size is fine as it is"
+```
+
+The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused, so a finding is never marked fixed without a rebuild. Gate B lists the accepted and the fixed findings.
 
 ### Reopen a passed gate
 

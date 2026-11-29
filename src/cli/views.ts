@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { isGateApproved, pendingRulings } from "../core/gates.ts";
+import { stoppedOn } from "../core/checks.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -114,6 +115,9 @@ export function showJson(f: Factory, play: PlayState) {
     reading: loadReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
+    stoppedOn: stoppedOn(f, play),
+    accepted: play.accepted ?? [],
+    fixed: play.fixed ?? [],
     ...(gateJson ? { gate: gateJson } : {}),
     lastAttempt: lastAttemptJson(play),
     run: runJson(play, r),

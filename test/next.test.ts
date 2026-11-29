@@ -87,6 +87,15 @@ test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-w
   expect(nb.alternatives![0]!.command).toBe(`gw logs acme/${b.id} --json`);
 });
 
+test("Verify or Audit stopped on needs-a-human findings: sending them back to Build is an alternative", () => {
+  const a = play("audit", "manual", "Needs a human: F2");
+  writeFileSync(join(playDir(t!.f, a), "audit.json"), JSON.stringify({ verdict: "pass", findings: [{ area: "style", severity: "suggestion", finding: "x" }, { area: "prompts", severity: "needs_human", finding: "fit caps at 20" }] }));
+  const n = nextStep(t!.f, loadPlay(t!.f, a));
+  expect(n).toMatchObject({ action: "accept_or_reopen", command: `gw accept acme/${a.id} --comment "<their words>"` });
+  expect(n.alternatives![0]).toMatchObject({ action: "fix_findings", command: `gw accept acme/${a.id} --fix all --comment "<their ruling>"`, needsHuman: true });
+  expect(n.alternatives![0]!.reason).toContain("--fix F2 names some");
+});
+
 test("stopped needs the person's OK to resume; done has nothing to run", () => {
   const s = play("plan", "stopped", "Stopped by sam: client paused");
   expect(nextStep(t!.f, s)).toEqual({ action: "resume", command: `gw retry acme/${s.id}`, needsHuman: true, reason: "a person stopped it (client paused); resume only with their OK" });

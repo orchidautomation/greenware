@@ -32,7 +32,7 @@ import {
   waitForExitSync,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, type HumanFinding, humanFindings, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -214,7 +214,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
   }
   if (def.gate === "B") {
     const accepted = moved.accepted?.length ? ` · ${moved.accepted.length} finding${moved.accepted.length === 1 ? "" : "s"} accepted by a person` : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}`);
+    const fixed = moved.fixed?.length ? ` · ${moved.fixed.length} fixed on a person's ruling` : "";
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");
@@ -231,13 +232,20 @@ function gateBMessage(f: Factory, play: PlayState): string {
   return `Gate B: approve publishing ${snap?.workflowId ?? "the workflow"} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}`;
 }
 
+/** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
+function noBuildLoopLeft(f: Factory, play: PlayState): boolean {
+  return play.buildLoops + 1 >= f.config.maxBuildLoops;
+}
+
+const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}`;
+
 /** Send the play back to Build with a fix list, or stop for a human once the loop budget is spent. */
 function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string): PlayState {
   const loops = play.buildLoops + 1;
   const dir = playDir(f, play);
   const ruled = ruling ? `\n\n${ruling}` : "";
   writeAtomic(join(dir, "feedback", `${from}-${loops}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (loop ${loops})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
-  if (loops >= f.config.maxBuildLoops) {
+  if (noBuildLoopLeft(f, play)) {
     return setStatus(f, savePlay(f, { ...play, buildLoops: loops }), "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   }
   const back = savePlay(f, { ...play, buildLoops: loops, stage: "build" });
@@ -274,8 +282,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "verify") {
     const v = applyVerification(f, play);
-    const human = v.failed.filter((x) => x.needsHuman);
-    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map((x) => `${x.id}: ${x.fix ?? x.evidence}`).join(" · ").slice(0, 400)}`);
+    const human = humanFindings(f, play);
+    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
     if (v.failed.length) return loopToBuild(f, play, "verify", v.failed.map((x) => `${x.id}: ${x.fix ?? x.evidence}`));
   }
   if (play.stage === "verify" && play.goLive === "applying") {
@@ -284,8 +292,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "audit") {
     const a = readAudit(f, play);
-    const human = a.findings.filter((x) => x.severity === "needs_human");
-    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map((x) => `[${x.area}] ${x.finding}`).join(" · ").slice(0, 400)}`);
+    const human = humanFindings(f, play);
+    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
     if (a.verdict === "changes_requested") {
       const blockers = a.findings.filter((x) => x.severity === "blocker");
       return loopToBuild(f, play, "audit", (blockers.length ? blockers : a.findings).map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`));
@@ -346,36 +354,71 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
 }
 
 /**
- * A person accepts the findings a Verify or Audit stage stopped on (`gw accept`): recorded in their name,
- * shown at Gate B, and the play continues (Verify → Audit; Audit → go-live pass or Gate B).
+ * A person rules on what a Verify or Audit stage stopped on (`gw accept`), in their name. `fix` names the
+ * needs-a-human findings Build must fix (ids from humanFindings, or "all"): they go back to Build with the
+ * ruling, as one build loop. Every other stopped-on finding is accepted. Both lists show at Gate B. Defects
+ * the stage could fix itself go back to Build either way, with the ruling beside them: a ruling never waves
+ * them through. A `fix` that names nothing the stage stopped on, or finds no build loop left, is refused
+ * before anything is recorded.
  */
-export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string }): PlayState {
+export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
   const play = loadPlay(f, ref);
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
-  if (!d.comment.trim()) throw new FactoryError("Accepting findings needs a comment: what you accept and why.");
+  const title = stageDef(play.stage).title;
+  if (!d.comment.trim()) {
+    throw new FactoryError(d.fix ? "Sending findings back to Build needs a comment: your ruling, which Build follows." : "Accepting findings needs a comment: what you accept and why.");
+  }
+  const stopped = humanFindings(f, play);
+  const ids = d.fix === "all" ? stopped.map((x) => x.id) : (d.fix ?? []).map((x) => x.trim().toUpperCase()).filter(Boolean);
+  if (d.fix) {
+    if (!stopped.length) throw new FactoryError(`${title} stopped on no needs-a-human finding, so --fix has nothing to send back to Build`);
+    const unknown = ids.filter((id) => !stopped.some((x) => x.id === id));
+    if (!ids.length || unknown.length) {
+      throw new FactoryError(`--fix takes all or ids of the findings ${title} stopped on (${stopped.map((x) => x.id).join(", ")})${unknown.length ? `; ${unknown.join(", ")} isn't one` : ""}`);
+    }
+    if (noBuildLoopLeft(f, play)) {
+      throw new FactoryError(
+        `${refString(play)} has no build loop left (${play.buildLoops} used, maxBuildLoops ${f.config.maxBuildLoops}), so --fix can't send findings back to Build. Accept them instead, or gw retry ${refString(play)} --from build for a fresh loop budget and rule again when it stops.`,
+      );
+    }
+  }
   const by = d.by ?? process.env.USER ?? "human";
+  const comment = d.comment.trim();
+  const fixed = stopped.filter((x) => ids.includes(x.id));
+  const accepted = stopped.filter((x) => !ids.includes(x.id));
+  const list = (head: string, xs: HumanFinding[]) => (xs.length ? `\n\n${head}\n${xs.map((x) => `- ${findingLine(x)}`).join("\n")}` : "");
   writeAtomic(
     join(playDir(f, play), "feedback", `accepted-${play.stage}-${Date.now()}.md`),
-    `# Accepted at ${play.stage} by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${d.comment.trim()}\n`,
+    `# Ruling at ${play.stage} by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${comment}${list("Accepted as they are:", accepted)}${list("Sent back to Build to fix:", fixed)}\n`,
   );
-  appendEvent(f, ref, "note", { accepted: { stage: play.stage, by, comment: d.comment.trim(), stoppedOn: play.statusMessage ?? null } }, play.stage);
-  const cleared = savePlay(f, { ...play, accepted: [...(play.accepted ?? []), `${play.stage}: ${d.comment.trim()}`] });
-  // The person rules on what the play stopped on (the needs-a-human items). Defects the stage could fix
-  // itself still go back to Build, with the ruling beside them; accepting never waves them through.
-  const ruling = `A person ruled on what ${stageDef(play.stage).title} stopped on (${by}): ${d.comment.trim()}`;
+  appendEvent(
+    f,
+    ref,
+    "note",
+    { accepted: { stage: play.stage, by, comment, stoppedOn: play.statusMessage ?? null, accepted: accepted.map((x) => x.id), fixed: fixed.map((x) => x.id) } },
+    play.stage,
+  );
+  const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
+  // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
+  const acceptedNow = stopped.length ? accepted.map(entry) : [`${play.stage}: ${comment}`];
+  const cleared = savePlay(f, {
+    ...play,
+    accepted: acceptedNow.length ? [...(play.accepted ?? []), ...acceptedNow] : play.accepted,
+    fixed: fixed.length ? [...(play.fixed ?? []), ...fixed.map(entry)] : play.fixed,
+  });
+  const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
+  const toFix = fixed.map(findingLine);
   if (play.stage === "verify") {
     const fixable = applyVerification(f, play).failed.filter((x) => !x.needsHuman);
-    if (fixable.length) return loopToBuild(f, cleared, "verify", fixable.map((x) => `${x.id}: ${x.fix ?? x.evidence}`), ruling);
-    return moveOn(f, cleared);
+    const fixes = [...fixable.map((x) => `${x.id}: ${x.fix ?? x.evidence}`), ...toFix];
+    return fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared);
   }
   const a = readAudit(f, play);
-  const blockers = a.findings.filter((x) => x.severity === "blocker");
-  if (a.verdict === "changes_requested" && blockers.length) {
-    return loopToBuild(f, cleared, "audit", blockers.map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`), ruling);
-  }
-  return afterAuditPassed(f, cleared);
+  const blockers = a.verdict === "changes_requested" ? a.findings.filter((x) => x.severity === "blocker") : [];
+  const fixes = [...blockers.map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`), ...toFix];
+  return fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared);
 }
 
 /** A deterministic engine stage (no agent). */

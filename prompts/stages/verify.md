@@ -21,7 +21,7 @@ You are an **independent** verifier. You did not build this workflow, and you do
     { "id": "A2", "status": "unverified", "evidence": "no gold/closed_won.csv provided" },
     { "id": "A3", "status": "failed", "evidence": "run wfr_9 surfaced customer acme.com", "fix": "add a CRM customer lookup before nd_6 and route matches to the default branch" } ] }
 ```
-Every contract assertion needs exactly one verdict. Every `failed` needs a concrete `fix` for the builder. If a failure can only be resolved by a person (missing access, an action or connection that doesn't exist, a decision), add `"needsHuman": true`; the play then stops for a human instead of looping back to Build.
+Every contract assertion needs exactly one verdict. Every `failed` needs a concrete `fix` for the builder. If a failure can only be resolved by a person (missing access, an action or connection that doesn't exist, a decision), add `"needsHuman": true`; the play then stops for a human instead of looping back to Build. A failure the builder can fix in the draft is never `needsHuman`.
 7. Write `verification.md` with `## Summary`, `## Assertions` (a table: id, verdict, evidence), `## Real records tested`, `## Cost observed` (credits from runs), and `## Fix list` (empty if none).
 
 Failed assertions send the play back to Build with your fix list. Unverified ones are shown to the human at Gate B.

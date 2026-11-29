@@ -131,10 +131,9 @@ Another live process is running that play: Herdr, a detached run, a cron job or 
 It stopped on something only a person can resolve. Read `verification.md` or `audit.md`, then:
 
 - `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build);
+- `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling; the rest are accepted. It counts against `maxBuildLoops` and is refused when none is left;
 - `gw reopen <play> --gate A --comment "<ruling>" --approve` when the plan or contract itself was wrong;
 - `gw retry <play> --from build` to rebuild without a ruling.
-
-There is no command yet to send a needs-a-human finding back to Build as something to fix ([#16](https://github.com/orchidautomation/greenware/issues/16)).
 
 ### A play is in `manual` elsewhere
 

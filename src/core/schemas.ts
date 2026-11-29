@@ -82,6 +82,8 @@ export const PlayState = z.object({
   goLive: z.enum(["applying", "done"]).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B). */
   accepted: z.array(z.string()).optional(),
+  /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix` (shown at Gate B). */
+  fixed: z.array(z.string()).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
