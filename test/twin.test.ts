@@ -85,7 +85,7 @@ test("the twin serves real-shaped action schemas and rejects tool nodes that ski
   t = tempFactory();
   const schema = c(["workflows", "actions", "schema", "pkg_clay", "find-people"]).json;
   expect(schema.inputParameters.filter((p: { required?: boolean }) => p.required).map((p: { name: string }) => p.name)).toEqual(["company_domain", "job_titles"]);
-  expect(c(["workflows", "actions", "search", "salesforce", "task"]).json.data[0].actionKey).toBe("create-task");
+  expect(c(["workflows", "actions", "search", "salesforce task"]).json.data[0].actionKey).toBe("create-task");
   const { wf, enrich } = buildMinimal();
   c(["workflows", "nodes", "update", wf, enrich, "--input", JSON.stringify({ tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay" }] })]);
   const v = c(["workflows", "graph", "validate", wf]);
