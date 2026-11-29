@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
+import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
@@ -34,12 +34,31 @@ export const EXIT_BUDGET = 79;
 export const EXIT_TWIN_UNSUPPORTED = 80;
 /** The Clay CLI was still running when clayx's time limit ran out and was stopped; it may have finished in Clay. */
 export const EXIT_TIMEOUT = 81;
+/** The pre-call `whoami` could not be answered (rate limit, network, timeout), so the workspace is unchecked. Nothing was sent; the same call can be retried. */
+export const EXIT_WORKSPACE_UNAVAILABLE = 82;
+
+/** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. Exit 3 (auth) is left out on purpose: it needs a person to sign in again, and a segment count that fails on it is still scored as a failed count. */
+const UNAVAILABLE_EXITS = new Set([4, 5, EXIT_WORKSPACE, EXIT_TIMEOUT, EXIT_WORKSPACE_UNAVAILABLE]);
+
+/** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, timeout, workspace check). The stage is blocked, not flawed. */
+export class ClayUnavailableError extends FactoryError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ClayUnavailableError";
+  }
+}
+
+/** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
+export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
+  if (!UNAVAILABLE_EXITS.has(r.exitCode)) return;
+  throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`);
+}
 
 /** The CLI's own exits that mean the request was refused or never found its target: validation 2, auth 3, rate limit 4, not found 6. */
 const REFUSED_EXITS = new Set([2, 3, 4, 6]);
 
 /**
- * True when a failed call certainly changed nothing in Clay: a clayx refusal (denied, 77-80, all before Clay is
+ * True when a failed call certainly changed nothing in Clay: a clayx refusal (denied, 77-80 and 82, all before Clay is
  * called) or a CLI refusal (2, 3, 4, 6). Exit 1, 5 (network) and 81 (timeout) are ambiguous: Clay may have accepted
  * the request. A write-ahead journal or claim is released on this and kept otherwise.
  */
@@ -863,6 +882,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (!fresh) {
       const who = exec(["whoami"], o);
       const actual = workspaceIdOf(parseJson(who.stdout));
+      if (who.exitCode === 4 || who.exitCode === 5 || who.exitCode === EXIT_TIMEOUT) {
+        forgetWorkspaceCheck(o.factory, key);
+        return deny(EXIT_WORKSPACE_UNAVAILABLE, "workspace_check_unavailable", `workspace check unavailable: Clay's whoami failed with exit ${who.exitCode}, so the login for client ${o.client.id} could not be checked`, {
+          retryable: true,
+          hint: "Clay was busy or unreachable and nothing was sent; wait a moment and run the same command again. If it keeps failing, record it as a blocker rather than a wrong workspace",
+        });
+      }
       if (who.exitCode !== 0 || actual !== expected) {
         forgetWorkspaceCheck(o.factory, key);
         return deny(EXIT_WORKSPACE, "workspace_mismatch", `workspace check failed: client ${o.client.id} expects ${expected}, Clay login resolves to ${actual ?? "unknown"}`, {

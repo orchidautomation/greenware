@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, clayxReads } from "../clay/clayx.ts";
+import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { snapshotOf } from "./checks.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256 } from "./fsutil.ts";
@@ -14,6 +14,7 @@ export function reportHash(f: Factory, ref: PlayRef): string {
 
 function readClay(f: Factory, play: PlayState, args: string[]) {
   const r = clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+  if (r.exitCode !== 0) throwIfClayUnavailable(r);
   if (r.exitCode !== 0) throw new FactoryError(`Cannot read verification evidence: gw clay ${args.join(" ")} (exit ${r.exitCode})`);
   return r.json;
 }
@@ -87,6 +88,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   });
   for (const [i, [runId, rowId]] of pairs.entries()) {
     if (results[i]!.exitCode !== 0) {
+      throwIfClayUnavailable(results[i]!);
       errors.push(`Could not read cited run ${runId}`);
       continue;
     }
