@@ -51,20 +51,54 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 
 `gw init [folder] --runner <r> --clay <c>` sets `runner` and `clay` when it creates the file.
 
-### models
+### models and effort
 
-Which Claude model each tier of stage runs on. Values are anything Claude Code's `--model` accepts (`opus`, `sonnet`, `haiku`, or a full model id).
+Which Claude model each agent runs on (`models`), and how hard it thinks per turn (`agents.effort`). Both take the same keys:
 
-| Key | Default | Used by |
-| --- | --- | --- |
-| `models.strong` | `opus` | Decompose, Clarify, Spec + Contract, Plan, and client research (`gw client research`) |
-| `models.mid` | `sonnet` | Research, Build, Verify, Audit, Document, the function shortlist (`gw client functions`) and the maestro |
+| Key | Agents it covers |
+| --- | --- |
+| `strong` (tier) | Decompose, Clarify, Spec + Contract, Plan, and `onboarding` |
+| `mid` (tier) | Research, Build, Verify, Audit, Document, `shortlist` and `maestro` |
+| `decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document` | that pipeline stage only |
+| `onboarding` | client research (`gw client research`) |
+| `shortlist` | the function shortlist (`gw client functions`) |
+| `maestro` | the maestro pane in each Herdr play tab |
 
-`gw client research --model <m>` and `gw client functions --model <m>` override the model for one run.
+An agent's own key wins over its tier's; a tier you leave out is `opus` (strong) or `sonnet` (mid), and effort `medium`. Model values are anything Claude Code's `--model` accepts (`opus`, `sonnet`, `haiku` or a full model id). Effort values are `low`, `medium`, `high`, `xhigh` and `max`; lower effort thinks less per turn, so it's faster and cheaper. A key that matches no agent (a typo like `verfy`, or a gate) stops every command with the valid keys listed:
 
-:::note[In review, not merged: per-stage models (PR #17)]
-A change in review lets `models` take the same keys as `agents.effort`: `strong`, `mid`, any agent stage (`decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document`), and `onboarding`, `shortlist` and `maestro` for the agents outside the pipeline. An agent's own key beats its tier's, an unknown key such as `verfy` fails loading with the valid keys listed, and `gw models` prints each agent's model and effort and which key set it. Until it merges, `models` takes only `strong` and `mid`, and `agents.effort` takes tiers and stage ids.
-:::
+```txt
+gw: factory.yaml in ~/factory is invalid: models.verfy: unknown key "verfy"; use strong or mid, a stage (decompose, clarify, research, spec, plan, build, verify, audit, document) or onboarding, shortlist, maestro
+```
+
+```yaml
+models:
+  strong: opus
+  mid: sonnet
+  verify: opus       # the independent check gets the strong model
+  document: haiku
+agents:
+  effort:
+    strong: medium
+    mid: medium
+    plan: high
+    decompose: low
+```
+
+`gw models` shows what every agent runs with and which key set it:
+
+```txt
+agent       tier    model   from                  effort  from
+decompose   strong  opus    models.strong (tier)  low     agents.effort.decompose
+clarify     strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
+…
+verify      mid     opus    models.verify         medium  agents.effort.mid (tier)
+document    mid     haiku   models.document       medium  agents.effort.mid (tier)
+onboarding  strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
+shortlist   mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
+maestro     mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
+```
+
+Until `onboarding` is set, client research keeps reading an older `agents.effort.research` (shown as `legacy; set onboarding`). `gw client research --model <m>` and `gw client functions --model <m>` override the model for one run.
 
 ### agents
 
@@ -72,15 +106,7 @@ A change in review lets `models` take the same keys as `agents.effort`: `strong`
 | --- | --- | --- |
 | `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools agents may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Agents load your MCP servers, but only these run. Leave out connectors that send or write (mail, LinkedIn, CRM) |
 | `agents.mcpStages` | `[research]` | Stages that get the `mcpAllow` tools. A stage that can build, spend or publish in Clay never gets them, even if listed, and a stage that has them can't read record contents from Clay. See the [security model](/reference/security#web-tools-and-record-contents) |
-| `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per tier (`strong`, `mid`) or per stage id (`build`, `verify`, …). A stage key wins over its tier. Values: `low`, `medium`, `high`, `xhigh`, `max`. Lower effort thinks less per turn: faster and cheaper. Client research uses `research` (else `strong`), the function shortlist uses `mid`, and the maestro runs at Claude Code's default |
-
-```yaml
-agents:
-  effort:
-    strong: high     # Decompose, Clarify, Spec, Plan
-    mid: medium
-    verify: high     # this stage only
-```
+| `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per agent: see [models and effort](#models-and-effort) |
 
 ### herdr
 
@@ -129,6 +155,7 @@ clayConfigHome: .clay
 | `GW_CLAUDE_BIN` | The Claude Code binary (default `claude`) |
 | `GW_CLAY_BIN` | The Clay CLI binary (default `clay`) |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
+| `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its config; folder trust reads and writes `.claude.json` there |
 
 `GW_PLAY` and `GW_STAGE` are set by the engine for each stage agent, so `gw clay` knows which play and stage permissions apply. Don't set them yourself. A `gw clay` call without them runs as a person (`human`): reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.

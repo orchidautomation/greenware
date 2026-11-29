@@ -142,12 +142,21 @@ gw doctor
 ## Updating
 
 ```bash
-gw update            # the newest release
-gw update v0.7.0     # pin one
+gw upgrade            # the newest release (same as gw update)
+gw upgrade v0.7.0     # pin one
+gw version --check    # is a newer release out? installs nothing
 ```
 
-`gw update` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` pulls `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. Plays already running keep the code they started with; `gw version` shows the new one.
+`gw upgrade` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` moves to `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. Plays already running keep the code they started with.
 
-:::note[In review, not merged: update notices (PR #18)]
-A change in review adds `gw upgrade` (an alias of `gw update`), `gw update --check` and `gw version --check [--json]`, a one-line notice after interactive commands when a newer release is out (checked against GitHub at most once a day, silent offline, never in stage agents, off with `GW_NO_UPDATE_CHECK=1`), a `gw doctor` line for it, and a Claude Code hook so Claude offers `gw upgrade`. None of it is in 0.7.0; this page will cover it once it ships.
-:::
+`gw version` says which copy you're running (`gw 0.7.0 · installed release · ~/.greenware/app`); `gw --version` prints just the number. `gw version --check --json` (or `gw update --check --json`) prints the current and newest version as JSON.
+
+### Update notices
+
+`gw` tells you when a newer release is out. At most once a day it asks GitHub for the latest release (one unauthenticated request, nothing about you is sent) and caches the answer in `~/.greenware`. After an interactive command it prints one dim line:
+
+```txt
+Greenware 0.8.0 is available (you have 0.7.0): gw upgrade
+```
+
+`gw doctor` shows the same thing as a `greenware version` line, and the Claude Code plugin tells Claude at the start of a session so it can offer to run `gw upgrade`. The check is silent offline, in pipes, with `--json`, in CI and inside stage agents, and never fails a command. Turn it off with `GW_NO_UPDATE_CHECK=1`.

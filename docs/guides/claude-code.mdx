@@ -9,7 +9,7 @@ The `greenware` Claude Code plugin lets you run the factory in conversation. You
 
 ## Install
 
-The installer adds the plugin when Claude Code is installed: it registers the release in `~/.greenware/app` as the `greenware` marketplace and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins` afterwards. `gw update` updates the skills with the CLI, since they load from the same folder.
+The installer adds the plugin when Claude Code is installed: it registers the release in `~/.greenware/app` as the `greenware` marketplace and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins` afterwards. `gw upgrade` updates the skills with the CLI, since they load from the same folder.
 
 Without the installer (skills only):
 
@@ -42,6 +42,6 @@ Each skill's `allowed-tools` limits it to those `gw` commands, so a skill can't 
 
 Stage agents run with `--disable-slash-commands`: your skills and slash commands are noise to them, and they can't run them anyway. Only your MCP servers load for stages, and only the ones `agents.mcpAllow` allows run. See the [security model](/reference/security).
 
-:::note[In review, not merged: update awareness (PR #18)]
-A change in review adds a SessionStart hook to the plugin: when a newer Greenware is out, Claude learns about it at the start of a session and offers to run `gw upgrade`. Stage agent sessions stay silent. Not in 0.7.0.
-:::
+## Update notices
+
+The plugin has a SessionStart hook. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.

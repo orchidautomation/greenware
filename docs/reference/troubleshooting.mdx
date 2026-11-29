@@ -29,6 +29,14 @@ A key has the wrong type or an unknown value. Compare it with the [configuration
 
 Restart Claude Code or run `/reload-plugins`. The installer skips the plugin when Claude Code wasn't installed yet; rerun `curl -fsSL greenware.sh | sh` after installing it. If Claude Code already had a `greenware` marketplace from somewhere else, the installer leaves it and tells you how to replace it.
 
+### A mistyped command or flag
+
+`gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). `gw help <command>` prints that command's usage.
+
+### "Greenware X is available"
+
+A newer release is out: run `gw upgrade`. The check runs at most once a day; turn it off with `GW_NO_UPDATE_CHECK=1`. `gw version --check` checks right now.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned
@@ -86,7 +94,7 @@ Accepting in one stage pane covers only that play. While a stage waits on the pr
 
 ### "herdr timeout: timed out waiting for agent startup"
 
-Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw update`. If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
+Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw upgrade`. If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
 
 ### Every stage fails with `spawn_failed`
 
