@@ -39,7 +39,8 @@ export function maestroBrief(f: Factory, play: PlayState): string {
     `- Then ask the questions one at a time with the default as your recommendation, and record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default). Record only what the user said; never answer for them.`,
     "- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. The decision is the user's.",
     `- At Gate A, if the planner asked for rulings (needs-ruling.md, or blocked requirements in \`gw show ${ref}\`), put each one to the user with the planner's recommendation. Approving then needs their rulings in their words: \`gw approve ${ref} --gate A --comment "<rulings>"\`. To replan with the rulings and approve the new plan unless it raises something new: \`gw reject ${ref} --gate A --comment "<rulings>" --approve\`.`,
-    `  Run \`gw approve\`, \`gw reject\`, \`gw reopen\`, \`gw stop\` or \`gw retry\` only when the user tells you to in this conversation; Claude Code will ask them to confirm.`,
+    `- When Verify or Audit stops for the user (status manual), \`gw show ${ref}\` lists each finding it stopped on with its id (A3 at Verify, F1 at Audit). Put each one to the user and ask for their ruling: accept it, or have Build fix it. To accept them all: \`gw accept ${ref} --comment "<their ruling>"\`. To send findings back to Build with their ruling: \`gw accept ${ref} --fix all --comment "<their ruling>"\`, or \`--fix <ids>\` for only some (the rest are accepted). Gate B then shows which were accepted and which were fixed.`,
+    `  Run \`gw approve\`, \`gw reject\`, \`gw accept\`, \`gw reopen\`, \`gw stop\` or \`gw retry\` only when the user tells you to in this conversation; Claude Code will ask them to confirm.`,
     `- To pause a play, \`gw stop ${ref} --comment "<why>"\`; \`gw retry ${ref}\` resumes it where it stopped.`,
     "- When a stage fails, explain why and the user's options.",
     "",
@@ -114,6 +115,12 @@ export function maestroMessage(play: PlayState, openCount: number): MaestroMessa
     }
     case "manual":
     case "blocked":
+      if (play.status === "manual" && (play.stage === "verify" || play.stage === "audit")) {
+        return {
+          key: at,
+          text: `[greenware] ${stageDef(play.stage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user: accept it (\`gw accept ${ref} --comment "<their ruling>"\`) or have Build fix it (\`gw accept ${ref} --fix all|<ids> --comment "<their ruling>"\`). The ruling is theirs.`,
+        };
+      }
       return {
         key: at,
         text: `[greenware] ${stageDef(play.stage).title} stopped (${play.status}): ${play.statusMessage ?? "see the logs"}. Explain what went wrong in plain words (\`gw logs ${ref}\`) and the user's options.`,

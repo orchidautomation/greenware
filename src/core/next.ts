@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { snapshotOf } from "./checks.ts";
+import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { hasPendingRulings, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
@@ -38,6 +38,7 @@ export type NextAction =
   | "approve_gate"
   | "reject_gate"
   | "accept_or_reopen"
+  | "fix_findings"
   | "reopen"
   | "reword"
   | "logs"
@@ -168,6 +169,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     case "manual":
     case "blocked": {
       if (play.status === "manual" && (play.stage === "verify" || play.stage === "audit")) {
+        const ids = stoppedOn(f, play).map((x) => x.id);
+        const fix: Next[] = ids.length
+          ? [
+              {
+                action: "fix_findings",
+                command: `gw accept ${ref} --fix all --comment "<their ruling>"`,
+                needsHuman: true,
+                reason: `the user rules that findings must be fixed: Build gets them with the ruling (--fix ${ids.join(",")} names some; the rest are accepted)`,
+              },
+            ]
+          : [];
         return {
           action: "accept_or_reopen",
           command: `gw accept ${ref} --comment "<their words>"`,
@@ -175,6 +187,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call`,
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
+            ...fix,
             { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>" --approve`, needsHuman: true, reason: "replan with their ruling" },
             { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" },
           ],

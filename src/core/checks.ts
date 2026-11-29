@@ -101,6 +101,35 @@ export interface VerificationOutcome {
   unverified: Verification["verdicts"];
 }
 
+/** A finding Verify or Audit stopped on for a person, with the id `gw accept --fix` names it by. */
+export interface HumanFinding {
+  /** Verify: the assertion id (A3). Audit: F<n>, the finding's place in audit.json (F1 first). */
+  id: string;
+  text: string;
+}
+
+/** The needs-a-human findings in the result of the play's current stage (Verify or Audit). */
+export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
+  const dir = playDir(f, play);
+  if (play.stage === "verify") {
+    return readJson(join(dir, "verification.json"), Verification)
+      .verdicts.filter((x) => x.status === "failed" && x.needsHuman)
+      .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+  }
+  if (play.stage !== "audit") return [];
+  return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}` }] : []));
+}
+
+/** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read. */
+export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
+  if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) return [];
+  try {
+    return humanFindings(f, play);
+  } catch {
+    return [];
+  }
+}
+
 /** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
 export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
   const dir = playDir(f, play);

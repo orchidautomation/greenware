@@ -3,7 +3,7 @@ title: Reopening a gate with rulings
 description: Every way a person rules on a play after it starts. Approve with rulings, reject and approve the replan in one step, accept a Verify or Audit finding, and void a gate that already passed.
 ---
 
-**Verification:** verified on the twin, except `gw accept` (details at the bottom).
+**Verification:** verified on the twin (details at the bottom).
 
 Gates are where your judgment enters the play, and the engine keeps that judgment on the record. Every approval is a signed file holding a hash of the artifacts you reviewed. If those artifacts change afterwards, the approval no longer counts. Your rulings are written to the play's `feedback/` folder in your own words, and later stages must follow them where they differ from the plan.
 
@@ -15,6 +15,7 @@ This page covers the five moves, from the lightest to the heaviest.
 | Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>" --approve` | Plan, then straight on to Build unless the replan raises something new |
 | Gate B, the draft needs a fix | `gw reject <play> --gate B --comment "<what to fix>"` | Build |
 | Verify or Audit stopped on something only you can decide | `gw accept <play> --comment "<what you accept and why>"` | On, with your acceptance shown at Gate B |
+| Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them fixed |
 | A passed gate turned out wrong | `gw reopen <play> --gate A\|B --comment "<rulings>" [--approve]` | Plan (A) or Build (B) |
 
 ## 1. Rulings at Gate A
@@ -83,6 +84,12 @@ gw accept acme/champions-01 --comment "A7 can't be tested before the first produ
 
 Your acceptance is recorded in your name and shown at Gate B. Accepting covers only what needs a human. Defects the stage could fix itself still go back to Build, with your ruling beside them. Accepting never waves them through.
 
+If you rule that a finding must be fixed instead, add `--fix` with `all` or the ids `gw show` lists (`A7` at Verify, `F1`, `F2` … at Audit). Those findings go back to Build with your comment as the ruling, the rest are accepted, and Gate B shows which were which. The round counts against `maxBuildLoops`, and it is refused when none is left:
+
+```bash
+gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the CRM write when the lookup failed. F1 is fine as is."
+```
+
 ## 4. Reopening a gate that already passed
 
 Sometimes the problem shows up late. Verify finds the approved contract was wrong, or the budget runs out. `gw reopen` voids the passed gate with a signed `rejected` record that gives your reason, writes your rulings as feedback, and sends the play back to Plan (Gate A) or Build (Gate B).
@@ -146,4 +153,6 @@ gw client decide acme outreach.handoff "AE rep task with draft attached; never a
 
 **Verified on the twin** (isolated factory). With a `needs-ruling.md` placed in the play folder by hand, `gw show` printed it, `gw approve --gate A` without `--comment` was refused with the message above, and `gw reject --gate A --comment … --approve` replanned and approved in one step (the signed approval's comment is quoted above). With `maxCreditsPerPlay: 10`: `gw approve --gate A`, then `gw reject --gate B --comment …`, then Verify blocked on `budget_exhausted`; `gw reopen --gate A --comment … --approve` replanned, approved and blocked again on the cap; after raising the cap, `gw retry` reached Gate B. Also checked: `gw reopen --gate B --approve` refused, `gw reopen` on a stopped play refused, and `gw stop` then `gw retry` resumed.
 
-**Not run:** `gw accept`. The twin's scripted Verify and Audit never stop for a human, so its text comes from `src/core/engine.ts` (`acceptFindings`). A real planner writing `needs-ruling.md` itself was also not run.
+`gw accept` and `gw accept --fix`: the twin's scripted Audit never stops for a human, so an `audit.json` with two `needs_human` findings was placed by hand and the play set to `manual` at Audit through the engine (the test in `test/cli.test.ts`). `gw show` listed F1 and F2, `gw accept --fix f1 --comment …` sent F1 to Build with the ruling, Build, Verify and Audit ran again on the twin, and the play reached Gate B with "1 finding accepted by a person · 1 fixed on a person's ruling".
+
+**Not run:** a real Verify or Audit agent stopping for a human, and a real planner writing `needs-ruling.md` itself.

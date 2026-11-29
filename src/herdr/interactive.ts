@@ -122,6 +122,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         console.log(dim(`full review: ${dir}/spec.md · plan.md · workflow.mmd · contract.json${pending.needsRuling ? " · needs-ruling.md" : ""}`));
       } else {
         console.log(play.statusMessage ?? "");
+        if (play.accepted?.length) console.log(`${bold("Accepted by a person")}\n${play.accepted.map((x) => `  ${x}`).join("\n")}`);
+        if (play.fixed?.length) console.log(`${bold("Fixed on a person's ruling")}\n${play.fixed.map((x) => `  ${x}`).join("\n")}`);
         console.log(`${bold("Verification")}\n${section(read("verification.md"), "## Summary", 6)}\n${section(read("verification.md"), "## Assertions", 14)}`);
         console.log(`${bold("Audit")}\n${section(read("audit.md"), "## Verdict", 6)}`);
         console.log(dim(`full review: ${dir}/verification.md · audit.md · workflow.built.mmd · snapshot.json`));

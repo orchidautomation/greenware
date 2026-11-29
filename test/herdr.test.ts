@@ -269,6 +269,9 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(maestroMessage({ ...again, stage: "clarify", status: "waiting_human" }, 2)!.key).not.toBe(q.key);
     expect(maestroMessage({ ...p, stage: "gate_a", status: "gate" }, 0)!.text).toContain("The decision is the user's");
     expect(maestroMessage({ ...p, stage: "plan", status: "manual", statusMessage: "Plan failed validation" }, 0)!.text).toContain("Plan failed validation");
+    const ruling = maestroMessage({ ...p, stage: "audit", status: "manual", statusMessage: "Needs a human: F2: [prompts] fit caps at 20" }, 0)!.text;
+    expect(ruling).toContain("Needs a human: F2: [prompts] fit caps at 20");
+    expect(ruling).toContain(`gw accept ${p.client}/${p.id} --fix all|<ids> --comment "<their ruling>"`);
     expect(maestroMessage({ ...p, status: "done" }, 0)!.text).toContain("is done");
     expect(maestroMessage({ ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
     expect(maestroMessage({ ...p, status: "running" }, 0)).toBeNull();

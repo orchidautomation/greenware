@@ -292,6 +292,120 @@ describe("the full factory on the Clay twin", () => {
     expect(readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8")).toContain("no output schema → add one");
   }, 30_000);
 
+  test("gw accept --fix at Verify: the named needs-a-human finding goes to Build with the ruling, the other is accepted, and Gate B lists both", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    let runs = 0;
+    const ids: string[] = [];
+    const verify = async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      if (runs++ > 0) return r;
+      const v = JSON.parse(readFileSync(join(ctx.dir, "verification.json"), "utf8"));
+      v.verdicts[0] = { ...v.verdicts[0], status: "failed", needsHuman: true, fix: "Decide whether lookup-failed candidates are held or dropped", evidence: "dropped silently" };
+      v.verdicts[1] = { ...v.verdicts[1], status: "failed", needsHuman: true, fix: "Accept or reject the 180-credit test overrun", evidence: "over the test ceiling" };
+      ids.push(v.verdicts[0].id, v.verdicts[1].id);
+      writeFileSync(join(ctx.dir, "verification.json"), JSON.stringify(v));
+      return r;
+    };
+    let play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
+    const [held, overrun] = ids as [string, string];
+    expect(play.status).toBe("manual");
+    expect(play.statusMessage).toContain(`${held}: Decide whether lookup-failed candidates`);
+    play = acceptFindings(t.f, ref, { comment: "Hold them for review. The overrun is simulated credits; allowance 200.", by: "sam", fix: [held.toLowerCase()] });
+    expect(play.stage).toBe("build");
+    expect(play.buildLoops).toBe(1);
+    expect(play.statusMessage).toContain("Back to Build: 1 verify finding to fix");
+    const feedback = join(playDir(t.f, ref), "feedback");
+    const toBuild = readFileSync(join(feedback, "verify-1.md"), "utf8");
+    expect(toBuild).toContain(`- ${held}: Decide whether lookup-failed candidates are held or dropped`);
+    expect(toBuild).toContain("Hold them for review"); // Build sees the ruling
+    expect(toBuild).not.toContain("180-credit"); // the accepted finding is not a fix
+    const ruling = readFileSync(join(feedback, readdirSync(feedback).find((x) => x.startsWith("accepted-verify-"))!), "utf8");
+    expect(ruling).toContain(`Accepted as they are:\n- ${overrun}: Accept or reject the 180-credit test overrun`);
+    expect(ruling).toContain(`Sent back to Build to fix:\n- ${held}: Decide whether`);
+
+    play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
+    expect(play.stage).toBe("gate_b");
+    expect(play.statusMessage).toContain("1 finding accepted by a person · 1 fixed on a person's ruling");
+    expect(play.accepted).toEqual([`Verify ${overrun}: Accept or reject the 180-credit test overrun (sam: Hold them for review. The overrun is simulated credits; allowance 200.)`]);
+    expect(play.fixed).toEqual([`Verify ${held}: Decide whether lookup-failed candidates are held or dropped (sam: Hold them for review. The overrun is simulated credits; allowance 200.)`]);
+  }, 30_000);
+
+  /** Audit's first run returns the end-to-end case from #16: changes_requested, three needs_human findings Build can fix, no blocker. */
+  function auditNeedsHuman() {
+    let runs = 0;
+    return async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      if (runs++ > 0) return r;
+      writeFileSync(
+        join(ctx.dir, "audit.json"),
+        JSON.stringify({
+          verdict: "changes_requested",
+          findings: [
+            { area: "style", severity: "suggestion", finding: "node names mix cases" },
+            { area: "prompts", severity: "needs_human", finding: "no candidate can reach qualified: fit caps at 20, threshold 60" },
+            { area: "safety", severity: "needs_human", finding: "the write node stamps records whose lookup failed" },
+            { area: "credits", severity: "needs_human", finding: "trigger batch size not applied", fix: "set batch size 10" },
+          ],
+        }),
+      );
+      return r;
+    };
+  }
+
+  test("gw accept --fix all at Audit: needs-a-human findings with no blocker go back to Build with the ruling, then Gate B shows them fixed", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    let play = await advance(t.f, ref, { runner: withOverrides({ audit: auditNeedsHuman() }), maxSteps: 20 });
+    expect(play.status).toBe("manual");
+    expect(play.statusMessage).toBe(
+      "Needs a human: F2: [prompts] no candidate can reach qualified: fit caps at 20, threshold 60 · F3: [safety] the write node stamps records whose lookup failed · F4: [credits] trigger batch size not applied → set batch size 10",
+    );
+    expect(() => acceptFindings(t.f, ref, { comment: " ", fix: "all" })).toThrow(/your ruling, which Build follows/);
+    play = acceptFindings(t.f, ref, { comment: "All three are build defects: fix them.", by: "sam", fix: "all" });
+    expect(play.stage).toBe("build");
+    expect(play.buildLoops).toBe(1);
+    expect(play.statusMessage).toContain("Back to Build: 3 audit findings to fix");
+    const toBuild = readFileSync(join(playDir(t.f, ref), "feedback", "audit-1.md"), "utf8");
+    expect(toBuild).toContain("All three are build defects: fix them.");
+    expect(toBuild).toContain("- F2: [prompts] no candidate can reach qualified");
+    expect(toBuild).toContain("- F3: [safety] the write node stamps records whose lookup failed");
+    expect(toBuild).toContain("- F4: [credits] trigger batch size not applied → set batch size 10");
+    expect(toBuild).not.toContain("node names mix cases"); // a suggestion is not a fix
+
+    play = await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
+    expect(play.stage).toBe("gate_b");
+    expect(play.statusMessage).toContain("3 fixed on a person's ruling");
+    expect(play.statusMessage).not.toContain("accepted by a person");
+    expect(play.fixed?.map((x) => x.split(":")[0])).toEqual(["Audit F2", "Audit F3", "Audit F4"]);
+  }, 30_000);
+
+  test("gw accept --fix is refused, with nothing recorded, for an id the stage didn't stop on or when no build loop is left; accepting still works", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    await advance(t.f, ref, { runner: withOverrides({ audit: auditNeedsHuman() }), maxSteps: 20 });
+    const feedback = join(playDir(t.f, ref), "feedback");
+    const recorded = () => (existsSync(feedback) ? readdirSync(feedback).filter((x) => x.startsWith("accepted-")) : []);
+
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F2", "F9"] })).toThrow("--fix takes all or ids of the findings Audit stopped on (F2, F3, F4); F9 isn't one");
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F1"] })).toThrow(/F1 isn't one/); // a suggestion was never stopped on
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: [] })).toThrow(/--fix takes all or ids/);
+
+    // One loop left would be the last: the play would stop at once, so --fix is refused rather than recorded as fixed.
+    savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops - 1 });
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: "all" })).toThrow(/has no build loop left \(2 used, maxBuildLoops 3\)/);
+    let play = loadPlay(t.f, ref);
+    expect(play).toMatchObject({ stage: "audit", status: "manual", buildLoops: 2 });
+    expect(play.fixed).toBeUndefined();
+    expect(recorded()).toEqual([]);
+
+    play = acceptFindings(t.f, ref, { comment: "Ship as is; we tune scoring after launch.", by: "sam" });
+    expect(play.stage).toBe("gate_b");
+    expect(play.statusMessage).toContain("3 findings accepted by a person");
+    expect(play.accepted?.map((x) => x.split(":")[0])).toEqual(["Audit F2", "Audit F3", "Audit F4"]);
+    expect(recorded()).toHaveLength(1);
+  }, 30_000);
+
   test("AC9: publish is refused when the draft changed after Gate B", async () => {
     t = tempFactory();
     const ref = await toGateA();

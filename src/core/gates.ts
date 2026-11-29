@@ -220,7 +220,7 @@ export function reopenGate(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comme
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
   const autoApprove = d.approve ? { gate: d.gate, by: voided.by, at: voided.at, comment: d.comment.trim() } : undefined;
-  savePlay(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, goLive: undefined, accepted: undefined });
+  savePlay(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, goLive: undefined, accepted: undefined, fixed: undefined });
   setStatus(f, loadPlay(f, ref), "ready", `Gate ${d.gate} reopened from ${state.stage}: replanning with feedback`);
 }
 

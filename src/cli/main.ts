@@ -6,6 +6,7 @@ import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
@@ -84,9 +85,12 @@ Usage:
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve] [--no-run | --detach] [--json]
                                     back to Plan (A) or Build (B). --approve (Gate A): your comment is the
                                     ruling and approves the replan, unless the planner raises something new
-  gw accept <client>/<play> --comment "..." [--no-run | --detach] [--json]
-                                    accept what Verify or Audit stopped on and continue
-                                    (recorded in your name; shown at Gate B)
+  gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
+                                    rule on what Verify or Audit stopped on: accept the findings and continue,
+                                    or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
+                                    back to Build with your comment as the ruling (one build loop of
+                                    maxBuildLoops); the rest are accepted. Recorded in your name; Gate B shows
+                                    which were accepted and which were fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
                                     void a passed gate from a stopped play: back to Plan (A) or Build (B)
                                     with your rulings as feedback. --approve (Gate A): your ruling approves
@@ -222,7 +226,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
     for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
   }
-  if (play.stage === "gate_b") say(`gate B approved: ${isGateApproved(f, ref, "B")}`);
+  for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
+  if (play.stage === "gate_b") {
+    say(`gate B approved: ${isGateApproved(f, ref, "B")}`);
+    for (const x of play.accepted ?? []) say(`accepted by a person: ${x}`);
+    for (const x of play.fixed ?? []) say(`fixed on a person's ruling: ${x}`);
+  }
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
     say(`last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
@@ -555,7 +564,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const { acceptFindings } = await import("../core/engine.ts");
-      acceptFindings(f, ref, { comment: need(p.str("comment"), '--comment "<what you accept and why>"') });
+      const fix = p.str("fix");
+      acceptFindings(f, ref, {
+        comment: need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"'),
+        fix: fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? "all" : fix.split(","),
+      });
       return carryOn(f, io, { command: "accept", ref, from: playState(before), t0 }, go);
     }
     case "reopen": {

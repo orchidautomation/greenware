@@ -39,6 +39,7 @@ The user reviews the spec, the pass/fail contract, the plan, the audience plan, 
 ## 4. Build → Verify → Audit (no human unless something needs one)
 Verify tests on real records and the golden companies, and approves its own test runs within the budget. When something needs the user:
 - Accept a finding and keep going: `gw accept <client>/<play> --comment "…"` (the user's words).
+- Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`; the rest are accepted).
 - Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…" --approve`. The ruling is the approval unless the planner raises something new.
 After Audit, the **go-live pass** applies the plan's `golive.md` edits (such as production mode) and reads them back.
 

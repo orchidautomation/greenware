@@ -10,6 +10,7 @@ import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { pendingRulings } from "../core/gates.ts";
+import { stoppedOn } from "../core/checks.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
 
@@ -102,10 +103,20 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     for (const q of open) lines.push(`  ${c.cyan}${q.id}${c.reset} [${q.priority}] ${q.question}`, `     ${c.dim}default: ${q.default}${c.reset}`);
     lines.push(`  ${c.dim}answer: gw answer ${refString(play)} Q1 "…"   ·   accept defaults: gw answer ${refString(play)} --defaults${c.reset}`, "");
   }
+  const stopped = stoppedOn(f, play);
+  if (stopped.length) {
+    lines.push(`${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`);
+    for (const x of stopped) lines.push(`  ${c.cyan}${x.id}${c.reset} ${fit(x.text, (process.stdout.columns ?? 120) - x.id.length - 4)}`);
+    lines.push(`  ${c.dim}accept: gw accept ${refString(play)} --comment "<ruling>"   ·   have Build fix them: gw accept ${refString(play)} --fix all|<ids> --comment "<ruling>"${c.reset}`, "");
+  }
   if (play.status === "gate") {
     const g = stageDef(play.stage).gate;
     lines.push(`${c.bold}Gate ${g}: review${c.reset}  ${g === "A" ? `${dir}/spec.md · plan.md · workflow.mmd` : `${dir}/verification.md · audit.md · workflow.built.mmd`}`);
     if (g === "B" && play.statusMessage) lines.push(`  ${play.statusMessage}`);
+    if (g === "B") {
+      for (const x of play.accepted ?? []) lines.push(`  ${c.yellow}accepted${c.reset} ${fit(x, (process.stdout.columns ?? 120) - 13)}`);
+      for (const x of play.fixed ?? []) lines.push(`  ${c.green}fixed${c.reset}    ${fit(x, (process.stdout.columns ?? 120) - 13)}`);
+    }
     const cp = join(dir, "contract.json");
     if (existsSync(cp)) {
       try {

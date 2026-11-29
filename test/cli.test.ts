@@ -68,6 +68,48 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(published.out).toContain("done");
 }, 60_000);
 
+test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  gw("init", "--runner", "scripted", "--clay", "twin");
+  gw("client", "add", "acme", "--workspace-id", "ws_demo");
+  gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "p-01");
+  gw("answer", "acme/p-01", "--defaults");
+  expect(gw("accept", "acme/p-01", "--fix", "all", "--comment", "fix them").err).toContain("accept applies to a play that Verify or Audit stopped for a human");
+  expect(gw("approve", "acme/p-01", "--gate", "A").out).toContain("Gate B · gate");
+  // Put the play where Audit stops for a person (state.json is signed, so through the engine).
+  const factoryMod = require("../src/core/factory.ts");
+  const playMod = require("../src/core/play.ts");
+  const f = { root, config: factoryMod.loadFactory(root).config };
+  const ref = { client: "acme", id: "p-01" };
+  writeFileSync(
+    join(playMod.playDir(f, ref), "audit.json"),
+    JSON.stringify({
+      verdict: "changes_requested",
+      findings: [
+        { area: "prompts", severity: "needs_human", finding: "no candidate can reach qualified" },
+        { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+      ],
+    }),
+  );
+  playMod.setStatus(f, playMod.savePlay(f, { ...playMod.loadPlay(f, ref), stage: "audit" }), "manual", "Needs a human: F1 · F2");
+
+  const show = gw("show", "acme/p-01");
+  expect(show.out).toContain("needs a human: F1: [prompts] no candidate can reach qualified");
+  expect(show.out).toContain('gw accept acme/p-01 --fix all --comment "<their ruling>"');
+  expect(JSON.parse(gw("show", "acme/p-01", "--json").out).stoppedOn.map((x: { id: string }) => x.id)).toEqual(["F1", "F2"]);
+  expect(oneLine(gw("accept", "acme/p-01", "--fix", "F3", "--comment", "fix it").err)).toContain("F3 isn't one");
+
+  const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20; data credits only is fine");
+  expect(ruled.code).toBe(0);
+  expect(ruled.out).toContain("Gate B · gate"); // Build → Verify → Audit ran again on the twin
+  const gateB = gw("show", "acme/p-01");
+  expect(gateB.out).toContain("1 finding accepted by a person · 1 fixed on a person's ruling");
+  expect(gateB.out).toContain("fixed on a person's ruling: Audit F1: [prompts] no candidate can reach qualified");
+  expect(gateB.out).toContain("accepted by a person: Audit F2: [credits] budget counts data credits only");
+  expect(gateB.out).toContain("build loops 1");
+  expect(gw("help", "accept").out).toContain("--fix all|<ids>");
+}, 90_000);
+
 test("gw reports user errors without a stack trace", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   const r = gw("status");
