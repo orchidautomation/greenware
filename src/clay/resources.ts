@@ -12,7 +12,7 @@ import type { ClientConfig } from "../core/schemas.ts";
  * a snapshot of it but never write it, and it is how the factory knows which audiences it may update.
  */
 
-export type ResourceKind = "audience" | "field" | "workflow" | "node-group";
+export type ResourceKind = "audience" | "field" | "workflow" | "node-group" | "signal" | "schedule" | "alert";
 
 export interface FactoryResource {
   kind: ResourceKind;

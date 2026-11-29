@@ -410,6 +410,8 @@ export const SetupRecord = z.object({
   appliedAt: z.string(),
   fields: z.record(z.string(), z.string()),
   audiences: z.record(z.string(), z.string()),
+  /** Audience ids this play's plan reuses as `existing` (it didn't create them): other plays' cleanup keeps them. */
+  existingAudiences: z.array(z.string()).default([]),
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
   audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
   records: z.record(z.string(), z.number()),
