@@ -104,7 +104,7 @@ test("runs get counts action-only and mixed credits once, ignores foreign runs, 
     expect(clayx(["workflows", "runs", "get", id], live).exitCode).toBe(0);
   }
   expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 6, countedRuns: ["wfr_action", "wfr_mix"] });
-  expect(clayx(["workflows", "runs", "test", wf], live).exitCode).toBe(EXIT_BUDGET);
+  expect(clayx(["workflows", "runs", "test", wf, "--inputs", "{}"], live).exitCode).toBe(EXIT_BUDGET);
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("workflows runs test");
 });
 
@@ -117,7 +117,8 @@ test("Build can test one persisted node or sandbox code, but spends only within 
   expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 1, buildTestCredits: 1 });
   expect(clayx(["workflows", "nodes", "test", foreign, n, "--inputs", "{}"], o).stderr).toContain("workflow_scope_denied");
   expect(clayx(["workflows", "runs", "test", wf], o).stderr).toContain("stage_permission_denied");
-  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;
+  "workflows runs") echo '{"data":[]}';;`);
   const live = { ...o, mode: "live" as const };
   const active = acquireLease(t.f, { ...play, id: `${play.id}.build-test` }, newRunId());
   if ("busy" in active) throw new Error("unexpected Build lease");
@@ -172,8 +173,9 @@ test("a person can approve only their draft's pending test-data operation and th
     case "$3" in
       aar_delete) echo '{"action":"workflows.test-data.delete","decision":null,"input":{"workflowId":"${wf}"}}';;
       aar_foreign) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${foreign}"}}';;
-      *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}"}}';;
+      *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}","input":{"rowIds":["wfts_1"]}}}';;
     esac;;
+  "workflows estimate-credits") echo '{"estimatedCredits":{"data":5,"action":0,"hasFanOut":false}}';;
   "approvals approve") echo '{"result":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}]}}';;
 `);
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_foreign", confirmed: false }).stderr).toContain("not this play's draft");

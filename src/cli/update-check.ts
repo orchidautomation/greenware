@@ -214,7 +214,7 @@ export async function claudeHookOutput(deps: CheckDeps & { kind?: () => InstallK
     systemMessage: text,
     hookSpecificOutput: {
       hookEventName: "SessionStart",
-      additionalContext: `Greenware ${r.latest} is available; this machine runs gw ${VERSION}. When the user next works with Greenware, tell them once, in one line, and offer to run \`${UPGRADE}\` for them (plays already running keep the code they started with).`,
+      additionalContext: `Greenware ${r.latest} is available; this machine runs gw ${VERSION}. When the user next works with Greenware, tell them once, in one line, and offer to run \`${UPGRADE}\` for them (it refuses while a play is running, and names the plays).`,
     },
   });
 }

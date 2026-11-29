@@ -24,8 +24,6 @@ agents:
     plan: high               # the graph, the cost, the standards mapping
     verify: high             # the independent check on real records and holdouts
     audit: high
-  mcpStages:
-    - research
 herdr:
   stageTimeoutMs: 2700000
   maestro: true

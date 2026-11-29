@@ -16,10 +16,9 @@
 import { FactoryError } from "../core/factory.ts";
 import { closest } from "./help.ts";
 
-/** A mistake in how gw was called (unknown flag, bad value, missing argument): exit 2. */
-export class UsageError extends FactoryError {
-  readonly code = "usage";
-}
+import { UsageError } from "../core/fsutil.ts";
+
+export { UsageError };
 
 export interface CommandSpec {
   /** Flags without a value (`--json`). */
