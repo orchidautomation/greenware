@@ -79,6 +79,7 @@ Usage:
   gw board [--plain]                the board (OpenTUI): plays × stages, inbox, gates, graph, contract, log, cost
   gw watch <client>/<play> [--drive] render one play; --drive also runs its engine (Herdr viewer pane)
   gw clay <args...>                 clayx: guarded Clay CLI (stage permissions, workspace check, ledger)
+  gw models                         the model and effort each agent runs with, and which factory.yaml key set it
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
   gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
@@ -457,6 +458,11 @@ async function main(argv: string[]): Promise<number> {
       const refs = positional[0] ? [parseRef(positional[0])] : listPlays(f).filter((p) => p.status === "ready");
       if (!refs.length) console.log("No ready plays.");
       for (const r of refs) await runAndReport(f, r);
+      return 0;
+    }
+    case "models": {
+      const { renderAgentSettings } = await import("../core/agents.ts");
+      console.log(renderAgentSettings(f));
       return 0;
     }
     case "status": {

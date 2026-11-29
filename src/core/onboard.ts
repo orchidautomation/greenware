@@ -16,6 +16,7 @@ import {
   PACKAGE_ROOT,
   saveClient,
 } from "./factory.ts";
+import { agentSettings } from "./agents.ts";
 import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { ProposedStandards } from "./standards.ts";
@@ -344,10 +345,6 @@ export function writeResearchMcpConfig(f: Factory, userConfigPath?: string): { p
   return { path, cleanup: () => rmSync(path, { force: true }) };
 }
 
-function effortArgs(level: string | undefined): string[] {
-  return level ? ["--effort", level] : [];
-}
-
 export function researchArgs(f: Factory, model: string, mcpConfigFile?: string): string[] {
   const abs = (p: string) => `/${p}`; // Claude Code's "//abs/path" form
   const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
@@ -358,7 +355,8 @@ export function researchArgs(f: Factory, model: string, mcpConfigFile?: string):
     "--verbose",
     "--model",
     model,
-    ...effortArgs(f.config.agents.effort.research ?? f.config.agents.effort.strong),
+    "--effort",
+    agentSettings(f, "onboarding").effort.value,
     "--permission-mode",
     "dontAsk",
     // Restricted: only these built-in tools, no user/project settings or hooks, file tools confined to the
@@ -446,7 +444,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   });
 
   const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
-  const model = opts.model ?? f.config.models.strong;
+  const model = opts.model ?? agentSettings(f, "onboarding").model.value;
   let errors: string[] = [];
   let costUsd = 0;
   for (let attempt = 1; attempt <= 2; attempt++) {
