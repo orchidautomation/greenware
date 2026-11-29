@@ -10,7 +10,7 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
-import { tablePlanErrors } from "./validate.ts";
+import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 /**
  * Applying a play's approved prerequisites (prereqs.json → setup.json). Runs inside the Gate A approval,
@@ -279,6 +279,7 @@ export function applySetup(
       appliedAt: nowIso(),
       fields,
       audiences,
+      existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
       audienceCounts,
       records,
       external: prereqs.external.map((x) => ({ ...x, status: "pending", value: null })),

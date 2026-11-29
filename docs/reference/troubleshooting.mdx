@@ -196,7 +196,7 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 ## Your factory in git
 
 - **What to commit:** client context, standards, decisions, answers, function shortlists, `resources.json`, `workspace.json`, and play artifacts with their `events.jsonl` and signed `approvals/`. `gw init` writes a `.gitignore` that keeps logins, holdouts, ledgers, suppression lists, the engine secret and context snapshots out.
-- **Switching machines:** commit, `git pull` on the other machine, and `gw status` continues where you left off. Don't run the same play on two machines at once.
+- **Switching machines:** commit, `git pull` on the other machine, and copy `.greenware/secret` there by a secure channel (never through git): without it every play is refused, and `gw status` and `gw doctor` say so. Don't run the same play on two machines at once.
 - **Your edits to `CLAUDE.md` or `functions.md`** are normal commits. Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 
 See [Your factory in git](/guides/factory-in-git).

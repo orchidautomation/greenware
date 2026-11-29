@@ -118,9 +118,11 @@ Usage:
                                     manage the play's own unpublished draft; delete requires --confirm
                                     replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
                                     (a held test run is approved here, never by Verify; it is priced against maxCreditsPerPlay)
-  gw action <client>/<play> --confirm -- <clay command and arguments>
-                                    run a supported gated action as a person in the play's pinned workspace;
-                                    new signals start paused. The action is recorded in your name
+  gw action <client>/<play> --confirm [--acknowledge-unowned <id>] -- <clay command and arguments>
+                                    run a supported gated action as a person in the play's pinned workspace,
+                                    on resources that play owns (--acknowledge-unowned <id> for an id no
+                                    play owns); new signals start paused and new schedules are paused
+                                    right after creation. The action is recorded in your name
   gw retire <client>/<play> [--confirm]
                                     preview owned resources. After unpublishing in Clay, confirm to
                                     archive audiences and hide private fields; shared fields stay in use
@@ -519,13 +521,15 @@ async function main(argv: string[], io: Io): Promise<number> {
           await Bun.sleep(2000);
         }
       }
-      const { plays, problems } = listPlaysWithProblems(f, client);
+      const { plays, problems, unverified } = listPlaysWithProblems(f, client);
       // An unreadable play folder is named, not hidden; the rest of the board still prints.
       for (const x of problems) console.error(`gw: warning: skipped ${refString(x.ref)}: ${x.message}`);
+      // A play the engine would refuse to run is not healthy, even though its state file reads fine.
+      for (const x of unverified) console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
       else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
       else console.log(plays.length ? renderBoard(plays) : "No plays yet. Try: gw idea <client> \"<raw idea>\"");
-      return problems.length ? 1 : 0;
+      return problems.length || unverified.length ? 1 : 0;
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
@@ -601,7 +605,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
       }
       const { runPersonAction } = await import("../core/actions.ts");
-      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"));
+      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
       if (r.stdout) process.stdout.write(r.stdout);
       if (r.stderr) process.stderr.write(r.stderr);
       return r.exitCode;

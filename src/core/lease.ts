@@ -346,6 +346,23 @@ export function inspectRun(f: Factory, play: PlayState): RunInspection {
   return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it` };
 }
 
+/**
+ * Every play with a live run lease in this factory (a run holds one for its whole length, and a Build test holds a
+ * second, short one), by play ref. Stale leases are left out: nothing is running behind them.
+ */
+export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: LeaseInfo }> {
+  const dir = join(f.root, ".greenware", "locks");
+  if (!existsSync(dir)) return [];
+  const runs = new Map<string, LeaseInfo>();
+  for (const name of readdirSync(dir)) {
+    const m = name.match(/^(.+?)--(.+?)(?:\.build-test)?\.lock$/);
+    if (!m) continue;
+    const lease = readLeaseFile(join(dir, name));
+    if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
+  }
+  return [...runs].map(([ref, lease]) => ({ ref, lease })).sort((a, b) => a.ref.localeCompare(b.ref));
+}
+
 /** Remove a lease file whatever it holds (after its owner was killed by `gw stop --force`). */
 export function breakLease(f: Factory, ref: PlayRef): void {
   rmSync(leasePath(f, ref), { force: true });
