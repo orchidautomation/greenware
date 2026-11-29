@@ -1,16 +1,18 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { prepareStageContext } from "./context.ts";
-import type { Runner, StageContext } from "../runner/types.ts";
+import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
-import { nowIso, readJson } from "./fsutil.ts";
+import { nowIso, readJson, writeJson } from "./fsutil.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { z } from "zod";
 import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -52,6 +54,24 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
     PATH: `${bin}:${process.env.PATH ?? ""}`,
   };
+}
+
+/**
+ * A stage blocked because Clay was unreachable while the engine checked the agent's artifacts keeps its output.
+ * This marker lets `gw retry` re-run only the checks (same start time, so the Build read-back and the Verify
+ * receipts still cover the original attempt) instead of paying for the agent again. It only counts while the
+ * play still has exactly the attempts it had when the stage blocked.
+ */
+const RECHECK_FILE = ".clay-recheck.json";
+const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
+
+function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undefined {
+  const path = join(playDir(f, play), RECHECK_FILE);
+  if (!existsSync(path)) return undefined;
+  const marker = Recheck.safeParse(JSON.parse(readFileSync(path, "utf8")));
+  rmSync(path, { force: true });
+  if (!marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
+  return { startedAt: marker.data.startedAt };
 }
 
 /** The current stage's last attempt that ran to an outcome (an interrupted one says nothing about the stage). */
@@ -526,6 +546,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return runSystemStage(f, ref);
   }
 
+  const recheck = takeRecheck(f, play);
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
@@ -601,7 +622,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
   }
   if (play.stage === "clarify") restoreFollowUpRound(f, play);
-  const result = await runner.runStage(ctx);
+  const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
     // Stopped by the caller's signal. interruptCurrentRun may have recorded it already (and released the lease).
@@ -618,21 +639,30 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
-  let errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
-  if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
-  if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
-  if (!errors.length && play.stage === "build") {
-    const started = play.attempts.at(-1)?.startedAt ?? nowIso();
-    errors = postBuildChecks(f, play, started);
-  }
-  if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
-    errors = postFunctionVerifyChecks(f, play, play.attempts.at(-1)!.startedAt);
-  } else if (!errors.length && play.stage === "verify") {
-    try {
-      errors = await verifyRunEvidence(f, play);
-    } catch (e) {
-      errors = [(e as Error).message];
+  let errors: string[];
+  try {
+    errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
+    if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
+    const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
+    if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started);
+    if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
+      errors = postFunctionVerifyChecks(f, play, started);
+    } else if (!errors.length && play.stage === "verify") {
+      try {
+        errors = await verifyRunEvidence(f, play);
+      } catch (e) {
+        if (e instanceof ClayUnavailableError) throw e;
+        errors = [(e as Error).message];
+      }
     }
+  } catch (e) {
+    if (!(e instanceof ClayUnavailableError)) throw e;
+    const message = `Clay unavailable during the ${def.title} checks: ${e.message}`;
+    play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
+    const kept = play.attempts.filter((a) => a.stage !== play.stage || a.outcome === "success").length;
+    writeJson(join(playDir(f, play), RECHECK_FILE), { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept });
+    return setStatus(f, play, "blocked", message);
   }
   if (errors.length) {
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);

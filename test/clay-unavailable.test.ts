@@ -1,0 +1,232 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, ClayUnavailableError, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { checkSegmentCount } from "../src/core/segments.ts";
+import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+
+const oldBin = process.env.GW_CLAY_BIN;
+const oldScenario = process.env.GW_SCENARIO;
+let t: TempFactory;
+beforeEach(() => {
+  process.env.GW_SCENARIO = "segment";
+});
+afterEach(() => {
+  if (oldBin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = oldBin;
+  if (oldScenario === undefined) delete process.env.GW_SCENARIO; else process.env.GW_SCENARIO = oldScenario;
+  t?.cleanup();
+});
+
+const network = "echo '{\"error\":{\"code\":\"network_error\",\"message\":\"ECONNRESET\"}}' >&2; exit 5";
+
+test("a whoami that Clay could not answer is a retryable workspace_check_unavailable, not a wrong workspace", () => {
+  t = tempFactory();
+  const R = t.f.root;
+  process.env.GW_CLAY_BIN = fakeClayBin(R, `
+  "whoami ")
+    case "$(cat ${R}/mode 2>/dev/null)" in
+      ratelimit) echo '{"error":{"code":"rate_limited","message":"Too many requests"}}' >&2; exit 4;;
+      network) ${network};;
+      timeout) exit 81;;
+      auth) echo '{"error":{"code":"auth_failed","message":"login expired"}}' >&2; exit 3;;
+      other) echo '{"user":{"id":"u"},"workspace":{"id":"ws_other"}}';;
+      *) echo '{"user":{"id":"u"},"workspace":{"id":"ws_demo"}}';;
+    esac;;
+  "workflows create") echo '{"id":"wf_live1","name":"x","url":"u","createdAt":"t","creator":{"id":"u"},"workspace":{"id":"ws_demo"}}';;
+  "workflows update") echo '{"id":"wf_live1","name":"y","workspace":{"id":"ws_demo"}}';;
+`);
+  const play = createPlay(t.f, "acme", "Whoami probe");
+  const o: ClayCallOptions = { factory: t.f, client: loadClient(t.f, "acme"), play, mode: "live", stage: "build" };
+  expect(clayx(["workflows", "create", "--name", "probe"], o).exitCode).toBe(0);
+  const update = () => clayx(["workflows", "update", "wf_live1", "--name", "y"], o);
+  const mode = (m: string) => writeFileSync(join(R, "mode"), m);
+
+  for (const m of ["ratelimit", "network", "timeout"]) {
+    mode(m);
+    const r = update();
+    const e = JSON.parse(r.stderr).error;
+    expect(r.exitCode).toBe(82);
+    expect(r.denied).toBeDefined();
+    expect(e.code).toBe("workspace_check_unavailable");
+    expect(e.details.retryable).toBe(true);
+  }
+  for (const m of ["auth", "other"]) {
+    mode(m);
+    const r = update();
+    expect(r.exitCode).toBe(78);
+    expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_mismatch", details: { retryable: false } });
+  }
+  mode("ok");
+  expect(update().exitCode).toBe(0);
+});
+
+test("a failed Clay read during the segment count throws instead of scoring the contract; a bad request still scores it", () => {
+  t = tempFactory();
+  const ref = { client: "acme", id: "approved-companies" };
+  const play = createPlay(t.f, ref.client, "Save companies from the approved source.", ref);
+  savePlay(t.f, {
+    ...play, deliverable: "segment", stage: "spec", status: "running",
+    attempts: [{ stage: "spec", attempt: 1, startedAt: "2026-10-01", runId: "run-spec-1", runner: "scripted", errors: [] }],
+  });
+  cpSync(join(SCRIPTED_DIR, "segment", "spec"), playDir(t.f, ref), { recursive: true });
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") ${network};;`);
+  expect(() => checkSegmentCount(t.f, ref)).toThrow(ClayUnavailableError);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") echo '{"error":{"code":"validation_error","message":"bad filter"}}' >&2; exit 2;;`);
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("exit 2");
+});
+
+test("a transient Clay error in the segment count blocks Spec, and the retry re-runs only the count", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Save a segment of existing companies", { id: "segment-01" });
+  const scripted = new ScriptedRunner("segment");
+  let specRuns = 0;
+  let flaky = true;
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      if (ctx.stage === "spec") specRuns++;
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "spec" && flaky) {
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") ${network};;`);
+        t.f.config.clay = "live";
+      }
+      return r;
+    },
+  };
+  let play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "spec", status: "blocked" });
+  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["blocked"]);
+  expect(play.statusMessage).toContain("Clay unavailable");
+  expect(play.statusMessage).toContain("exit 5");
+  expect(specRuns).toBe(1);
+  const next = nextStep(t.f, play);
+  expect(next).toMatchObject({ action: "retry", command: "gw retry acme/segment-01", needsHuman: false });
+  expect(next.reason).toContain("Nothing in the output was judged wrong");
+
+  flaky = false;
+  delete process.env.GW_CLAY_BIN;
+  t.f.config.clay = "twin";
+  play = resetForRetry(t.f, ref);
+  expect(play.status).toBe("ready");
+  play = await advance(t.f, ref, { runner });
+  expect(specRuns).toBe(1);
+  expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(existsSync(join(playDir(t.f, ref), "segment-count.json"))).toBe(true);
+  expect(existsSync(join(playDir(t.f, ref), ".clay-recheck.json"))).toBe(false);
+}, 30_000);
+
+test("an unreadable test dataset after Verify blocks it, and the retry re-checks the evidence without re-running the agent", async () => {
+  process.env.GW_SCENARIO = "lookalikes";
+  t = tempFactory({ gold: true });
+  const scripted = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "evidence" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+
+  let verifyRuns = 0;
+  let flaky = true;
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      if (ctx.stage === "verify") verifyRuns++;
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "verify" && flaky) {
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows graph") ${network};;`);
+        t.f.config.clay = "live";
+      }
+      return r;
+    },
+  };
+  let play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "verify", status: "blocked" });
+  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["blocked"]);
+  expect(play.statusMessage).toContain("Clay unavailable during the Verify checks");
+  expect(verifyRuns).toBe(1);
+
+  flaky = false;
+  delete process.env.GW_CLAY_BIN;
+  t.f.config.clay = "twin";
+  resetForRetry(t.f, ref);
+  play = await advance(t.f, ref, { runner });
+  expect(verifyRuns).toBe(1);
+  expect(play.stage).not.toBe("verify");
+  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["success"]);
+}, 40_000);
+
+test("an unreadable cited run is a transport failure of the evidence check, not a stale or missing run", async () => {
+  process.env.GW_SCENARIO = "lookalikes";
+  t = tempFactory({ gold: true });
+  const scripted = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "cited-run" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner: scripted });
+  const play = loadPlay(t.f, ref);
+  const wf = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).workflowId;
+  const o: ClayCallOptions = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin", stage: "verify" };
+  const rows = JSON.stringify(clayx(["workflows", "test-data", "list", wf], o).json);
+  expect(await verifyRunEvidence(t.f, play)).toEqual([]);
+
+  t.f.config.clay = "live";
+  const fake = (runs: string) => fakeClayBin(t.f.root, `
+  "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
+  "workflows test-data") echo '${rows}';;
+  "workflows runs") ${runs};;`);
+  process.env.GW_CLAY_BIN = fake(network);
+  await expect(verifyRunEvidence(t.f, play)).rejects.toBeInstanceOf(ClayUnavailableError);
+  process.env.GW_CLAY_BIN = fake("echo '{\"error\":{\"code\":\"not_found\",\"message\":\"no such run\"}}' >&2; exit 6");
+  expect((await verifyRunEvidence(t.f, play)).join(" ")).toContain("Could not read cited run");
+}, 40_000);
+
+test("a Build whose snapshot list cannot be read blocks, and the retry keeps the original start so read-backs still count", async () => {
+  process.env.GW_SCENARIO = "lookalikes";
+  t = tempFactory({ gold: true });
+  const scripted = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "build-read" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+
+  let buildRuns = 0;
+  let flaky = true;
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      if (ctx.stage === "build") buildRuns++;
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "build" && flaky) {
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows snapshots") ${network};;`);
+        t.f.config.clay = "live";
+      }
+      return r;
+    },
+  };
+  let play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "build", status: "blocked" });
+  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["blocked"]);
+  const startedAt = play.attempts.at(-1)!.startedAt;
+  expect(JSON.parse(readFileSync(join(playDir(t.f, ref), ".clay-recheck.json"), "utf8"))).toMatchObject({ stage: "build", startedAt });
+
+  flaky = false;
+  delete process.env.GW_CLAY_BIN;
+  t.f.config.clay = "twin";
+  resetForRetry(t.f, ref);
+  play = await advance(t.f, ref, { runner, maxSteps: 1 });
+  expect(buildRuns).toBe(1);
+  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+}, 40_000);

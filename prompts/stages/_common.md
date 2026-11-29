@@ -50,6 +50,7 @@ You are one stage of Greenware, a factory for verified Clay workflows, saved aud
 | `timeout` | The command ran out of time | Retry once with a smaller request; keep any `--wait` at 90 seconds or less |
 | `validation_error` | Clay rejected the input (exit 2) | Fix the input from the message; for `graph validate`, read `errors[]` on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | Wrong or unpinned Clay workspace (exit 78) | Stop. A person fixes the login; record it as a risk and don't work around it |
+| `workspace_check_unavailable` | Clay didn't answer the workspace check (exit 82; rate limit, network or timeout) | Nothing was sent. Wait a moment and retry the same command once; if it fails again, record it as a blocker, not a wrong workspace |
 | `budget_exhausted` | The play's credit cap is spent (exit 79) | Stop spending; record it in your artifact |
 | auth errors (exit 3) | Clay isn't signed in | Stop and record it as a risk |
 

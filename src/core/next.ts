@@ -225,6 +225,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, GATE_A_FILES),
         };
       }
+      if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: false,
+          reason: `${cut(msg, 200)}. Nothing in the output was judged wrong; retry once Clay answers (only the checks run again, the stage agent does not)`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
       return {
         action: "retry",
         command: `gw retry ${ref}`,
