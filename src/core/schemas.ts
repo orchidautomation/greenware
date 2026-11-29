@@ -282,10 +282,15 @@ const SegmentFilter: z.ZodType<Record<string, unknown>> = z.lazy(() => z.strictO
 export const SegmentContract = z.strictObject({
   name: GreenwareName,
   entityType: SegmentEntity,
+  /** The canonical cut, counted with `search-count --query`; `filter` is its savable AST twin. */
+  query: z.string().trim().regex(AUDIENCE_COUNT_QUERY, "use count from people|companies [where …]"),
   filter: SegmentFilter,
   count: z.strictObject({ min: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
     .refine((b) => b.max >= b.min, "max must be at least min (inclusive bounds)"),
   golden: z.array(SegmentGolden).default([]),
+}).refine((s) => AUDIENCE_COUNT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
+  message: "query must count the same entity type as the segment",
+  path: ["query"],
 });
 export type SegmentContract = z.infer<typeof SegmentContract>;
 

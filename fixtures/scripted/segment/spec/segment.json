@@ -1,6 +1,7 @@
 {
   "name": "[GREENWARE] Approved source companies",
   "entityType": "companies",
+  "query": "count from companies where origin_source_id = \"2888755680\"",
   "filter": {
     "type": "GroupOp",
     "combinationMode": "And",

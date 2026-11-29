@@ -45,6 +45,11 @@ function fake(cases: string) {
   t.f.config.clay = "live";
 }
 
+/** Fake `audiences records` replies: every count (DSL, AST and the sampled-ID DSL check) is n, and a sample returns ids. */
+function records(n: number, ids = "101,102,103") {
+  return `"audiences records") if [[ "$3" == search-count ]]; then echo '{"count":${n}}'; elif [[ "$3" == search-ids ]]; then echo '{"data":[${ids}]}'; else exit 2; fi;;`;
+}
+
 function creates() {
   const log = join(clientDir(t.f, ref.client), "ledger.jsonl");
   return readFileSync(log, "utf8").split("\n").filter((line) => line.includes('"args":["audiences","create"')).length;
@@ -55,7 +60,11 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   const serialized = JSON.stringify(filter);
   const saved = JSON.stringify({ name, id: "audseg_new", entityType: "companies", filter });
   fake(`
-  "audiences records") [[ "$3" == search-count && "$4" == --entity-type && "$5" == companies && "$6" == --filter && "$7" == '${serialized}' && "$#" == 7 ]] || exit 2; echo '{"count":3}';;
+  "audiences records")
+    if [[ "$3" == search-count && "$4" == --query && "$#" == 5 ]]; then echo '{"count":3}'
+    elif [[ "$4" == --entity-type && "$5" == companies && "$6" == --filter && "$7" == '${serialized}' ]]; then
+      if [[ "$3" == search-count && "$#" == 7 ]]; then echo '{"count":3}'; elif [[ "$3" == search-ids && "$8" == --limit && "$9" == 3 ]]; then echo '{"data":[101,102,103]}'; else exit 2; fi
+    else exit 2; fi;;
   "audiences list") echo '{"data":[]}';;
   "audiences create") [[ "$3" == --entity-type && "$4" == companies && "$5" == --name && "$6" == '${name}' && "$7" == --filter && "$8" == '${serialized}' && "$#" == 8 ]] || exit 2; echo '${saved}';;
   "audiences get") [[ "$3" == audseg_new ]] || exit 6; echo '${saved}';;`);
@@ -68,7 +77,8 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   expect(saveSegment(t.f, ref)).toBe("audseg_new");
   expect(creates()).toBe(1);
   const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const counted = ledger.find((entry) => entry.args[2] === "search-count").args;
+  const counted = ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--entity-type").args;
+  expect(ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--query").args[4]).toBe(contract.query);
   expect(JSON.parse(counted[6])).toEqual({
     type: "GroupOp", combinationMode: "And", items: [{
       type: "BinOp", key: "origin_source_id", dataPath: ["account_entity_field_values", "field", "origin_source_id"],
@@ -101,6 +111,7 @@ test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, an
     { filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "GroupOp", items: [] }] } },
     { count: { min: 4, max: 3 } }, { count: { min: -1, max: 2 } }, { count: { min: 1.5, max: 2 } },
     { count: { max: 2 } }, { count: { min: 0 } }, { extraFilter: {} },
+    { query: "count from people" }, { query: "select from companies" }, { query: "" }, { query: undefined },
   ]) {
     writeJson(join(dir, "segment.json"), { ...contract, ...edit });
     expect(validateSegmentContract(dir).join(" ")).toContain("segment.json");
@@ -109,13 +120,37 @@ test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, an
   expect(validateSegmentContract(dir)).toHaveLength(1);
 });
 
+test("a DSL/AST count or sample mismatch fails the count, and blocks the Gate A save before anything is listed or created", () => {
+  const path = join(dir, "segment-count.json");
+  const astOnly = `if [[ "$3" == search-ids ]]; then echo '{"data":[101,102,103]}'; else echo '{"count":3}'; fi`;
+  fake(`"audiences records") if [[ "$4" == --query ]]; then echo '{"count":4}'; else ${astOnly}; fi;;`);
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("DSL count 4 differs from AST count 3");
+  expect(existsSync(path)).toBe(false);
+  fake(`"audiences records") if [[ "$4" == --query && "$5" == *"id in (101, 102, 103)"* ]]; then echo '{"count":2}'; else ${astOnly}; fi;;`);
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("does not match all sampled AST record IDs");
+  expect(existsSync(path)).toBe(false);
+
+  fake(records(3));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  const calls = join(t.f.root, "clay-calls.txt");
+  writeFileSync(calls, "");
+  fake(`"audiences records") if [[ "$4" == --query ]]; then echo '{"count":5}'; else ${astOnly}; fi;;`);
+  expect(() => saveSegment(t.f, ref)).toThrow(/can't save .*DSL count 5 differs from AST count 3.*Nothing was saved/);
+  fake(records(9, "1,2,3,4,5,6,7,8,9"));
+  expect(() => saveSegment(t.f, ref)).toThrow(/now matches 9 records, outside the contract bounds 1–5/);
+  expect(readFileSync(calls, "utf8")).not.toMatch(/^audiences (list|create)/m);
+  expect(creates()).toBe(0);
+  expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+});
+
 test("no missing, out-of-range, failed, or malformed count can follow an earlier pass", () => {
   const path = join(dir, "segment-count.json");
   for (const [reply, failure] of [
-    [`echo '{"count":0}'`, "count 0 is outside"], [`echo '{"count":6}'`, "count 6 is outside"],
+    [`echo '{"count":0}'`, "count 0 is outside"], [`if [[ "$3" == search-ids ]]; then echo '{"data":[1,2,3,4,5,6]}'; else echo '{"count":6}'; fi`, "count 6 is outside"],
     [`echo '{"count":"3"}'`, "count"], [`echo '{}'`, "count"], [`exit 3`, "exit 3"],
   ]) {
-    fake(`"audiences records") echo '{"count":3}';;`);
+    fake(`${records(3)}`);
     expect(checkSegmentCount(t.f, ref)).toEqual([]);
     fake(`"audiences records") ${reply};;`);
     expect(checkSegmentCount(t.f, ref).join(" ")).toContain(failure!);
@@ -136,7 +171,7 @@ test("Gate A refuses tampered evidence, contract or spec, another run, another p
   writeJson(path, { ...JSON.parse(count), count: 2 });
   expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
   writeFileSync(path, count);
-  for (const edit of [{ name: "[GREENWARE] Other" }, { entityType: "people" }, { filter: { ...contract.filter, items: [] } }, { count: { min: 0, max: 9 } }]) {
+  for (const edit of [{ name: "[GREENWARE] Other" }, { entityType: "people", query: "count from people" }, { query: "count from companies" }, { filter: { ...contract.filter, items: [] } }, { count: { min: 0, max: 9 } }]) {
     writeJson(join(dir, "segment.json"), { ...contract, ...edit });
     expect(() => saveSegment(t.f, ref)).toThrow(/signed segment count/);
   }
@@ -168,8 +203,10 @@ test("applied standards require every same-entity golden; membership uses the co
   const filter = JSON.stringify(contract.filter);
   const pages = (final: string) => `
     "audiences records")
+      if [[ "$4" == --query ]]; then echo '{"count":3}'; exit 0; fi
       [[ "$4" == --entity-type && "$5" == companies && "$6" == --filter && "$7" == '${filter}' ]] || exit 2
       if [[ "$3" == search-count ]]; then echo '{"count":3}'
+      elif [[ "$3" == search-ids && "$8" == --limit && "$9" == 3 ]]; then echo '{"data":[102,105,202]}'
       elif [[ "$3" == search-ids && "$8" == --limit && "$#" == 9 ]]; then echo '{"data":[101],"cursor":"second"}'
       elif [[ "$3" == search-ids && "$#" == 11 ]]; then shift 9; [[ "$1" == --cursor && "$2" == second ]] || exit 2; echo '${final}'
       else exit 2; fi;;`;
@@ -193,7 +230,7 @@ test("applied standards require every same-entity golden; membership uses the co
 });
 
 test("a later page's existing name blocks creation; a malformed list is not an empty list", () => {
-  const countCase = `"audiences records") echo '{"count":3}';;`;
+  const countCase = `${records(3)}`;
   fake(`${countCase}
     "audiences list") if [[ "$4" == companies ]]; then echo '{"data":[]}'
       elif [[ "$6" == rest ]]; then echo '{"data":[{"id":"audseg_other","name":"[GREENWARE] Approved source companies"}]}'
@@ -201,14 +238,15 @@ test("a later page's existing name blocks creation; a malformed list is not an e
   expect(checkSegmentCount(t.f, ref)).toEqual([]);
   gate();
   expect(() => saveSegment(t.f, ref)).toThrow(/already exists/);
-  fake(`"audiences list") echo '{}';;`);
+  fake(`${countCase}
+    "audiences list") echo '{}';;`);
   expect(() => saveSegment(t.f, ref)).toThrow(/valid audiences list/);
   expect(creates()).toBe(0);
 });
 
 test("ambiguous create stays reserved; retry never creates or updates after a lost result", () => {
   fake(`
-    "audiences records") echo '{"count":3}';;
+    ${records(3)}
     "audiences list") echo '{"data":[]}';;
     "audiences create") echo 'connection lost' >&2; exit 5;;`);
   expect(checkSegmentCount(t.f, ref)).toEqual([]);
@@ -220,7 +258,7 @@ test("ambiguous create stays reserved; retry never creates or updates after a lo
 });
 
 test("an explicit validation rejection is retryable, but a successful response with a different filter is not", () => {
-  const reads = `"audiences records") echo '{"count":0}';;
+  const reads = `${records(0)}
     "audiences list") echo '{"data":[]}';;`;
   fake(`${reads}
     "audiences create") exit 2;;`);

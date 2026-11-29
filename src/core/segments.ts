@@ -7,6 +7,7 @@ import { badFileError, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { SegmentContract, SegmentCount } from "./schemas.ts";
+import { verifyDslAstCut } from "./setup.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 
 function readContract(dir: string) {
@@ -86,7 +87,9 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
     const path = join(dir, "segment-count.json");
     rmSync(path, { force: true });
     const filter = ["--entity-type", contract.entityType, "--filter", JSON.stringify(contract.filter)];
-    const { count } = z.object({ count: z.number().int().nonnegative() }).parse(call(options, ["audiences", "records", "search-count", ...filter]));
+    const count = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+      throw new FactoryError(why + ". Fix the DSL query or its AST filter in segment.json so both describe the same records");
+    });
     if (count < contract.count.min || count > contract.count.max) {
       return [`Segment count ${count} is outside the inclusive contract bounds ${contract.count.min}–${contract.count.max}.`];
     }
@@ -123,6 +126,12 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
   if (!verifyRecord(f.root, evidence) || Object.entries(binding).some(([k, v]) => evidence[k as keyof typeof binding] !== v) ||
     evidence.count < contract.count.min || evidence.count > contract.count.max || canonical(evidence.golden) !== canonical(contract.golden)) {
     throw new FactoryError("The signed segment count does not match this play, workspace, spec or contract. Run Spec again.");
+  }
+  const live = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+    throw new FactoryError(`Gate A can't save "${contract.name}": ${why}. Nothing was saved; reject Gate A to revise the DSL/AST pair.`);
+  });
+  if (live < contract.count.min || live > contract.count.max) {
+    throw new FactoryError(`Gate A can't save "${contract.name}": the filter now matches ${live} records, outside the contract bounds ${contract.count.min}–${contract.count.max}. Nothing was saved; reject Gate A to revise.`);
   }
   const claims = join(f.root, ".greenware", "segment-saves");
   const nameKey = contract.name.trim().toLowerCase();

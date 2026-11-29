@@ -10,6 +10,7 @@ Write `segment.json` with these keys:
 {
   "name": "[GREENWARE] Accounts from the approved source",
   "entityType": "companies",
+  "query": "count from companies where origin_source_id = \"2888755680\"",
   "filter": {
     "type": "GroupOp", "combinationMode": "And",
     "items": [{"type": "BinOp", "key": "origin_source_id", "dataPath": ["account_entity_field_values", "field", "origin_source_id"], "operator": "Equal", "value": "2888755680", "entityType": "ACCOUNT"}]
@@ -19,4 +20,4 @@ Write `segment.json` with these keys:
 }
 ```
 
-Use the requested name with the `[GREENWARE] ` prefix. Entity type is `people` or `companies`. Supply the actual saved-audience filter AST (no DSL, path, or UI node IDs). `gw clay audiences create --help` describes the supported filters. Bounds are nonnegative integers. For each applicable golden record add `{"standard":"customer.definition","recordId":123,"membership":"exclude"}` with its actual key, ID and `include` or `exclude` expectation. The engine checks membership using IDs only, and fails if it cannot establish the full list within ten pages (100,000 IDs maximum). Never write `segment-count.json` or `segment-saved.json`, claim a count passed, or save a different filter as a workaround.
+Use the requested name with the `[GREENWARE] ` prefix. Entity type is `people` or `companies`. `query` is the canonical cut: the exact `count from people|companies [where …]` DSL, counting the same entity type. `filter` is its savable AST twin, the one Clay saves (a root `GroupOp`, no UI node IDs). `gw clay audiences create --help` describes the supported filters. Build both from field metadata the same way Plan does for saved cuts (see "DSL and saved audience filters" in `{{knowledgeDir}}/01-clay-workflows-mechanics.md`): compare `gw clay audiences records search-count --query '<DSL>'` with `search-count --entity-type … --filter '<AST>'`, and spot-check sampled IDs, since equal counts can still describe different records. The engine repeats both checks after Spec and again at Gate A before anything is saved; a mismatch fails the stage. If the AST can't represent the DSL, say so in the spec rather than saving an approximation. Bounds are nonnegative integers. For each applicable golden record add `{"standard":"customer.definition","recordId":123,"membership":"exclude"}` with its actual key, ID and `include` or `exclude` expectation. The engine checks membership using IDs only, and fails if it cannot establish the full list within ten pages (100,000 IDs maximum). Never write `segment-count.json` or `segment-saved.json`, claim a count passed, or save a different filter as a workaround.

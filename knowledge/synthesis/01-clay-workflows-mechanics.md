@@ -81,7 +81,7 @@ In `plan.md`, the `## Audiences` table then uses roles `source`, `suppression` a
 
 ### 1.3b DSL and saved audience filters
 
-Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. Use `select from` instead of `count from` with `search-ids`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
+Use `gw clay audiences records search-count --query '<DSL>'` as the canonical cut. Store the exact `count from people|companies [where …]` in `plan.md` and the audience's `query` in `prereqs.json` alongside its savable AST `filter`. A segment play stores the same pair in `segment.json` (`query` and `filter`); the engine runs the same count and sample checks after Spec and again at Gate A. Use `select from` instead of `count from` with `search-ids`. Read the workspace's field metadata first, then run `fields list-values` for every decision field; when Clay doesn't support a field type, use explicit counts or a bounded sample and state the limitation. Do not assume CRM labels are stored in Clay: see `06-requirement-keys.md` for record-type IDs.
 
 | Relationship | DSL | AST twin |
 | --- | --- | --- |
