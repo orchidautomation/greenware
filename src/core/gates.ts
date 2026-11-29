@@ -7,7 +7,7 @@ import { nextStage, stageDef } from "./pipeline.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract } from "./schemas.ts";
 import { blockedRequirements, recordPrecedent, type Requirement } from "./requirements.ts";
-import { applySetup } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs } from "./setup.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -77,6 +77,7 @@ export interface GateDecision {
    * unless the planner raises something new (needs-ruling.md). Same mechanism as `gw reopen --approve`.
    */
   approveReplan?: boolean;
+  waiveFieldBudget?: string;
 }
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
@@ -117,6 +118,12 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   if (d.approveReplan && (d.gate !== "A" || d.decision !== "rejected")) {
     throw new FactoryError("--approve on a decision applies to a Gate A rejection only: your ruling approves the replan. Gate B always needs your explicit approval.");
   }
+  if (d.waiveFieldBudget !== undefined && (d.gate !== "A" || d.decision !== "approved")) {
+    throw new FactoryError("--waive-field-budget applies only to an explicit Gate A approval.");
+  }
+  if (d.waiveFieldBudget !== undefined && (process.env.GW_STAGE || process.env.GW_PLAY)) {
+    throw new FactoryError("--waive-field-budget requires a person at the terminal, outside a play stage.");
+  }
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
   const pending = d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] };
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.comment?.trim()) {
@@ -125,14 +132,16 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
     );
   }
   // An approved Gate A creates the play's prerequisites first; if that fails, nothing is approved.
-  if (d.gate === "A" && d.decision === "approved") applySetup(f, ref);
+  const artifactHash = gateHash(f, ref, d.gate);
+  const fieldBudgetWaiver = d.gate === "A" && d.decision === "approved" ? applySetup(f, ref, artifactHash, d.waiveFieldBudget) : undefined;
   const approval = Approval.parse({
     gate: d.gate,
     decision: d.decision,
     by: d.by ?? process.env.USER ?? "human",
     at: nowIso(),
     comment: d.comment,
-    artifactHash: gateHash(f, ref, d.gate),
+    artifactHash,
+    fieldBudgetWaiver,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment }, gateStage);
@@ -234,6 +243,13 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   if (!auto || auto.gate !== "A" || play.stage !== "gate_a" || play.status !== "gate") return false;
   savePlay(f, { ...play, autoApprove: undefined });
   if (existsSync(join(playDir(f, ref), NEEDS_RULING))) return false;
-  decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}` });
+  if (loadPrereqs(playDir(f, ref))?.fieldBudgetRequest) return false;
+  try {
+    decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}` });
+  } catch (e) {
+    if (!(e instanceof FieldBudgetError)) throw e;
+    setStatus(f, loadPlay(f, ref), "gate", e.message);
+    return false;
+  }
   return true;
 }

@@ -81,7 +81,7 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--waive-field-budget <token>] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve] [--no-run | --detach] [--json]
@@ -117,6 +117,12 @@ Usage:
   gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
                                     manage the play's own unpublished draft; delete requires --confirm
                                     replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
+  gw action <client>/<play> --confirm -- <clay command and arguments>
+                                    run a supported gated action as a person in the play's pinned workspace;
+                                    new signals start paused. The action is recorded in your name
+  gw retire <client>/<play> [--confirm]
+                                    preview owned resources. After unpublishing in Clay, confirm to
+                                    archive audiences and hide private fields; shared fields stay in use
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
@@ -308,7 +314,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
   if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
-  const p = parseCommand(cmd, rest, (sub) => unknownSubcommand(cmd, sub));
+  const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub));
   const need = needFor(p.command);
 
   if (cmd === "test-data") {
@@ -573,6 +579,22 @@ async function main(argv: string[], io: Io): Promise<number> {
       const line = `${said} ${open.length ? `Still open: ${open.join(", ")}` : "All questions answered."}`;
       return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open } }, { ...go, lines: [line] });
     }
+    case "retire": {
+      const { retirePlay } = await import("../core/actions.ts");
+      for (const line of retirePlay(f, existingPlay(f, need(p.positional[0], "play")), p.bool("confirm"))) io.print(line);
+      return 0;
+    }
+    case "action": {
+      const args = rest.slice(options.length + 1);
+      if (!args.length) {
+        throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
+      }
+      const { runPersonAction } = await import("../core/actions.ts");
+      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"));
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      return r.exitCode;
+    }
     case "approve":
     case "reject": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -583,6 +605,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         gate: gateArg(p.str("gate")),
         decision: cmd === "approve" ? "approved" : "rejected",
         comment: p.str("comment"),
+        waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
         approveReplan: cmd === "reject" && p.bool("approve"),
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);

@@ -37,6 +37,7 @@ import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "
 import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { signRecord } from "./integrity.ts";
+import { loadPrereqs } from "./setup.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -212,9 +213,12 @@ function moveOn(f: Factory, play: PlayState): PlayState {
         ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
     const warning = gateCreditWarning(f, moved, "A");
-    const gated = setStatus(f, moved, "gate", warning ? `${message} · ${warning}` : message);
+    const request = loadPrereqs(dir)?.fieldBudgetRequest;
+    const notes = [message, warning, request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`].filter(Boolean);
+    const gated = setStatus(f, moved, "gate", notes.join(" · "));
     if (blocked.length) return gated; // a blocked requirement always needs a person, even with --approve
-    return applyAutoApprove(f, moved) ? loadPlay(f, moved) : gated;
+    applyAutoApprove(f, moved);
+    return loadPlay(f, moved);
   }
   if (def.gate === "B") {
     const accepted = moved.accepted?.length ? ` · ${moved.accepted.length} finding${moved.accepted.length === 1 ? "" : "s"} accepted by a person` : "";
@@ -569,7 +573,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
-  let errors = validateStage(play.stage, ctx.dir, f.config);
+  let errors = validateStage(play.stage, ctx.dir, f.config, refString(play));
   if (!errors.length && play.stage === "build") {
     const started = play.attempts.at(-1)?.startedAt ?? nowIso();
     errors = postBuildChecks(f, play, started);

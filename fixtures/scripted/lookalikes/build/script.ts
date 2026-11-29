@@ -1,5 +1,9 @@
 // Scripted Build: drives the Clay twin through `gw clay` exactly like a build agent would.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { loadFactory } from "../../../../src/core/factory.ts";
+import { isSharedLedgerField } from "../../../../src/core/field-budget.ts";
+import { parseRef } from "../../../../src/core/play.ts";
+import { loadPrereqs, loadSetup } from "../../../../src/core/setup.ts";
 
 function gw(...args: string[]) {
   const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -7,6 +11,16 @@ function gw(...args: string[]) {
   return JSON.parse(r.stdout.toString() || "{}");
 }
 mkdirSync("build", { recursive: true });
+const factory = loadFactory();
+if (factory.config.clay !== "twin") throw new Error("The scripted lookalikes graph models twin run inputs; do not build it in a live workspace.");
+const play = parseRef(process.env.GW_PLAY ?? "");
+const wanted = loadPrereqs(process.cwd())?.fields.filter((f) => f.entityType === "companies" && isSharedLedgerField(f.name)) ?? [];
+const setup = loadSetup(factory, play);
+const fieldIds = new Map(wanted.map((f) => {
+  const id = setup?.fields[`companies:${f.name}`] ?? setup?.fields[f.name];
+  if (!id) throw new Error(`No signed setup id for companies:${f.name}`);
+  return [f.name, id] as const;
+}));
 const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
 const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });
@@ -16,14 +30,50 @@ for (const key of ["find-similar-companies", "find-people", "upsert-audiences-re
 gw("functions", "get", "function:t_suppress");
 
 const wf = gw("workflows", "create", "--name", "Closed-won lookalikes").id as string;
-const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "audience_scheduled" }));
+const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "audience_scheduled", inputSchema: { type: "object", properties: {
+  domain: { type: "string" }, run_mode: { type: "string" }, run_id: { type: "string" }, processed_at: { type: "string" },
+} } }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
 const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
 const sup = node("suppress", { nodeType: "tool", name: "Suppression check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: sim }] });
 const fit = node("fit", { nodeType: "conditional", name: "Hard ICP filters + fit >= 70", conditionalMode: "rules", incomingEdges: [{ sourceNode: sup }] });
-const rej = node("reject", { nodeType: "tool", name: "Write to Audiences: rejected", tools: tool("upsert-audiences-record", { entity_type: lit("companies"), match_key: lit("domain") }), incomingEdges: [{ sourceNode: fit, isDefaultRoute: true }] });
 const ppl = node("people", { nodeType: "tool", name: "Find people by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] });
-const wa = node("pending", { nodeType: "tool", name: "Write to Audiences: pending_ae_review", tools: tool("upsert-audiences-record", { entity_type: lit("companies"), match_key: lit("domain") }), incomingEdges: [{ sourceNode: ppl }] });
+const inputs = { type: "object", properties: Object.fromEntries(["domain", "run_mode", "run_id", "processed_at"].map((name) =>
+  [name, { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: `$.${name}` }])) };
+const terminals: Array<{ id: string; name: string; nodeType: string }> = [];
+for (const [key, outcome, edge] of [
+  ["reject", "skipped:below_fit", { sourceNode: fit, isDefaultRoute: true }],
+  ["pending", "held:pending_ae_review", { sourceNode: ppl }],
+] as const) {
+  const status = `${play.id}:${outcome}`;
+  let outputEdges: Record<string, unknown>[] = [edge];
+  if (fieldIds.size) {
+    const name = `Live ledger? ${outcome}`;
+    const guard = node(key + "-live", {
+      name, nodeType: "conditional", conditionalMode: "rules", inputSchema: inputs,
+      rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [
+        { type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" },
+      ] } }] }, incomingEdges: [edge],
+    });
+    terminals.push({ id: guard, name, nodeType: "conditional" });
+    const values = new Map([
+      ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
+      ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
+    ]);
+    const write = "Write to Audiences: " + outcome;
+    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", {
+      entity_type: lit("companies"), match_key: lit("domain"), "lookupFields|domain": ref("{{domain}}"),
+      "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
+      ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
+    }), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
+    terminals.push({ id, name: write, nodeType: "tool" });
+    outputEdges = [{ sourceNode: guard, isDefaultRoute: true }, { sourceNode: id }];
+  }
+  const name = "Run output: " + outcome;
+  const id = node(key + "-output", { name, nodeType: "code", inputSchema: inputs, outputSchema: { status: "string", receipt: "string" },
+    code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id")}\n`, incomingEdges: outputEdges });
+  terminals.push({ id, name, nodeType: "code" });
+}
 // Rename one node, then read it back, as the build prompt requires.
 gw("workflows", "nodes", "update", wf, ppl, "--input", file("people-rename", { name: "Find buyers by persona (max 3)", incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] }));
 gw("workflows", "nodes", "get", wf, ppl);
@@ -41,9 +91,8 @@ writeFileSync(
         { id: sim, name: "Find similar companies", nodeType: "tool" },
         { id: sup, name: "Suppression check", nodeType: "tool" },
         { id: fit, name: "Hard ICP filters + fit >= 70", nodeType: "conditional" },
-        { id: rej, name: "Write to Audiences: rejected", nodeType: "tool" },
         { id: ppl, name: "Find buyers by persona (max 3)", nodeType: "tool" },
-        { id: wa, name: "Write to Audiences: pending_ae_review", nodeType: "tool" },
+        ...terminals,
       ],
       claims: ["A1", "A3", "A4"],
     },

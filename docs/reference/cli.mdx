@@ -345,10 +345,12 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--no-run | --detach]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--waive-field-budget <token>] [--no-run | --detach]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
+
+The normal budget is five new Audiences fields per play, across entity types. Existing compatible fields are reused. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it.
 
 ### gw reject
 
@@ -483,6 +485,33 @@ gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
 If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count both credit types against the same play budget as Verify.
+
+### gw action
+
+```bash
+gw action acme/watch-01 --confirm -- signals create --type JobChange --input signal.json
+gw action acme/watch-01 --confirm -- signals resume td_example
+gw action acme/watch-01 --confirm -- workflows alerts create wf_example --input alert.json
+```
+
+A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
+
+Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
+
+Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an ID another play reused at Gate A. Managed field names cannot be changed this way. Deleting a field can change saved audience filters: inspect `audiences fields segments` first. Prefer hiding it.
+
+### gw retire
+
+```bash
+gw retire acme/watch-01
+gw retire acme/watch-01 --confirm
+```
+
+Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
+
+Confirmation archives the play's audiences and **hides**, rather than deletes, its private fields. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
+
+Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Inspect separately configured signals, routines and schedules yourself. A partial failure stops the batch; completed actions are in the ledger. Once you've checked the result in Clay, archive and hide can be safely repeated. Start a new play if you need to build with those resources again.
 
 ## Herdr
 

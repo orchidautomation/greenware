@@ -20,7 +20,7 @@ Closed-won accounts (domain, LinkedIn company id, industry, headcount, owner AE,
 Per seed: up to 25 candidates scored, qualified ones with up to 3 contacts and a review card.
 
 ## Destinations
-- Audiences: candidate accounts with status pending_ae_review and the reviewing AE
+- Audiences: candidate accounts with a shared status for pending AE review; the task carries the reviewing AE
 - Rep task to the seed's AE (approve/deny)
 
 ## Unknowns

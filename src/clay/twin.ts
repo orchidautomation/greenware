@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
@@ -33,7 +34,14 @@ const Workflow = z.object({
   snapshots: z.array(Snapshot).default([]),
   testRows: z.array(Row).default([]),
 });
-const State = z.object({ seq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}) });
+const Resource = z.looseObject({ id: z.string(), name: z.string(), entityType: z.string() });
+const Filter = z.record(z.string(), z.unknown());
+const Field = Resource.extend({ dataType: z.string(), hidden: z.boolean() });
+const Audience = Resource.extend({ filter: Filter, description: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
+const State = z.object({
+  seq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
+  fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
+});
 type State = z.infer<typeof State>;
 type Wf = z.infer<typeof Workflow>;
 type NodeT = z.infer<typeof NodeRec>;
@@ -124,6 +132,17 @@ function readInput(raw: string | undefined, cwd: string): unknown {
   const p = isAbsolute(t) ? t : resolve(cwd, t);
   return JSON.parse(readFileSync(p, "utf8"));
 }
+
+const resourceOptions = {
+  "entity-type": { type: "string" }, name: { type: "string" }, description: { type: "string" }, "data-type": { type: "string" },
+  filter: { type: "string" }, hidden: { type: "string" }, "include-system": { type: "boolean" },
+} as const;
+const resourceCommands: Record<string, string[]> = {
+  "audiences list": ["entity-type"], "audiences get": [], "audiences archive": [],
+  "audiences create": ["entity-type", "name", "description", "filter"], "audiences update": ["name", "description", "filter"],
+  "audiences fields list": ["entity-type", "filter", "include-system"], "audiences fields create": ["entity-type", "name", "data-type"],
+  "audiences fields update": ["entity-type", "hidden"], "audiences fields delete": ["entity-type"],
+};
 
 function edgesOf(n: NodeT): z.infer<typeof Edge>[] {
   const e = (n as Record<string, unknown>).incomingEdges;
@@ -247,12 +266,107 @@ export class ClayTwin {
     });
   }
 
+  private resource(key: string, args: string[], cwd: string, flags: string[]): TwinResult | null {
+    const unsupported = (why: string) => fail(80, "twin_unsupported", `Simulated Clay does not model ${why}`);
+    const invalid = (why: string) => fail(2, "validation_error", why);
+    let parsed;
+    try {
+      parsed = parseArgs({ args, options: resourceOptions, allowPositionals: true, tokens: true });
+    } catch (e) {
+      return unsupported(`${key} with those options: ${(e as Error).message}`);
+    }
+    const { values, positionals, tokens } = parsed;
+    const used = tokens.flatMap(t => t.kind === "option" ? [t.name] : []);
+    if (used.some(k => !flags.includes(k)) || new Set(used).size !== used.length) return unsupported(`${key} with those options`);
+    const takesId = / (get|update|archive|delete)$/.test(key);
+    if (positionals.length !== Number(takesId)) return invalid(`${key} expects ${takesId ? "one ID" : "no positional arguments"}`);
+    const entity = values["entity-type"];
+    if (key === "audiences fields list" && entity === "deals") return null;
+    if (flags.includes("entity-type") && entity !== "people" && entity !== "companies") {
+      return invalid(`Missing or invalid --entity-type for ${key}`);
+    }
+    const fieldCommand = key.startsWith("audiences fields ");
+    const fixtureDir = join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay");
+    const seeds = readJson(join(fixtureDir, fieldCommand ? "audiences_fields_list.json" : "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data;
+    const s = this.load();
+    const commit = (v: unknown) => { this.save(s); return ok(v); };
+    const [id] = positionals;
+    const seed = seeds.find(r => r.id === id && (!entity || r.entityType === entity));
+    const name = values.name;
+    if (key.endsWith(" create") && !name?.trim()) return invalid("--name is required");
+    if (fieldCommand) {
+      const fields = [...seeds, ...s.fields].filter(f => f !== null && f.entityType === entity);
+      if (key === "audiences fields list") {
+        const filter = values.filter;
+        if (filter !== undefined && !/^id=[\w,-]+$/.test(filter)) return unsupported(`field filter ${filter}`);
+        const ids = filter?.slice(3).split(",");
+        return ok({ data: fields.filter(f => f && (values["include-system"] || !f.isSystemField) && (!ids || ids.includes(f.id))) });
+      }
+      if (key === "audiences fields create") {
+        const dataType = values["data-type"] ?? "text";
+        if (!["text", "number", "email", "url", "date", "boolean"].includes(dataType)) return invalid(`Invalid data type: ${dataType}`);
+        let unique = name!;
+        for (let n = 2; fields.some(f => f?.name === unique); n++) unique = `${name} (${n})`;
+        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false };
+        s.fields.push(field);
+        return commit(field);
+      }
+      if (seed) return unsupported("changing a recorded field");
+      const index = s.fields.findIndex(f => f && f.id === id && f.entityType === entity);
+      const field = s.fields[index];
+      if (key === "audiences fields delete") {
+        if (!field) return ok({ ok: true });
+        if (s.audiences.some(a => a && a.entityType === entity && JSON.stringify(a.filter).includes(JSON.stringify(field.id)))) return unsupported("deleting a field referenced by a saved filter");
+        s.fields[index] = null;
+        return commit({ ok: true });
+      }
+      if (values.hidden !== "true" && values.hidden !== "false") return unsupported("field updates other than --hidden true|false");
+      if (!field) return fail(6, "not_found", `No ${entity} field with id ${id}`);
+      field.hidden = values.hidden === "true";
+      return commit({ ok: true });
+    }
+    if (key === "audiences list") {
+      const data = [...seeds, ...s.audiences.flatMap(a => a ? [{ id: a.id, name: a.name, entityType: a.entityType, description: a.description, createdAt: a.createdAt, updatedAt: a.updatedAt }] : [])].filter(a => a.entityType === entity);
+      if (data.length > 50) return unsupported("paginated audience inventory");
+      return ok({ data });
+    }
+    if (seed) {
+      if (key !== "audiences get") return unsupported("changing a recorded audience");
+      const get = readJson(join(fixtureDir, "audiences_get.json"), z.object({ stdout: Resource })).stdout;
+      return get.id === id ? ok(get) : unsupported(`reading the filter of recorded audience ${id}`);
+    }
+    const index = s.audiences.findIndex(a => a?.id === id);
+    const audience = s.audiences[index];
+    if (key === "audiences archive") {
+      if (!audience) return ok({ ok: true });
+      s.audiences[index] = null;
+      return commit({ ok: true });
+    }
+    if (takesId && !audience) return fail(6, "not_found", `No audience with id ${id}`);
+    if (key === "audiences get") return ok(audience);
+    let filter = audience?.filter;
+    if (values.filter !== undefined) {
+      try { filter = Filter.parse(readInput(values.filter, cwd)); }
+      catch { return invalid("--filter must contain a JSON object"); }
+    }
+    if (!filter) return invalid("--filter is required");
+    const now = new Date().toISOString();
+    if (audience) {
+      Object.assign(audience, { name: name ?? audience.name, description: values.description ?? audience.description, filter, updatedAt: now });
+      return commit(audience);
+    }
+    const created = { id: `audseg_twin_${s.audiences.length || "new"}`, name: name!, entityType: entity!, description: values.description ?? null, filter, createdAt: now, updatedAt: now };
+    s.audiences.push(created);
+    return commit(created);
+  }
+
   /** Simulate a `clay` call. Returns null when the twin has no model of the command (caller falls back to fixtures). */
-  exec(args: string[], cwd: string): TwinResult | null {
+  exec(args: string[], cwd: string, scenario = process.env.GW_SCENARIO): TwinResult | null {
     // Help is answered by clayx from the command list; the twin never runs a command for a help request.
     if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
     const path = commandPath(args);
     const key = path.join(" ");
+    if (Object.hasOwn(resourceCommands, key)) return scenario === "no-audiences" ? null : this.resource(key, args.slice(path.length), cwd, resourceCommands[key]!);
     const cat = twinCatalog();
     const pos0 = positionals(args, path.length);
     switch (key) {
@@ -285,7 +399,7 @@ export class ClayTwin {
     if (!key.startsWith("workflows") && !key.startsWith("approvals")) return null;
     const s = this.load();
     const pos = positionals(args, path.length);
-    const getWf = (id: string | undefined): Wf | TwinResult => (id && s.workflows[id]) || fail(6, "not_found", `No workflow with id ${id ?? "(missing)"}`);
+    const getWf = (id: string | undefined): Wf | TwinResult => id && Object.hasOwn(s.workflows, id) ? s.workflows[id]! : fail(6, "not_found", `No workflow with id ${id ?? "(missing)"}`);
     let input: unknown;
     try {
       input = readInput(flag(args, "input") ?? (key === "workflows test-data add" ? flag(args, "rows") : undefined), cwd);
@@ -331,6 +445,12 @@ export class ClayTwin {
       }
       case "workflows triggers list": {
         const id = flag(args, "workflow-id");
+        if (flag(args, "scope") === "live") {
+          if (!id || args.length !== path.length + 4) return null;
+          const w = getWf(id);
+          if ("exitCode" in w) return w;
+          return w.publishedSnapshotId === null && w.versions === 0 ? ok({ scope: "live", data: [] }) : null;
+        }
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
         return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ ...t, reactionSettings: { workflowId: w.id } }))) });
       }

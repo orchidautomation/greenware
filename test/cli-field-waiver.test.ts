@@ -1,0 +1,60 @@
+import { expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadApproval } from "../src/core/gates.ts";
+import { loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { loadSetup } from "../src/core/setup.ts";
+import { tempFactory } from "./helpers.ts";
+
+test("scripted twin: a person waives the reviewed field proposal, publishes, and confirms an independent action", () => {
+  const { f, cleanup } = tempFactory();
+  const gw = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+      env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
+    });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  try {
+    const ref = { client: "acme", id: "small" };
+    expect(gw("idea", "acme", "lookalikes off closed-won", "--id", "small").code).toBe(0);
+    expect(gw("answer", "small", "--defaults").code).toBe(0);
+    const path = join(playDir(f, ref), "prereqs.json");
+    const prereqs = JSON.parse(readFileSync(path, "utf8"));
+    const extra = Array.from({ length: 6 }, (_, i) => ({
+      entityType: "companies", name: `[GREENWARE] Exception ${i + 1}`, dataType: "text", purpose: "Reviewed routing key",
+    }));
+    writeFileSync(path, JSON.stringify({ ...prereqs, fields: [...prereqs.fields, ...extra], fieldBudgetRequest: "Six additional visible routing keys" }));
+    const approve = (...args: string[]) => gw("approve", "small", "--gate", "A", ...args);
+    const held = approve();
+    expect(held.code).not.toBe(0);
+    const token = /--waive-field-budget ([a-f0-9]+)/.exec(held.err)?.[1];
+    expect(token).toBeDefined();
+    expect(loadPlay(f, ref).status).toBe("gate");
+    expect(loadApproval(f, ref, "A")).toBeNull();
+    expect(approve("--waive-field-budget", token!).code).toBe(0);
+    const setup = loadSetup(f, ref)!;
+    expect(new Set(extra.map(({ name }) => setup.fields[name])).size).toBe(6);
+    expect(loadApproval(f, ref, "A")?.fieldBudgetWaiver?.token).toBe(token!);
+    const build = JSON.parse(readFileSync(join(playDir(f, ref), "build.json"), "utf8"));
+    const graph = gw("clay", "--client", "acme", "workflows", "graph", "get", build.workflowId, "--mode", "full");
+    expect(graph.code).toBe(0);
+    const nodes = JSON.parse(graph.out).nodes as Array<{ id: string; name: string; tools?: { inputMappingConfig: Record<string, unknown> }[]; incomingEdges: unknown[] }>;
+    const write = nodes.find((n) => n.name === "Write to Audiences: held:pending_ae_review")!;
+    const mapping = write.tools![0]!.inputMappingConfig;
+    expect(mapping[`recordFields|${setup.fields["[GREENWARE] Play Status"]}`]).toEqual({ type: "static", value: "small:held:pending_ae_review" });
+    expect(mapping["recordFields|selectedRecordFields"]).toMatchObject({ value: expect.arrayContaining(["audf_play", "audf_status", "audf_at", "audf_mode", "audf_receipt"]) });
+    expect(nodes.find((n) => n.name === "Run output: held:pending_ae_review")?.incomingEdges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ isDefaultRoute: true }), { sourceNode: write.id },
+    ]));
+    expect(gw("approve", "small", "--gate", "B").code).toBe(0);
+    expect(loadPlay(f, ref).status).toBe("done");
+    expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);
+    expect(gw("action", "small", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_demo"]}').out).toContain("Paused");
+    const heldCleanup = gw("retire", "small", "--confirm");
+    expect(heldCleanup.code).not.toBe(0);
+    expect(heldCleanup.err).toContain("Unpublish workflow");
+    expect(heldCleanup.err).toContain("No cleanup was performed");
+  } finally {
+    cleanup();
+  }
+}, 60_000);

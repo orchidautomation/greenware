@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
+import { planFieldBudget } from "./field-budget.ts";
 import { join } from "node:path";
 import type { z } from "zod";
 import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
@@ -237,7 +238,7 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
-export function validateStage(stage: StageId, dir: string, config: FactoryConfig): string[] {
+export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string): string[] {
   const errors: string[] = [];
   switch (stage) {
     case "decompose": {
@@ -280,7 +281,18 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "plan": {
       checkHeadings(dir, "plan.md", errors);
       checkFunctionReuse(dir, errors);
-      checkAudiencePlan(dir, errors, checkJson(dir, "prereqs.json", Prereqs, errors));
+      const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
+      checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs?.fields.length) {
+        try {
+          const { fresh, total } = planFieldBudget(dir, prereqs.fields, play);
+          if (fresh.length && total.length > config.maxNewFieldsPerPlay && !prereqs.fieldBudgetRequest) {
+            errors.push(`prereqs.json: field budget ${total.length}/${config.maxNewFieldsPerPlay} (${fresh.length} proposed new: ${fresh.join(", ")}). Reuse fields, or explain the exception in fieldBudgetRequest for a human Gate A waiver.`);
+          }
+        } catch (e) {
+          errors.push(`Cannot assess the field budget: ${(e as Error).message}`);
+        }
+      }
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), section));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
