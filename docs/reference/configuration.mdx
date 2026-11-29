@@ -159,6 +159,7 @@ clayConfigHome: .clay
 | `GW_RUNNER` | Override `runner` for this command: `headless`, `herdr` or `scripted` |
 | `GW_CLAY` | Override `clay` for this command: `live` or `twin` |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
+| `GW_TWIN_RUN_TICKS` | Twin only: how many later reads a new workflow run stays pending or running for (default 0, runs finish at once). The `runTicks` setting in `.greenware/twin/config.json` wins |
 | `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess |
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
 | `GREENWARE_STATE_DIR` | Per-user state: the remembered factory, the demo factory and the Clay CLI install (default `~/.greenware`) |
