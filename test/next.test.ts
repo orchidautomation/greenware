@@ -1,0 +1,102 @@
+import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { nextStep, renderNext } from "../src/core/next.ts";
+import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
+import type { PlayState, StageId } from "../src/core/schemas.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory | null = null;
+afterEach(() => {
+  t?.cleanup();
+  t = null;
+});
+
+function play(stage: StageId, status: PlayState["status"], message?: string, patch: Partial<PlayState> = {}): PlayState {
+  t ??= tempFactory();
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: `p-${Math.random().toString(36).slice(2, 8)}` });
+  return setStatus(t.f, savePlay(t.f, { ...p, stage, ...patch }), status, message);
+}
+
+test("ready: run it detached (headless), or let its Herdr tab run it", () => {
+  const p = play("decompose", "ready");
+  expect(nextStep(t!.f, p)).toEqual({ action: "run", command: `gw run acme/${p.id} --detach`, needsHuman: false, reason: "ready to run; stages take minutes, so detach and wait" });
+  t!.f.config.runner = "herdr";
+  expect(nextStep(t!.f, p)).toMatchObject({ action: "open_tab", command: `gw herdr open acme/${p.id}`, needsHuman: false });
+});
+
+test("running with nobody behind it is stale: retry recovers it", () => {
+  const p = play("research", "running", "Research (attempt 1)", { attempts: [{ stage: "research", attempt: 1, startedAt: new Date().toISOString(), errors: [], runner: "headless", owner: { pid: 999999, host: "elsewhere" } }] });
+  const n = nextStep(t!.f, p);
+  expect(n).toMatchObject({ action: "retry", command: `gw retry acme/${p.id}`, needsHuman: false });
+  expect(n.reason).toContain("the gw process running Research is gone");
+});
+
+test("Clarify waits on the user's answers and never suggests --defaults", () => {
+  const p = play("clarify", "waiting_human", "2 questions");
+  const n = nextStep(t!.f, p);
+  expect(n).toMatchObject({ action: "answer", command: `gw questions acme/${p.id}`, needsHuman: true });
+  expect(n.reason).toContain(`gw answer acme/${p.id} Qn`);
+  expect(JSON.stringify(n)).not.toContain("--defaults");
+});
+
+test("missing suppression lists are the user's to supply", () => {
+  const p = play("plan", "waiting_human", "lists");
+  const n = nextStep(t!.f, p);
+  expect(n).toMatchObject({ action: "supply_list", needsHuman: true });
+  expect(n.command).toBe("gw client suppression acme <name> --csv <file> --yes");
+});
+
+test("gates are the user's decision: review files, approve or reject; rulings go in --comment", () => {
+  const a = play("gate_a", "gate", "Gate A");
+  writeFileSync(join(playDir(t!.f, a), "plan.md"), "# Plan\n");
+  const n = nextStep(t!.f, a);
+  expect(n).toMatchObject({ action: "approve_gate", command: `gw approve acme/${a.id} --gate A`, needsHuman: true, review: ["plan.md"] });
+  expect(n.reason).toStartWith("Gate A is the user's decision");
+  expect(n.alternatives![0]).toMatchObject({ action: "reject_gate", command: `gw reject acme/${a.id} --gate A --comment "<their words>"`, needsHuman: true });
+
+  writeFileSync(join(playDir(t!.f, a), "needs-ruling.md"), "1. Which CRM field?\n");
+  const r = nextStep(t!.f, loadPlay(t!.f, a));
+  expect(r).toMatchObject({ action: "rule", command: `gw approve acme/${a.id} --gate A --comment "<the user's rulings>"`, needsHuman: true });
+  expect(r.review).toContain("needs-ruling.md");
+  expect(r.alternatives![0]!.command).toContain("--approve");
+
+  const b = play("gate_b", "gate", "Gate B");
+  const nb = nextStep(t!.f, b);
+  expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B`, needsHuman: true });
+  expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
+  expect(nb.reason).toContain("every unverified assertion");
+});
+
+test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-workflow, re-approve Gate A, else fix and retry", () => {
+  const v = play("verify", "manual", "A3 needs a person");
+  expect(nextStep(t!.f, v)).toMatchObject({ action: "accept_or_reopen", command: `gw accept acme/${v.id} --comment "<their words>"`, needsHuman: true });
+  expect(nextStep(t!.f, v).alternatives!.map((x) => x.command)).toEqual([`gw reopen acme/${v.id} --gate A --comment "<their ruling>" --approve`, `gw retry acme/${v.id}`]);
+
+  const d = play("decompose", "manual", "This reads as a one off search, not a workflow. Rephrase the idea or run it outside the factory.");
+  expect(nextStep(t!.f, d)).toMatchObject({ action: "reword", command: `gw idea acme "<new ask>"`, needsHuman: true });
+
+  const g = play("build", "blocked", "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
+  expect(nextStep(t!.f, g)).toMatchObject({ action: "approve_gate", needsHuman: true });
+
+  const b = play("research", "blocked", "Research: runner failed", {
+    attempts: [{ stage: "research", attempt: 1, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:00Z", outcome: "blocked", errors: ["claude exited 1: not logged in"], runner: "headless" }],
+  });
+  const nb = nextStep(t!.f, b);
+  expect(nb).toMatchObject({ action: "retry", command: `gw retry acme/${b.id}`, needsHuman: false, reason: "fix the cause first (claude exited 1: not logged in), then retry" });
+  expect(nb.alternatives![0]!.command).toBe(`gw logs acme/${b.id} --json`);
+});
+
+test("stopped needs the person's OK to resume; done has nothing to run", () => {
+  const s = play("plan", "stopped", "Stopped by sam: client paused");
+  expect(nextStep(t!.f, s)).toEqual({ action: "resume", command: `gw retry acme/${s.id}`, needsHuman: true, reason: "a person stopped it (client paused); resume only with their OK" });
+  const d = play("document", "done");
+  expect(nextStep(t!.f, d)).toMatchObject({ action: "none", command: null, needsHuman: false });
+  expect(renderNext(nextStep(t!.f, d))).toBe(`next: done; read deliverables/README.md; results: gw export acme/${d.id}`);
+});
+
+test("renderNext is one line: reason → command, alternatives after · or", () => {
+  expect(renderNext({ action: "approve_gate", command: "gw approve a/b --gate A", needsHuman: true, reason: "R", alternatives: [{ action: "reject_gate", command: "gw reject a/b --gate A", needsHuman: true, reason: "changes" }] })).toBe(
+    "next: R → gw approve a/b --gate A · or gw reject a/b --gate A (changes)",
+  );
+});

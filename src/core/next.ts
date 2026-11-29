@@ -1,0 +1,215 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { snapshotOf } from "./checks.ts";
+import { clientDir, type Factory } from "./factory.ts";
+import { hasPendingRulings, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
+import { stageDef } from "./pipeline.ts";
+import { playDir, refString } from "./play.ts";
+import type { PlayState } from "./schemas.ts";
+import { planSuppressionLists } from "./validate.ts";
+
+/**
+ * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>`, and
+ * `--json` output carries it as is. `needsHuman: true` means only a person can take the step (answers, a
+ * gate decision, a ruling): an agent asks the user and passes their words on, it never decides for them.
+ * `review` lists play-relative files the person should read first. Read-only: nothing here writes.
+ */
+export interface Next {
+  action: NextAction;
+  /** The command to run (placeholders in <angle brackets>), or null when there is nothing to run. */
+  command: string | null;
+  needsHuman: boolean;
+  reason: string;
+  /** Files in the play folder to review before deciding. */
+  review?: string[];
+  alternatives?: Next[];
+}
+
+export type NextAction =
+  | "run"
+  | "open_tab"
+  | "wait"
+  | "attend"
+  | "retry"
+  | "answer"
+  | "supply_list"
+  | "rule"
+  | "approve_gate"
+  | "reject_gate"
+  | "accept_or_reopen"
+  | "reopen"
+  | "reword"
+  | "logs"
+  | "resume"
+  | "none";
+
+const GATE_A_FILES = ["spec.md", "contract.json", "plan.md", "requirements.json"];
+const GATE_B_FILES = ["verification.md", "audit.md"];
+
+function existing(f: Factory, play: PlayState, files: string[]): string[] {
+  const dir = playDir(f, play);
+  return files.filter((x) => existsSync(join(dir, x)));
+}
+
+function cut(text: string, max = 300): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** The first error of the current stage's last attempt that ran to an outcome, else the status message. */
+function firstError(play: PlayState): string {
+  const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
+  return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
+}
+
+function missingLists(f: Factory, play: PlayState): string[] {
+  try {
+    const plan = readFileSync(join(playDir(f, play), "plan.md"), "utf8");
+    const saved = join(clientDir(f, play.client), "suppression");
+    return planSuppressionLists(plan).filter((n) => !existsSync(join(saved, `${n}.csv`)));
+  } catch {
+    return [];
+  }
+}
+
+function snapshotId(f: Factory, play: PlayState): string {
+  try {
+    return snapshotOf(f, play)?.snapshotId ?? "?";
+  } catch {
+    return "?";
+  }
+}
+
+export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
+  const ref = refString(play);
+  const title = stageDef(play.stage).title;
+  const herdr = f.config.runner === "herdr";
+  const msg = play.statusMessage ?? "";
+
+  switch (play.status) {
+    case "ready": {
+      const r = run ?? inspectRun(f, play);
+      if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `pid ${r.lease!.pid} on ${r.lease!.host} is advancing it` };
+      if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
+      const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
+      return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${interrupted}ready to run; stages take minutes, so detach and wait` };
+    }
+    case "running": {
+      const r = run ?? inspectRun(f, play);
+      if (r.state === "stale") {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: `the gw process running ${title} is gone (${r.reason}); retry recovers it` };
+      }
+      if (play.attention) {
+        return { action: "attend", command: herdr ? `gw herdr open ${ref}` : null, needsHuman: true, reason: `${title}'s agent needs the user: ${cut(play.attention)}` };
+      }
+      const open = openAttempt(play);
+      const since = open?.startedAt ?? r.lease?.startedAt ?? "?";
+      const who = r.lease ? ` (pid ${r.lease.pid} on ${r.lease.host})` : "";
+      return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `running ${title} since ${since}${who}` };
+    }
+    case "waiting_human": {
+      if (play.stage === "plan") {
+        const names = missingLists(f, play);
+        const name = names[0] ?? "<name>";
+        return {
+          action: "supply_list",
+          command: `gw client suppression ${play.client} ${name} --csv <file> --yes`,
+          needsHuman: true,
+          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV and their OK on what every play will exclude; saving the last one moves the play to Gate A`,
+        };
+      }
+      return {
+        action: "answer",
+        command: `gw questions ${ref}`,
+        needsHuman: true,
+        reason: `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
+      };
+    }
+    case "gate": {
+      const gate = stageDef(play.stage).gate ?? (play.stage === "gate_b" ? "B" : "A");
+      const reject: Next = {
+        action: "reject_gate",
+        command: `gw reject ${ref} --gate ${gate} --comment "<their words>"`,
+        needsHuman: true,
+        reason: gate === "A" ? "the user wants changes: back to Plan" : "the user wants changes: back to Build",
+      };
+      if (gate === "A") {
+        const pending = pendingRulings(f, play);
+        if (hasPendingRulings(pending)) {
+          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : ""].filter(Boolean).join(" and ");
+          return {
+            action: "rule",
+            command: `gw approve ${ref} --gate A --comment "<the user's rulings>"`,
+            needsHuman: true,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words`,
+            review: existing(f, play, [NEEDS_RULING, ...GATE_A_FILES]),
+            alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>" --approve`, needsHuman: true, reason: "replan with the rulings; approves the replan unless the planner raises something new" }],
+          };
+        }
+        return {
+          action: "approve_gate",
+          command: `gw approve ${ref} --gate A`,
+          needsHuman: true,
+          reason: "Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json",
+          review: existing(f, play, GATE_A_FILES),
+          alternatives: [reject],
+        };
+      }
+      return {
+        action: "approve_gate",
+        command: `gw approve ${ref} --gate B`,
+        needsHuman: true,
+        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them verification.md and audit.md, every unverified assertion included`,
+        review: existing(f, play, GATE_B_FILES),
+        alternatives: [reject],
+      };
+    }
+    case "manual":
+    case "blocked": {
+      if (play.status === "manual" && (play.stage === "verify" || play.stage === "audit")) {
+        return {
+          action: "accept_or_reopen",
+          command: `gw accept ${ref} --comment "<their words>"`,
+          needsHuman: true,
+          reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call`,
+          review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
+          alternatives: [
+            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>" --approve`, needsHuman: true, reason: "replan with their ruling" },
+            { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" },
+          ],
+        };
+      }
+      if (play.status === "manual" && play.stage === "decompose" && /not a workflow/.test(msg)) {
+        return { action: "reword", command: `gw idea ${play.client} "<new ask>"`, needsHuman: true, reason: `${cut(msg, 200)}; ask the user to reword it as a workflow` };
+      }
+      if (play.status === "blocked" && /Gate A approval is missing or .*changed/.test(msg)) {
+        return {
+          action: "approve_gate",
+          command: `gw reopen ${ref} --gate A --comment "<the user's ruling>"`,
+          needsHuman: true,
+          reason: "Gate A's approval is missing or no longer matches spec, contract and plan: the user reviews them again; reopening replans and stops at Gate A",
+          review: existing(f, play, GATE_A_FILES),
+        };
+      }
+      return {
+        action: "retry",
+        command: `gw retry ${ref}`,
+        needsHuman: false,
+        reason: `fix the cause first (${firstError(play)}), then retry`,
+        alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+      };
+    }
+    case "stopped":
+      return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)}); resume only with their OK` };
+    case "done":
+      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md; results: gw export ${ref}` };
+  }
+}
+
+/** `next: <reason> → <command> · or <command> (<reason>)`, one line. */
+export function renderNext(n: Next): string {
+  const head = n.command ? `${n.reason} → ${n.command}` : n.reason;
+  const alts = (n.alternatives ?? []).filter((a) => a.command).map((a) => ` · or ${a.command} (${a.reason})`);
+  return `next: ${head}${alts.join("")}`;
+}
