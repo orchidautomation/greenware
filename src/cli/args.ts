@@ -1,0 +1,271 @@
+/**
+ * Declarative argument parsing for `gw`. Every command (and `client`/`herdr` subcommand) declares the flags
+ * and positionals it takes in SPECS; anything else is a usage error (exit 2), never silently ignored.
+ *
+ * Rules: `--k=v` and `--k v` both work; a declared value flag always takes the next argument (even one that
+ * starts with `--`); `--` ends options; a single-value flag given twice is an error; integer flags must be
+ * positive integers; extra positionals are an error unless the command's last positional is free text,
+ * which collects the rest. A token that starts with `--` but whose name has a space (`"--no competitors"`)
+ * is text, not a flag. Inside free text, a single-dash token that isn't one of the command's short flags
+ * (`-n`, `-3`, `-`) is text too.
+ *
+ * To add a flag: add its name to the command's `boolean`, `value`, `int` or `repeatable` list. To add a
+ * command: add a SPECS entry. Reading a flag the spec doesn't declare throws (a programming error), so the
+ * spec cannot drift from what main.ts reads.
+ */
+import { FactoryError } from "../core/factory.ts";
+import { closest } from "./help.ts";
+
+/** A mistake in how gw was called (unknown flag, bad value, missing argument): exit 2. */
+export class UsageError extends FactoryError {}
+
+export interface CommandSpec {
+  /** Flags without a value (`--json`). */
+  boolean?: readonly string[];
+  /** Flags with one string value (`--comment "…"`). */
+  value?: readonly string[];
+  /** Flags with one positive-integer value (`--limit 10`). */
+  int?: readonly string[];
+  /** Value flags that may be given more than once (`--golden a --golden b`). */
+  repeatable?: readonly string[];
+  /** Single-dash short forms: `{ n: "n" }` makes `-n 5`, `-n5` and `-n=5` set `n`. */
+  short?: Readonly<Record<string, string>>;
+  /**
+   * Positional names, for messages (`<client>/<play>`). Missing ones are checked by the command (its own
+   * message names what to pass). With `rest`, the last name is free text that collects every remaining
+   * positional; `Parsed.text()` joins them.
+   */
+  positionals: readonly string[];
+  rest?: boolean;
+}
+
+const ADVANCE = ["no-run", "json", "detach"] as const;
+
+/** Keyed by command, or `command sub` for `client` and `herdr`. `--help`/`-h` are handled before parsing. */
+export const SPECS: Readonly<Record<string, CommandSpec>> = {
+  doctor: { boolean: ["fix"], positionals: [] },
+  start: { positionals: [] },
+  demo: { positionals: [] },
+  update: { boolean: ["check", "json"], positionals: ["vX.Y.Z"] },
+  upgrade: { boolean: ["check", "json"], positionals: ["vX.Y.Z"] },
+  version: { boolean: ["check", "json", "hook"], positionals: [] },
+  init: { value: ["runner", "clay"], boolean: ["remember"], positionals: ["folder"] },
+
+  "client add": { value: ["name", "domain", "workspace-id", "clay-config-home"], positionals: ["<id>"] },
+  "client research": { value: ["domain", "model"], boolean: ["skip-functions"], positionals: ["<id>"] },
+  "client login": { value: ["workspace"], boolean: ["yes"], positionals: ["<id>"] },
+  "client pin": { positionals: ["<id>"] },
+  "client functions": { value: ["model"], boolean: ["force"], positionals: ["<id>"] },
+  "client status": { boolean: ["json"], positionals: ["<id>"] },
+  "client refresh": { positionals: ["<id>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden"], positionals: ["<id>", "<key>"] },
+  "client standards": { boolean: ["accept"], positionals: ["<id>"] },
+  "client decide": { value: ["note"], positionals: ["<id>", "<key>", "<value>"], rest: true },
+  "client decisions": { positionals: ["<id>"] },
+  "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
+  "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
+  "client list": { boolean: ["json"], positionals: [] },
+
+  idea: { value: ["id"], boolean: [...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
+  run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
+  status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
+  show: { boolean: ["json"], positionals: ["<client>/<play>"] },
+  questions: { boolean: ["json"], positionals: ["<client>/<play>"] },
+  answer: { boolean: ["defaults", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
+  approve: { value: ["gate", "comment"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  reject: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
+  reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
+  accept: { value: ["comment"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  retry: { value: ["from"], boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
+  stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
+  logs: { int: ["n"], short: { n: "n" }, boolean: ["json"], positionals: ["<client>/<play>"] },
+  export: { value: ["status"], positionals: ["<client>/<play>"] },
+  board: { boolean: ["plain"], positionals: [] },
+  watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
+  models: { boolean: ["json"], positionals: [] },
+  // Accepted for S5, which implements it: block until the play stops moving.
+  wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
+
+  "herdr setup": { positionals: [] },
+  "herdr view": { positionals: [] },
+  "herdr open": { positionals: ["<client>/<play>"] },
+  "herdr open-pane": { positionals: ["<idea|inbox|gates|board|client>"] },
+  "herdr inbox": { positionals: [] },
+  "herdr gates": { positionals: [] },
+  "herdr idea": { positionals: [] },
+  "herdr client": { positionals: [] },
+  "herdr doctor": { positionals: [] },
+};
+
+/** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr"];
+
+/** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
+export function subcommands(cmd: string): string[] {
+  return Object.keys(SPECS)
+    .filter((k) => k.startsWith(`${cmd} `))
+    .map((k) => k.slice(cmd.length + 1));
+}
+
+export interface Parsed {
+  /** The command the spec was found under (`approve`, `client add`). */
+  command: string;
+  /** Positionals in order. With `rest`, the free-text tail is still split as typed; use text(). */
+  positional: string[];
+  bool(name: string): boolean;
+  str(name: string): string | undefined;
+  int(name: string): number | undefined;
+  list(name: string): string[];
+  /** The free-text positional and everything after it, joined with spaces ("" when absent). */
+  text(): string;
+}
+
+const FLAG_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+function kindOf(spec: CommandSpec, name: string): "boolean" | "value" | "int" | "repeatable" | null {
+  if (spec.boolean?.includes(name)) return "boolean";
+  if (spec.value?.includes(name)) return "value";
+  if (spec.int?.includes(name)) return "int";
+  if (spec.repeatable?.includes(name)) return "repeatable";
+  return null;
+}
+
+function allFlags(spec: CommandSpec): string[] {
+  return [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
+}
+
+function positiveInt(flag: string, v: string, command: string): number {
+  if (!/^[0-9]+$/.test(v) || Number(v) < 1 || !Number.isSafeInteger(Number(v))) {
+    throw new UsageError(`${flag} must be a positive whole number, got "${v}" (gw ${command})`);
+  }
+  return Number(v);
+}
+
+/**
+ * Parse `argv` (everything after the command word, and after the subcommand for `client`/`herdr`) against
+ * `spec`. `command` is used in messages (`gw approve`).
+ */
+export function parseArgs(command: string, spec: CommandSpec, argv: readonly string[]): Parsed {
+  const positional: string[] = [];
+  const values = new Map<string, string[]>();
+  const bools = new Set<string>();
+  const maxPos = spec.rest ? Infinity : spec.positionals.length;
+  const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
+
+  const set = (name: string, display: string, value: string | undefined) => {
+    const kind = kindOf(spec, name)!;
+    if (kind === "boolean") {
+      if (value !== undefined) throw new UsageError(`${display} takes no value (gw ${command})`);
+      bools.add(name);
+      return;
+    }
+    if (value === undefined) throw new UsageError(`${display} needs a value (gw ${command})`);
+    if (kind === "int") positiveInt(display, value, command);
+    const had = values.get(name) ?? [];
+    if (had.length && kind !== "repeatable") throw new UsageError(`${display} given twice (gw ${command}); pass it once`);
+    values.set(name, [...had, value]);
+  };
+
+  const unknown = (display: string, typed: string) => {
+    const names = allFlags(spec);
+    const near = closest(typed, names);
+    const hint = near ? ` (did you mean --${near}?)` : names.length ? ` (it takes ${names.map((n) => `--${n}`).join(", ")})` : " (it takes no flags)";
+    return new UsageError(`unknown flag ${display} for gw ${command}${hint}`);
+  };
+
+  const addPositional = (a: string) => {
+    positional.push(a);
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") {
+      for (const rest of argv.slice(i + 1)) addPositional(rest);
+      break;
+    }
+    if (a.startsWith("--")) {
+      const body = a.slice(2);
+      const eq = body.indexOf("=");
+      const name = eq >= 0 ? body.slice(0, eq) : body;
+      if (!FLAG_NAME.test(name)) {
+        addPositional(a); // "--no competitors": text, not a flag
+        continue;
+      }
+      if (!kindOf(spec, name)) throw unknown(`--${name}`, name);
+      if (eq >= 0) set(name, `--${name}`, body.slice(eq + 1));
+      else if (kindOf(spec, name) === "boolean") set(name, `--${name}`, undefined);
+      else {
+        if (i + 1 >= argv.length) throw new UsageError(`--${name} needs a value (gw ${command})`);
+        set(name, `--${name}`, argv[++i]!);
+      }
+      continue;
+    }
+    if (a.startsWith("-") && a.length > 1) {
+      const letter = a[1]!;
+      const long = spec.short?.[letter];
+      if (long) {
+        const tail = a.slice(2).replace(/^=/, "");
+        if (kindOf(spec, long) === "boolean") {
+          if (tail) throw new UsageError(`-${letter} takes no value (gw ${command})`);
+          set(long, `-${letter}`, undefined);
+        } else if (tail) set(long, `-${letter}`, tail);
+        else {
+          if (i + 1 >= argv.length) throw new UsageError(`-${letter} needs a value (gw ${command})`);
+          set(long, `-${letter}`, argv[++i]!);
+        }
+        continue;
+      }
+      // Inside free text a dash word is part of the text ("top -n 5 only"); elsewhere it is a mistyped flag.
+      if (inRest()) {
+        addPositional(a);
+        continue;
+      }
+      throw unknown(a, a.replace(/^-+/, ""));
+    }
+    addPositional(a);
+  }
+  if (positional.length > maxPos) throw extraPositionals(command, spec, positional.slice(maxPos));
+
+  const check = (name: string, kinds: string[]) => {
+    const k = kindOf(spec, name);
+    if (!k || !kinds.includes(k)) throw new Error(`gw ${command} reads --${name}, which its flag spec doesn't declare as ${kinds.join("/")} (src/cli/args.ts)`);
+  };
+  return {
+    command,
+    positional,
+    bool: (name) => (check(name, ["boolean"]), bools.has(name)),
+    str: (name) => (check(name, ["value"]), values.get(name)?.[0]),
+    int: (name) => {
+      check(name, ["int"]);
+      const v = values.get(name)?.[0];
+      return v === undefined ? undefined : Number(v);
+    },
+    list: (name) => (check(name, ["repeatable"]), values.get(name) ?? []),
+    text: () => {
+      if (!spec.rest) throw new Error(`gw ${command} has no free-text positional (src/cli/args.ts)`);
+      return positional.slice(spec.positionals.length - 1).join(" ").trim();
+    },
+  };
+}
+
+function extraPositionals(command: string, spec: CommandSpec, extras: string[]): UsageError {
+  const takes = spec.positionals.length ? `it takes ${spec.positionals.join(" ")}` : "it takes no arguments";
+  const comment = spec.value?.includes("comment") ? `; put free text in --comment "…"` : "";
+  return new UsageError(`unexpected argument ${extras.map((e) => JSON.stringify(e)).join(" ")} for gw ${command} (${takes}${comment})`);
+}
+
+/**
+ * Find the spec for `cmd` and parse its arguments. For `client`/`herdr` the first argument is the
+ * subcommand; an unknown one throws a UsageError built by `unknownSub`.
+ */
+export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (sub: string | undefined) => UsageError): Parsed {
+  if (SUBCOMMANDS.includes(cmd)) {
+    const [sub, ...rest] = argv;
+    const spec = sub === undefined ? undefined : SPECS[`${cmd} ${sub}`];
+    if (!spec) throw unknownSub(sub);
+    return parseArgs(`${cmd} ${sub}`, spec, rest);
+  }
+  const spec = SPECS[cmd];
+  if (!spec) throw new Error(`gw ${cmd} has no flag spec (src/cli/args.ts)`);
+  return parseArgs(cmd, spec, argv);
+}

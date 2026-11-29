@@ -39,6 +39,8 @@ function distance(a: string, b: string): number {
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
       d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // Two swapped letters (`jsno` → `json`) count as one edit.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
     }
   }
   return d[a.length]![b.length]!;
@@ -46,8 +48,13 @@ function distance(a: string, b: string): number {
 
 /** The command a typo most likely meant (`stauts` → `status`), or null when nothing is close. */
 export function suggestCommand(help: string, typed: string): string | null {
+  return closest(typed, commandNames(help));
+}
+
+/** The candidate closest to a typo (`commnet` → `comment`), or null when nothing is close. */
+export function closest(typed: string, candidates: readonly string[]): string | null {
   let best: { name: string; d: number } | null = null;
-  for (const name of commandNames(help)) {
+  for (const name of candidates) {
     const d = distance(typed, name);
     if (d <= Math.max(1, Math.floor(name.length / 3)) && (!best || d < best.d)) best = { name, d };
   }
