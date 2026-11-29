@@ -48,8 +48,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const path = join(clientDir(f, play.client), "ledger.jsonl");
   const receipts = new Map<string, string>();
   for (const line of (existsSync(path) ? readFileSync(path, "utf8") : "").split("\n").filter(Boolean)) {
-    const entry = JSON.parse(line) as { stage: string; play: string; testRuns?: { runId: string; rowId: string }[]; ts: string };
-    if (entry.stage === "verify" && entry.play === refString(play) && Date.parse(entry.ts) >= latest) {
+    const entry = JSON.parse(line) as { stage: string; operation?: string; play: string; testRuns?: { runId: string; rowId: string }[]; ts: string };
+    if ((entry.stage === "verify" || (entry.stage === "human" && entry.operation === "run")) && entry.play === refString(play) && Date.parse(entry.ts) >= latest) {
       for (const r of entry.testRuns ?? []) receipts.set(r.runId, r.rowId);
     }
   }

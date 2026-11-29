@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../core/factory.ts";
+import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
+import { liveRuns } from "../core/lease.ts";
 
 export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/greenware";
 
@@ -68,7 +69,23 @@ export function installKind(dir: string = PACKAGE_ROOT): InstallKind {
   return { kind: "development", label: `development checkout on ${branch} @ ${head}`, path: dir };
 }
 
+/**
+ * The plays a run is advancing right now, in the factory this `gw` would use. An update swaps the code in place,
+ * and a running engine and its stage agents read prompts and call `gw` from that folder, so it waits for them.
+ */
+export function updateBlockers(): string[] {
+  const root = findFactoryRoot();
+  return root ? liveRuns({ root }).map((r) => r.ref + " (pid " + r.lease.pid + " on " + r.lease.host + ", since " + r.lease.startedAt + ")") : [];
+}
+
 export function runUpdate(tag?: string): number {
+  const running = updateBlockers();
+  if (running.length) {
+    console.error(
+      `gw update: not while plays are running; the new code would replace what they run on:\n${running.map((r) => `  ${r}`).join("\n")}\nLet them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment "<why>"), then update again.`,
+    );
+    return 1;
+  }
   const plan = updatePlan(PACKAGE_ROOT, tag);
   if (!plan.ok) {
     console.error(`gw update: ${plan.reason}`);
@@ -82,6 +99,6 @@ export function runUpdate(tag?: string): number {
       return 1;
     }
   }
-  console.log("Done. Plays already running keep the code they started with; `gw version` shows the new one.");
+  console.log("Done. `gw version` shows the new one. Plays that were stopped or waiting at a gate use it from their next command; the release notes say what changes for plays in flight.");
   return 0;
 }

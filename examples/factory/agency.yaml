@@ -19,8 +19,6 @@ agents:
     strong: medium
     mid: medium
     plan: high
-  mcpStages:
-    - research               # web tools only where the stage can't build, spend or publish in Clay
 herdr:
   session: agency            # a named Herdr session for client work, apart from your personal one
   stageTimeoutMs: 2700000    # 45 minutes before the runner gives up on a stage pane

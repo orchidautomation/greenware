@@ -11,6 +11,34 @@ import { z } from "zod";
  */
 export class FactoryError extends Error {}
 
+/** A mistake in how gw was called or configured from the environment (unknown flag, bad value, mistyped override): exit 2. */
+export class UsageError extends FactoryError {
+  readonly code = "usage";
+}
+
+function distance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // Two swapped letters (`jsno` → `json`) count as one edit.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+/** The candidate closest to a typo (`commnet` → `comment`), or null when nothing is close. */
+export function closest(typed: string, candidates: readonly string[]): string | null {
+  let best: { name: string; d: number } | null = null;
+  for (const name of candidates) {
+    const d = distance(typed, name);
+    if (d <= Math.max(1, Math.floor(name.length / 3)) && (!best || d < best.d)) best = { name, d };
+  }
+  return best?.name ?? null;
+}
+
 /** zod issues as one line: "path.to.field: message; other: message". */
 export function zodIssues(e: z.ZodError): string {
   return e.issues

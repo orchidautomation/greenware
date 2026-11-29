@@ -52,6 +52,11 @@ You are one stage of Greenware, a factory for verified Clay workflows, saved aud
 | `workspace_mismatch`, `workspace_unpinned` | Wrong or unpinned Clay workspace (exit 78) | Stop. A person fixes the login; record it as a risk and don't work around it |
 | `workspace_check_unavailable` | Clay didn't answer the workspace check (exit 82; rate limit, network or timeout) | Nothing was sent. Wait a moment and retry the same command once; if it fails again, record it as a blocker, not a wrong workspace |
 | `budget_exhausted` | The play's credit cap is spent (exit 79) | Stop spending; record it in your artifact |
+| `budget_would_exceed` | The call's estimate (price × runs, with unfinished runs counted) could cross what is left of the cap (exit 79) | Run fewer rows, or stop and record what is untested. Never retry it unchanged |
+| `budget_unbounded` | The call can't be bounded: `--all`, `--record-ids`, a trigger without `--limit`, or no rows named (exit 79) | Retryable once bounded: name the rows or pass `--limit N` |
+| `budget_unverifiable` | Clay's runs couldn't be read or priced (rate limit, timeout, no estimate, a fan-out floor), so the ceiling can't be checked (exit 79) | Wait and retry once if it was a read error; otherwise record what is untested. Never work around it |
+| `approval_requires_person` | Clay holds a run for approval and Verify may not approve credit spend (exit 77) | Record the request id; a person runs `gw test-data <client>/<play> run --approve <aar_id>` |
+| `go_live_no_spend` | The go-live pass is in production mode; no test run, node test or seeding (exit 77) | Read back with `graph get` and `nodes get` only |
 | auth errors (exit 3) | Clay isn't signed in | Stop and record it as a risk |
 
 - Other Clay exit codes: 4 rate limit (wait and retry once), 5 network, 6 not found. Never retry a refused command unchanged.

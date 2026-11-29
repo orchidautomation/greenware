@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { isGateApproved, pendingRulings } from "../core/gates.ts";
-import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
+import { gateCreditWarning, planEstimate, stoppedOn } from "../core/checks.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -60,8 +60,13 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
   return [];
 }
 
-function credits(play: PlayState) {
-  return { estimated: play.spend.estimatedCredits === null ? null : Math.round(play.spend.estimatedCredits * 10) / 10, spent: Math.round(play.spend.actualCredits * 10) / 10 };
+function credits(f: Factory, play: PlayState) {
+  return {
+    estimated: play.spend.estimatedCredits === null ? null : Math.round(play.spend.estimatedCredits * 10) / 10,
+    planned: planEstimate(f, play)?.perRun ?? null,
+    spent: Math.round(play.spend.actualCredits * 10) / 10,
+    cap: f.config.maxCreditsPerPlay,
+  };
 }
 
 /** One compact `gw status --json` item. */
@@ -77,7 +82,7 @@ export function statusItem(f: Factory, play: PlayState) {
     statusMessage: play.statusMessage ?? null,
     updatedAt: play.updatedAt,
     ...(since ? { waitingSince: since } : {}),
-    credits: credits(play),
+    credits: credits(f, play),
     ...(play.status === "running" || r.state === "live" ? { run: runJson(play, r) } : {}),
     next: nextStep(f, play, r),
   };
@@ -124,7 +129,7 @@ export function showJson(f: Factory, play: PlayState) {
     ...(gateJson ? { gate: gateJson } : {}),
     lastAttempt: lastAttemptJson(play),
     run: runJson(play, r),
-    credits: credits(play),
+    credits: credits(f, play),
     buildLoops: play.buildLoops,
     next: nextStep(f, play, r),
   };

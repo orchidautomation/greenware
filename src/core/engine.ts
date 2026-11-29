@@ -50,6 +50,8 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const attempt = openAttempt(play);
   return {
     GW_HOME: f.root,
+    // A GW_CLIENT exported in the person's shell would otherwise reach the agent and make `gw clay` refuse a play of any other client.
+    GW_CLIENT: play.client,
     GW_PLAY: refString(play),
     GW_STAGE: play.stage,
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
@@ -562,6 +564,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       ...play.attempts,
       { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
     ],
+    ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);

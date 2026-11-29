@@ -11,6 +11,14 @@ import { dirname, join } from "node:path";
 
 const cache = new Map<string, Buffer>();
 
+/** Whether this factory has its signing secret yet; unlike `factorySecret`, asking never makes one. */
+export function hasFactorySecret(root: string): boolean {
+  return cache.has(root) || existsSync(join(root, ".greenware", "secret"));
+}
+
+export const MISSING_SECRET_HINT =
+  "its signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
+
 export function factorySecret(root: string): Buffer {
   const hit = cache.get(root);
   if (hit) return hit;

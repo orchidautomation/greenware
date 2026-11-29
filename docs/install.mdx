@@ -106,7 +106,7 @@ acme/lookalikes-01  ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   
 Everything the play wrote is in `plays/acme/lookalikes-01/`: `spec.md`, `contract.json`, `plan.md`, `workflow.mmd`, `verification.md`, `audit.md`, `deliverables/` and the rest.
 
 :::tip
-You can also switch an existing factory to the twin for one command with environment variables: `GW_RUNNER=scripted GW_CLAY=twin gw …`. They override `factory.yaml` without editing it.
+You can also switch an existing factory to the twin for one command with environment variables: `GW_RUNNER=scripted GW_CLAY=twin gw …`. They override `factory.yaml` without editing it, and only the exact values work: `GW_CLAY` is `live` or `twin`, `GW_RUNNER` is `headless`, `herdr` or `scripted`. Anything else (`TWIN`, `1`) stops the command with exit 2 instead of quietly staying live. `gw herdr setup` saves only `runner: herdr` to `factory.yaml`; a `GW_CLAY` set in your shell is never written into it.
 :::
 
 When you're ready for real agents, set `runner: headless` (each stage is a `claude -p` session under your own Claude Code login) or `runner: herdr`, and `clay: live` for your real workspace. Then [onboard a client](/guides/onboarding).
@@ -137,7 +137,7 @@ gw doctor
 ✓ client acme                twin mode (no Clay login needed)
 ```
 
-`gw doctor` requires the exact Clay CLI version recorded in [the command catalog](https://github.com/orchidautomation/greenware/blob/main/src/clay/commands.json) for live work. `gw doctor --fix` installs that version alongside Greenware when the CLI is missing or different. If you set `GW_CLAY_BIN`, it leaves that binary alone: point it at the matching CLI or unset it and rerun the fix. The fix also trusts the factory folder in Claude Code when stages run in Herdr panes.
+`gw doctor` requires the exact Clay CLI version recorded in [the command catalog](https://github.com/orchidautomation/greenware/blob/main/src/clay/commands.json) for live work. `gw doctor --fix` installs that version alongside Greenware when the CLI is missing or different. If you set `GW_CLAY_BIN`, it leaves that binary alone: point it at the matching CLI or unset it and rerun the fix. The fix also trusts the factory folder in Claude Code when stages run in Herdr panes. `gw doctor` also fails with `play signatures` when plays can't be run on this machine: a factory copied through git has no `.greenware/secret` (see [Your factory in git](/guides/factory-in-git)).
 
 The installer and `gw upgrade` rebuild the local command catalog and help reference from the installed CLI. They compare the result with the reviewed catalog before accepting it and fetch the pinned Clay plugin's skill files. Stage agents can read those files but can't edit or activate the plugin. Offline twin installs can skip this step with `GREENWARE_SKIP_CLAY=1`; agents can still use the bundled synthesis.
 
@@ -153,7 +153,7 @@ gw upgrade v0.10.0    # pin one
 gw version --check    # is a newer release out? installs nothing
 ```
 
-`gw upgrade` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` moves to `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. Plays already running keep the code they started with.
+`gw upgrade` moves everything to the newest release: an installed copy reruns the release's installer (which also refreshes the Claude Code and Herdr plugins); a clean checkout of `main` moves to `origin/main`. A development checkout (another branch, or uncommitted edits) is left for you to move. It refuses while any play has a live run and names those plays: a running engine and its stage agents read prompts and call `gw` from the folder an update replaces, so let the runs finish (`gw wait`) or stop them first. Plays that are waiting at a gate or stopped run nothing, so the update doesn't disturb them; their next command uses the new code, so read the release notes for anything that affects plays in flight.
 
 Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.
 
