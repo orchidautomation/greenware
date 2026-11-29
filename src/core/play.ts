@@ -37,7 +37,7 @@ export function resolveRef(f: Factory, text: string): PlayRef {
 }
 
 /** Every play folder (client/id) that has a state.json, without reading it. */
-function playDirs(f: Factory, client?: string): PlayRef[] {
+export function playDirs(f: Factory, client?: string): PlayRef[] {
   const root = join(f.root, "plays");
   const out: PlayRef[] = [];
   for (const c of client ? [client] : subdirs(root)) {

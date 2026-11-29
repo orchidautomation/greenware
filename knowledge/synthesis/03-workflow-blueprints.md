@@ -45,7 +45,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 3. **Gates are fixed.** (a) Dedupe and suppression come before any paid step. (b) A QA gate comes before any send: name, title, company, domain, LinkedIn ID and copy present, plus a copy lint, with a boolean `ready` set to true. (c) Get consent before any write or send outside Clay, before any publish, and before any test run that enrolls people.
 4. **Score with points, not vibes.** Use numeric points per signal and tiers from quartiles: send / manual review / nurture / exclude. One signal is weak evidence. Three correlated signals justify outreach.
 5. **Cheap models for volume, strong models for judgment.** Use code nodes for deterministic work, Classify for fixed labels, and a Claygent only where research or judgment is needed. Use BYO keys where the client holds them. Contact finding (Get Contacts / find people) is usually the main data-credit driver.
-6. **Close the loop.** Write scores, statuses, reasons and timestamps back to Audiences or the CRM so the next play starts from what this one learned.
+6. **Close the loop.** A card's “Write to Audiences” uses the five shared fields in `05-field-lessons.md` P1 for play bookkeeping. The cards' business attributes are outputs, not instructions to create columns: map to verified existing business fields when needed, or send the detail to a run output or approved CRM/Slack destination. Declare every necessary new field in `prereqs.json`. Never store drafts, loss records, payload previews or probe data in record fields.
 7. **Sample before scale.** Run `clay workflows estimate-credits` first, then test about 10 records, before any run over 100 records. Ask before spending 10% or more of the balance.
 
 ### 0.3 Universal contract assertions (QA checks these on every graph)
@@ -57,7 +57,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 - Every enroll node's `campaignId` resolves through `dynamic-fields` (active, workflow-fed sequence).
 - Each trigger has exactly one outgoing edge.
 - Runs started from webhooks carry an idempotency key.
-- The writeback stamps `last_play`, `last_play_at` and `reason` on every terminal path except hard-DQ ones.
+- A production ledger records the play id, composite status, timestamp, mode and run receipt in the shared fields; tests do not overwrite them.
 - A test run on real records shows the full path (`clay workflows runs get`) before hand-off.
 
 ---
@@ -84,7 +84,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 11. T1: F11 `route_owner` → CRM upsert with owner keyed on record ID → Slack alert or rep task (`call`, due the same day) → optional Message → F12 `qa_send_gate` → Enroll.
 12. T2: F12 → Enroll in the marketing/SDR sequence.
 13. DQ: CRM tag plus a self-serve or recorded-demo nurture. Never send silence.
-14. Write to Audiences on every path (tier, reasons, routed_to, routed_at).
+14. Stamp the shared ledger; keep the full routing decision and owner in the run output or assigned CRM task.
 
 ```mermaid
 flowchart LR
@@ -129,13 +129,13 @@ flowchart LR
 **Node graph**
 1. Trigger: audience_scheduled over "Closed-won last 45d".
 2. Tool: similarity search. Use Clay Search lookalikes (up to 15k seed companies, UI/Sculptor) or the catalog's find-similar-companies action. Optionally add a Claygent "name this company's top 5 direct competitors" for the competitor variant. Verify both in the catalog.
-3. Code: union, dedupe on domain, drop the seed itself and any company already surfaced (Audiences lookup on `lookalike_source`).
+3. Code: union, dedupe on domain, drop the seed and companies already surfaced (prior run receipts or approved CRM tasks).
 4. Repeat over candidates → F01 `resolve_company` → F02 `crm_account_match` → F03 `suppression_check` (customers, open opps, other reps' owned accounts, partners).
 5. Repeat → F04 `icp_fit_score`, with the client's hard filters (geography, headcount band, B2B software, etc.) done first in rules.
-6. Conditional: fit ≥ threshold → continue. Default → Write to Audiences (`lookalike_rejected`, reason).
+6. Conditional: fit ≥ threshold → continue. Default → stamp `<play>:skipped:below_fit` in the shared status field.
 7. Repeat → F07 `find_contacts_by_persona` (buying committee, max 3 per account).
 8. Code: assemble a review card (seed account, similarity reason, fit reasons, contacts).
-9. Write to Audiences: candidate account `status=pending_ae_review`, `review_owner=<seed AE>`.
+9. Stamp the shared ledger with `<play>:held:pending_ae_review`; put the AE assignment and details in the review task.
 10. Rep task (`email`) or Slack message to the seed's AE with an approve/deny instruction.
 11. **Approval re-entry:** an `audience_segment` trigger on "Lookalike approved". This is a second trigger, in the same workflow if the workspace allows it, otherwise a second workflow with user agreement. It runs F08 `email_waterfall` → F13 `draft_message` ("you look like <seed>" angle, no customer names without permission) → F12 QA → Enroll or AE rep task.
 
@@ -182,8 +182,8 @@ Tech-install changes have no built-in type. Use a `Custom` signal (app-only) or 
 
 **Node graph**
 1. Trigger (event or segment).
-2. Look up in Audiences: the account with all recent signal events, tier, owner, `last_play_at`.
-3. Code: stack score, counting distinct signal types in the window with recency decay and per-signal points. Add a cooldown check (`last_play_at` within 30 days → stop).
+2. Look up in Audiences: the account with all recent signal events, tier, owner, `[GREENWARE] Play At`.
+3. Code: stack score, counting distinct signal types in the window with recency decay and per-signal points. Add a cooldown check (`[GREENWARE] Play At` within 30 days → stop).
 4. Conditional (rules): stack ≥ threshold AND fit tier ∈ {T1, T2}. Default → Write to Audiences (heat, reasons). End.
 5. Code: map the signal to the target persona (JobPost "SDR" → VP Sales/RevOps; funding → CEO/CRO; new exec → that exec).
 6. F07 `find_contacts_by_persona` → F03 `suppression_check` → F08 `email_waterfall`.
@@ -191,7 +191,7 @@ Tech-install changes have no built-in type. Use a `Custom` signal (app-only) or 
 8. F13 `draft_message`, using one signal, one message and one reason.
 9. F12 QA gate.
 10. Conditional by owner: owned account → Slack review channel or rep task with the draft attached. Unowned → enroll in the signal sequence.
-11. Write to Audiences: `last_play=signal_outbound`, `last_play_at`, `signals_used`.
+11. Stamp the shared ledger. Record the signals used in the run output.
 
 ```mermaid
 flowchart LR
@@ -211,7 +211,7 @@ flowchart LR
 
 **Intake questions:** Which signals actually preceded the client's last 20 closed-won deals (map each signal to a play in one sentence before turning it on)? Signal weights and threshold. Window length (30 days by default). Persona per signal. Event-driven or stacked? Review step (Slack approval channel, or auto-enroll for unowned accounts)? Cooldown length. The watched audience and its size, which drives signal cost.
 
-**Gates:** Cooldown and suppression come before contact finding. QA before send. Signal creation is proposed, never silently created: signals start paused and spend only after `resume`.
+**Gates:** Cooldown and suppression come before contact finding. QA before send. Propose the signal and its watched cut in the handoff. A person runs `gw action <client>/<play> --confirm -- signals create …` to create it paused, inspects it, then separately confirms `signals resume <triggerDefinitionId>` when ready to spend. Publish never activates it.
 
 **Cost drivers and levers:** **Signal billing.** `JobPost`, `NewHire` and the intent types charge per record checked × cadence, so narrow the watched segment before slowing the cadence. `News` charges per result. Avoid duplicate signals on the same records. Contact finding happens only past the threshold. Claygent only for accounts past the threshold.
 
@@ -453,7 +453,7 @@ flowchart LR
    - **ooo** → parse the return date → delay until return + 2 days if within 45 days, otherwise the snooze path.
    - **unsubscribe** → suppression list + CRM do-not-contact. End.
 6. Referral branches → F13 draft ("{former contact} pointed me your way" / "I was previously in touch with …") → F12 QA → Enroll in the referral sequence.
-7. Write to Audiences on all paths: `reply_category`, `handled_at`.
+7. Record the reply category in the run output and use the shared status and timestamp on the record.
 
 ```mermaid
 flowchart LR
@@ -693,7 +693,7 @@ flowchart LR
 7. Conditional (rules), first match wins: vertical A, B, C → their branches. Otherwise headcount under 10 → "micro" branch. Otherwise competitor or replaceable tech detected (a code check on the tech stack) → "displacement" branch. Default → "catch-all".
 8. Per branch: Message node with that bucket's template (catch-all gets a Claygent-researched opener).
 9. Per branch: F12 QA → **Enroll node per sequence** (`campaignId` is static, so there are N enroll nodes).
-10. Merge → Write to Audiences (`campaign`, `bucket_reason`, `enrolled_at`).
+10. Merge → stamp the shared ledger; keep campaign and routing details in the run output.
 
 ```mermaid
 flowchart LR
@@ -782,18 +782,18 @@ flowchart LR
 This needs call transcripts or notes in Audiences (via the Gong or CRM connection).
 
 **Node graph**
-1. Trigger (analysis): closed-lost entry → Account Agent extracts `true_loss_reason`, `competitor`, `committee`, `product_gaps[]`, `timing_signals[]` and `reengage_likelihood` from the transcripts, using exact prospect language. Then Write to Audiences, and a CRM update of the loss fields keyed on the opp ID.
-2. Trigger (activation): weekly segment → Look up in Audiences (the loss record and new signals).
+1. Trigger (analysis): closed-lost entry → Account Agent extracts `true_loss_reason`, `competitor`, `committee`, `product_gaps[]`, `timing_signals[]` and `reengage_likelihood` from the transcripts, using exact prospect language. Keep the loss record in run outputs or the authorized CRM destination keyed by opportunity id. Audiences holds only the shared status and receipt.
+2. Trigger (activation): weekly segment → read the loss record by opportunity id from the CRM or run history, then check new signals.
 3. Code: timing match. Does any `product_gap` appear in the client's shipped-features list (an input)? Is a competitor renewal window within 60 days? Has there been funding or a champion move since the loss?
 4. Conditional: a timing match AND no cooldown → continue. Default → end.
 5. F11 owner (the original rep where still employed).
 6. Claygent: draft re-engagement copy that cites the original context and the specific change.
 7. F12 QA → rep task (email) for the original rep. No auto-send by default.
-8. Write to Audiences: `reengaged_at`, `trigger_used`.
+8. Stamp the shared ledger with the new outcome. Keep the trigger evidence in the run output.
 
 ```mermaid
 flowchart LR
-  T1[Segment entry: closed-lost] --> AA[Account Agent: transcript loss record] --> W1[Write to Audiences + CRM loss fields]
+  T1[Segment entry: closed-lost] --> AA[Account Agent: transcript loss record] --> W1[Run output or authorized CRM loss record]
   T2[Weekly segment: lost 3-18 mo] --> L[Look up loss record + signals]
   L --> TM[Code: timing match]
   TM --> G{Match and no cooldown?}
@@ -831,7 +831,7 @@ flowchart LR
 4. F02 CRM match (owner, opp status) + F04 fit.
 5. Code: fraud and abuse sanity check (usage pattern looks like a real business).
 6. Conditional (rules): PLG → Message node (nudge email or in-app via webhook out). Hybrid with a PCV gap ≥ threshold → F11 owner → Slack with the usage story + Enroll in the PQL sequence or a rep task. Churn risk → CSM task. Default → Write and end.
-7. Write to Audiences: `pql_status`, `motion`, `reason`.
+7. Stamp the shared status; keep the motion and explanation in the run output.
 
 ```mermaid
 flowchart LR

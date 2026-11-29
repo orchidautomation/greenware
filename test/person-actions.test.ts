@@ -40,9 +40,25 @@ test("a person separately confirms each supported action; no agent or Publish ca
   const entry = readEvents(t.f, ref).at(-1)!.data;
   expect(entry).toMatchObject({ confirmedBy: userInfo().username, args: ["signals", "create"], exitCode: 0 });
   expect(JSON.stringify(entry)).not.toContain("audseg_demo");
-  for (const cmd of ["signals update", "signals pause", "signals resume", "schedules create", "schedules update", "schedules delete", "workflows alerts create", "workflows alerts update", "workflows alerts subscribe", "routines create", "routines update", "workflows ensure-audience-writeback", "workflows groups publish-as-function"]) {
-    expect(runPersonAction(t.f, ref, cmd.split(" "), true).exitCode).toBe(0);
+  for (const cmd of [
+    ["signals", "update", "td_demo", "--name", "Watch"], ["signals", "pause", "td_demo"], ["signals", "resume", "td_demo"], ["signals", "delete", "td_demo"],
+    ["schedules", "create", "--input", "schedule.json"], ["schedules", "update", "schedule_demo", "--input", '{"status":"paused"}'], ["schedules", "delete", "schedule_demo"],
+    ["workflows", "alerts", "create", "wf_demo", "--input", "alert.json"], ["workflows", "alerts", "update", "wf_demo", "war_demo", "--input", '{"enabled":false}'],
+    ["workflows", "alerts", "subscribe", "wf_demo"], ["workflows", "alerts", "delete", "wf_demo", "war_demo"],
+    ["routines", "create", "workflow", "wf_demo", "--name", "Watch a company"], ["routines", "update", "workflow:wf_demo", "--name", "Updated watch"],
+    ["workflows", "ensure-audience-writeback", "wf_demo"], ["workflows", "groups", "publish-as-function", "wf_demo", "grp_demo"],
+  ]) {
+    expect(runPersonAction(t.f, ref, cmd, true).exitCode).toBe(0);
   }
+});
+
+test("an unverified or non-paused signal response is a failed action, not a create to retry", () => {
+  const ref = setup();
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, '"signals create") echo \'{"id":"td_demo","runStatus":"Active"}\';;');
+  const r = runPersonAction(t.f, ref, ["signals", "create", "--type", "News", "--input", "signal.json"], true);
+  expect(r.exitCode).toBe(2);
+  expect(r.stderr).toContain("Do not retry");
+  expect(readEvents(t.f, ref).at(-1)?.data.exitCode).toBe(2);
 });
 
 test("confirmation cannot cross workspaces or run from an engine session", () => {

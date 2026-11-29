@@ -1,1 +1,9 @@
-{"stdout":{"workspace":{"id":"ws_demo","name":"Demo Workspace (twin)"},"data":[{"id":"audf_customer","name":"Active Customer","entityType":"companies","dataType":"boolean"},{"id":"domain","name":"Domain","entityType":"companies","dataType":"url"}]}}
+{"stdout":{"workspace":{"id":"ws_demo","name":"Demo Workspace (twin)"},"data":[
+  {"id":"audf_customer","name":"Active Customer","entityType":"companies","dataType":"boolean"},
+  {"id":"domain","name":"Domain","entityType":"companies","dataType":"url"},
+  {"id":"audf_play","name":"[GREENWARE] Play","entityType":"companies","dataType":"text"},
+  {"id":"audf_status","name":"[GREENWARE] Play Status","entityType":"companies","dataType":"text"},
+  {"id":"audf_at","name":"[GREENWARE] Play At","entityType":"companies","dataType":"date"},
+  {"id":"audf_mode","name":"[GREENWARE] Play Mode","entityType":"companies","dataType":"text"},
+  {"id":"audf_receipt","name":"[GREENWARE] Play Receipt","entityType":"companies","dataType":"text"}
+]}}

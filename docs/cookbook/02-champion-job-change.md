@@ -57,7 +57,7 @@ With the standards above, Clarify should answer the customer, exclusion and cool
 
 ## What Gate A should show
 
-**The graph** follows the hold-now, release-later pattern (field lesson P1). Every exit writes exactly one ledger row, and outbound sits behind a kill switch that is OFF:
+**The graph** follows the hold-now, release-later pattern (field lesson P1). Every exit emits one run receipt, and outbound sits behind a kill switch that is OFF:
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
   DRAFT --> QA{QA gate}
   QA -- default --> L1
   QA -- ready --> KS{Kill switch ON?}
-  KS -- default: OFF --> HELD[Ledger: held + payload preview]
+  KS -- default: OFF --> HELD[Shared status: held + run receipt]
   KS -- ON --> TASK[Rep task to owner AE] --> L2[Ledger: queued + receipt]
 ```
 
@@ -82,9 +82,9 @@ Check, in this order:
 
 1. **Suppression before the first paid step**, on the union of every account that shares the new company's domain **or** company LinkedIn URL. Hold when the matches disagree (field lesson 11). Matching uses the registrable domain with a multi-part public suffix list, so `eu.lumenforge.example` matches `lumenforge.example` and `othercompany.co.uk` doesn't match `acme.co.uk` (lesson 13).
 2. **"Same company" compares the most recent current role by start date**, not any current role (lesson 14).
-3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** on `Outcome = held`. The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
+3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] Play Status=champions-01:held:kill_switch_off` (exact equality; not all holds). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON (lessons 4–6).
-5. **A `golive.md`**, if test runs write differently (a `test:` ledger prefix). The engine applies exactly those edits after Audit and before Gate B, so Gate B approves the production version (pattern P2).
+5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). The engine applies exactly those edits after Audit and before Gate B, so Gate B approves the production version (pattern P2).
 
 **The cost** is stated in data **and** action credits (lesson 1). For an 8-step paid path, the worst case is about 13.9 data and 22 total credits per person. The budget comes from construction, not a counter node (lesson 2): batch size × schedule × worst-case cost. A batch of 25 people a week at 22 credits is at most 550 a week. That fits a 600-a-month decision only if the batch is 6, so expect the planner to propose a batch of 6 or ask you to raise the budget. That ruling is yours, at Gate A.
 
@@ -96,16 +96,16 @@ Check, in this order:
 | `std:customer.definition`: company 2077 comes out excluded as a customer | golden record |
 | `std:reach.company.exclude`: company 5531 comes out excluded | golden record |
 | Zero duplicate person × new-account rows | deterministic (ledger) |
-| Every exit writes exactly one ledger row with outcome, reason and receipt | deterministic |
-| Test rows carry the `test:` marker and production ignores them | deterministic (lesson 9) |
+| Every exit emits a receipt; production updates the composite status and run id | deterministic |
+| Test runs record mode `test` in run outputs and leave live status and cooldown unchanged | deterministic (lesson 9) |
 | The published version has the kill switch OFF | deterministic |
 | 100% of drafts obey the usage-tier claim rule | holdout (champions) |
 
 ## What Verify proves
 
-Verify runs test rows through the draft and approves its own test runs when Clay returns `approval_required` (`gw clay approvals approve <aar_id>`, never `--always-allow`, lesson 8). It runs the golden records and checks the ledger.
+Verify runs test rows through the draft and approves its own test runs when Clay returns `approval_required` (`gw clay approvals approve <aar_id>`, never `--always-allow`, lesson 8). It runs the golden records, checks the run outputs, and confirms live ledger values are unchanged.
 
-What it can't prove is the end of the funnel. With about 1 in 20 people passing suppression (lesson 3), a 10-row test sample rarely gets anyone to the draft. That's why the first production batch is supervised: the switch is OFF, so every survivor lands on the HELD LIST with its payload preview, and you read them before anything reaches an AE. Expect weeks with zero output at small batches. That's the play working, not failing.
+What it can't prove is the end of the funnel. With about 1 in 20 people passing suppression (lesson 3), a 10-row test sample rarely gets anyone to the draft. That's why the first production batch is supervised: the switch is OFF, so every survivor lands on the HELD LIST, and you follow its `[GREENWARE] Play Receipt` to read the payload preview in the run output before anything reaches an AE. If other plays can concurrently process these records, release from a durable queue or run history instead: the shared ledger holds only the latest state. Expect weeks with zero output at small batches. That's the play working, not failing.
 
 ## The commands, in order
 
@@ -145,7 +145,7 @@ gw idea acme "champions-01: switch ON, add a second trigger on the HELD LIST to 
 | A promoted person shows as a job change | Old roles still marked current (lesson 14) | Compare the latest current role by start date |
 | Held rows never get picked up again | A batch audience trigger takes each member once per pass (lesson 4) | The release path is a separate trigger on the HELD LIST, added at switch-ON |
 | Adding the release trigger changed the first trigger's batch | Triggers on one node share one batch size (lesson 5) | Publish one trigger first; add the second in a later change |
-| Test rows are skipped in production | A test marked them processed (lesson 9) | `test:` marker, and an assertion that production ignores it |
+| Test rows are skipped in production | A test marked them processed (lesson 9) | Emit the test decision only in run outputs and assert live ledger values stay unchanged |
 
 ## Verification
 

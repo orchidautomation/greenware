@@ -2,6 +2,8 @@
 
 Write what "done" means *before* anything is planned or built. The contract is frozen at Gate A; only the Verify stage may mark assertions passed or failed.
 
+When the play needs an Audiences ledger, specify the shared latest-state fields in `05-field-lessons.md` P1. For held rows, test an exact play/outcome/reason filter and that test runs leave live holds and cooldown untouched. Evidence for drafts, payload previews, probe data and loss records comes from the run output or real destination, not per-play Audiences columns.
+
 1. Read `breakdown.md`, `questions.json`, `research.md`, the blueprint's acceptance criteria, and `04-factory-method.md` (spec and contract templates, verification design).
 2. Write `spec.md`:
    - `## Goal`: one paragraph: outcome, for whom, success metric.

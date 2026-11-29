@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { userInfo } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
@@ -34,7 +35,7 @@ export interface ClayCallOptions {
   client: ClientConfig;
   /** The stage making the call, or "human" for a person at the terminal (reads, plus [GREENWARE] segments). */
   stage: StageId | "human";
-  confirmedBy?: string;
+  personConfirmed?: true;
   play?: PlayRef;
   mode: "live" | "twin";
   scenario?: string;
@@ -187,11 +188,11 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
 
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
-    const simulated = new ClayTwin(o.factory.root).exec(args, process.cwd());
+    const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
+    const simulated = new ClayTwin(o.factory.root).exec(args, process.cwd(), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
-    const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const parts = argParts(args, path.length);
     const type = parts.flags.get("--entity-type");
     const field = parts.positionals[0];
@@ -252,6 +253,9 @@ function falseSuccess(path: string[], json: unknown): string | null {
   if (key === "signals create" && (json as { runStatus?: unknown } | null)?.runStatus !== "Paused") {
     return "Clay did not confirm a paused signal; inspect signals list before any further action. Do not retry the create.";
   }
+  if (["audiences archive", "audiences fields update", "audiences fields delete"].includes(key) && (json as { ok?: unknown } | null)?.ok !== true) {
+    return "Clay did not confirm success; inspect the resource before retrying";
+  }
   if (key === "workflows graph validate" && json && typeof json === "object" && (json as { valid?: unknown }).valid === false) {
     return "graph validate reported valid=false";
   }
@@ -267,8 +271,13 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
       arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
-  const auditArgs = o.confirmedBy ? r.classified.path : loggedArgs;
-  const confirmation = o.confirmedBy ? { confirmedBy: o.confirmedBy, argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex") } : {};
+  const auditArgs = o.personConfirmed ? r.classified.path : loggedArgs;
+  const target = args[r.classified.path.length];
+  const confirmation = o.personConfirmed ? {
+    confirmedBy: userInfo().username,
+    ...(target && /^(audseg|audf|td|wf)_[a-zA-Z0-9_-]+$/.test(target) ? { targetId: target } : {}),
+    argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
+  } : {};
   const entry = {
     ts: nowIso(),
     play: o.play ? refString(o.play) : null,
@@ -547,10 +556,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  if (o.confirmedBy !== undefined) {
-    const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || !o.confirmedBy.trim() || classified.cls !== "gated"
+  if (o.personConfirmed) {
+    const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || classified.cls !== "gated"
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
-      : personActionDenial(classified.path, args);
+      : personActionDenial(o.factory, o.play, classified.path, args);
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" ")))) {
     return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: CLASS_HINTS.gated });
@@ -744,6 +753,8 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
     createdAt: nowIso(),
     stage: o.stage,
     play: o.play ? refString(o.play) : null,
+    workspaceId: o.client.clayWorkspaceId ?? undefined,
+    mode: o.mode,
   });
 }
 

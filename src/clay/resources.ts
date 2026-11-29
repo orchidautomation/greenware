@@ -26,6 +26,8 @@ export interface FactoryResource {
   /** The stage that created it, "human" for `gw clay` at the terminal, or "gate_a" for an approved setup. */
   stage: string;
   play: string | null;
+  workspaceId?: string;
+  mode?: "live" | "twin";
 }
 
 export function resourcesPath(f: Factory, clientId: string): string {

@@ -1,0 +1,148 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx } from "../src/clay/clayx.ts";
+import { addResource, type ResourceKind } from "../src/clay/resources.ts";
+import { retirePlay, runPersonAction } from "../src/core/actions.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { writeJson } from "../src/core/fsutil.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { acquireLease } from "../src/core/lease.ts";
+import { createPlay, playDir, readEvents, refString, setStatus } from "../src/core/play.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+const original = process.env.GW_CLAY_BIN;
+afterEach(() => {
+  t?.cleanup();
+  if (original === undefined) delete process.env.GW_CLAY_BIN;
+  else process.env.GW_CLAY_BIN = original;
+});
+
+function setup(simulate = false) {
+  t = tempFactory();
+  const f = t.f;
+  const client = loadClient(f, "acme");
+  const play = createPlay(f, "acme", "watch companies", { id: "watch" });
+  const other = createPlay(f, "acme", "another play", { id: "other" });
+  const own = (kind: ResourceKind, id: string, name: string, owner: string | null = refString(play)) => addResource(f, client, {
+    kind, id, name, stage: "gate_a", play: owner, createdAt: "2026-01-01", entityType: "companies",
+  });
+  let privateField = "fld_private";
+  let privateAudience = "aud_watch";
+  if (simulate) {
+    const opts = { factory: f, client, stage: "gate_a" as const, play, mode: "twin" as const };
+    const field = clayx(["audiences", "fields", "create", "--entity-type", "companies", "--name", "[GREENWARE] Watch marker", "--data-type", "text"], opts);
+    const segment = clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] Watch", "--filter", '{"type":"GroupOp","combinationMode":"And","items":[]}'], opts);
+    expect([field.exitCode, segment.exitCode]).toEqual([0, 0]);
+    privateField = (field.json as { id: string }).id;
+    privateAudience = (segment.json as { id: string }).id;
+  } else {
+    own("audience", privateAudience, "[GREENWARE] Watch");
+    own("field", privateField, "[GREENWARE] Watch marker");
+  }
+  own("audience", "aud_other", "[GREENWARE] Another", refString(other));
+  own("field", "fld_shared", "[GREENWARE] Play Status");
+  own("field", "fld_reused", "[GREENWARE] Reused marker");
+  own("field", "fld_person", "[GREENWARE] Person-created", null);
+  writeJson(join(playDir(f, other), "setup.json"), signRecord(f.root, {
+    appliedAt: "2026-01-02", fields: { "[GREENWARE] Reused marker": "fld_reused" }, audiences: {}, records: {}, external: [],
+  }));
+  return { f, play, other, own, client, privateField, privateAudience };
+}
+
+test("gw retire previews the play's IDs, then archives and hides exactly the private ones", () => {
+  const { f, play, client, privateField, privateAudience } = setup(true);
+  const opts = { factory: f, client, play, stage: "build" as const, mode: "twin" as const };
+  const wf = clayx(["workflows", "create", "--name", "Watch"], opts).json as { id: string };
+  const cli = (args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+    env: { ...process.env, GW_HOME: f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1" },
+  });
+  expect(cli(["retire", "watch", "--confirm"]).stderr.toString()).toContain("Stop this play");
+  setStatus(f, play, "stopped", "finished with this play");
+  expect(cli(["action", "watch", "--", "signals", "pause", "td_demo", "--confirm"]).stderr.toString()).toContain("pass --confirm");
+  const action = cli(["action", "watch", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"segmentIds":["aud_watch"],"entityType":"CONTACT"}']);
+  expect(action.exitCode).toBe(0);
+  expect(JSON.parse(action.stdout.toString())).toMatchObject({ runStatus: "Paused" });
+  const preview = cli(["retire", "watch"]);
+  expect(preview.exitCode).toBe(0);
+  const lines = preview.stdout.toString();
+  expect(lines).toContain(`Keep unpublished workflow ${wf.id}`);
+  expect(lines).toContain("Preview only");
+  expect(lines).toContain("shared ledger field");
+  expect(lines).toContain("used by another play");
+  expect(lines).not.toContain("fld_person");
+  expect(lines).not.toContain("aud_other");
+  const writes = () => readEvents(f, play).filter((e) => e.type === "clay.call" && e.data.confirmedBy).map((e) => e.data.args);
+  expect(writes()).toEqual([["signals", "create"]]);
+  const result = cli(["retire", "watch", "--confirm"]);
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toContain("2 action(s)");
+  expect(writes()).toHaveLength(3);
+  expect(readEvents(f, play).at(-1)?.data.retirement).toMatchObject({ actions: expect.arrayContaining([
+    ["audiences", "archive", privateAudience], ["audiences", "fields", "update", privateField, "--entity-type", "companies", "--hidden", "true"],
+  ]) });
+  const fields = clayx(["audiences", "fields", "list", "--entity-type", "companies", "--include-system"], opts).json as { data: unknown[] };
+  expect(fields.data).toContainEqual(expect.objectContaining({ id: privateField, hidden: true }));
+  const segments = clayx(["audiences", "list", "--entity-type", "companies"], opts).json as { data: unknown[] };
+  expect(segments.data).not.toContainEqual(expect.objectContaining({ id: privateAudience }));
+  expect(existsSync(join(playDir(f, play), "state.json"))).toBe(true);
+});
+
+test("neither single-action cleanup nor bulk retirement may touch shared, reused or unowned resources", () => {
+  const { f, play, other } = setup();
+  const del = (id: string, entity = "companies") => runPersonAction(f, play, ["audiences", "fields", "delete", id, "--entity-type", entity], true);
+  expect(del("fld_shared").stderr).toContain("shared ledger field");
+  expect(del("fld_reused").stderr).toContain("used by another play");
+  expect(del("fld_person").stderr).toContain("not owned by this play");
+  expect(del("fld_private", "people").stderr).toContain("recorded entity type");
+  expect(runPersonAction(f, play, ["audiences", "archive", "aud_other"], true).stderr).toContain("not owned by this play");
+  const lock = acquireLease(f, play, "another-process");
+  if ("busy" in lock) throw new Error("test lease unexpectedly busy");
+  try {
+    expect(() => retirePlay(f, play, true)).toThrow("being run");
+  } finally {
+    lock.release();
+  }
+  writeFileSync(join(playDir(f, other), "setup.json"), "{}");
+  expect(() => retirePlay(f, play, true)).toThrow("Cannot verify setup.json");
+});
+
+test("published or unknown publication status blocks every cleanup write; no substitute delete", () => {
+  const { f, play, own } = setup();
+  f.config.clay = "live";
+  setStatus(f, play, "stopped");
+  own("workflow", "wf_watch", "Watch");
+  const calls = join(f.root, "clay-calls.txt");
+  for (const [reply, reason] of [
+    ['{"id":"wf_watch","publishedSnapshotId":"snap_live"}', "Unpublish workflow wf_watch in Clay first"],
+    ['{"id":"wf_watch"}', "Cannot verify publication status"],
+    ['{"id":"wf_watch","publishedSnapshotId":null}', "Remove the live trigger assignments"],
+  ] as const) {
+    process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"workflows get") echo '${reply}';;\n"workflows triggers") echo '{"scope":"live","data":[{"id":"trg_live"}]}';;`);
+    expect(() => retirePlay(f, play, true)).toThrow(reason);
+    expect(readFileSync(calls, "utf8")).not.toMatch(/audiences|workflows delete/);
+  }
+});
+
+test("retirement refuses registry entries created in a different workspace or mode", () => {
+  const { f, play, client } = setup();
+  setStatus(f, play, "stopped");
+  for (const provenance of [{ mode: "twin" as const, workspaceId: "elsewhere" }, { mode: "live" as const, workspaceId: "ws_demo" }]) {
+    addResource(f, client, { kind: "audience", id: "audseg_old", name: "[GREENWARE] Old", play: refString(play), stage: "research", createdAt: "2026-01-02", ...provenance });
+    expect(() => retirePlay(f, play, true)).toThrow("different workspace or Clay mode");
+  }
+  expect(readEvents(f, play).some((e) => e.data.confirmedBy)).toBe(false);
+});
+
+test("retirement stops on an unconfirmed Clay result; a retry only repeats idempotent cleanup", () => {
+  const { f, play } = setup();
+  f.config.clay = "live";
+  setStatus(f, play, "stopped");
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") echo \'{"ok":false}\';;');
+  expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped");
+  expect(readEvents(f, play).some((e) => e.data.retirement)).toBe(false);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive"|"audiences fields") echo \'{"ok":true}\';;');
+  expect(retirePlay(f, play, true).join(" ")).toContain("2 action(s)");
+  expect(runPersonAction(f, play, ["audiences", "fields", "delete", "fld_private", "--entity-type", "companies"], true).exitCode).toBe(0);
+});

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -239,6 +240,7 @@ const AudiencePrereq = z.object({
   path: ["query"],
 });
 export const Prereqs = z.object({
+  fieldBudgetRequest: z.string().trim().min(1).optional(),
   fields: z
     .array(
       z.object({
@@ -257,10 +259,20 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: z.enum(["build", "verify", "gate_b", "launch"]) }))
     .default([]),
 }).superRefine((p, ctx) => {
+  const fields = new Map<string, string>();
+  for (const [i, f] of p.fields.entries()) {
+    const k = fieldKey(f.entityType, f.name);
+    if (/\b(draft (subject|body|recipient|reviewer)|payload preview|loss record|probe (data|result|output))s?$/.test(f.name.toLowerCase().replace(/[_-]/g, " ").trim())) {
+      ctx.addIssue({ code: "custom", path: ["fields", i, "name"], message: "keep draft, payload, loss and probe details in run outputs or the approved destination, not record fields" });
+    }
+    const expected = SHARED_LEDGER_FIELDS.get(f.name) ?? fields.get(k);
+    if (expected && expected !== f.dataType) ctx.addIssue({ code: "custom", path: ["fields", i, "dataType"], message: `${k} requires data type ${expected}` });
+    fields.set(k, f.dataType);
+  }
   for (const [i, a] of p.audiences.entries()) {
     if (typeof a.filter !== "string") continue;
     const fieldName = /^field:(.+?)=/.exec(a.filter)?.[1];
-    if (!p.fields.some((field) => field.name === fieldName && field.entityType === a.entityType)) {
+    if (!fieldName || !fields.has(fieldKey(a.entityType, fieldName))) {
       ctx.addIssue({ code: "custom", path: ["audiences", i, "filter"], message: "the symbolic filter must use a field created by this plan on the same entity type" });
     } else if (a.role === "source" || a.role === "suppression") {
       ctx.addIssue({ code: "custom", path: ["audiences", i, "filter"], message: "a source or suppression cut needs a DSL query and a verified AST" });
@@ -344,6 +356,7 @@ export const Approval = z.object({
   comment: z.string().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
+  fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   mac: z.string().optional(),
 });
 export type Approval = z.infer<typeof Approval>;
@@ -410,6 +423,7 @@ export const FactoryConfig = z.object({
   maxBuildLoops: z.number().int().positive().default(3),
   /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
+  maxNewFieldsPerPlay: z.number().int().nonnegative().default(5),
   /**
    * Claude Code --model per tier (strong, mid), per agent stage (decompose, clarify, research, spec, plan,
    * build, verify, audit, document) or per agent outside the pipeline: onboarding (`gw client research`,
