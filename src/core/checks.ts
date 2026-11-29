@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { clayx, definitelyNotAccepted } from "../clay/clayx.ts";
 import { loadResources, workflowScope } from "../clay/resources.ts";
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
@@ -9,6 +9,7 @@ import { isGateApproved, loadApproval } from "./gates.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
+import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
@@ -283,7 +284,7 @@ function signSnapshot(f: Factory, s: Record<string, unknown>) {
 }
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
-const FunctionSubmission = z.object({ review: z.string(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
+const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
 type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
@@ -295,12 +296,17 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     return { ok: false, error: "The approved function build and verification must match the engine's tested group, workspace and mode; re-verify before publishing" };
   }
   const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
-  let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash };
+  let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
   if (existsSync(journal)) {
-    submission = readJson(journal, FunctionSubmission);
-    if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
-    if (!submission.receipt && !submission.requestId) return { ok: false, error: "A conversion was submitted without a confirmed receipt. Inspect the source group and approval requests in Clay; Greenware will not resubmit it." };
-  } else {
+    const prior = readJson(journal, FunctionSubmission);
+    if (!prior.receipt && !prior.requestId && !sameApproval(prior, approval)) rmSync(journal);
+    else {
+      submission = prior;
+      if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
+      if (!submission.receipt && !submission.requestId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "its submission has no confirmed receipt") };
+    }
+  }
+  if (!existsSync(journal)) {
     const build = readJson(join(dir, "build.json"), BuildRecord);
     if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
       return { ok: false, error: "The reviewed function group or its membership changed; re-verify before publishing" };
@@ -314,12 +320,16 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     });
     if (result.exitCode) {
       const id = approvalRequestId(result.stderr);
-      if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Inspect the group in Clay; no automatic resubmission.` };
+      if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
+        if (!definitelyNotAccepted(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
+        rmSync(journal);
+        return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+      }
       submission.requestId = id;
       writeJson(journal, submission);
     } else {
       submission.receipt = FunctionReceipt.safeParse(result.json).data;
-      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: "Clay did not confirm a new published function. Inspect the source group in Clay; no automatic resubmission." };
+      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "Clay did not confirm a new published function") };
       writeJson(journal, submission);
     }
   }
