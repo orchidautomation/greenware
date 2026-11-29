@@ -14,7 +14,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, answerQuestion, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
+import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema, STAGES } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -234,6 +234,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   say(`artifacts: ${ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"}`);
   const open = openQuestions(loadQuestions(f, ref));
   if (open.length) say(`open questions: ${open.map((q) => q.id).join(", ")}`);
+  const assumed = assumedAnswers(loadQuestions(f, ref));
+  const change = changeAssumed(play);
+  if (assumed.length && change) {
+    say("assumed answers (defaults and the agent's own answers; you typed none of these):");
+    for (const x of assumed) say(`  ${assumedLine(x)}`);
+    say(`  change one: ${change}`);
+  }
   if (play.stage === "gate_a") {
     say(`gate A approved: ${isGateApproved(f, ref, "A")}`);
     const pending = pendingRulings(f, ref);

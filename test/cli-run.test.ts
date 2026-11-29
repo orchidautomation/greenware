@@ -189,7 +189,8 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
-  expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
+  // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
+  expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
   expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A --waive-gold "<the user's reason>"`, needsHuman: true });
   expect(r.next.reason).toContain("Gate A is the user's decision");
   expect(r.next.review).toContain("plan.md");
@@ -197,6 +198,48 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const text = gw("show", ref).out;
   expect(text).toContain("next: Gate A is the user's decision");
   expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
+}, 60_000);
+
+test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A shows every assumed answer", () => {
+  const ref = queued();
+  const env = { GW_SCENARIO: "many-p0s" };
+  const ran = json(gwEnv(env, "run", ref, "--json").out);
+  expect(ran.to).toEqual({ stage: "clarify", status: "waiting_human", message: "8 questions waiting for you (Clarify round 1 of 2)" });
+  const qs = json(gwEnv(env, "questions", ref, "--json").out);
+  expect(qs.open).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"]);
+  expect(qs.questions.filter((x: { priority: string; status: string }) => x.priority === "P0" && x.status === "open")).toHaveLength(6);
+  const answered = json(gwEnv(env, "answer", ref, "--defaults", "--json").out);
+  expect(answered.to).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(answered.to.message).toContain("10 assumed answers to check");
+  expect(answered.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
+  const text = gwEnv(env, "show", ref).out;
+  expect(text).toContain("assumed answers (defaults and the agent's own answers; you typed none of these):");
+  expect(text).toContain("  Q3 [P0] Where do approved lookalikes go? assumed: A CSV export for the AE team (default)");
+  expect(text).toContain("  Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
+  expect(text).toContain("  Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
+  expect(text).toContain(`  change one: gw stop ${ref} --comment "change Qn" && gw answer ${ref} Qn "<your answer>" && gw retry ${ref} --from research`);
+  const shown = json(gwEnv(env, "show", ref, "--json").out);
+  expect(shown.assumed).toHaveLength(10);
+  expect(shown.assumed.find((x: { id: string }) => x.id === "Q10")).toEqual({
+    id: "Q10", priority: "P0", question: "What marks an opportunity as closed-won?", answer: "Opportunity stage = Closed Won (client CLAUDE.md, Systems)", by: "agent",
+    change: `gw stop ${ref} --comment "change Q10" && gw answer ${ref} Q10 "<your answer>" && gw retry ${ref} --from research`,
+  });
+  expect(shown.next.reason).toContain("and the 10 answers Clarify assumed");
+  const contract = () => readFileSync(join(root, "plays", "acme", "p-01", "contract.json"), "utf8");
+  expect(contract()).toContain("every lookalike scores 0.7 or higher");
+
+  // The change path Gate A prints: stop, answer, re-run from Research. The new answer reaches the contract.
+  expect(gwEnv(env, "answer", ref, "Q5", "0.85 or higher").code).toBe(1); // not while it waits at the gate
+  expect(gwEnv(env, "stop", ref, "--comment", "change Q5").code).toBe(0);
+  expect(gwEnv(env, "answer", ref, "Q5", "0.85 or higher").code).toBe(0);
+  const retried = json(gwEnv(env, "retry", ref, "--from", "research", "--json").out);
+  expect(retried.to).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(retried.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
+  expect(contract()).toContain("every lookalike scores 0.85 or higher");
+  expect(contract()).not.toContain("0.7 or higher");
+  const after = json(gwEnv(env, "show", ref, "--json").out);
+  expect(after.assumed.map((x: { id: string }) => x.id)).not.toContain("Q5");
+  expect(after.gate.approved).toBe(false);
 }, 60_000);
 
 test("--detach returns at once and gw wait then reports the play at Clarify (exit 0)", async () => {

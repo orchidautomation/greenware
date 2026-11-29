@@ -42,8 +42,10 @@ describe("AC1/AC2: idea to Gate A (scripted runner, twin Clay)", () => {
     for (const file of ["breakdown.md", "breakdown.json", "questions.json", "research.md", "spec.md", "contract.json", "plan.md", "workflow.mmd"]) {
       expect(existsSync(join(playDir(t.f, ref), file))).toBe(true);
     }
-    // Clarify ran exactly once: answering resumes without re-asking.
-    expect(play.attempts.filter((a) => a.stage === "clarify")).toHaveLength(1);
+    // Q1 was answered in the person's own words, so Clarify ran a second round to follow up on it (and asked nothing new).
+    expect(play.attempts.filter((a) => a.stage === "clarify").map((a) => a.outcome)).toEqual(["needs_clarification", "success"]);
+    expect(play.clarifyRounds).toBe(2);
+    expect(loadQuestions(t.f, ref)!.questions.find((x) => x.id === "Q1")!.answer).toBe("US only, 100-500 employees");
   });
 
   test("approving Gate A moves the play to a ready Build stage", async () => {

@@ -3,8 +3,8 @@
 schema: greenware.factory/v1
 runner: headless
 clay: live
-maxClarifyRounds: 2          # in the schema, but the engine doesn't read it yet
-maxQuestionsPerRound: 3      # Clarify may leave at most 3 open questions; it assumes the rest with defaults
+maxClarifyRounds: 1          # no follow-up round after you type answers; Research starts with them
+maxQuestionsPerRound: 3      # at most 3 open P1/P2 questions; Clarify assumes the rest (shown at Gate A). P0s are always asked
 maxStageAttempts: 2          # an invalid artifact gets one retry with the errors, then stops for you
 maxBuildLoops: 2             # Build → Verify/Audit → Build loops before the play stops for you
 maxCreditsPerPlay: 150       # hard ceiling on Clay credits a play may spend before Gate B (test runs)

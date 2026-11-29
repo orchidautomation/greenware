@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, setStatus } from "./play.ts";
-import { type Question, QuestionsFile } from "./schemas.ts";
+import { appendEvent, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -16,6 +16,72 @@ export function loadQuestions(f: Factory, ref: PlayRef): QuestionsFile | null {
 
 export function openQuestions(q: QuestionsFile | null): Question[] {
   return (q?.questions ?? []).filter((x) => x.status === "open");
+}
+
+/** Answers no person wrote: Clarify's assumed defaults, defaults a person took, and what the agent answered itself. */
+export function assumedAnswers(q: QuestionsFile | null): Question[] {
+  return (q?.questions ?? []).filter((x) => x.status === "assumed" || x.answeredBy === "agent");
+}
+
+export function assumedLine(x: Question): string {
+  return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
+}
+
+/**
+ * Where the person may replace an answer they didn't type: while Clarify waits on them, or once the play is
+ * stopped before Gate A is approved (then `gw retry --from research` re-runs Research, Spec and Plan on it).
+ */
+function canReplaceAnswers(play: PlayState): boolean {
+  if (play.stage === "clarify") return play.status === "waiting_human";
+  return play.status === "stopped" && ["research", "spec", "plan", "gate_a"].includes(play.stage);
+}
+
+/** How the person changes an assumed answer where the play is now, or null once it no longer can. */
+export function changeAssumed(play: PlayState, id = "Qn"): string | null {
+  const ref = refString(play);
+  const answer = `gw answer ${ref} ${id} "<your answer>"`;
+  if (play.stage === "clarify" && canReplaceAnswers(play)) return answer;
+  if (canReplaceAnswers(play)) return `${answer} && gw retry ${ref} --from research`;
+  if (play.stage === "gate_a" && play.status === "gate") return `gw stop ${ref} --comment "change ${id}" && ${answer} && gw retry ${ref} --from research`;
+  return null;
+}
+
+const ROUND_FILE = /^questions-round-(\d+)\.json$/;
+
+/** questions.json as the person left it when Clarify's latest follow-up round started (questions-round-<n>.json). */
+export function lastRound(dir: string): QuestionsFile | null {
+  const rounds = existsSync(dir) ? readdirSync(dir).flatMap((n) => ROUND_FILE.exec(n)?.[1] ?? []).map(Number) : [];
+  if (!rounds.length) return null;
+  const round = Math.max(...rounds);
+  return { ...readJson(join(dir, `questions-round-${round}.json`), QuestionsFile), round };
+}
+
+export function clearRounds(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const n of readdirSync(dir)) if (ROUND_FILE.test(n)) rmSync(join(dir, n), { force: true });
+}
+
+/** Questions the person answered in their own words since Clarify last ran. */
+export function newPersonAnswers(dir: string, q: QuestionsFile | null): Question[] {
+  const before = lastRound(dir);
+  return (q?.questions ?? []).filter((x) => x.answeredBy === "human" && before?.questions.find((b) => b.id === x.id)?.answeredBy !== "human");
+}
+
+/**
+ * Every attempt of a follow-up round starts from the answers the person gave, and a failed attempt leaves them
+ * in place: questions.json goes back to the round's snapshot.
+ */
+export function restoreFollowUpRound(f: Factory, play: PlayState): void {
+  const dir = playDir(f, play);
+  const snapshot = join(dir, `questions-round-${play.clarifyRounds}.json`);
+  if (play.clarifyRounds > 0 && existsSync(snapshot)) copyFileSync(snapshot, questionsPath(f, play));
+}
+
+/** Keep the answered round before Clarify follows up on it; the next round must carry every answer in it forward. */
+export function startFollowUpRound(f: Factory, play: PlayState): void {
+  const dir = playDir(f, play);
+  copyFileSync(questionsPath(f, play), join(dir, `questions-round-${play.clarifyRounds}.json`));
+  appendEvent(f, play, "note", { clarifyRound: play.clarifyRounds + 1, of: f.config.maxClarifyRounds, reason: "following up on your answers" }, "clarify");
 }
 
 /** Render questions.md so humans (and Herdr annotate) can read the round at a glance. */
@@ -36,7 +102,8 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
 }
 
 /**
- * Record a human answer (or accept the default with `answer = null`).
+ * Record a human answer (or accept the default with `answer = null`). Where canReplaceAnswers allows, the
+ * person may also replace an answer they didn't write (an assumed default or the agent's own answer).
  * When no open questions remain, the play becomes ready to continue.
  */
 export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null): QuestionsFile {
@@ -44,7 +111,13 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
   if (!q) throw new FactoryError("This play has no questions.");
   const item = q.questions.find((x) => x.id === id);
   if (!item) throw new FactoryError(`No question ${id}`);
-  if (item.status !== "open") throw new FactoryError(`${id} is already ${item.status}`);
+  if (item.status !== "open") {
+    const play = loadPlay(f, ref);
+    if (answer === null || item.answeredBy === "human" || !canReplaceAnswers(play)) {
+      const hint = item.answeredBy === "human" ? null : changeAssumed(play, id);
+      throw new FactoryError(`${id} is already ${item.status}${hint ? `; change it with ${hint}` : ""}`);
+    }
+  }
   if (answer === null) {
     item.status = "assumed";
     item.answer = item.default;

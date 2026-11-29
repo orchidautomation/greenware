@@ -4,8 +4,8 @@
 schema: greenware.factory/v1
 runner: headless
 clay: live
-maxClarifyRounds: 2
-maxQuestionsPerRound: 5
+maxClarifyRounds: 2          # a second round follows up on the answers you type
+maxQuestionsPerRound: 5      # P1/P2 questions a round; every P0 is asked
 maxStageAttempts: 2
 maxBuildLoops: 3
 maxCreditsPerPlay: 300       # careful about judgment, and about spend: raise it per play when you mean to

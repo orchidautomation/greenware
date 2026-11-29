@@ -1,0 +1,99 @@
+{
+  "round": 1,
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "Which hard ICP filters must every lookalike pass (geography, headcount band)?",
+      "why": "Hard filters run before any paid step and decide most of the cost.",
+      "default": "US + Canada, 50-1000 employees, B2B software",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q2",
+      "question": "How far back do closed-won seeds go?",
+      "why": "The seed window decides the source query.",
+      "default": "Last 45 days",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q3",
+      "question": "Where do approved lookalikes go?",
+      "why": "The destination decides the last node.",
+      "default": "A CSV export for the AE team",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q4",
+      "question": "What is the monthly credit ceiling for this play?",
+      "why": "The budget band decides batch size and schedule.",
+      "default": "300 credits a month",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q5",
+      "question": "Which similarity score must a lookalike reach?",
+      "why": "The threshold is a contract assertion.",
+      "default": "0.7 or higher",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q6",
+      "question": "Should existing customers be excluded?",
+      "why": "An exclusion adds a suppression step to the graph.",
+      "default": "Yes, exclude current customers",
+      "source": "human",
+      "priority": "P0",
+      "status": "open"
+    },
+    {
+      "id": "Q7",
+      "question": "Should each lookalike carry the seed account's name?",
+      "why": "Adds a column the AEs read.",
+      "default": "Yes",
+      "source": "human",
+      "priority": "P1",
+      "status": "open"
+    },
+    {
+      "id": "Q8",
+      "question": "How many lookalikes per seed at most?",
+      "why": "Caps the rows each seed produces.",
+      "default": "10",
+      "source": "human",
+      "priority": "P1",
+      "status": "open"
+    },
+    {
+      "id": "Q9",
+      "question": "Should company names in the output be normalized?",
+      "why": "Cosmetic; the CRM match uses the domain.",
+      "default": "Use Clay's normalized company name",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "answer": "Use Clay's normalized company name",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q10",
+      "question": "What marks an opportunity as closed-won?",
+      "why": "Seeds the whole workflow.",
+      "default": "Opportunity stage = Closed Won",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "answer": "Opportunity stage = Closed Won (client CLAUDE.md, Systems)",
+      "answeredBy": "agent"
+    }
+  ]
+}

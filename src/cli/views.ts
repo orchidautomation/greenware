@@ -11,7 +11,7 @@ import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
-import { loadQuestions, openQuestions } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayEvent, PlayState } from "../core/schemas.ts";
 
 /** Statuses where the play waits on someone; `waitingSince` is when it got there. */
@@ -117,6 +117,7 @@ export function showJson(f: Factory, play: PlayState) {
     reading: loadReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
+    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
     stoppedOn: stoppedOn(f, play),
     accepted: play.accepted ?? [],
     fixed: play.fixed ?? [],

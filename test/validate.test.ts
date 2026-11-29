@@ -46,6 +46,44 @@ test("clarify rejects an auto question left open and an answered question with n
   expect(errors).toContain("questions.json: Q2 is answered but has no answer");
 });
 
+const q = (id: string, priority: string, extra: Record<string, unknown> = {}) => ({ id, question: "q", why: "w", default: "d", source: "human", priority, status: "open", ...extra });
+
+test("clarify asks every P0: open P0s never count against the per-round limit", () => {
+  const d = stageDir("clarify");
+  const qs = [...Array.from({ length: 8 }, (_, i) => q(`Q${i + 1}`, "P0")), ...Array.from({ length: 5 }, (_, i) => q(`Q${i + 9}`, i % 2 ? "P1" : "P2"))];
+  writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 1, questions: qs }));
+  expect(validateStage("clarify", d, config)).toEqual([]);
+  writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 1, questions: [...qs, q("Q14", "P2")] }));
+  expect(validateStage("clarify", d, config)).toEqual([expect.stringContaining("6 open human questions at P1/P2; the limit per round is 5 (P0s are always asked")]);
+});
+
+test("clarify never assumes a P0 and never answers a human question for the person", () => {
+  const d = stageDir("clarify");
+  writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 1, questions: [
+    q("Q1", "P0", { source: "auto", status: "assumed", answer: "d", answeredBy: "default" }),
+    q("Q2", "P2", { source: "auto", status: "assumed", answer: "d", answeredBy: "default" }),
+    q("Q3", "P1", { status: "answered", answer: "yes", answeredBy: "human" }),
+  ] }));
+  const errors = validateStage("clarify", d, config);
+  expect(errors).toHaveLength(2);
+  expect(errors[0]).toContain("Q1 is a P0 you assumed; every P0 is asked");
+  expect(errors[1]).toContain("Q3 is a human question marked answered; only the person answers those");
+});
+
+test("a follow-up round keeps every answer the person gave and carries the next round number", () => {
+  const d = stageDir("clarify");
+  const answered = [q("Q1", "P0", { status: "answered", answer: "US only", answeredBy: "human" }), q("Q2", "P1", { status: "assumed", answer: "d", answeredBy: "default" })];
+  writeFileSync(join(d, "questions-round-1.json"), JSON.stringify({ round: 1, questions: answered }));
+  writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 2, questions: [...answered, q("Q3", "P0")] }));
+  expect(validateStage("clarify", d, config)).toEqual([]);
+  writeFileSync(join(d, "questions.json"), JSON.stringify({ round: 1, questions: [q("Q1", "P0", { status: "answered", answer: "US and Canada", answeredBy: "human" })] }));
+  expect(validateStage("clarify", d, config)).toEqual([
+    "questions.json: round is 1; this is round 2",
+    'questions.json: Q1 was answered by human in round 1 ("US only"); keep it exactly as it was',
+    'questions.json: Q2 was assumed by default in round 1 ("d"); keep it exactly as it was',
+  ]);
+});
+
 test("spec rejects a contract with pre-passed assertions or no holdout", () => {
   const d = stageDir("spec");
   writeFileSync(join(d, "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: "x/y", assertions: [

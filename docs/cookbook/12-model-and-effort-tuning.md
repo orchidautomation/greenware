@@ -45,7 +45,7 @@ agents:
 - **`agents.effort`** takes a tier or a stage id. Lower effort means less thinking per turn: faster and cheaper.
 - **One-off model overrides:** `gw client research <id> --model <m>` and `gw client functions <id> --model <m>` take a model for that run only.
 - **Fewer retries:** `maxStageAttempts` (default 2: one retry with the validation errors, then the play stops for you) and `maxBuildLoops` (default 3). Each retry or loop is a full stage run.
-- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open questions. Past the cap, `questions.json` fails validation, and Clarify has to assume the rest with defaults. `maxClarifyRounds` is in the schema, but the engine doesn't read it yet.
+- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open P1/P2 questions; past the cap, `questions.json` fails validation, so Clarify assumes the rest with their defaults and Gate A lists them. It never caps P0s: every question that changes the graph, an assertion, a destination or the budget is asked. `maxClarifyRounds: 1` saves the follow-up run Clarify otherwise makes after you type answers (the default is 2 rounds).
 
 Three v0.7.0 gotchas, all fixed in v0.8.0:
 
@@ -57,7 +57,7 @@ Three starting profiles are in [`examples/factory/`](https://github.com/orchidau
 
 | File | For | What it changes |
 |---|---|---|
-| `cheap.yaml` | SMB clients, exploratory plays | Sonnet on both tiers, low effort on mid stages except Verify, 3 questions a round, 2 build loops, 150-credit ceiling |
+| `cheap.yaml` | SMB clients, exploratory plays | Sonnet on both tiers, low effort on mid stages except Verify, 3 P1/P2 questions a round, 1 Clarify round, 2 build loops, 150-credit ceiling |
 | `careful.yaml` | Enterprise clients, plays that send or write | Opus on strong, high effort on Spec, Plan, Verify and Audit, 300-credit ceiling |
 | `agency.yaml` | Many clients in Herdr | High effort on Plan, a named Herdr session, 250-credit ceiling |
 

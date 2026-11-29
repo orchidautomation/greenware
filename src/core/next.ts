@@ -6,6 +6,7 @@ import { gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, NEEDS_RUL
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
+import { assumedAnswers, loadQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 import { planSuppressionLists } from "./validate.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -151,6 +152,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const gold = existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
         const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
         const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
+        const assumed = assumedAnswers(loadQuestions(f, play)).length;
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw stop, gw answer, then gw retry --from research` : "";
         const tableFlags = (loadPrereqs(playDir(f, play))?.existingTables ?? []).map((u) => ` --allow-table ${u}`).join("");
         const review = tableFlags ? [...GATE_A_FILES, "prereqs.json"] : GATE_A_FILES;
         if (hasPendingRulings(pending)) {
@@ -168,7 +171,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           action: "approve_gate",
           command: `gw approve ${ref} --gate A${tableFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json${goldNote}`,
+          reason: `Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json${assumedNote}${goldNote}`,
           review: existing(f, play, review),
           alternatives: [reject],
         };
