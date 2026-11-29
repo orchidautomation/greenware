@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
@@ -107,6 +107,7 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
  * When no open questions remain, the play becomes ready to continue.
  */
 export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null): QuestionsFile {
+  assertNotRetired(loadPlay(f, ref), "take answers");
   const q = loadQuestions(f, ref);
   if (!q) throw new FactoryError("This play has no questions.");
   const item = q.questions.find((x) => x.id === id);
@@ -135,6 +136,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
 }
 
 export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
+  assertNotRetired(loadPlay(f, ref), "take answers");
   const q = loadQuestions(f, ref);
   if (!q) throw new FactoryError("This play has no questions.");
   for (const x of openQuestions(q)) {
@@ -168,6 +170,7 @@ export const READING_QUESTION = "Is this reading of your idea right (what it doe
  */
 export function correctReading(f: Factory, ref: PlayRef, correction: string): QuestionsFile {
   const play = loadPlay(f, ref);
+  assertNotRetired(play, "take answers");
   if (play.stage !== "clarify" || play.status !== "waiting_human") {
     throw new FactoryError(
       `${ref.client}/${ref.id} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers. Later, reject at Gate A with the correction.`,

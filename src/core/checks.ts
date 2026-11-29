@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
-import { loadResources, workflowScope } from "../clay/resources.ts";
+import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
@@ -343,6 +343,10 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     writeJson(journal, submission);
   }
   const fn = submission.receipt.workflow;
+  addResource(f, loadClient(f, play.client), {
+    kind: "function", id: fn.id, name: fn.name, workflowId: snap.workflowId, createdAt: nowIso(), stage: "publish", play: refString(play),
+    workspaceId: target.workspaceId, mode: f.config.clay,
+  });
   const versions = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const history = (versions.json as { data?: { id: string }[] } | undefined)?.data;
   const published = clay(f, play, "publish", ["workflows", "get", fn.id]);

@@ -519,9 +519,13 @@ gw retire acme/watch-01 --confirm
 
 Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
 
-Confirmation archives the play's audiences and **hides**, rather than deletes, its private fields. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
+Confirmation archives the play's audiences, **hides**, rather than deletes, its private fields, pauses its signals and deletes its schedules. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
 
-Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Inspect separately configured signals, routines and schedules yourself. A partial failure stops the batch; completed actions are in the ledger. Once you've checked the result in Clay, archive and hide can be safely repeated. Start a new play if you need to build with those resources again.
+The registry lists every kind Greenware creates: audiences, fields, workflows, node groups, signals, schedules, alerts, routines and published functions, each recorded when Clay confirms it (including the ones `gw action` creates). Node groups and alerts stay with their workflow. The CLI can't remove a published function or a routine, so the preview and the final lines list them as still live. If a create timed out or answered something unreadable, the registry holds a pending entry; `gw retire` reads Clay back for the exact name, adopts the single match (or drops the entry when nothing exists) and stops when several match.
+
+**Retire is terminal.** Confirming sets the play to `retired` before the first change in Clay: `gw run`, `retry`, `reopen`, `accept`, `answer` and gate decisions refuse it, `gw show` and `gw status` show `retired`, and Herdr stops driving it. A failed or interrupted cleanup resumes with `gw retire <play> --confirm` again: resources already archived, hidden, paused or deleted are marked in the registry and skipped, and a resource Clay no longer has counts as done.
+
+Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Once you've checked the result in Clay, start a new play if you need to build with those resources again.
 
 ## Herdr
 

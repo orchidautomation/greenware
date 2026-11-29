@@ -77,14 +77,15 @@ test("gw retire previews the play's IDs, then archives and hides exactly the pri
   expect(writes()).toEqual([["signals", "create"]]);
   const result = cli(["retire", "watch", "--confirm"]);
   expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toContain("2 action(s)");
-  expect(writes()).toHaveLength(3);
+  expect(result.stdout.toString()).toContain("3 action(s)");
+  expect(writes()).toHaveLength(4);
   expect(readEvents(f, play).at(-1)?.data.retirement).toMatchObject({ actions: expect.arrayContaining([
-    ["audiences", "archive", privateAudience], ["audiences", "fields", "update", privateField, "--entity-type", "companies", "--hidden", "true"],
+    ["audiences", "archive", privateAudience], ["audiences", "fields", "update", privateField, "--entity-type", "companies", "--hidden", "true"], ["signals", "pause", "sig_twin_demo"],
   ]) });
-  const fields = clayx(["audiences", "fields", "list", "--entity-type", "companies", "--include-system"], opts).json as { data: unknown[] };
+  const human = { ...opts, stage: "human" as const };
+  const fields = clayx(["audiences", "fields", "list", "--entity-type", "companies", "--include-system"], human).json as { data: unknown[] };
   expect(fields.data).toContainEqual(expect.objectContaining({ id: privateField, hidden: true }));
-  const segments = clayx(["audiences", "list", "--entity-type", "companies"], opts).json as { data: unknown[] };
+  const segments = clayx(["audiences", "list", "--entity-type", "companies"], human).json as { data: unknown[] };
   expect(segments.data).not.toContainEqual(expect.objectContaining({ id: privateAudience }));
   expect(existsSync(join(playDir(f, play), "state.json"))).toBe(true);
 });
@@ -143,6 +144,8 @@ test("retirement stops on an unconfirmed Clay result; a retry only repeats idemp
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped");
   expect(readEvents(f, play).some((e) => e.data.retirement)).toBe(false);
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive"|"audiences fields") echo \'{"ok":true}\';;');
-  expect(retirePlay(f, play, true).join(" ")).toContain("2 action(s)");
+  const resumed = retirePlay(f, play, true).join(" ");
+  expect(resumed).toContain("Already retired: 1 resource(s)");
+  expect(resumed).toContain("1 action(s)");
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "fld_private", "--entity-type", "companies"], true).exitCode).toBe(0);
 });

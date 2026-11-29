@@ -172,7 +172,7 @@ acme is ready for plays: gw idea acme "<raw ask>"
 | File | What | Written by |
 | --- | --- | --- |
 | `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding) |
-| `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows), with the play and stage | clayx, at the moment Clay confirms it |
+| `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |

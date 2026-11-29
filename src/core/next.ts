@@ -235,6 +235,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     }
     case "stopped":
       return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)}); resume only with their OK` };
+    case "retired":
+      return { action: "none", command: null, needsHuman: false, reason: `retired: its Clay resources were cleaned up and nothing resumes it. Start a new play (gw idea ${play.client} "<idea>"); gw retire ${ref} --confirm finishes any cleanup still pending` };
     case "done":
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };

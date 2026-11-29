@@ -82,6 +82,8 @@ const FieldId = z.string().regex(/\S/);
 const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional() })) });
 const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataType: z.string().optional(), entityType: z.string().optional() });
 
+const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
+
 export class FieldBudgetError extends FactoryError {}
 
 export function applySetup(
@@ -216,9 +218,16 @@ export function applySetup(
           items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value, entityType: dp.entity }],
         };
       }
-      const id =
-        saved.get(entityType + ":" + a.name) ??
-        (call(["audiences", "create", "--entity-type", entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]) as { id: string }).id;
+      let id = saved.get(entityType + ":" + a.name);
+      if (!id) {
+        const created = CreatedAudience.safeParse(call(["audiences", "create", "--entity-type", entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]));
+        if (!created.success) throw new FactoryError(`Clay returned an invalid audience for ${JSON.stringify(a.name)}; Gate A is not approved. The create may have gone through: approve again to reuse it by name, or look for it in Clay.`);
+        const { name, entityType: createdType } = created.data;
+        if ((name !== undefined && name !== a.name) || (createdType !== undefined && createdType !== entityType)) {
+          throw new FactoryError(`Clay's created audience did not match ${JSON.stringify(a.name)} (${entityType}); Gate A is not approved.`);
+        }
+        id = created.data.id;
+      }
       saved.set(entityType + ":" + a.name, id);
       audiences[audienceKey(a)] = id;
     }

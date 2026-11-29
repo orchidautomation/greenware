@@ -56,6 +56,8 @@ export function attentionFor(play: PlayState, openCount: number): Attention {
       return { state: "idle", message: "done" };
     case "stopped":
       return { state: "idle", message: play.statusMessage ?? "stopped" };
+    case "retired":
+      return { state: "idle", message: play.statusMessage ?? "retired" };
   }
 }
 
