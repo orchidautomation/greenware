@@ -1,4 +1,7 @@
-# Research notes: the landscape behind Greenware
+---
+title: "Research landscape"
+description: "The research behind Greenware: Clay's developer surface, software-factory playbooks and practitioner patterns, with sources."
+---
 
 Compiled 2026-11-26 from web research, Clay's official repos and docs, and the ingested corpus in `knowledge/`. Items marked **[unverified]** came from snippets or vendor claims I could not confirm.
 

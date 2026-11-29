@@ -3,8 +3,6 @@ title: One factory, many clients
 description: An agency setup. One factory folder, one isolated Clay login and pinned workspace per client, per-client standards and decisions, and shared playbooks. When to split into several factories instead.
 ---
 
-# One factory, many clients
-
 **Verification:** verified on the twin for client setup, pinning, listing and per-client boards. Live Clay sign-in was not run (details at the bottom).
 
 An agency's risk isn't a bad workflow. It's a good workflow built in the wrong client's workspace. Greenware is built so that can't happen quietly: one client, one Clay login, one pinned workspace, asserted on every Clay call.

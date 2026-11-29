@@ -3,8 +3,6 @@ title: Closed-won lookalikes routed to AEs
 description: Weekly net-new accounts that look like recent wins, scored on ICP, with buyers found and the seed's AE approving before any email lookup. The pass/fail bar is a temporal backtest.
 ---
 
-# Closed-won lookalikes routed to AEs
-
 **Blueprint:** B02 closed-won lookalikes (`blueprints/lookalikes/`).
 **Verification:** verified on the twin, end to end (details at the bottom).
 

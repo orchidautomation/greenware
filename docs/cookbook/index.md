@@ -3,8 +3,6 @@ title: Cookbook
 description: Advanced Greenware recipes, end to end. Real GTM plays an expert would build, and the ways power users run the factory.
 ---
 
-# Cookbook
-
 These recipes show what experienced GTM engineers do with Greenware once the demo has run. Each one starts from the raw idea as you would type it after a client call. It then walks through the client setup the play needs, what Clarify will ask and good answers, what Gate A should show you, what Verify proves, the `gw` commands in order, the cost levers and the ways it goes wrong.
 
 Every company, domain and person in these pages is made up. The copy-paste assets the recipes use are in [`examples/`](https://github.com/orchidautomation/greenware/blob/main/examples/README.md).

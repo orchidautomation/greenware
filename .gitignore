@@ -15,3 +15,5 @@ node_modules/
 /plays/
 /clients/
 /factory.yaml
+# Vercel CLI link for the docs project (deployed from the repo root; see docs-site/README.md)
+.vercel/

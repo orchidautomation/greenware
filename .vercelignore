@@ -1,0 +1,21 @@
+# The docs project (greenware-docs) deploys from the repo root with Root Directory docs-site.
+# Leave out what the docs build never reads. Keep .git: the Ignored Build Step runs git diff.
+/.claude-plugin
+/.github
+/.agent-artifacts
+/assets
+/blueprints
+/claude-plugin
+/fixtures
+/herdr-plugin
+/knowledge
+/prompts
+/scripts
+/site
+/src
+/test
+/node_modules
+/docs-site/node_modules
+/docs-site/dist
+/docs-site/.blume
+/docs-site/.vercel

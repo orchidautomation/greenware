@@ -1,6 +1,9 @@
-# Greenware: concept
+---
+title: "Design brief"
+description: "The original concept for Greenware, written before the build: the thesis, why now, and the factory discipline it borrows."
+---
 
-**Status:** the original design brief, drafted 2026-11-26 before the build. Names, commands and stage numbers changed as Greenware was built; the README and `gw --help` describe the current system. This doc keeps the reasoning behind it.
+**Status:** the original design brief, drafted 2026-11-26 before the build. Names, commands and stage numbers changed as Greenware was built; the rest of these docs and `gw --help` describe the current system. This doc keeps the reasoning behind it.
 **One line:** a rough client brief goes in. A planned, cost-estimated, verified Clay build comes out, together with the client deliverables. You run it from Claude Code, and you are the person who signs off at two gates.
 
 ---
@@ -110,7 +113,7 @@ The Builder uses a mid-tier model. Decompose, Plan and Learn use strong models. 
 
 **Loop guards:** a cap of 3 Build-Verify iterations, a credit ceiling per play taken from Gate A, and wall-clock limits. Any of these stops the loop and escalates to a human with the current state written to disk.
 
-**Borrowed directly from the factory playbooks (sources in `01-research.md`):**
+**Borrowed directly from the factory playbooks (sources in the [research landscape](/background/research-landscape)):**
 - **Validation contract before the build** (Factory.ai Missions, Anthropic sprint contracts). The Architect writes `contract.json` with assertion IDs, for example `A3: persona precision ≥ 90% on gold/good_contacts.csv` and `A5: zero rows from existing customers`. The Builder can only mark an assertion passed with evidence attached. JSON is used because models edit it less freely than prose.
 - **Holdouts the builder never sees** (StrongDM scenarios). The `gold/` folder can be read by the Verifier agent and is denied to the Builder.
 - **Shadow mode for outside writes** (Vercel `dryRun`). A Clay test run executes every step for real, including CRM writes and sequence enrollment. Verify tests the nodes upstream of a write with `nodes test` and checks the payload the write *would* receive. A real write happens only after Gate B.
@@ -221,4 +224,4 @@ These findings come from the synthesis files in `knowledge/synthesis/`:
 4. Measure: brief-to-draft time, human minutes, verify pass rate, credits per qualified account and the delta against the hand-built version.
 5. Promote whatever was reusable into the function library and write the second blueprint with what you learned.
 
-See `01-research.md` for the landscape and sources, and `knowledge/README.md` for the ingested corpus and the synthesis files the agents read.
+See the [research landscape](/background/research-landscape) for the landscape and sources, and `knowledge/README.md` for the ingested corpus and the synthesis files the agents read.

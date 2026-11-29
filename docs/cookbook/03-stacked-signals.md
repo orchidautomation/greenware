@@ -3,8 +3,6 @@ title: Stacked signals with a heat threshold
 description: Act only when an account crosses a heat threshold of correlated buying signals in a rolling window. Points per signal, recency decay, a cooldown, and a backtest against the dates opportunities opened.
 ---
 
-# Stacked signals with a heat threshold
-
 **Blueprint:** B03 signal-based outbound, stacked shape.
 **Verification:** illustrative. The commands were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 

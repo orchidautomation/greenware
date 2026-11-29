@@ -3,8 +3,6 @@ title: Golden records and holdouts
 description: Two ways to keep a play honest. Golden records pin how specific companies must come out under a client standard, and every plan must map them. Holdouts are labeled data only the independent verifier can read.
 ---
 
-# Golden records and holdouts
-
 **Verification:** verified on the twin, including the failure case (details at the bottom).
 
 An agent can write a plan that reads well and a workflow that runs green on three test rows, and still send a customer into an outbound sequence. Greenware's answer is to make the expected outcome a fact the engine checks, not a judgment an agent makes. Two tools do that:

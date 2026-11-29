@@ -3,8 +3,6 @@ title: Headless in cron and CI
 description: Queue ideas overnight and find their questions waiting in the morning, answer from anywhere and let a schedule pick it up, post a digest of what needs you, and check your factory repo in CI.
 ---
 
-# Headless in cron and CI
-
 **Verification:** the scripts were run on the twin (with `GW_RUNNER=scripted`). Real cron, real headless `claude -p` stages and GitHub Actions were not run (details at the bottom).
 
 The headless runner runs each stage as `claude -p` under your own Claude Code login, with no terminal UI. That makes Greenware schedulable: nothing in a play needs you until it asks a question or reaches a gate, so a machine can do all the waiting.
@@ -54,7 +52,7 @@ The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. 
 
 ## The cron entries
 
-```cron
+```txt
 # Weekdays 06:00: overnight ideas get their questions by morning.
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.

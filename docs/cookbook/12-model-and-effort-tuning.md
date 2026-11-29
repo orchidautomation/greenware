@@ -3,8 +3,6 @@ title: Model and effort tuning
 description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The knobs in v0.7.0, the per-stage models and gw models coming in the next release, and how to measure what a play cost.
 ---
 
-# Model and effort tuning
-
 **Verification:** verified on the twin for v0.7.0's knobs, and against the open per-stage models PR (#17, head `918a69e`) for the next-release section (details at the bottom).
 
 A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
@@ -65,9 +63,9 @@ Three starting profiles are in [`examples/factory/`](https://github.com/orchidau
 
 Copy one over your `factory.yaml` and keep your own `runner` and `clay` lines. These settings are per factory, so clients that need different ones belong in different factories ([One factory, many clients](08-agency-many-clients.md#one-factory-or-several)).
 
-## New in the next release: per-stage models and `gw models`
+## Per-stage models and `gw models` (after v0.7.0)
 
-> **Not in v0.7.0.** This section describes [PR #17](https://github.com/orchidautomation/greenware/pull/17), open at the time of writing, as of its head `918a69e`. Until it ships, v0.7.0 silently drops any `models` key other than `strong` and `mid`.
+> **On `main`, not in the v0.7.0 release.** [PR #17](https://github.com/orchidautomation/greenware/pull/17) merged it; it ships in the next release. On v0.7.0, any `models` key other than `strong` and `mid` is silently dropped.
 
 `models` and `agents.effort` accept the same keys: a tier (`strong`, `mid`), any stage that runs an agent (`decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document`), or one of the three agents outside the pipeline: `onboarding` (`gw client research`), `shortlist` (`gw client functions`) and `maestro` (the Herdr play pane). An agent's own key wins over its tier's.
 
@@ -129,8 +127,8 @@ A tuning loop that works:
 |---|---|---|
 | A stage tuned to `low` keeps going `flawed` | Not enough thinking to produce a valid artifact | Put it back to its tier; check `runs` in the cost query |
 | Build loops 3 times on the same assertion | The contract or plan is the problem, not Build | Raise effort on Spec and Plan, or reopen Gate A with a ruling |
-| A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need the next release |
-| Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; the next release adds `onboarding` |
+| A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need the release after v0.7.0 |
+| Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; the release after it adds `onboarding` |
 | `costUsd` missing in the events | The scripted runner (twin) reports none; the figure comes from `claude -p`'s result | Measure with the headless runner |
 
 ## Verification
@@ -139,4 +137,6 @@ A tuning loop that works:
 
 **Verified against PR #17 head `918a69e`** (a `git archive` of the branch, run on a twin factory): `gw models` for each example file, the `document: haiku` output above, and the `verfy` error with exit 1.
 
-**Not run:** real headless stages, so no real `costUsd` and no measured savings; PR #17 after merge or release. Re-check this section when it ships.
+**Verified on `main` after PR #17 merged** (twin factory): `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `gw models` rows above (verify `agents.effort.verify`, document `haiku models.document`), and a `models.verfy` key exits 1 with the unknown-key message.
+
+**Not run:** real headless stages, so no real `costUsd` and no measured savings.

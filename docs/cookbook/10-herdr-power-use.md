@@ -3,8 +3,6 @@ title: Herdr power use
 description: Run the factory as a live terminal workspace. Clients as Herdr workspaces, plays as tabs, every stage a Claude Code pane you can watch or steer, a maestro to talk to, and keys for ideas, questions, gates and the board.
 ---
 
-# Herdr power use
-
 **Verification:** illustrative. `gw herdr doctor` was run against a twin factory; opening tabs and panes was not, to keep the test off a live Herdr session (details at the bottom).
 
 In Herdr, the factory stops being a list of commands and becomes a place. Every client is a workspace, every play a tab, and every stage a live Claude Code pane. Plays that need you turn up in Herdr's Agents sidebar as **blocked**, with the reason.

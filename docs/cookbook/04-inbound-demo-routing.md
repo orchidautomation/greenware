@@ -3,8 +3,6 @@ title: Inbound demo routing via webhook
 description: Turn every demo request into a resolved, scored, owned lead in under 5 minutes, with a next step for every lead, including the disqualified ones. Routing is scored against historical leads with known outcomes.
 ---
 
-# Inbound demo routing via webhook
-
 **Blueprint:** B01 inbound lead enrichment and routing.
 **Verification:** illustrative. The commands and the holdout import were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 

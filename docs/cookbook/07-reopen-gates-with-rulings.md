@@ -3,8 +3,6 @@ title: Reopening a gate with rulings
 description: Every way a person rules on a play after it starts. Approve with rulings, reject and approve the replan in one step, accept a Verify or Audit finding, and void a gate that already passed.
 ---
 
-# Reopening a gate with rulings
-
 **Verification:** verified on the twin, except `gw accept` (details at the bottom).
 
 Gates are where your judgment enters the play, and the engine keeps that judgment on the record. Every approval is a signed file holding a hash of the artifacts you reviewed. If those artifacts change afterwards, the approval no longer counts. Your rulings are written to the play's `feedback/` folder in your own words, and later stages must follow them where they differ from the plan.
