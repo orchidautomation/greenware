@@ -33,7 +33,7 @@ So `gw run acme/lookalikes-01` exits `0` when the play stops at questions or a g
 
 ## Output for scripts and agents
 
-`--json` prints JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `models`, `version`, `wait`, and on the commands that move a play (their result and where the play landed).
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
 
@@ -43,10 +43,13 @@ With the headless runner a stage takes minutes, and Build → Verify → Audit 1
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --detach
-started acme/lookalikes-01 (pid 48213) · log ~/factory/.greenware/logs/acme--lookalikes-01.log · next: gw wait acme/lookalikes-01
+started acme/lookalikes-01 (pid 48213) · log /home/me/factory/.greenware/logs/acme--lookalikes-01.log
+next: running in the background; wait for it (exit 124 means still running: wait again) → gw wait acme/lookalikes-01
 ```
 
-It makes the change in the foreground, starts `gw run <client>/<play>` in the background with its output in `.greenware/logs/<client>--<play>.log`, and exits `0`. Then wait for it with [`gw wait`](#gw-wait).
+It makes the change in the foreground, starts `gw run <client>/<play>` in the background with its output appended to `.greenware/logs/<client>--<play>.log`, and exits `0` once the run holds the play (at most about 3 seconds). If the run already finished in that time, it prints where the play landed instead, with the usual exit code. If the change leaves nothing to run (questions still open, for example), it just reports the play. Then wait for it with [`gw wait`](#gw-wait).
+
+A play-moving command running in your terminal that gets `SIGINT`, `SIGTERM` or `SIGHUP` (Ctrl-C, a closed terminal, a caller's timeout) stops the stage agent, records the attempt as `interrupted`, leaves the play `ready`, prints `interrupted <client>/<play>; gw retry <client>/<play> resumes` and exits `128+n` (`143` for `SIGTERM`).
 
 Only one process runs a play at a time: a run holds a lease on it (`.greenware/locks/<client>--<play>.lock`, with a heartbeat). A second driver exits `4` instead of starting. If the process running a play dies (a killed terminal, a timed-out caller, a reboot), the play still says `running`, and `gw show` reports the run as interrupted. `gw retry <client>/<play>` recovers it: it closes the dead attempt as `interrupted` (which doesn't count against the retry budget) and runs the stage again.
 
@@ -122,7 +125,7 @@ Prints just that command's usage, for example `gw help client login`. A mistyped
 ### gw models
 
 ```bash
-gw models
+gw models [--json]
 ```
 
 The model and effort every agent runs with, and which `factory.yaml` key set each. See [models and effort](/reference/configuration#models-and-effort).
@@ -180,7 +183,7 @@ Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: whic
 gw client status <id> [--json]
 ```
 
-The onboarding checklist: what's done, what's missing, and the next command for each.
+The onboarding checklist: what's done, what's missing, and the next command for each. `--json`: `{client, ready, items:[{key, title, required, state, detail, next:{command, needsHuman, reason}}], next}`; `needsHuman` is `false` only for `research`, `refresh` and `functions`, which an agent can run on its own.
 
 ### gw client refresh
 
@@ -296,10 +299,10 @@ The board as text: plays × stages and what each is waiting on. `--watch` redraw
 `--json` prints a JSON array with one compact item per play, for example:
 
 ```json
-[{"ref":"acme/lookalikes-01","client":"acme","id":"lookalikes-01","stage":"gate_a","status":"gate","statusMessage":"Waiting at Gate A","updatedAt":"2026-11-29T15:02:11Z","waitingSince":"2026-11-29T15:02:11Z","credits":{"estimated":140,"spent":0},"next":{"action":"gate","command":"gw approve acme/lookalikes-01 --gate A","needsHuman":true,"reason":"Gate A is your decision: review the spec, contract and plan"}}]
+[{"ref":"acme/lookalikes-01","client":"acme","id":"lookalikes-01","stage":"gate_a","status":"gate","statusMessage":"Gate A: review spec, contract and plan, then approve or reject","updatedAt":"2026-11-29T15:02:11Z","waitingSince":"2026-11-29T15:02:11Z","credits":{"estimated":140,"spent":0},"next":{"action":"approve_gate","command":"gw approve acme/lookalikes-01 --gate A","needsHuman":true,"reason":"Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json","review":["spec.md","contract.json","plan.md","requirements.json"],"alternatives":[{"action":"reject_gate","command":"gw reject acme/lookalikes-01 --gate A --comment \"<their words>\"","needsHuman":true,"reason":"the user wants changes: back to Plan"}]}}]
 ```
 
-`driver` appears while a process is running the play. `--full` prints every play's full state instead (attempts, budgets and the rest), the shape `--json` printed in earlier releases.
+`run` (`{state, pid?, host?, since?, reason}`) appears while a play is `running` or a process holds it; `state` is `live`, or `stale` when nobody is running it any more. `--full` prints every play's full state instead (attempts, budgets and the rest), the shape `--json` printed in earlier releases. A play folder that can't be read is named on stderr and the command exits `1`, after printing the rest.
 
 ```txt
 PLAY                DEC CLA RES SPC PLN A   BLD VER AUD B   PUB DOC  STATUS
@@ -312,7 +315,7 @@ acme/lookalikes-01  ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   
 gw show <client>/<play> [--json]
 ```
 
-State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, gate status and pending rulings, credits, and the next step. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it).
+State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, gate status and pending rulings, credits, and the next step. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). When the last attempt failed, its errors print in full. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, gate?:{id, approved, needsRuling, blocked}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, buildLoops, next}`.
 
 ### gw questions
 
@@ -320,7 +323,7 @@ State, the idea and how the agent read it, the blueprint, the folder, which arti
 gw questions <client>/<play> [--json]
 ```
 
-How the agent read your idea, and every question with its priority, status, default, why it matters, and answer.
+How the agent read your idea, and every question with its priority, status, default, why it matters, and answer. `--json`: `{ref, reading, open:[ids], questions:[{id, priority, status, question, why, default, answer, answeredBy}], next}`.
 
 ### gw answer
 
@@ -368,7 +371,7 @@ Voids a passed gate from a `blocked` or `manual` play: back to Plan (A) or Build
 ### gw retry
 
 ```bash
-gw retry <client>/<play> [--from <stage>] [--detach]
+gw retry <client>/<play> [--from <stage>] [--detach] [--json]
 ```
 
 Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process.
@@ -376,7 +379,7 @@ Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one w
 ### gw stop
 
 ```bash
-gw stop <client>/<play> --comment "why" [--force]
+gw stop <client>/<play> --comment "why" [--force] [--json]
 ```
 
 Takes a play off the active board. `gw retry` resumes it. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
@@ -387,7 +390,7 @@ Takes a play off the active board. `gw retry` resumes it. A play whose run is li
 gw wait <client>/<play> [--timeout <seconds>] [--json]
 ```
 
-Blocks until the play stops moving (it's no longer `ready` or `running`, or its run was interrupted), then prints where it landed and the next step. Exits like any command ([exit codes](#exit-codes)): `0` healthy (questions, a gate, done), `3` blocked, manual or interrupted, `124` when `--timeout` passed first (default 540 seconds, under the 10-minute limit of a Claude Code Bash call). On `124` the play is still running: wait again.
+Blocks until the play stops moving (it's no longer `ready` or `running`, or its run was interrupted), then prints where it landed and the next step. It checks every 2 seconds. A `ready` play that nothing runs for 10 seconds is reported with exit `0` and `next: … → gw run <client>/<play> --detach`, instead of waiting for a run nobody started. On a timeout it prints `still running <Stage> (attempt n, <elapsed>; last event <time> <type>)`. Exits like any command ([exit codes](#exit-codes)): `0` healthy (questions, a gate, done), `3` blocked, manual or interrupted, `124` when `--timeout` passed first (default 540 seconds, under the 10-minute limit of a Claude Code Bash call). On `124` the play is still running: wait again.
 
 ```bash
 gw idea acme "route inbound demo requests to the right AE" --detach
@@ -397,10 +400,10 @@ gw wait acme/inbound-01 --timeout 300 || echo "exit $?"
 ### gw logs
 
 ```bash
-gw logs <client>/<play> [-n 40] [--json]
+gw logs <client>/<play> [-n 40] [--errors] [--json]
 ```
 
-The last `n` events (default 40) from `events.jsonl`: time, stage, type and data. `--json` prints one event per line (JSONL), with long fields capped. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
+The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
 ### gw export
 
