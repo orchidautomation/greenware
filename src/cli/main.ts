@@ -117,6 +117,9 @@ Usage:
   gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
                                     manage the play's own unpublished draft; delete requires --confirm
                                     replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
+  gw action <client>/<play> --confirm -- <clay command and arguments>
+                                    run a supported gated action as a person in the play's pinned workspace;
+                                    new signals start paused. The action is recorded in your name
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
@@ -572,6 +575,16 @@ async function main(argv: string[], io: Io): Promise<number> {
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       const line = `${said} ${open.length ? `Still open: ${open.join(", ")}` : "All questions answered."}`;
       return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open } }, { ...go, lines: [line] });
+    }
+    case "action": {
+      if (options.length === rest.length || p.positional.length < 2 || options.filter((a) => a !== "--confirm").length !== 1) {
+        throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
+      }
+      const { runPersonAction } = await import("../core/actions.ts");
+      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), p.positional.slice(1), p.bool("confirm"));
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      return r.exitCode;
     }
     case "approve":
     case "reject": {

@@ -12,6 +12,7 @@ import { acquireLease, newRunId } from "../core/lease.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
+import { personActionDenial } from "./actions.ts";
 
 /**
  * Exit codes clayx adds on top of the Clay CLI's own (0 ok, 1 error, 2 validation, 3 auth, 4 rate limit,
@@ -33,6 +34,7 @@ export interface ClayCallOptions {
   client: ClientConfig;
   /** The stage making the call, or "human" for a person at the terminal (reads, plus [GREENWARE] segments). */
   stage: StageId | "human";
+  confirmedBy?: string;
   play?: PlayRef;
   mode: "live" | "twin";
   scenario?: string;
@@ -70,7 +72,7 @@ const CLASS_HINTS: Record<ClayClass, string> = {
   schema: "a person (or the Gate A setup) adds [GREENWARE] fields; list the field as a prerequisite in your artifact",
   build: "the Build stage does this; describe it in your artifact instead",
   spend: "the Verify stage does this, within the play's credit budget; describe the test in your artifact instead",
-  gated: "the engine does this after Gate B; note it in your .md for a person",
+  gated: "Publish handles the approved workflow after Gate B; for supported operations, ask a person to use gw action with --confirm",
   never: "Greenware never runs this; a person does it in Clay",
 };
 
@@ -247,6 +249,9 @@ function workspaceIdOf(json: unknown): string | undefined {
 /** Commands that exit 0 even when they fail; clayx turns their JSON verdict into a real failure. */
 function falseSuccess(path: string[], json: unknown): string | null {
   const key = path.join(" ");
+  if (key === "signals create" && (json as { runStatus?: unknown } | null)?.runStatus !== "Paused") {
+    return "Clay did not confirm a paused signal; inspect signals list before any further action. Do not retry the create.";
+  }
   if (key === "workflows graph validate" && json && typeof json === "object" && (json as { valid?: unknown }).valid === false) {
     return "graph validate reported valid=false";
   }
@@ -262,20 +267,23 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
       arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
+  const auditArgs = o.confirmedBy ? r.classified.path : loggedArgs;
+  const confirmation = o.confirmedBy ? { confirmedBy: o.confirmedBy, argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex") } : {};
   const entry = {
     ts: nowIso(),
     play: o.play ? refString(o.play) : null,
     stage: o.stage,
     mode: o.mode,
-    args: loggedArgs,
+    args: auditArgs,
     ...actor,
+    ...confirmation,
     class: r.classified.cls,
     exitCode: r.exitCode,
     denied: r.denied ?? null,
   };
   appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
   if (o.play) {
-    appendEvent(o.factory, o.play, "clay.call", { args: loggedArgs, ...actor, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
+    appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
 }
 
@@ -539,7 +547,14 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  if (!allowed.includes(classified.cls) && !buildTest && !human) {
+  if (o.confirmedBy !== undefined) {
+    const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || !o.confirmedBy.trim() || classified.cls !== "gated"
+      ? "a confirmed action needs a person, a play in this client, and a supported gated command"
+      : personActionDenial(classified.path, args);
+    if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
+  } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" ")))) {
+    return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: CLASS_HINTS.gated });
+  } else if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
       EXIT_DENIED,
       "stage_permission_denied",

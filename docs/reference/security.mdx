@@ -45,7 +45,7 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | schema | `audiences fields create` | Gate A (the engine applying `prereqs.json`), people |
 | build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` | Build and Verify on their own workflow; people can add or confirm deletion of test rows through `gw test-data` |
 | spend | `runs test`, `nodes test`, `test-data run`, `triggers csv` | Verify on its own workflow; Build may run single-node and sandbox code tests; people can run draft rows through `gw test-data` |
-| gated | `workflows publish`, `workflows delete`, `sequences`, `webhooks`, `schedules`, `signals` changes, `audiences archive`, … | Publish only, for publishing the Gate B-approved draft |
+| gated | publishing, approvals, signals, schedules, alerts, audience archive, field updates, … | Publish only publishes the Gate B-approved draft and approves that publish. A person can separately confirm a [listed operator action](/reference/cli#gw-action); other gated writes stay denied |
 | never | `login`, `logout`, `update`, `feedback`, `api-keys`, `credits top-up`, `workspaces switch` | nobody, from the factory |
 
 The planner can't build, and the builder can't run the full workflow or publish. Denied calls exit `77` with a JSON error naming the rule and a hint. An unknown command is never passed through. The engine signs the context for each active stage attempt; setting `GW_STAGE` and `GW_PLAY` in a terminal doesn't grant stage permissions.
@@ -85,7 +85,7 @@ Stage agents can write files in their own play folder, so the engine signs what 
 
 ## What a person still owns
 
-- Launching sequences, deleting workflows, publishing functions, webhooks and connection changes: do these in Clay.
+- Launching sequences, deleting workflows, webhooks and connection changes: do these in Clay. Publishing a node group as a function is a separate, confirmed person action.
 - Clay sign-in (`gw client login`), and confirming a workspace whose name doesn't match the client.
 - Saving suppression lists (a person confirms each one).
 - Raising `maxCreditsPerPlay` and changing which MCP tools agents get.

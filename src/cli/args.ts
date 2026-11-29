@@ -80,6 +80,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
+  action: { boolean: ["confirm"], positionals: ["<client>/<play>", "<clay command>"], rest: true },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status"], positionals: ["<client>/<play>"] },
   "test-data": { value: ["rows", "trigger", "approve"], boolean: ["confirm"], positionals: ["<client>/<play>", "<add|delete|run>"] },

@@ -484,6 +484,18 @@ Run this from your own shell when the play isn't running. You name the play, not
 
 If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count both credit types against the same play budget as Verify.
 
+### gw action
+
+```bash
+gw action acme/watch-01 --confirm -- signals create --type JobChange --input signal.json
+gw action acme/watch-01 --confirm -- signals resume td_example
+gw action acme/watch-01 --confirm -- workflows alerts create wf_example --input alert.json
+```
+
+A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
+
+Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
+
 ## Herdr
 
 With `runner: herdr`, every client is a workspace, every play a tab and every stage a live Claude Code pane. See [Herdr](/guides/herdr).
