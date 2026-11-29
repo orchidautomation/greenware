@@ -480,6 +480,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds) |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
+| `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
 | `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |

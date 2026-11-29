@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clayx.ts";
+import { clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
@@ -59,6 +59,7 @@ function inputs(f: Factory, ref: PlayRef, stage: "spec" | "gate_a") {
 
 function call(options: ClayCallOptions, args: string[]) {
   const r = clayx(args, options);
+  if (r.exitCode !== 0) throwIfClayUnavailable(r);
   if (r.exitCode !== 0) throw new FactoryError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`);
   return r.json;
 }
@@ -81,6 +82,7 @@ function* pages<T>(read: (cursor: string[]) => { data: T[]; cursor?: string }) {
   } while (cursor);
 }
 
+/** Validation problems with the counted segment. Throws ClayUnavailableError when Clay could not be read, which says nothing about the contract. */
 export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
   try {
     const { dir, contract, binding, options } = inputs(f, ref, "spec");
@@ -111,6 +113,7 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
     writeJson(path, signRecord(f.root, { ...binding, countedAt: nowIso(), count, golden: contract.golden }));
     return [];
   } catch (e) {
+    if (e instanceof ClayUnavailableError) throw e;
     return [`Segment count: ${(e as Error).message}`];
   }
 }
