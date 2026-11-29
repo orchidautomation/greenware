@@ -3,8 +3,6 @@ title: A workspace without Audiences
 description: Run a real play on a Clay plan that can't query Audiences. A CSV trigger replaces the segment, suppression lists compile into code nodes, holdouts come from a CRM export, and results come back through the run export.
 ---
 
-# A workspace without Audiences
-
 **Blueprint:** B02 closed-won lookalikes, no-Audiences variant.
 **Verification:** verified on the twin with `GW_SCENARIO=no-audiences`, except `gw export` (details at the bottom).
 

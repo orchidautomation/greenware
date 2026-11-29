@@ -61,6 +61,7 @@ You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Re
 | [CLI](https://docs.greenware.sh/reference/cli) and [configuration](https://docs.greenware.sh/reference/configuration) | Every command, flag and `factory.yaml` key |
 | [Security model](https://docs.greenware.sh/reference/security) | What agents can and can't touch |
 | [Troubleshooting](https://docs.greenware.sh/reference/troubleshooting) | Fixes for problems people have hit |
+| [Cookbook](https://docs.greenware.sh/cookbook) | 12 advanced recipes: plays, holdouts, agencies, cron and CI, Herdr, model tuning; assets in [examples/](examples/) |
 
 The docs are also here in the repo under [docs/](docs/), and the site serves `llms.txt` and an MCP server at `/mcp` for coding agents.
 

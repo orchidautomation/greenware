@@ -3,8 +3,6 @@ title: Champion job change, held then released
 description: Follow past champions to their new companies. Ships with a kill switch that defaults OFF, a held list, and a supervised first batch, because about 1 in 20 people pass suppression.
 ---
 
-# Champion job change, held then released
-
 **Blueprint:** B05 champion and job-change tracking, field-proven variant.
 **Verification:** illustrative. The commands were run on the twin; the questions, plan and contract below come from the blueprint card and field lessons (details at the bottom).
 

@@ -53,6 +53,10 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 
 ### models and effort
 
+:::note[New after v0.7.0]
+Per-agent keys, the `onboarding`, `shortlist` and `maestro` keys, the unknown-key error and `gw models` are on `main` and ship in the next release. On v0.7.0 (what `curl -fsSL greenware.sh | sh` installs today), `models` takes only `strong` and `mid`, `agents.effort` takes tiers and stage ids, and unknown keys are ignored.
+:::
+
 Which Claude model each agent runs on (`models`), and how hard it thinks per turn (`agents.effort`). Both take the same keys:
 
 | Key | Agents it covers |

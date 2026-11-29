@@ -44,4 +44,8 @@ Stage agents run with `--disable-slash-commands`: your skills and slash commands
 
 ## Update notices
 
+:::note[New after v0.7.0]
+The update hook is on `main` and ships in the next release.
+:::
+
 The plugin has a SessionStart hook. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.

@@ -3,8 +3,6 @@ title: Driving Greenware from Claude Code
 description: Run the whole factory by talking. The seven skills, what each one may run, why only you can approve a gate, and how to add your own skill on top of gw.
 ---
 
-# Driving Greenware from Claude Code
-
 **Verification:** illustrative. The skills' permissions and steps are quoted from `claude-plugin/skills/`; no Claude Code conversation was run for this page (details at the bottom).
 
 The installer adds the `greenware` plugin to Claude Code. From then on you can run the factory by talking: "what's waiting on me?", "onboard kestrel-hr.example", "lookalikes for acme off last quarter's wins", "walk me through Gate A". The skills call `gw` for you. You click the Clay sign-in link and make the decisions.
