@@ -173,10 +173,12 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   const prereqs = join(dir, "prereqs.json");
   const before = readFileSync(prereqs, "utf8");
   const expanded = JSON.parse(before);
-  expanded.fields.push({ name: "[GREENWARE] New field", entityType: "companies", purpose: "out of scope", dataType: "text" });
+  expanded.fields.splice(-1, 1, { name: "[GREENWARE] New field", entityType: "companies", purpose: "out of scope", dataType: "text" });
   writeFileSync(prereqs, JSON.stringify(expanded));
   const idle: Runner = { name: "plan", runStage: async () => ({ ok: true }) };
-  expect((await advance(t.f, ref, { runner: idle })).statusMessage).toContain("prereqs.json");
+  const held = await advance(t.f, ref, { runner: idle });
+  expect(held).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(held.statusMessage).toContain("Gate A needs your review: Outside the ruling's scope: prereqs.json");
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   writeFileSync(prereqs, before);
   reject();
