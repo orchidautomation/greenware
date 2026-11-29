@@ -1,9 +1,9 @@
 ---
 title: Model and effort tuning
-description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The knobs in v0.7.0, the per-stage models and gw models coming in the next release, and how to measure what a play cost.
+description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The tier knobs, the per-stage models and gw models added in v0.8.0, and how to measure what a play cost.
 ---
 
-**Verification:** verified on the twin for v0.7.0's knobs, and against the open per-stage models PR (#17, head `918a69e`) for the next-release section (details at the bottom).
+**Verification:** verified on the twin for v0.7.0's knobs, and on `main` after PR #17 merged for the v0.8.0 section (details at the bottom).
 
 A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
 
@@ -27,7 +27,7 @@ Outside the pipeline: `gw client research` (client onboarding) runs on the stron
 
 The recommendations are judgment calls, not measurements. Measure your own (below).
 
-## The knobs in v0.7.0
+## The tier knobs (every release)
 
 ```yaml
 models:
@@ -45,9 +45,9 @@ agents:
 - **`agents.effort`** takes a tier or a stage id. Lower effort means less thinking per turn: faster and cheaper.
 - **One-off model overrides:** `gw client research <id> --model <m>` and `gw client functions <id> --model <m>` take a model for that run only.
 - **Fewer retries:** `maxStageAttempts` (default 2: one retry with the validation errors, then the play stops for you) and `maxBuildLoops` (default 3). Each retry or loop is a full stage run.
-- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open questions. Past the cap, `questions.json` fails validation, and Clarify has to assume the rest with defaults. `maxClarifyRounds` is in the schema, but v0.7.0's engine doesn't read it.
+- **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open questions. Past the cap, `questions.json` fails validation, and Clarify has to assume the rest with defaults. `maxClarifyRounds` is in the schema, but the engine doesn't read it yet.
 
-Three v0.7.0 gotchas, all fixed in the next release:
+Three v0.7.0 gotchas, all fixed in v0.8.0:
 
 1. **A typo in `agents.effort` is silently ignored.** `verfy: high` loads fine and changes nothing. Check spelling against the stage ids above.
 2. **`effort.research` also sets client research.** `gw client research` reads `effort.research`, then `effort.strong`, so tuning the Research stage tunes onboarding too.
@@ -63,9 +63,9 @@ Three starting profiles are in [`examples/factory/`](https://github.com/orchidau
 
 Copy one over your `factory.yaml` and keep your own `runner` and `clay` lines. These settings are per factory, so clients that need different ones belong in different factories ([One factory, many clients](08-agency-many-clients.md#one-factory-or-several)).
 
-## Per-stage models and `gw models` (after v0.7.0)
+## Per-stage models and `gw models` (v0.8.0)
 
-> **On `main`, not in the v0.7.0 release.** [PR #17](https://github.com/orchidautomation/greenware/pull/17) merged it; it ships in the next release. On v0.7.0, any `models` key other than `strong` and `mid` is silently dropped.
+> **New in v0.8.0** ([PR #17](https://github.com/orchidautomation/greenware/pull/17)). On v0.7.0, any `models` key other than `strong` and `mid` is silently dropped; run `gw upgrade`.
 
 `models` and `agents.effort` accept the same keys: a tier (`strong`, `mid`), any stage that runs an agent (`decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document`), or one of the three agents outside the pipeline: `onboarding` (`gw client research`), `shortlist` (`gw client functions`) and `maestro` (the Herdr play pane). An agent's own key wins over its tier's.
 
@@ -99,7 +99,7 @@ gw: factory.yaml in ~/factory is invalid: agents.effort.verfy: unknown key "verf
     a stage (decompose, clarify, research, spec, plan, build, verify, audit, document) or onboarding, shortlist, maestro
 ```
 
-The same release also prints the failing path for any invalid `factory.yaml`, where v0.7.0 printed only `invalid: [`. Gate and Publish keys (`gate_a`, `gate_b`, `publish`) are rejected because they run no agent. `effort.research` keeps setting client research until you set `onboarding`, and `gw models` marks that row `(legacy; set onboarding)`.
+v0.8.0 also prints the failing path for any invalid `factory.yaml`, where v0.7.0 printed only `invalid: [`. Gate and Publish keys (`gate_a`, `gate_b`, `publish`) are rejected because they run no agent. `effort.research` keeps setting client research until you set `onboarding`, and `gw models` marks that row `(legacy; set onboarding)`.
 
 ## Measure what a play cost
 
@@ -127,8 +127,8 @@ A tuning loop that works:
 |---|---|---|
 | A stage tuned to `low` keeps going `flawed` | Not enough thinking to produce a valid artifact | Put it back to its tier; check `runs` in the cost query |
 | Build loops 3 times on the same assertion | The contract or plan is the problem, not Build | Raise effort on Spec and Plan, or reopen Gate A with a ruling |
-| A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need the release after v0.7.0 |
-| Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; the release after it adds `onboarding` |
+| A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need v0.8.0 |
+| Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; v0.8.0 adds `onboarding` |
 | `costUsd` missing in the events | The scripted runner (twin) reports none; the figure comes from `claude -p`'s result | Measure with the headless runner |
 
 ## Verification
