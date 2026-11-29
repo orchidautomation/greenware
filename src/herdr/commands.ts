@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
-import { writeYaml } from "../core/fsutil.ts";
+import { diskRunner, type Factory, FactoryError, PACKAGE_ROOT, setDiskRunner } from "../core/factory.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { UsageError } from "../cli/args.ts";
@@ -101,8 +100,9 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   writeFileSync(join(dir, "factory-root"), f.root);
   out.push(`✓ Herdr's Greenware actions open this factory (${f.root})`);
   if (running) out.push(`✓ ${await setFactoryView(f, `plugin:${PLUGIN_ID}`)}`);
-  if (f.config.runner !== "herdr") {
-    writeYaml(join(f.root, "factory.yaml"), { ...f.config, runner: "herdr" });
+  // Only the runner key changes, and only against what factory.yaml says: GW_CLAY or GW_RUNNER set in this shell are overrides, not settings to save.
+  if (diskRunner(f.root) !== "herdr") {
+    setDiskRunner(f.root, "herdr");
     out.push("✓ Stages now run as live Claude Code panes in Herdr (runner: herdr)");
   }
   const cfg = join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "config.toml");

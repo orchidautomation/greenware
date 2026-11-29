@@ -102,7 +102,7 @@ gw update [vX.Y.Z]
 gw update --check [--json]
 ```
 
-Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
+Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
 
 ### gw version
 
@@ -504,13 +504,18 @@ If Clay responds with `approval_required`, inspect the request, then use the sam
 gw action acme/watch-01 --confirm -- signals create --type JobChange --input signal.json
 gw action acme/watch-01 --confirm -- signals resume td_example
 gw action acme/watch-01 --confirm -- workflows alerts create wf_example --input alert.json
+gw action acme/watch-01 --confirm --acknowledge-unowned td_clients_own -- signals pause td_clients_own
 ```
 
 A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
 
-Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
+Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**, so Greenware pauses it right after creating it; if the pause fails, the command exits 2 and names the schedule to pause in Clay. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
 
-Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an ID another play reused at Gate A. Managed field names cannot be changed this way. Deleting a field can change saved audience filters: inspect `audiences fields segments` first. Prefer hiding it.
+Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources. What an action creates (signals, schedules, alerts) is recorded in `resources.json` for the play, and the ledger records every target ID.
+
+A signal's `--input` (inline JSON or a readable file) may name only audiences this play created, or that its approved plan reuses as `existing` (recorded in the signed setup). An audience another play owns is refused; one no play owns needs `--acknowledge-unowned <id>`.
+
+Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an audience or field another play reuses (named in the refusal), including an `existing` audience that play's Gate A recorded. They get the same checks as `gw retire`: they stop while one of the play's workflows is published or has live triggers, or can't be verified. Every action takes the play's run lease and refuses while the play is running. Managed field names cannot be changed this way. Deleting a field also needs `audiences fields segments` (a read you can run yourself with `gw clay`) to come back empty: Clay drops a deleted field's clauses from saved audience filters, so Greenware refuses while any audience uses it, or when the read fails. Prefer hiding it.
 
 ### gw retire
 
@@ -521,7 +526,7 @@ gw retire acme/watch-01 --confirm
 
 Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
 
-Confirmation archives the play's audiences, **hides**, rather than deletes, its private fields, pauses its signals and deletes its schedules. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
+Confirmation archives the play's audiences, **hides**, rather than deletes, its private fields, pauses its signals and deletes its schedules. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records, including the `existing` audiences those plays' plans reuse. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
 
 The registry lists every kind Greenware creates: audiences, fields, workflows, node groups, signals, schedules, alerts, routines and published functions, each recorded when Clay confirms it (including the ones `gw action` creates). Node groups and alerts stay with their workflow. The CLI can't remove a published function or a routine, so the preview and the final lines list them as still live. If a create timed out or answered something unreadable, the registry holds a pending entry; `gw retire` reads Clay back for the exact name, adopts the single match (or drops the entry when nothing exists) and stops when several match.
 

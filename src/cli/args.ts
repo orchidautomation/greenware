@@ -16,10 +16,9 @@
 import { FactoryError } from "../core/factory.ts";
 import { closest } from "./help.ts";
 
-/** A mistake in how gw was called (unknown flag, bad value, missing argument): exit 2. */
-export class UsageError extends FactoryError {
-  readonly code = "usage";
-}
+import { UsageError } from "../core/fsutil.ts";
+
+export { UsageError };
 
 export interface CommandSpec {
   /** Flags without a value (`--json`). */
@@ -80,7 +79,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
-  action: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
+  action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },

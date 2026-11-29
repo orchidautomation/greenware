@@ -11,6 +11,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import known from "../src/clay/commands.json" with { type: "json" };
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -59,6 +60,7 @@ function fakeWorkspace(createdOverrides: Record<string, string> = {}) {
   writeFileSync(bin, `#!/usr/bin/env bun
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("${known.version}"); process.exit(0); }
 const flag = (name) => args[args.indexOf("--" + name) + 1];
 const at = (name) => new URL(name, import.meta.url);
 const db = at("fields.json"), fields = existsSync(db) ? JSON.parse(readFileSync(db)) : [];

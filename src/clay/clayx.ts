@@ -6,15 +6,17 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
+import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, newRunId } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
+import known from "./commands.json" with { type: "json" };
+import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
-import { personActionDenial } from "./actions.ts";
+import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
 import { z } from "zod";
 
 /**
@@ -50,6 +52,8 @@ export interface ClayCallOptions {
   /** The stage making the call, or "human" for a person at the terminal (reads, plus [GREENWARE] segments). */
   stage: StageId | "human";
   personConfirmed?: true;
+  /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
+  acknowledgedUnowned?: readonly string[];
   play?: PlayRef;
   mode: "live" | "twin";
   scenario?: string;
@@ -300,10 +304,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
       arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
   const auditArgs = o.personConfirmed ? r.classified.path : loggedArgs;
-  const target = args[r.classified.path.length];
+  const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
+  const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
   const confirmation = o.personConfirmed ? {
     confirmedBy: userInfo().username,
-    ...(target && /^(audseg|audf|td|wf)_[a-zA-Z0-9_-]+$/.test(target) ? { targetId: target } : {}),
+    ...(target ? { targetId: target } : {}),
+    ...(typeof created === "string" ? { createdId: created } : {}),
     argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
   } : {};
   const response = r.json as { data?: unknown; result?: { data?: unknown; body?: { data?: unknown } } } | undefined;
@@ -623,6 +629,13 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
+/** `<bin> --version`, asked once per process for each binary. */
+const clayVersions = new Map<string, string | null>();
+function installedClayVersion(bin: string): string | null {
+  if (!clayVersions.has(bin)) clayVersions.set(bin, readClayVersion(bin));
+  return clayVersions.get(bin)!;
+}
+
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   let classified = classify(args);
   const allowed = classesForCall(o);
@@ -705,7 +718,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   if (o.personConfirmed) {
     const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || classified.cls !== "gated"
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
-      : personActionDenial(o.factory, o.play, classified.path, args);
+      : null;
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
     !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
@@ -750,9 +763,17 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
   }
-  if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay) &&
+  const targetWorkflow = o.personConfirmed && command === "workflows groups publish-as-function" ? actionTarget(classified.path, args)?.id : undefined;
+  const ownerRef = targetWorkflow ? workflowOwner(o.factory, o.client.id, targetWorkflow) : null;
+  const ownerState = ownerRef && existsSync(join(playDir(o.factory, parseRef(ownerRef)), "state.json")) ? loadPlay(o.factory, parseRef(ownerRef)) : undefined;
+  const ownerBuildsFunction = !!ownerState && buildsFunction(ownerState.deliverable);
+  if (args.includes("publish-as-function") && !(o.personConfirmed && !functionPlay && !ownerBuildsFunction) &&
     (!o.engineSubmission || !functionPlay || o.stage !== "publish" || classified.path.join(" ") !== "workflows groups publish-as-function")) {
     return deny(EXIT_DENIED, "function_publish_denied", "Only the engine publishes a verified function group after Gate B", { retryable: false, hint: "Finish Verify and approve Gate B." });
+  }
+  if (o.personConfirmed && o.play) {
+    const why = personActionDenial(o.factory, o.play, classified.path, args, o.acknowledgedUnowned);
+    if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   }
 
   if (classified.cls === "sizing") {
@@ -807,6 +828,23 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
     if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
       return scopeDenied("this command must target a trigger of a workflow owned by this play");
+    }
+  }
+
+  // clayx's classes, sizing guards and output parsing come from the reviewed command tree of the pinned CLI;
+  // another version's writes were never reviewed, so only reads run against it.
+  if (o.mode === "live" && classified.cls !== "read") {
+    const bin = process.env.GW_CLAY_BIN ?? "clay";
+    const found = installedClayVersion(bin);
+    if (found !== known.version) {
+      return deny(EXIT_DENIED, "clay_version_mismatch", `\`${bin}\` is ${found ? `Clay CLI ${found}` : "not a Clay CLI that reports its version"}; Greenware's reviewed commands are for ${known.version}, so it only runs reads against it`, {
+        retryable: false,
+        installed: found,
+        required: known.version,
+        hint: process.env.GW_CLAY_BIN !== undefined
+          ? `a person sets GW_CLAY_BIN to Clay ${known.version}, or unsets it and runs \`gw doctor --fix\`; record it as a blocker`
+          : "a person runs `gw doctor --fix` to install the pinned Clay CLI; record it as a blocker",
+      });
     }
   }
 
@@ -1060,8 +1098,8 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v 
 /** The id Clay confirmed for a create, from the shape each command answers with. */
 function receiptOf(kind: ResourceKind, json: unknown): { id: string; name?: string; entityType?: string; dataType?: string } | null {
   if (!json || typeof json !== "object") return null;
-  const j = json as { id?: unknown; name?: unknown; entityType?: unknown; dataType?: unknown; operation?: unknown; workflow?: { id?: unknown; name?: unknown }; signal?: { id?: unknown } };
-  const id = kind === "function" ? (j.operation === "published" ? str(j.workflow?.id) : undefined) : kind === "signal" ? (str(j.signal?.id) ?? str(j.id)) : str(j.id);
+  const j = json as { id?: unknown; name?: unknown; entityType?: unknown; dataType?: unknown; operation?: unknown; workflow?: { id?: unknown; name?: unknown } };
+  const id = kind === "function" ? (j.operation === "published" ? str(j.workflow?.id) : undefined) : str(j.id);
   if (!id) return null;
   return { id, name: str(kind === "function" ? j.workflow?.name : j.name), entityType: str(j.entityType), dataType: str(j.dataType) };
 }

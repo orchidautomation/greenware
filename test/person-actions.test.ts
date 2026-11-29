@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { runPersonAction } from "../src/core/actions.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { createPlay, readEvents } from "../src/core/play.ts";
+import { addResource } from "../src/clay/resources.ts";
+import { createPlay, readEvents, refString } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -19,8 +20,15 @@ afterEach(() => {
 function setup(workspaceId = "ws_demo") {
   t = tempFactory({ workspaceId });
   t.f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, '"signals create") echo \'{"id":"td_demo","runStatus":"Paused"}\';;');
-  return createPlay(t.f, "acme", "Monitor a company", { id: "watch" });
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
+    '"signals create") echo \'{"id":"td_demo","runStatus":"Paused"}\';;',
+    '"schedules create") echo \'{"id":"schedule_demo","status":"active"}\';;',
+    '"workflows alerts") case "$3" in create) echo \'{"id":"war_demo"}\';; *) echo \'{"workspace":{"id":"ws_demo"}}\';; esac;;',
+  ].join("\n"));
+  const ref = createPlay(t.f, "acme", "Monitor a company", { id: "watch" });
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: "wf_demo", name: "Watch", stage: "build", play: refString(ref), createdAt: "2026-01-01" });
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "audience", id: "audseg_demo", name: "[GREENWARE] Watch", stage: "gate_a", play: refString(ref), createdAt: "2026-01-01" });
+  return ref;
 }
 
 test("a person separately confirms each supported action; no agent or Publish can spend that confirmation", () => {
@@ -55,7 +63,7 @@ test("a person separately confirms each supported action; no agent or Publish ca
 test("an unverified or non-paused signal response is a failed action, not a create to retry", () => {
   const ref = setup();
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, '"signals create") echo \'{"id":"td_demo","runStatus":"Active"}\';;');
-  const r = runPersonAction(t.f, ref, ["signals", "create", "--type", "News", "--input", "signal.json"], true);
+  const r = runPersonAction(t.f, ref, ["signals", "create", "--type", "News", "--input", "{}"], true);
   expect(r.exitCode).toBe(2);
   expect(r.stderr).toContain("Do not retry");
   expect(readEvents(t.f, ref).at(-1)?.data.exitCode).toBe(2);
@@ -63,6 +71,7 @@ test("an unverified or non-paused signal response is a failed action, not a crea
 
 test("confirmation cannot cross workspaces or run from an engine session", () => {
   const ref = setup("ws_other");
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "signal", id: "td_demo", name: "", stage: "human", play: refString(ref), createdAt: "2026-01-01" });
   expect(runPersonAction(t.f, ref, ["signals", "pause", "td_demo"], true).exitCode).toBe(78);
   const cli = join(import.meta.dir, "../src/cli/main.ts");
   const r = Bun.spawnSync(["bun", cli, "action", "acme/watch", "--confirm", "--", "signals", "resume", "td_demo"], {

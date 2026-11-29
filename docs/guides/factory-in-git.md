@@ -38,7 +38,7 @@ Commit everything else:
 
 **Habits that work:**
 - **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
-- **Commit before switching machines.** Plays are just folders, so `git pull` on the other machine and `gw status` continues where you left off. Don't run the same play on two machines at once.
+- **Commit before switching machines, and copy the secret yourself.** Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 - **If a client leaves,** archive the client folder in git history, delete it from the working tree, and remove its Clay login.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.

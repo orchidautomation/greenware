@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { Breakdown, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -95,7 +95,12 @@ export function loadPlay(f: Factory, ref: PlayRef): PlayState {
     throw badFileError(path, e, fix);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FactoryError(`${path} is not a play state object. ${fix}`);
-  if (!verifyRecord(f.root, raw)) throw new FactoryError(`${refString(ref)}: state.json was modified outside the engine (signature mismatch); refusing to run it`);
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${MISSING_SECRET_HINT}`);
+  if (!verifyRecord(f.root, raw)) {
+    throw new FactoryError(
+      `${refString(ref)}: state.json was modified outside the engine, or this factory's .greenware/secret isn't the one that signed it (signature mismatch); refusing to run it. If the factory was moved through git or copied to a new machine, copy the original .greenware/secret over (never through git)`,
+    );
+  }
   const parsed = PlayState.safeParse(raw);
   if (!parsed.success) throw badFileError(path, parsed.error, fix);
   const state = parsed.data;
@@ -211,19 +216,28 @@ export interface PlayProblem {
   message: string;
 }
 
-/** Every readable play (oldest first), plus the play folders that couldn't be read and why. */
-export function listPlaysWithProblems(f: Factory, client?: string): { plays: PlayState[]; problems: PlayProblem[] } {
+/**
+ * Every readable play (oldest first), plus the play folders that couldn't be read and why. `unverified` names the
+ * readable plays the engine would refuse to run because their signature doesn't verify (a factory moved through
+ * git has no secret): they stay on the board, but the board must not call them healthy.
+ */
+export function listPlaysWithProblems(f: Factory, client?: string): { plays: PlayState[]; problems: PlayProblem[]; unverified: PlayProblem[] } {
   const plays: PlayState[] = [];
   const problems: PlayProblem[] = [];
+  const unverified: PlayProblem[] = [];
+  const secret = hasFactorySecret(f.root);
   for (const ref of playDirs(f, client)) {
     const path = join(playDir(f, ref), "state.json");
     try {
+      const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       plays.push(readJson(path, PlayState, "Restore it from git, or move the play aside."));
+      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${MISSING_SECRET_HINT}` });
+      else if (!verifyRecord(f.root, raw)) unverified.push({ ref, path, message: "its signature doesn't verify: state.json was edited outside the engine, or .greenware/secret isn't the one that signed it" });
     } catch (e) {
       problems.push({ ref, path, message: (e as Error).message });
     }
   }
-  return { plays: plays.sort((a, b) => a.createdAt.localeCompare(b.createdAt)), problems };
+  return { plays: plays.sort((a, b) => a.createdAt.localeCompare(b.createdAt)), problems, unverified };
 }
 
 /** Every readable play, oldest first. Unreadable play folders are skipped (listPlaysWithProblems names them). */

@@ -11,7 +11,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
 import { answerQuestion } from "../src/core/questions.ts";
 import { applySetup } from "../src/core/setup.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const original = process.env.GW_CLAY_BIN;
@@ -87,7 +87,7 @@ test("a resource Clay no longer has counts as already retired, so retire finishe
   f.config.clay = "live";
   addResource(f, client, { kind: "field", id: "audf_mine", name: "[GREENWARE] Mine", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
   addResource(f, client, { kind: "audience", id: "audseg_gone", name: "[GREENWARE] Gone", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") echo '{"ok":true}';;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") case "$3" in segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
 "audiences archive") echo '{"error":{"code":"not_found","message":"audience audseg_gone not found"}}' >&2; exit 6;;`);
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "audf_mine", "--entity-type", "companies"], true).exitCode).toBe(0);
   const out = retirePlay(f, play, true).join(" ");
@@ -124,26 +124,29 @@ test("retire doesn't need a signed snapshot to clean up a finished segment or se
 test("receipts: signals, schedules, alerts, routines and functions land in the registry, and retire lists or cleans each", () => {
   const { f, client, play } = stopped();
   f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"signals create") echo '{"id":"td_watch","runStatus":"Paused","signal":{"id":"sig_watch"}}';;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"signals create") echo '{"id":"td_watch","runStatus":"Paused","signal":{"id":"td_watch"}}';;
 "schedules create") echo '{"id":"0b7c5e7e","status":"active","name":"Weekly check"}';;
 "workflows alerts") echo '{"id":"war_1","name":"Notify on failure"}';;
 "routines create") echo '{"id":"workflow:wf_fn","type":"workflow","name":"Score"}';;
 "workflows groups") echo '{"operation":"published","workflow":{"id":"wf_fn","name":"Score function"}}';;
 "signals pause") echo '{"id":"td_watch","runStatus":"Paused"}';;
-"schedules delete") echo '{"ok":true}';;`);
-  const act = (...args: string[]) => expect(runPersonAction(f, play, args, true).exitCode).toBe(0);
-  act("signals", "create", "--type", "News", "--input", '{"audiences":{"segmentIds":["audseg_1"]}}');
+"schedules delete") echo '{"ok":true}';;
+"workflows get") echo '{"id":"wf_src","publishedSnapshotId":null}';;
+"workflows triggers") echo '{"scope":"live","data":[]}';;`);
+  addResource(f, client, { kind: "workflow", id: "wf_src", name: "Source", play: refString(play), stage: "build", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
+  const act = (...args: string[]) => expect(runPersonAction(f, play, args, true, { acknowledgeUnowned: ["wf_fn", "audseg_mine"] }).exitCode).toBe(0);
+  act("signals", "create", "--type", "News", "--input", '{"audiences":{"segmentIds":["audseg_mine"]}}');
   act("schedules", "create", "--input", '{"name":"Weekly check","prompt":"p"}');
   act("workflows", "alerts", "create", "wf_src", "--input", '{"name":"Notify on failure","metric":"run_error"}');
   act("routines", "create", "workflow", "wf_fn", "--name", "Score");
   act("workflows", "groups", "publish-as-function", "wf_src", "grp_1");
   const mine = loadResources(f, client).filter((r) => r.play === refString(play));
   expect(mine.map((r) => `${r.kind}:${r.id}`).sort()).toEqual([
-    "alert:war_1", "function:wf_fn", "routine:workflow:wf_fn", "schedule:0b7c5e7e", "signal:sig_watch",
+    "alert:war_1", "function:wf_fn", "routine:workflow:wf_fn", "schedule:0b7c5e7e", "signal:td_watch", "workflow:wf_src",
   ]);
   expect(mine.find((r) => r.kind === "alert")).toMatchObject({ workflowId: "wf_src", name: "Notify on failure" });
   const preview = retirePlay(f, play, false).join("\n");
-  expect(preview).toContain("Pause signal sig_watch");
+  expect(preview).toContain("Pause signal td_watch");
   expect(preview).toContain("Delete schedule 0b7c5e7e");
   expect(preview).toContain("Keep alert war_1");
   expect(preview).toContain("Still live in Clay: function wf_fn");
@@ -151,7 +154,7 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
   const done = retirePlay(f, play, true).join("\n");
   expect(done).toContain("2 action(s)");
   expect(done).not.toContain("cleanup complete");
-  expect(calls(f.root)).toContain("signals pause sig_watch");
+  expect(calls(f.root)).toContain("signals pause td_watch");
   expect(calls(f.root)).toContain("schedules delete 0b7c5e7e");
   const after = loadResources(f, client);
   expect(after.filter((r) => r.retiredAt).map((r) => r.kind).sort()).toEqual(["schedule", "signal"]);
@@ -161,6 +164,7 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
 function createFake(root: string, answer: string) {
   const bin = join(root, "fake-clay");
   writeFileSync(bin, `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 case "$1 $2" in
   "workflows create")

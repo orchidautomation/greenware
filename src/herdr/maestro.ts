@@ -162,7 +162,7 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   if (live) return { name, paneId: live, started: false };
   // The maestro takes the left 45% (the conversation the user lives in); the viewer moves to the right,
   // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
-  const paneId = h.paneSplit(viewerPaneId, { direction: "right", ratio: 0.45, cwd: playDir(f, play), env: { GW_HOME: f.root, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
+  const paneId = h.paneSplit(viewerPaneId, { direction: "right", ratio: 0.45, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
   try {
     h.paneSwap(viewerPaneId, paneId);
   } catch {
