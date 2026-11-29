@@ -459,15 +459,30 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | --- | --- | --- |
 | `stage_permission_denied` | 77 | This stage (or a person) may not run that command class. `details` has `stage`, `class`, `allowedClasses`, `permittedStages`, `retryable` and a `hint` |
 | `segment_denied`, `path_outside_play` | 77 | A name, audience or file argument the factory may not use. Retryable with fixed arguments |
+| `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, or a destructive command needs a person |
+| `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
 | `twin_unsupported` | own code | Twin mode doesn't model that command. It says nothing about real Clay |
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds) |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
+| `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |
 
-`GW_STAGE` must name a real stage and needs `GW_PLAY` (except `human`); otherwise the call is refused. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
+`GW_STAGE` must match the engine's context for an active stage. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
+
+### gw test-data
+
+```bash
+gw test-data acme/lookalikes-01 add --rows supplied-rows.json
+gw test-data acme/lookalikes-01 run --rows wfts_1,wfts_2
+gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
+```
+
+Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
+
+If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count both credit types against the same play budget as Verify.
 
 ## Herdr
 

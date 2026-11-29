@@ -97,8 +97,10 @@ const SEED_ROWS = [
 ];
 
 function flag(args: string[], name: string): string | undefined {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 ? args[i + 1] : undefined;
+  const key = `--${name}`;
+  const i = args.findIndex((a) => a === key || a.startsWith(`${key}=`));
+  const match = args[i];
+  return match === key ? args[i + 1] : match?.slice(key.length + 1);
 }
 
 function positionals(args: string[], pathLen: number): string[] {
@@ -106,7 +108,7 @@ function positionals(args: string[], pathLen: number): string[] {
   for (let i = pathLen; i < args.length; i++) {
     const a = args[i]!;
     if (a.startsWith("--")) {
-      i++; // skip its value
+      if (!a.includes("=")) i++;
       continue;
     }
     out.push(a);
@@ -286,7 +288,7 @@ export class ClayTwin {
     const getWf = (id: string | undefined): Wf | TwinResult => (id && s.workflows[id]) || fail(6, "not_found", `No workflow with id ${id ?? "(missing)"}`);
     let input: unknown;
     try {
-      input = readInput(flag(args, "input"), cwd);
+      input = readInput(flag(args, "input") ?? (key === "workflows test-data add" ? flag(args, "rows") : undefined), cwd);
     } catch (e) {
       return fail(2, "validation_error", `--input is not valid JSON: ${(e as Error).message}`);
     }
@@ -326,6 +328,18 @@ export class ClayTwin {
         w.triggers.push(t);
         this.snapshot(s, w);
         return done(ok({ resourceType: "trigger", resourceId: t.id, workflowNodeId: t.nodeId, operation: "created" }));
+      }
+      case "workflows triggers list": {
+        const id = flag(args, "workflow-id");
+        const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
+        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ ...t, reactionSettings: { workflowId: w.id } }))) });
+      }
+      case "workflows triggers update": {
+        const w = Object.values(s.workflows).find((w) => w.triggers.some((t) => t.id === pos[0]));
+        const trigger = w?.triggers.find((t) => t.id === pos[0]);
+        if (!w || !trigger) return fail(6, "not_found", `No trigger ${pos[0]}`);
+        this.snapshot(s, w);
+        return done(ok({ resourceType: "trigger", resourceId: trigger.id, workflowNodeId: trigger.nodeId, operation: "updated" }));
       }
       case "workflows nodes create":
       case "workflows nodes insert": {
@@ -404,7 +418,9 @@ export class ClayTwin {
       case "workflows estimate-credits": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ workflow: { id: w.id }, version: args.includes("--published") ? "published" : "draft", estimatedCredits: w.nodes.length ? estimate(w) : null });
+        const nodeId = flag(args, "node");
+        const nodes = nodeId ? w.nodes.filter((n) => n.id === nodeId) : w.nodes;
+        return ok({ workflow: { id: w.id }, version: args.includes("--published") ? "published" : "draft", estimatedCredits: nodes.length ? estimate({ ...w, nodes }) : null });
       }
       case "workflows snapshots list": {
         const w = getWf(pos[0]);
@@ -436,6 +452,15 @@ export class ClayTwin {
         const added = rows.map((data) => ({ id: this.id(s, "wfts"), origin: "user", data: (data ?? {}) as Record<string, unknown> }));
         w.testRows.push(...added);
         return done(ok({ data: added.map((r) => ({ id: r.id, origin: r.origin })) }));
+      }
+      case "workflows test-data delete": {
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        const ids = flag(args, "rows")?.split(",");
+        if (!ids?.length) return fail(2, "validation_error", "--rows must name the rows to delete");
+        const prior = w.testRows.length;
+        w.testRows = w.testRows.filter((r) => !ids.includes(r.id));
+        return done(ok({ deletedCount: prior - w.testRows.length }));
       }
       case "workflows test-data run": {
         const w = getWf(pos[0]);
@@ -492,7 +517,10 @@ export class ClayTwin {
         if ("exitCode" in w) return w;
         const n = w.nodes.find((x) => x.id === pos[1]);
         if (!n) return fail(6, "not_found", `No node ${pos[1]}`);
-        return ok({ nodeId: n.id, status: "completed", output: { success: true, result: { sample: `twin output for ${n.name}` } } });
+        const est = estimate({ ...w, nodes: [n] });
+        const runId = this.id(s, "wfr");
+        s.runs[runId] = { id: runId, workflowId: w.id, rowId: "partial", snapshotId: w.snapshots[0]?.id ?? "snap_none", status: "completed", dataCreditsUsed: est.data, actionCreditsUsed: est.action };
+        return done(ok({ runId, workflow: { id: w.id }, nodeId: n.id, status: "completed" }));
       }
       // GW_TWIN_PUBLISH_APPROVAL=1 models a workspace that requires approval to publish: publish answers
       // approval_required, and approving the request performs the publish.

@@ -4,13 +4,18 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
+import { createPlay, type PlayRef } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+let play: PlayRef | undefined;
+afterEach(() => {
+  t?.cleanup();
+  play = undefined;
+});
 
 function c(args: string[]) {
-  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", mode: "twin" });
+  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", mode: "twin", play: play ??= createPlay(t.f, "acme", "lookalikes") });
   return { code: r.exitCode, json: r.json as Record<string, any>, err: r.stderr };
 }
 

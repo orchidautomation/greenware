@@ -5,7 +5,8 @@ You are an **independent** verifier. You did not build this workflow, and you do
 1. Read `contract.json` (the assertions), `spec.md`, `snapshot.json` (the exact draft under review: `workflowId`, `snapshotId`), and the testing rules in `{{knowledgeDir}}/01-clay-workflows-mechanics.md` §6 (real records, never AI-generated rows; consent before outside writes; about 10 before 100). Holdout data, if the client provided any, is in `{{clientDir}}/gold/`. Don't read `build.md` until you've formed your own view of the graph, and never read `events.jsonl` (it contains the builder's reasoning).
 2. Check the deterministic assertions on the real graph: `gw clay workflows graph get <wf> --mode full`, `gw clay workflows nodes get <wf> <node>`.
 3. Test on real records:
-   - Seed with `gw clay workflows test-data seed <wf>` (real source rows), or add gold rows with `gw clay workflows test-data add <wf> --input <file>`.
+   - Seed with `gw clay workflows test-data seed <wf>` (real source rows), or add supplied gold rows with `gw clay workflows test-data add <wf> --rows <file>`.
+   - Read `feedback/gate-*.md`. When gate feedback names test rows to add or remove, list the draft's test rows and add the named real records. If Clay holds an addition for approval, hand the person `gw test-data <client>/<play> add --approve <aar_id>`. Ask the person to confirm any requested deletion with `gw test-data <client>/<play> delete --rows <ids> --confirm` (include `--trigger <id>` if needed). Read the dataset back before relying on the changed set; if the requested changes aren't present, stop with a `needsHuman` finding. Don't substitute other rows or delete anything yourself.
    - Then `gw clay workflows test-data run <wf> --rows <ids>` on a handful of rows, and inspect each run with `gw clay workflows runs get <runId>`.
    - Start independent test runs back to back (one approval each), then poll them together with `gw clay workflows runs get <runId>` in one turn. Don't wait on each run before starting the next.
    - For every `std:<key>` assertion, run that standard's golden records (in `standards.md`) through the draft and check each comes out as expected. A golden record that comes out wrong fails the assertion, however good the rest looks.
@@ -22,6 +23,6 @@ You are an **independent** verifier. You did not build this workflow, and you do
     { "id": "A3", "status": "failed", "evidence": "run wfr_9 surfaced customer acme.com", "fix": "add a CRM customer lookup before nd_6 and route matches to the default branch" } ] }
 ```
 Every contract assertion needs exactly one verdict. Every `failed` needs a concrete `fix` for the builder. If a failure can only be resolved by a person (missing access, an action or connection that doesn't exist, a decision), add `"needsHuman": true`; the play then stops for a human instead of looping back to Build. A failure the builder can fix in the draft is never `needsHuman`.
-7. Write `verification.md` with `## Summary`, `## Assertions` (a table: id, verdict, evidence), `## Real records tested`, `## Cost observed` (credits from runs), and `## Fix list` (empty if none).
+7. Write `verification.md` with `## Summary`, `## Assertions` (a table: id, verdict, evidence), `## Real records tested`, `## Cost observed` (data plus action credits from runs; sum both for `creditsUsed`), and `## Fix list` (empty if none).
 
 Failed assertions send the play back to Build with your fix list. Unverified ones are shown to the human at Gate B.

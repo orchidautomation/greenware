@@ -8,9 +8,9 @@ import { type ClayClass, PIPELINE, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { isGateApproved } from "../core/gates.ts";
-import { verifyRecord } from "../core/integrity.ts";
+import { acquireLease, newRunId } from "../core/lease.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
-import { addResource, type FactoryResource, loadResources, type ResourceKind } from "./resources.ts";
+import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
 
 /**
@@ -38,6 +38,14 @@ export interface ClayCallOptions {
   scenario?: string;
   /** Overrides the time limit for the Clay CLI call (default: from `--wait`, see commandTimeoutMs). */
   timeoutMs?: number;
+}
+
+export type TestDataOperation = "add" | "delete" | "run";
+
+interface HumanTestData {
+  operation: TestDataOperation;
+  actor: string;
+  confirmed: boolean;
 }
 
 export interface ClayCallResult {
@@ -248,20 +256,26 @@ function falseSuccess(path: string[], json: unknown): string | null {
   return null;
 }
 
-function record(o: ClayCallOptions, args: string[], r: ClayCallResult): void {
+function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData): void {
+  const testDataAdd = r.classified.path.join(" ") === "workflows test-data add";
+  const loggedArgs = testDataAdd ? args.map((arg, i) =>
+    args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
+      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
+  const actor = human ? { actor: human.actor, operation: human.operation } : {};
   const entry = {
     ts: nowIso(),
     play: o.play ? refString(o.play) : null,
     stage: o.stage,
     mode: o.mode,
-    args,
+    args: loggedArgs,
+    ...actor,
     class: r.classified.cls,
     exitCode: r.exitCode,
     denied: r.denied ?? null,
   };
   appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
   if (o.play) {
-    appendEvent(o.factory, o.play, "clay.call", { args, class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
+    appendEvent(o.factory, o.play, "clay.call", { args: loggedArgs, ...actor, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
 }
 
@@ -299,52 +313,64 @@ function isInside(root: string, p: string): boolean {
 export const METER_DEADLINE_MS = 30_000;
 const METER_CALL_TIMEOUT_MS = 15_000;
 
-function meterWorkflow(o: ClayCallOptions, args: string[], path: string[]): void {
-  const wf = args.slice(path.length).find((a) => /^wf_[A-Za-z0-9]+$/.test(a));
-  if (!wf || !o.play) return;
-  const deadline = Date.now() + METER_DEADLINE_MS;
-  const list = exec(["workflows", "runs", "list", wf], o, METER_CALL_TIMEOUT_MS);
-  const runs = (parseJson(list.stdout) as { data?: Array<{ runId?: string; status?: string }> } | undefined)?.data ?? [];
+function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number): void {
+  if (!o.play) return;
   const counted = new Set(loadPlay(o.factory, o.play).spend.countedRuns);
-  for (const r of runs) {
-    if (Date.now() > deadline) break;
-    if (!r.runId || counted.has(r.runId) || !["completed", "failed", "cancelled"].includes(r.status ?? "")) continue;
-    meterRun(o, ["workflows", "runs", "get"], parseJson(exec(["workflows", "runs", "get", r.runId], o, METER_CALL_TIMEOUT_MS).stdout));
-  }
-}
-
-/**
- * The play's own draft workflow, from the engine-signed snapshot.json, never from agent-written files:
- * an agent that edited build.json could otherwise point approvals at someone else's workflow.
- */
-function ownDraft(o: ClayCallOptions): string | undefined {
-  if (!o.play) return undefined;
-  const p = join(playDir(o.factory, o.play), "snapshot.json");
-  if (!existsSync(p)) return undefined;
-  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-  return verifyRecord(o.factory.root, raw) && typeof raw.workflowId === "string" ? raw.workflowId : undefined;
-}
-
-/** Meter the play's own draft before approving another test run of it. */
-function meterOwnWorkflow(o: ClayCallOptions): void {
-  const own = ownDraft(o);
-  if (own) meterWorkflow(o, [own], []);
+  let cursor: string | undefined;
+  do {
+    const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
+    if (timeout <= 0) return;
+    const list = exec(["workflows", "runs", "list", wf, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])], o, timeout);
+    const page = parseJson(list.stdout) as { data?: Array<{ runId?: string; status?: string }>; cursor?: string } | undefined;
+    if (list.exitCode !== 0 || !Array.isArray(page?.data)) return;
+    for (const r of page.data) {
+      if (!r.runId || counted.has(r.runId) || !["completed", "failed", "cancelled"].includes(r.status ?? "")) continue;
+      const remaining = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
+      if (remaining <= 0) return;
+      const detail = exec(["workflows", "runs", "get", r.runId], o, remaining);
+      if (detail.exitCode === 0) meterRun(o, parseJson(detail.stdout), new Set([wf]));
+      counted.add(r.runId);
+    }
+    if (page.cursor === cursor) return;
+    cursor = page.cursor;
+  } while (cursor);
 }
 
 /** Add a finished run's metered credits to the play, once per run. */
-function meterRun(o: ClayCallOptions, path: string[], json: unknown): void {
-  if (!o.play || path.join(" ") !== "workflows runs get" || !json || typeof json !== "object") return;
-  const r = json as { runId?: string; status?: string; dataCreditsUsed?: number };
-  if (!r.runId || !["completed", "failed", "cancelled"].includes(r.status ?? "")) return;
+function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>): void {
+  if (!o.play || !json || typeof json !== "object") return;
+  const ws = workspaceIdOf(json);
+  if (ws && ws !== o.client.clayWorkspaceId) return;
+  const r = json as { runId?: string; workflow?: { id?: string }; status?: string; dataCreditsUsed?: number; actionCreditsUsed?: number };
+  if (!r.runId || !r.workflow?.id || !owned.has(r.workflow.id) || !["completed", "failed", "cancelled"].includes(r.status ?? "")) return;
+  const credits = [r.dataCreditsUsed, r.actionCreditsUsed].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  if (!credits.length) return;
+  const total = Math.max(0, credits.reduce((sum, n) => sum + n, 0));
   const p = loadPlay(o.factory, o.play);
   if (p.spend.countedRuns.includes(r.runId)) return;
+  const buildTest = p.spend.buildTestPending?.runId === r.runId && p.spend.buildTestPending.workflowId === r.workflow.id;
   savePlay(o.factory, {
     ...p,
-    spend: { ...p.spend, actualCredits: p.spend.actualCredits + (r.dataCreditsUsed ?? 0), countedRuns: [...p.spend.countedRuns, r.runId] },
+    spend: {
+      ...p.spend,
+      actualCredits: p.spend.actualCredits + total,
+      countedRuns: [...p.spend.countedRuns, r.runId],
+      ...(buildTest ? { buildTestPending: undefined, buildTestCredits: p.spend.buildTestCredits + Math.max(0, total - 1) } : {}),
+    },
   });
 }
 
-type Prepared = { denied: ClayCallResult } | { classified: Classified; expected: string | null; runArgs: string[] };
+const BUILD_TEST_ALLOWANCE = 10;
+const BUILD_TESTS = new Set(["workflows nodes test", "workflows code test"]);
+const PERSON_CONFIRMATION = new Set([
+  "workflows nodes delete", "workflows triggers delete", "workflows triggers csv remove",
+  "workflows groups delete", "workflows groups remove-nodes", "workflows views delete",
+  "workflows snapshots restore", "workflows test-data delete",
+]);
+
+type Prepared = { denied: ClayCallResult } | {
+  classified: Classified; expected: string | null; runArgs: string[]; workflowId?: string; buildTest: boolean;
+};
 
 /** How long a passed workspace check is trusted for reads in this process (writes always re-check). */
 export const WORKSPACE_CHECK_TTL_MS = 60_000;
@@ -399,44 +425,67 @@ export const TEST_RUN_ACTIONS = new Set([
  * it is a pending test run of this play's own, unpublished draft workflow. It's then metered as spend
  * (budget cap applies). Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function approvalDenial(o: ClayCallOptions, args: string[], path: string[]): string | null {
-  if ((o.stage !== "verify" && o.stage !== "publish") || !o.play) {
-    return "only a play's Verify stage (test runs of its own draft) or Publish stage (publishing the Gate B-approved draft) may approve Clay requests";
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string } {
+  if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
+    return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
-  const { flags, positionals } = argParts(args, path.length);
-  if (flags.has("--always-allow") || args.includes("--always-allow")) return "standing rules (--always-allow) are for a person to save, never the factory";
-  const id = positionals[0];
-  if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) return "approve needs one approval request id (aar_…)";
-  const own = ownDraft(o);
-  if (!own) return "this play has no engine-recorded draft (signed snapshot.json) to test";
+  if (args.includes("--always-allow")) return "standing rules (--always-allow) are for a person to save, never the factory";
+  const id = args[2];
+  if (!id || !/^aar_[A-Za-z0-9]+$/.test(id) || args.length !== 3) return "approve needs one approval request id (aar_…) and no other arguments";
+  const draft = human ? own.draft : own.snapshot;
+  if (o.stage !== "build" && !draft) return "this play has no engine-recorded draft to test";
   // Confirm the login before reading anything the decision depends on.
   const who = workspaceIdOf(parseJson(exec(["whoami"], o, 30_000).stdout));
   if (!o.client.clayWorkspaceId || who !== o.client.clayWorkspaceId) return `workspace check failed: expected ${o.client.clayWorkspaceId ?? "(unpinned)"}, got ${who ?? "unknown"}`;
-  const req = parseJson(exec(["approvals", "get", id], o, 30_000).stdout) as
-    | { action?: string; decision?: string | null; input?: { workflowId?: string }; workspace?: { id?: unknown } }
+  const response = exec(["approvals", "get", id], o, 30_000);
+  const req = parseJson(response.stdout) as
+    | { action?: string; decision?: string | null; input?: { workflowId?: string; input?: Record<string, unknown> }; workspace?: { id?: unknown } }
     | undefined;
-  if (!req?.action) return `approval request ${id} could not be read`;
+  if (response.exitCode !== 0 || !req?.action || (workspaceIdOf(req) && workspaceIdOf(req) !== who)) return `approval request ${id} could not be read in this workspace`;
   if (req.decision) return `approval request ${id} is already ${req.decision}`;
+  let nodeId: string | undefined;
   if (o.stage === "publish") {
     // The person's Gate B approval of this exact draft is the consent; the Publish stage checked the
     // snapshot is unchanged right before asking Clay to publish.
     if (req.action !== "workflows.publish") return `approval request ${id} is ${req.action}; the Publish stage only approves publishing its own draft`;
     if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
-    const input = (req as { input?: { input?: Record<string, unknown> } }).input?.input ?? {};
+    const input = req.input?.input ?? {};
     if (input.launchSequences === true) return `approval request ${id} would launch draft sequences; publish with --no-launch-sequences only`;
+  } else if (human) {
+    if (req.action !== `workflows.test-data.${human.operation}`) return `approval request ${id} is ${req.action}, not test-data ${human.operation}`;
+  } else if (o.stage === "build") {
+    const input = req.input?.input;
+    if (req.action === "workflows.run" && input && typeof input.startingNodeId === "string" &&
+      Object.keys(input).every((k) => ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"].includes(k))) {
+      nodeId = input.startingNodeId;
+    } else if (req.action === "workflows.nodes.test" && typeof input?.nodeId === "string") {
+      nodeId = input.nodeId;
+    }
+    if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";
   } else if (!TEST_RUN_ACTIONS.has(req.action)) return `approval request ${id} is ${req.action}, not a test run; a person decides it in Clay`;
-  if (req.input?.workflowId !== own) return `approval request ${id} is for ${req.input?.workflowId ?? "another resource"}, not this play's draft ${own}`;
-  if (o.stage === "verify") {
-    const wf = parseJson(exec(["workflows", "get", own], o, 30_000).stdout) as { publishedSnapshotId?: string | null } | undefined;
-    if (!wf || wf.publishedSnapshotId) return `workflow ${own} is published or unreadable; test approvals are for unpublished drafts only`;
+  const wf = req.input?.workflowId;
+  if (!wf || (o.stage === "build" ? !own.ids.has(wf) : wf !== draft)) {
+    return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
-  return null;
+  if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
+  return { workflowId: wf, nodeId };
+}
+
+function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
+  const response = exec(["workflows", "get", workflowId], o, 30_000);
+  const wf = parseJson(response.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;
+  const ws = workspaceIdOf(wf);
+  return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
-function prepare(args: string[], o: ClayCallOptions): Prepared {
+function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   let classified = classify(args);
   const allowed = allowedClasses(o.stage);
+  const command = classified.path.join(" ");
+  const approval = command === "approvals approve" && !classified.help;
+  let workflowId: string | undefined;
+  let nodeId: string | undefined;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
@@ -458,20 +507,25 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
     });
   }
 
-  if (classified.path.join(" ") === "approvals approve" && !classified.help) {
-    const why = approvalDenial(o, args, classified.path);
-    if (why) {
-      return deny(EXIT_DENIED, "approval_denied", why, {
-        retryable: why.startsWith("approve needs"),
-        permittedStages: ["verify", "publish"],
+  if (approval) {
+    const resolved = resolveApproval(o, args, workflowScope(o.factory, o.client, o.play), human);
+    if (typeof resolved === "string") {
+      return deny(EXIT_DENIED, "approval_denied", resolved, {
+        retryable: resolved.startsWith("approve needs"),
+        permittedStages: ["build", "verify", "publish"],
         hint: "Verify approves only pending test runs of its own unpublished draft, and the engine approves publishing after Gate B; a person decides anything else in Clay. Record the request id in your artifact",
       });
     }
+    workflowId = resolved.workflowId;
+    nodeId = resolved.nodeId;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
+        : human && human.operation !== "run"
+          ? { cls: "build", path: classified.path, reason: "approves a person's change to test rows" }
         : { cls: "spend", path: classified.path, reason: "approves a test run of this play's own draft (spends credits)" };
   }
+  const buildTest = !classified.help && o.stage === "build" && (BUILD_TESTS.has(command) || approval);
 
   // Stage agents may not point the CLI at files outside their play folder (--input/--inputs/--file read a
   // path and upload it to Clay). Mirrors the path rule in Clay's own approve-cli.sh hook.
@@ -485,7 +539,7 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
     }
   }
 
-  if (!allowed.includes(classified.cls)) {
+  if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
       EXIT_DENIED,
       "stage_permission_denied",
@@ -498,6 +552,30 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
             : CLASS_HINTS[classified.cls],
       },
     );
+  }
+
+  const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "spend");
+  const creates = command === "workflows create";
+  const sandbox = command === "workflows code test";
+  const triggerTarget = command === "workflows triggers update" || command === "workflows triggers delete" || command.startsWith("workflows triggers csv ");
+  const target = args[classified.path.length];
+  const scope = needsScope ? workflowScope(o.factory, o.client, o.play) : undefined;
+  const scopeDenied = (msg: string) => deny(EXIT_DENIED, "workflow_scope_denied", msg, {
+    retryable: true,
+    hint: "put the play's workflow id (or its trigger id for trigger commands) immediately after the command, before flags; use gw show and the play's build artifacts",
+  });
+  if (needsScope && !approval) {
+    if (o.play && o.play.client !== o.client.id) return scopeDenied("the play and Clay client do not match");
+    if (!creates && !o.play) return scopeDenied("workflow edits and tests need a play");
+    if (!creates && !sandbox && !triggerTarget) {
+      if (classified.path[0] !== "workflows" || command === "workflows actions test" || !target || !scope?.ids.has(target) || !/^wf_[A-Za-z0-9_-]+$/.test(target)) {
+        return scopeDenied("this command must target a workflow owned by this play");
+      }
+      workflowId = target;
+    }
+    if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
+      return scopeDenied("this command must target a trigger of a workflow owned by this play");
+    }
   }
 
   // One client = one Clay login = one workspace. Non-read commands require a pinned workspace.
@@ -537,10 +615,38 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
     }
   }
 
-  // Hard credit ceiling per play: spend-class commands stop once metered spend reaches the cap.
+  if (needsScope && triggerTarget) {
+    for (const id of scope?.ids ?? []) {
+      const response = exec(["workflows", "triggers", "list", "--workflow-id", id], o, METER_CALL_TIMEOUT_MS);
+      const list = parseJson(response.stdout) as { data?: Array<{ id: string; reactionSettings?: { workflowId?: string } }> } | undefined;
+      const ws = workspaceIdOf(list);
+      if (response.exitCode === 0 && (!ws || ws === expected) && Array.isArray(list?.data) &&
+        list.data.some((t) => t.id === target && t.reactionSettings?.workflowId === id)) {
+        workflowId = id;
+        break;
+      }
+    }
+    if (!workflowId) return scopeDenied("the trigger could not be verified as belonging to this play");
+  }
+  if (!classified.help && (PERSON_CONFIRMATION.has(command) || human?.operation === "delete") && !human?.confirmed) {
+    return deny(EXIT_DENIED, "person_confirmation_required", "a person must confirm this destructive operation", {
+      retryable: false,
+      hint: command === "workflows test-data delete" || human ? "a person runs gw test-data <client>/<play> delete --rows <ids> --confirm" : "ask a person to review and perform this operation in Clay",
+    });
+  }
+  if ((human || (buildTest && !approval)) && workflowId && !isUnpublished(o, workflowId)) {
+    return scopeDenied(`workflow ${workflowId} is published or its unpublished status could not be verified`);
+  }
+  if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
+
   if (classified.cls === "spend" && o.play) {
-    meterWorkflow(o, args, classified.path);
-    if (classified.path.join(" ") === "approvals approve") meterOwnWorkflow(o);
+    const deadline = Date.now() + METER_DEADLINE_MS;
+    const pending = buildTest ? loadPlay(o.factory, o.play).spend.buildTestPending : undefined;
+    if (pending && scope?.ids.has(pending.workflowId)) {
+      const run = exec(["workflows", "runs", "get", pending.runId], o, METER_CALL_TIMEOUT_MS);
+      if (run.exitCode === 0) meterRun(o, parseJson(run.stdout), new Set([pending.workflowId]));
+    }
+    for (const id of scope?.ids ?? []) meterWorkflow(o, id, deadline);
     const p = loadPlay(o.factory, o.play);
     const cap = o.factory.config.maxCreditsPerPlay;
     if (p.spend.actualCredits >= cap) {
@@ -549,11 +655,33 @@ function prepare(args: string[], o: ClayCallOptions): Prepared {
         hint: "stop spending; record what is untested in your artifact. A person may raise maxCreditsPerPlay in the factory config",
       });
     }
+    if (buildTest && (p.spend.buildTestPending || p.spend.buildTestCredits >= BUILD_TEST_ALLOWANCE)) {
+      return deny(EXIT_BUDGET, "build_test_allowance", p.spend.buildTestPending
+        ? `Build test ${p.spend.buildTestPending.runId} has not settled`
+        : `Build used its ${BUILD_TEST_ALLOWANCE}-credit test allowance for this play`, {
+        retryable: !!p.spend.buildTestPending,
+        hint: "inspect the pending run with gw clay workflows runs get <runId>, or leave further testing to Verify",
+      });
+    }
+    if (buildTest && workflowId) {
+      if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return scopeDenied("put the node id immediately after the workflow id");
+      const estimate = exec(["workflows", "estimate-credits", workflowId, "--node", nodeId], o, METER_CALL_TIMEOUT_MS);
+      const priced = (parseJson(estimate.stdout) as { estimatedCredits?: { data?: number | null; action?: number | null; hasFanOut?: boolean } } | undefined)?.estimatedCredits;
+      const remaining = Math.min(cap - p.spend.actualCredits, BUILD_TEST_ALLOWANCE - p.spend.buildTestCredits);
+      if (estimate.exitCode !== 0 || typeof priced?.data !== "number" || !Number.isFinite(priced.data) || priced.hasFanOut ||
+        !((priced.action === null || typeof priced.action === "number") && Number.isFinite(priced.action ?? 0)) ||
+        Math.max(1, priced.data + (priced.action ?? 0)) > remaining) {
+        return deny(EXIT_BUDGET, "build_test_allowance", `the single-node estimate is unknown or above Build's remaining ${remaining} credits`, {
+          retryable: false,
+          hint: "leave testing of this node to Verify; fan-out estimates are only a floor",
+        });
+      }
+    }
   }
 
   // Help requests run only `<path> --help`: a "--help" placed as an option value must never smuggle the real command through.
   const runArgs = classified.help ? [...classified.path, "--help"] : args;
-  return { classified, expected, runArgs };
+  return { classified, expected, runArgs, workflowId, buildTest };
 }
 
 /**
@@ -565,12 +693,14 @@ function twinHelp(o: ClayCallOptions, classified: Classified): { exitCode: numbe
   const subcommands = subcommandsOf(path);
   const leaf = path.length > 0 && subcommands.length === 0;
   const cls = leaf ? classify(path).cls : undefined;
+  const stages = cls ? permittedStages(cls) : [];
+  if (BUILD_TESTS.has(path.join(" "))) stages.unshift("build");
   const help = {
     command: `clay ${path.join(" ")}`.trim(),
     simulated: true,
     note: "simulated Clay (twin): help comes from Greenware's list of Clay commands; flags and descriptions are not modelled",
     subcommands: subcommands.map((s) => `${path.length ? `${path.join(" ")} ` : ""}${s}`),
-    ...(cls ? { class: cls, thisStageMayRun: allowedClasses(o.stage).includes(cls), permittedStages: permittedStages(cls) } : {}),
+    ...(cls ? { class: cls, thisStageMayRun: stages.includes(o.stage), permittedStages: stages } : {}),
   };
   return { exitCode: 0, stdout: `${JSON.stringify(help)}\n`, stderr: "" };
 }
@@ -603,7 +733,7 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
 }
 
 /** Every check that runs on the CLI's answer, then the ledger. */
-function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }): ClayCallResult {
+function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData): ClayCallResult {
   const json = parseJson(raw.stdout);
   let result: ClayCallResult = { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
@@ -617,23 +747,88 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   }
   // Help is inert in every mode: it never meters a run or records a resource, whatever came back.
   if (!classified.help) {
-    meterRun(o, classified.path, json);
-    if (result.exitCode === 0) recordResource(o, args, classified, json);
+    if (result.exitCode === 0) {
+      if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids);
+      recordResource(o, args, classified, json);
+    }
   }
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
-  record(o, args, result);
+  record(o, args, result, human);
   return result;
 }
 
 /** The only path from Greenware to the Clay CLI. */
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
-  const p = prepare(args, o);
+  if (o.stage !== "build" || !o.play) return dispatch(args, o);
+  const c = classify(args);
+  const command = c.path.join(" ");
+  if (c.help || (!BUILD_TESTS.has(command) && command !== "approvals approve")) return dispatch(args, o);
+  const lease = acquireLease(o.factory, { ...o.play, id: `${o.play.id}.build-test` }, newRunId());
+  if ("busy" in lease) {
+    const r = denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", {
+      retryable: true,
+      hint: "wait for its result before starting a second test",
+    });
+    record(o, args, r);
+    return r;
+  }
+  try {
+    return dispatch(args, o);
+  } finally {
+    lease.release();
+  }
+}
+
+export type TestDataRequest =
+  | { operation: TestDataOperation; rows: string; trigger?: string; confirmed: boolean }
+  | { operation: TestDataOperation; approvalId: string; confirmed: boolean };
+
+export function clayxTestData(o: ClayCallOptions & { stage: "human"; play: PlayRef }, req: TestDataRequest, actor: string): ClayCallResult {
+  const workflow = workflowScope(o.factory, o.client, o.play).draft;
+  const human = { operation: req.operation, actor, confirmed: req.confirmed };
+  const args = "approvalId" in req ? ["approvals", "approve", req.approvalId]
+    : ["workflows", "test-data", req.operation, ...(workflow ? [workflow] : []), `--rows=${req.rows}`, ...(req.trigger ? [`--trigger=${req.trigger}`] : [])];
+  return dispatch(args, o, human);
+}
+
+function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): ClayCallResult {
+  const p = prepare(args, o, human);
   if ("denied" in p) {
-    record(o, args, p.denied);
+    record(o, args, p.denied, human);
     return p.denied;
   }
-  return complete(args, o, p.classified, p.expected, o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : exec(p.runArgs, o));
+  if (p.buildTest && o.play) {
+    const play = loadPlay(o.factory, o.play);
+    savePlay(o.factory, { ...play, spend: { ...play.spend, buildTestCredits: play.spend.buildTestCredits + 1 } });
+  }
+  const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : exec(p.runArgs, o);
+  const result = complete(args, o, p.classified, p.expected, raw, human);
+  type Receipt = { runId?: string; workflowRun?: { id?: string }; data?: Array<{ run?: { id?: string } }>; runs?: Array<{ workflowRunId?: string }> };
+  const json = result.json as (Receipt & { result?: Receipt }) | undefined;
+  const receipt = json?.result ?? json;
+  const runId = receipt?.runId ?? receipt?.workflowRun?.id;
+  if (o.play && p.buildTest && p.workflowId && (raw.exitCode === 0 || raw.exitCode === EXIT_TIMEOUT)) {
+    const play = loadPlay(o.factory, o.play);
+    savePlay(o.factory, { ...play, spend: {
+      ...play.spend,
+      ...(runId && result.exitCode === 0
+        ? { buildTestPending: { workflowId: p.workflowId, runId } }
+        : { buildTestCredits: Math.max(play.spend.buildTestCredits, BUILD_TEST_ALLOWANCE) }),
+    } });
+  }
+  if ((human || p.buildTest) && p.workflowId && p.classified.cls === "spend" && result.exitCode === 0) {
+    const ids = runId ? [runId] : Array.isArray(receipt?.data) ? receipt.data.flatMap((r) => r.run?.id ? [r.run.id] : [])
+      : Array.isArray(receipt?.runs) ? receipt.runs.flatMap((r) => r.workflowRunId ? [r.workflowRunId] : []) : [];
+    const deadline = Date.now() + METER_DEADLINE_MS;
+    for (const id of ids) {
+      const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
+      if (timeout <= 0) break;
+      const run = exec(["workflows", "runs", "get", id], o, timeout);
+      if (run.exitCode === 0) meterRun(o, parseJson(run.stdout), new Set([p.workflowId]));
+    }
+  }
+  return result;
 }
 
 function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {

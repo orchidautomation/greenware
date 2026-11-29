@@ -45,7 +45,7 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | `maxQuestionsPerRound` | `5` | Questions per Clarify round |
 | `maxStageAttempts` | `2` | Attempts per stage; an invalid artifact gets one retry with the validation errors, then the play goes to `manual` |
 | `maxBuildLoops` | `3` | Build → Verify/Audit → Build loops before the play stops for a person |
-| `maxCreditsPerPlay` | `500` | Hard ceiling on Clay data credits a play may spend in test runs before Gate B. clayx refuses spend commands past it (`budget_exhausted`) |
+| `maxCreditsPerPlay` | `500` | Ceiling on the sum of metered Clay data and action credits for the play's tests. Once settled spend reaches it, clayx refuses new spend (`budget_exhausted`). Clay reports final cost after execution, so in-flight runs can take the total past the cap. |
 
 `gw init [folder] --runner <r> --clay <c>` sets `runner` and `clay` when it creates the file.
 
@@ -160,7 +160,7 @@ clayConfigHome: .clay
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its config; folder trust reads and writes `.claude.json` there |
 
-`GW_PLAY` and `GW_STAGE` are set by the engine for each stage agent, so `gw clay` knows which play and stage permissions apply. Don't set them yourself. A `gw clay` call without them runs as a person (`human`): reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
+`GW_PLAY`, `GW_STAGE` and `GW_STAGE_PROOF` are set by the engine for a running stage. Shell-set stage claims are refused; leave them unset at your terminal. A normal `gw clay` call runs as a person (`human`): reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields. Use `gw test-data` to manage and run test rows on your play's unpublished draft.
 
 The installer's own settings (`GREENWARE_HOME`, `GREENWARE_SKIP_CLAUDE`, …) are on the [install page](/install#installer-settings).
 

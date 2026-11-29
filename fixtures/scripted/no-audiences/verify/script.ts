@@ -12,7 +12,10 @@ const edges = graph.summary.edges as Array<{ sourceNodeId: string; targetNodeId:
 const seeded = gw("workflows", "test-data", "seed", snap.workflowId).data as Array<{ id: string }>;
 const runs = gw("workflows", "test-data", "run", snap.workflowId, "--rows", seeded.slice(0, 3).map((r) => r.id).join(",")).data as Array<{ run: { id: string } }>;
 let credits = 0;
-for (const r of runs) credits += gw("workflows", "runs", "get", r.run.id).dataCreditsUsed as number;
+for (const r of runs) {
+  const run = gw("workflows", "runs", "get", r.run.id);
+  credits += run.dataCreditsUsed + run.actionCreditsUsed;
+}
 const hasGold = existsSync(".greenware/context/client/gold/closed_won.csv");
 const latest = gw("workflows", "snapshots", "list", snap.workflowId).data[0].id;
 if (latest !== snap.snapshotId) throw new Error("draft changed under verification");
@@ -38,5 +41,5 @@ writeFileSync(
 );
 writeFileSync(
   "verification.md",
-  `# Verification\n\n## Summary\nSnapshot ${snap.snapshotId} verified on ${runs.length} real-origin rows.\n\n## Assertions\n| id | verdict |\n|---|---|\n| A1 | passed |\n| A2 | ${hasGold ? "passed" : "unverified"} |\n| A3 | passed |\n| A4 | passed |\n\n## Real records tested\n${runs.length} seeded source rows.\n\n## Cost observed\n${credits} data credits.\n\n## Fix list\nNone.\n`,
+  `# Verification\n\n## Summary\nSnapshot ${snap.snapshotId} verified on ${runs.length} real-origin rows.\n\n## Assertions\n| id | verdict |\n|---|---|\n| A1 | passed |\n| A2 | ${hasGold ? "passed" : "unverified"} |\n| A3 | passed |\n| A4 | passed |\n\n## Real records tested\n${runs.length} seeded source rows.\n\n## Cost observed\n${credits} combined data and action credits.\n\n## Fix list\nNone.\n`,
 );

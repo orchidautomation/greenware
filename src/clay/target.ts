@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, listClients, loadClient } from "../core/factory.ts";
-import { parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
+import { loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
+import { verifyRecord } from "../core/integrity.ts";
+import { inspectRun, openAttempt } from "../core/lease.ts";
 import { type ClientConfig, STAGES, type StageId } from "../core/schemas.ts";
 import { errorEnvelope, EXIT_DENIED } from "./clayx.ts";
 
@@ -25,6 +27,7 @@ export interface ClayTargetEnv {
 export type ClayTargetErrorCode =
   | "unknown_stage"
   | "stage_without_play"
+  | "untrusted_stage"
   | "invalid_play"
   | "unknown_play"
   | "client_mismatch"
@@ -115,7 +118,22 @@ export function resolveClayTarget(f: Factory, env: ClayTargetEnv, opts: { client
 
 /** Exit codes for target errors: a stage misconfiguration is a refusal (77); a missing or wrong client is a usage error (2). */
 export function clayTargetExitCode(code: ClayTargetErrorCode): number {
-  return code === "unknown_stage" || code === "stage_without_play" || code === "client_mismatch" ? EXIT_DENIED : 2;
+  return code === "unknown_stage" || code === "stage_without_play" || code === "untrusted_stage" || code === "client_mismatch" ? EXIT_DENIED : 2;
+}
+
+export function assertStageContext(f: Factory, target: ClayTarget, proof: string | undefined): void {
+  if (target.stage === "human") return;
+  if (proof && target.play) {
+    const play = loadPlay(f, target.play);
+    const attempt = openAttempt(play);
+    if (play.status === "running" && play.stage === target.stage && attempt?.runId &&
+      inspectRun(f, play).state === "live" &&
+      verifyRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt, mac: proof })) return;
+  }
+  throw new ClayTargetError("untrusted_stage", "GW_STAGE does not identify a current engine-started stage", {
+    retryable: false,
+    hint: "unset GW_STAGE, GW_PLAY and GW_STAGE_PROOF in your shell. Use gw test-data for attributed test rows or gw run to start an agent",
+  });
 }
 
 /**

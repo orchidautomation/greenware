@@ -133,7 +133,7 @@ Every Clay call goes through `clayx` (`src/clay/`), the only path to the officia
 - classifies each command against Clay's real command tree into a class: **read**, **segment** (saved `[GREENWARE]` audiences: free, change no records), **schema** (a `[GREENWARE]` field), **build** (draft edits only), **spend** (test runs, costs credits), **gated** (publish, delete, sequences, webhooks…) or **never** (login, logout, api-keys, credits top-up, workspace switching). Unknown commands fail closed as gated.
 - allows each stage only its classes (the table above). The planner can't build; the builder can't publish.
 - asserts the client's pinned workspace on every non-read call.
-- enforces the play's credit budget (`maxCreditsPerPlay`).
+- limits workflow writes and spend to the play's own workflows, and meters settled data plus action credits against `maxCreditsPerPlay`. The Build snapshot and state retain both estimates.
 - writes every call to the client's ledger and the play's events.
 
 See the [security model](/reference/security).

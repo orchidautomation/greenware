@@ -50,6 +50,7 @@ describe("the full factory on the Clay twin", () => {
     expect(contract.assertions.map((a) => a.status)).toEqual(["passed", "unverified", "passed", "passed"]);
     expect(play.spend.actualCredits).toBeGreaterThan(0); // metered from Verify's test runs
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
+    expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
     decideGate(t.f, ref, { gate: "B", decision: "approved" });
     play = await advance(t.f, ref, { runner: scripted });
@@ -414,7 +415,7 @@ describe("the full factory on the Clay twin", () => {
     const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
     // Someone edits the draft after approval (in the Clay UI, say).
     const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));
-    clayx(["workflows", "nodes", "update", snap.workflowId, b.nodes[0].id, "--input", '{"name":"edited after approval"}'], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" });
+    clayx(["workflows", "nodes", "update", snap.workflowId, b.nodes[0].id, "--input", '{"name":"edited after approval"}'], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin", play: ref });
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.stage).toBe("publish");
     expect(play.status).toBe("blocked");
@@ -424,8 +425,12 @@ describe("the full factory on the Clay twin", () => {
   test("spend commands stop at the play's credit budget", () => {
     t = tempFactory();
     const ref = createPlay(t.f, "acme", "lookalikes");
-    savePlay(t.f, { ...loadPlay(t.f, ref), spend: { estimatedCredits: null, actualCredits: 500, countedRuns: [] } });
-    const r = clayx(["workflows", "test-data", "run", "wf_x"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", play: ref, mode: "twin" });
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play: ref, mode: "twin" as const };
+    const created = clayx(["workflows", "create", "--name", "Budget test"], o);
+    const wf = (created.json as { id: string }).id;
+    const play = loadPlay(t.f, ref);
+    savePlay(t.f, { ...play, spend: { ...play.spend, actualCredits: 500 } });
+    const r = clayx(["workflows", "test-data", "run", wf], o);
     expect(r.exitCode).toBe(EXIT_BUDGET);
     expect(r.stderr).toContain("budget_exhausted");
   }, 30_000);
