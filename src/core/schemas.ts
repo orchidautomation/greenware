@@ -31,8 +31,11 @@ export type StageId = z.infer<typeof StageId>;
 export const PlayStatus = z.enum(["ready", "running", "waiting_human", "gate", "manual", "blocked", "done", "stopped"]);
 export type PlayStatus = z.infer<typeof PlayStatus>;
 
-/** Outcome of one stage attempt (Vercel software-factory outcomes plus needs_clarification). */
-export const Outcome = z.enum(["success", "flawed", "blocked", "manual", "needs_clarification"]);
+/**
+ * Outcome of one stage attempt (Vercel software-factory outcomes plus needs_clarification). `interrupted`:
+ * the run's process died or was stopped before the stage finished; it never counts toward the retry budget.
+ */
+export const Outcome = z.enum(["success", "flawed", "blocked", "manual", "needs_clarification", "interrupted"]);
 export type Outcome = z.infer<typeof Outcome>;
 
 export const StageAttempt = z.object({
@@ -44,6 +47,12 @@ export const StageAttempt = z.object({
   errors: z.array(z.string()).default([]),
   runner: z.string(),
   sessionId: z.string().optional(),
+  /** The `advance` run that started this attempt; it matches the run lease (src/core/lease.ts). Older plays lack it. */
+  runId: z.string().optional(),
+  /** The `gw` process that ran the attempt. */
+  owner: z.object({ pid: z.number().int(), host: z.string() }).optional(),
+  /** The stage agent's process (its own process group), so a recovery can kill it. */
+  childPid: z.number().int().optional(),
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
@@ -387,6 +396,11 @@ export const FactoryConfig = z.object({
        * record contents from Clay (it could send them out); it sizes cuts with counts instead.
        */
       mcpStages: z.array(z.string()).default(["research"]),
+      /**
+       * How long a headless stage agent (`claude -p`) may run before the engine kills it and blocks the
+       * stage (ms). Unset: no limit. Herdr stages use herdr.stageTimeoutMs.
+       */
+      stageTimeoutMs: z.number().int().positive().optional(),
     })
     .default({ mcpAllow: ["mcp__firecrawl"], effort: {}, mcpStages: ["research"] }),
   herdr: z

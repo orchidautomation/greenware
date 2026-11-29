@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { createPlay, loadPlay, loadReading, playDir, playSlug, setStatus } from "../src/core/play.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { acceptAllDefaults, correctReading, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
 import { decideGate, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
@@ -86,8 +87,12 @@ test("gw stop takes a play off the board; gw retry puts it back where it was", a
   const back = resetForRetry(t.f, ref);
   expect(back.status).toBe("waiting_human");
   expect(back.statusMessage).toBe(waiting.statusMessage);
+  // A live run (this process holds its lease) is refused; the same play left running by nobody is stopped.
+  const lease = acquireLease(t.f, ref, "r-live");
   setStatus(t.f, loadPlay(t.f, ref), "running", "Research (attempt 1)");
-  expect(() => stopPlay(t.f, ref, { comment: "x" })).toThrow(/is running/);
+  expect(() => stopPlay(t.f, ref, { comment: "x" })).toThrow(/is being run by pid/);
+  if (!("busy" in lease)) lease.release();
+  expect(stopPlay(t.f, ref, { comment: "x" }).status).toBe("stopped");
 });
 
 test("gw stop withdraws a standing --approve, so a retried plan isn't approved unseen", async () => {
