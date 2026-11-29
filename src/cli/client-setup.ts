@@ -147,7 +147,7 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
   log(
     r.installed === "CLAUDE.md"
       ? `  Client context: ${join(dir, "CLAUDE.md")}`
-      : `  Proposed context: ${join(dir, "CLAUDE.proposed.md")} (your CLAUDE.md was edited by hand, so it was left alone; diff and merge)`,
+      : `  Proposed context: ${join(dir, "CLAUDE.proposed.md")} (your CLAUDE.md was edited by hand, so it was left alone; merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor)`,
   );
   log(`  Research brief: ${r.briefPath}`);
   log(`  Evidence:       ${r.workDir}`);
@@ -175,7 +175,10 @@ export async function runShortlist(f: Factory, clientId: string, model?: string,
     },
   });
   log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${r.path}`);
-  if (r.installed === "functions.proposed.md") log("  Your functions.md was edited by hand, so it was left alone; diff and merge the proposal.");
+  if (r.installed === "functions.proposed.md") {
+    const dir = clientDir(f, clientId);
+    log(`  Your functions.md was edited by hand, so it was left alone; merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor.`);
+  }
   log(`  ${r.functions} functions placed. Plans read it and must say which they reuse.`);
 }
 

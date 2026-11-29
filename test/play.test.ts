@@ -29,7 +29,7 @@ test("play ids drop the lead-in and end on a whole word", () => {
 
 test("a play can't start for a client with no pinned Clay workspace", () => {
   t = tempFactory({ workspaceId: null });
-  expect(() => createPlay(t.f, "acme", "lookalikes")).toThrow(/no Clay workspace pinned.*gw client pin acme/);
+  expect(() => createPlay(t.f, "acme", "lookalikes")).toThrow(/no Clay workspace pinned.*gw client login acme \(checklist: gw client status acme\)/);
   expect(existsSync(join(t.f.root, "plays", "acme"))).toBe(false);
 });
 

@@ -175,7 +175,7 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
   // Every stage after Gate A writes to the client's workspace; find out now, not after an approval.
   if (!c.clayWorkspaceId) {
     throw new FactoryError(
-      `Client ${client} has no Clay workspace pinned, so a play would stop at Build. Sign in to its Clay login and run gw client pin ${client} (or set it with gw client add ${client} --workspace-id <id>). Checklist: gw client status ${client}`,
+      `Client ${client} has no Clay workspace pinned, so a play would stop at Build. Run gw client login ${client} (checklist: gw client status ${client})`,
     );
   }
   const id = opts.id ?? uniqueId(f, client, playSlug(idea));
