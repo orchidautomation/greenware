@@ -130,7 +130,7 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
 "routines create") echo '{"id":"workflow:wf_fn","type":"workflow","name":"Score"}';;
 "workflows groups") echo '{"operation":"published","workflow":{"id":"wf_fn","name":"Score function"}}';;
 "signals pause") echo '{"id":"td_watch","runStatus":"Paused"}';;
-"schedules delete") echo '{"ok":true}';;
+"schedules update") echo '{"id":"0b7c5e7e","status":"paused"}';;
 "workflows get") echo '{"id":"wf_src","publishedSnapshotId":null}';;
 "workflows triggers") echo '{"scope":"live","data":[]}';;`);
   addResource(f, client, { kind: "workflow", id: "wf_src", name: "Source", play: refString(play), stage: "build", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
@@ -147,7 +147,7 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
   expect(mine.find((r) => r.kind === "alert")).toMatchObject({ workflowId: "wf_src", name: "Notify on failure" });
   const preview = retirePlay(f, play, false).join("\n");
   expect(preview).toContain("Pause signal td_watch");
-  expect(preview).toContain("Delete schedule 0b7c5e7e");
+  expect(preview).toContain("Pause schedule 0b7c5e7e");
   expect(preview).toContain("Keep alert war_1");
   expect(preview).toContain("Still live in Clay: function wf_fn");
   expect(preview).toContain("Still live in Clay: routine workflow:wf_fn");
@@ -155,7 +155,7 @@ test("receipts: signals, schedules, alerts, routines and functions land in the r
   expect(done).toContain("2 action(s)");
   expect(done).not.toContain("cleanup complete");
   expect(calls(f.root)).toContain("signals pause td_watch");
-  expect(calls(f.root)).toContain("schedules delete 0b7c5e7e");
+  expect(calls(f.root)).toContain(`schedules update 0b7c5e7e --input {"status":"paused"}`);
   const after = loadResources(f, client);
   expect(after.filter((r) => r.retiredAt).map((r) => r.kind).sort()).toEqual(["schedule", "signal"]);
   expect(retirePlay(f, play, true).join("\n")).toContain("0 action(s)");

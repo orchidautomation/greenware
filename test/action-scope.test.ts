@@ -140,7 +140,7 @@ test("a schedule that can't be paused is reported as active and still recorded",
   expect(noId.exitCode).toBe(2);
 });
 
-test("retire previews pausing the play's signals and deleting its schedules, and keeps its alerts with their workflow", () => {
+test("retire previews pausing the play's signals and pausing its schedules, and keeps its alerts with their workflow", () => {
   const { f, play, own } = setup();
   setStatus(f, play, "stopped", "done");
   own("signal", "td_a", play);
@@ -148,7 +148,7 @@ test("retire previews pausing the play's signals and deleting its schedules, and
   own("alert", "war_a", play, { workflowId: "wf_a" });
   const lines = retirePlay(f, play, false).join("\n");
   expect(lines).toContain("Pause signal td_a");
-  expect(lines).toContain("Delete schedule sch_a");
+  expect(lines).toContain("Pause schedule sch_a");
   expect(lines).toContain("Keep alert war_a (war_a) with its workflow wf_a");
 });
 

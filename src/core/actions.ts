@@ -153,8 +153,8 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
         lines.push(`Pause signal ${r.id}${r.name ? ` (${r.name})` : ""}.`);
         writes.push({ args: ["signals", "pause", r.id], kind: "signal", id: r.id });
       } else if (r.kind === "schedule") {
-        lines.push(`Delete schedule ${r.id}${r.name ? ` (${r.name})` : ""}.`);
-        writes.push({ args: ["schedules", "delete", r.id], kind: "schedule", id: r.id });
+        lines.push(`Pause schedule ${r.id}${r.name ? ` (${r.name})` : ""}.`);
+        writes.push({ args: ["schedules", "update", r.id, "--input", '{"status":"paused"}'], kind: "schedule", id: r.id });
       } else if (r.kind === "routine" || r.kind === "function") {
         left.push(`Still live in Clay: ${r.kind} ${r.id} (${r.name}). The Clay CLI cannot remove it; remove it in Clay if it should go.`);
       } else throw new FactoryError(`Cannot retire ${r.kind} ${r.id}: invalid kind or entity type in resources.json. No cleanup was performed.`);
