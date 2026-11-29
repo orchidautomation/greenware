@@ -38,6 +38,7 @@ import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCov
 import { writeAtomic } from "./fsutil.ts";
 import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
+import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { sizeSearch } from "./searches.ts";
@@ -254,7 +255,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const accepted = moved.accepted?.length ? ` · ${moved.accepted.length} finding${moved.accepted.length === 1 ? "" : "s"} accepted by a person` : "";
     const fixed = moved.fixed?.length ? ` · ${moved.fixed.length} fixed on a person's ruling` : "";
     const warning = gateCreditWarning(f, moved, "B");
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${warning ? ` · ${warning}` : ""}`);
+    const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");

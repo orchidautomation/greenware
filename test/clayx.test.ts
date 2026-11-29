@@ -6,6 +6,7 @@ import {
   type ClayCallResult,
   clayx,
   clayxReads,
+  definitelyNotAccepted,
   commandTimeoutMs,
   EXIT_BUDGET,
   EXIT_DENIED,
@@ -684,4 +685,10 @@ describe("resolveClayTarget", () => {
     expect(splitClientFlag(["workflows", "list", "--client", "x"])).toEqual({ rest: ["workflows", "list", "--client", "x"] });
     expect(() => splitClientFlag(["--client"])).toThrow(ClayTargetError);
   });
+});
+
+test("only a refusal is a definite non-acceptance; a network error, timeout or generic failure may have been accepted", () => {
+  for (const exitCode of [2, 3, 4, 6, 77, 78, 79, 80]) expect(definitelyNotAccepted({ exitCode })).toBe(true);
+  expect(definitelyNotAccepted({ exitCode: 1, denied: "refused by clayx" })).toBe(true);
+  for (const exitCode of [0, 1, 5, EXIT_TIMEOUT]) expect(definitelyNotAccepted({ exitCode })).toBe(false);
 });

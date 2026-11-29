@@ -34,6 +34,18 @@ export const EXIT_TWIN_UNSUPPORTED = 80;
 /** The Clay CLI was still running when clayx's time limit ran out and was stopped; it may have finished in Clay. */
 export const EXIT_TIMEOUT = 81;
 
+/** The CLI's own exits that mean the request was refused or never found its target: validation 2, auth 3, rate limit 4, not found 6. */
+const REFUSED_EXITS = new Set([2, 3, 4, 6]);
+
+/**
+ * True when a failed call certainly changed nothing in Clay: a clayx refusal (denied, 77-80, all before Clay is
+ * called) or a CLI refusal (2, 3, 4, 6). Exit 1, 5 (network) and 81 (timeout) are ambiguous: Clay may have accepted
+ * the request. A write-ahead journal or claim is released on this and kept otherwise.
+ */
+export function definitelyNotAccepted(r: Pick<ClayCallResult, "exitCode" | "denied">): boolean {
+  return r.exitCode !== 0 && (r.denied !== undefined || REFUSED_EXITS.has(r.exitCode) || (r.exitCode >= EXIT_DENIED && r.exitCode <= EXIT_TWIN_UNSUPPORTED));
+}
+
 export interface ClayCallOptions {
   factory: Factory;
   client: ClientConfig;
@@ -959,7 +971,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
   if (raw.exitCode !== 0) {
     const err = parseJson(raw.stderr) as { error?: { code?: string } } | undefined;
     const code = err?.error?.code ?? "";
-    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "not_found", "validation_error", "twin_unsupported", "timeout"];
+    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "rate_limited", "not_found", "validation_error", "twin_unsupported", "timeout"];
     return failed(raw.exitCode, safe.includes(code) ? code : "search_sizing_failed", "Clay could not size this search; leave the count unknown. Do not fetch records instead.");
   }
   let projected;
