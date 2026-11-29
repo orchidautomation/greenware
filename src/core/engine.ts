@@ -48,6 +48,8 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const attempt = openAttempt(play);
   return {
     GW_HOME: f.root,
+    // A GW_CLIENT exported in the person's shell would otherwise reach the agent and make `gw clay` refuse a play of any other client.
+    GW_CLIENT: play.client,
     GW_PLAY: refString(play),
     GW_STAGE: play.stage,
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",

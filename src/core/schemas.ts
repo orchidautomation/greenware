@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { closest } from "./fsutil.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS } from "./coverage.ts";
 
@@ -523,7 +524,26 @@ function settingsMap<V extends z.ZodType>(value: V) {
     .transform((map) => map as Partial<Record<Tier | AgentKey, z.infer<V>>>);
 }
 
-export const FactoryConfig = z.object({
+/** How long a stage agent may run before the engine stops it (headless: agents.stageTimeoutMs, Herdr: herdr.stageTimeoutMs). */
+export const DEFAULT_STAGE_TIMEOUT_MS = 45 * 60_000;
+
+/** An object that rejects keys it doesn't define and names the nearest valid one, so a misspelled setting (a spend cap, say) can't silently do nothing. */
+function configObject<T extends z.ZodRawShape>(shape: T) {
+  const known = Object.keys(shape);
+  return z.strictObject(shape, {
+    error: (iss) => {
+      if (iss.code !== "unrecognized_keys") return undefined;
+      return iss.keys
+        .map((key) => {
+          const near = closest(key, known);
+          return `unknown key "${key}"; ${near ? `did you mean "${near}"?` : `valid keys: ${known.join(", ")}`}`;
+        })
+        .join("; ");
+    },
+  });
+}
+
+export const FactoryConfig = configObject({
   schema: z.literal("greenware.factory/v1"),
   runner: z.enum(["headless", "herdr", "scripted"]).default("headless"),
   clay: z.enum(["live", "twin"]).default("live"),
@@ -547,39 +567,39 @@ export const FactoryConfig = z.object({
    * gets and why. Unknown keys fail, so a typo can't silently do nothing.
    */
   models: settingsMap(z.string().min(1)).default({}),
-  agents: z
-    .object({
-      /**
-       * MCP tools agents may call, as Claude Code permission rules ("mcp__<server>" allows a whole server).
-       * MCP tools allowed for client onboarding. Leave out connectors that send or write (mail, LinkedIn, CRM).
-       */
-      mcpAllow: z.array(z.string().regex(/^mcp__[A-Za-z0-9_-]+$/)).default(["mcp__firecrawl"]),
-      /**
-       * Claude Code --effort, keyed like `models` (tier, agent stage, onboarding, shortlist, maestro); an
-       * agent key wins over its tier. Lower effort thinks less per turn: faster, cheaper. Default: medium.
-       * `research` is the Research stage; client research reads `onboarding`, and while that is unset it
-       * still honours a `research` key (what older factories set for it).
-       */
-      effort: settingsMap(z.enum(EFFORT_LEVELS)).default({}),
-      /**
-       * How long a headless stage agent (`claude -p`) may run before the engine kills it and blocks the
-       * stage (ms). Unset: no limit. Herdr stages use herdr.stageTimeoutMs.
-       */
-      stageTimeoutMs: z.number().int().positive().optional(),
-    })
-    .default({ mcpAllow: ["mcp__firecrawl"], effort: {} }),
-  herdr: z
-    .object({
-      /** Named Herdr session; empty means the default session (or HERDR_SESSION). */
-      session: z.string().optional(),
-      /** How long a stage agent may run before the runner gives up (ms). */
-      stageTimeoutMs: z.number().int().positive().default(45 * 60_000),
-      /**
-       * A maestro pane in every play tab: a Claude Code session you talk to about the play. It asks you the
-       * play's questions, summarises gates and explains failures; stage panes open under it while they run.
-       */
-      maestro: z.boolean().default(true),
-    })
-    .default({ stageTimeoutMs: 45 * 60_000, maestro: true }),
+  agents: configObject({
+    /** Retired: play stages never load MCP. Still accepted so older factory.yaml files load; gw doctor names it. */
+    mcpStages: z.array(z.string()).optional(),
+    /**
+     * MCP tools agents may call, as Claude Code permission rules ("mcp__<server>" allows a whole server).
+     * MCP tools allowed for client onboarding. Leave out connectors that send or write (mail, LinkedIn, CRM).
+     */
+    mcpAllow: z.array(z.string().regex(/^mcp__[A-Za-z0-9_-]+$/)).default(["mcp__firecrawl"]),
+    /**
+     * Claude Code --effort, keyed like `models` (tier, agent stage, onboarding, shortlist, maestro); an
+     * agent key wins over its tier. Lower effort thinks less per turn: faster, cheaper. Default: medium.
+     * `research` is the Research stage; client research reads `onboarding`, and while that is unset it
+     * still honours a `research` key (what older factories set for it).
+     */
+    effort: settingsMap(z.enum(EFFORT_LEVELS)).default({}),
+    /**
+     * How long a headless stage agent (`claude -p`) may run before the engine kills it and blocks the
+     * stage (ms). Herdr stages use herdr.stageTimeoutMs.
+     */
+    stageTimeoutMs: z.number().int().positive().default(DEFAULT_STAGE_TIMEOUT_MS),
+  })
+    .default({ mcpAllow: ["mcp__firecrawl"], effort: {}, stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS }),
+  herdr: configObject({
+    /** Named Herdr session; empty means the default session (or HERDR_SESSION). */
+    session: z.string().optional(),
+    /** How long a stage agent may run before the runner gives up (ms). */
+    stageTimeoutMs: z.number().int().positive().default(DEFAULT_STAGE_TIMEOUT_MS),
+    /**
+     * A maestro pane in every play tab: a Claude Code session you talk to about the play. It asks you the
+     * play's questions, summarises gates and explains failures; stage panes open under it while they run.
+     */
+    maestro: z.boolean().default(true),
+  })
+    .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
