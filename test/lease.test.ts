@@ -76,6 +76,21 @@ test("another host's lease with a fresh heartbeat is live, never stale; an old h
   take(ref, "mine");
 });
 
+test("on this host a live owner keeps its run even when its heartbeat is old (a long synchronous step)", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  take(ref, "tmp").release();
+  const old = new Date(Date.now() - STALE_MS - 60_000).toISOString();
+  writeLease(ref, { pid: process.pid, host: hostName(), runId: "r1", startedAt: old, heartbeatAt: old });
+  const play = savePlay(t.f, {
+    ...loadPlay(t.f, ref),
+    status: "running",
+    attempts: [{ stage: "publish", attempt: 1, startedAt: old, errors: [], runner: "headless", runId: "r1", owner: { pid: process.pid, host: hostName() } }],
+  });
+  expect(inspectRun(t.f, play).state).toBe("live");
+  expect("busy" in acquireLease(t.f, ref, "mine")).toBe(true);
+});
+
 test("inspectRun: idle when not running, stale without a lease or for another run, live for the attempt's own run", () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "lookalikes");

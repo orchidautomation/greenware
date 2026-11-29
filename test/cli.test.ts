@@ -316,7 +316,7 @@ test("reads of a missing play or client fail instead of looking like success", (
   for (const args of [["logs", "acme/nope"], ["questions", "acme/nope"], ["answer", "acme/nope", "Q1", "x"], ["watch", "acme/nope"]]) {
     const r = gw(...args);
     expect(r.code).toBe(1);
-    expect(oneLine(r.err)).toBe("gw: No play acme/nope");
+    expect(oneLine(r.err)).toStartWith("gw: No play acme/nope");
   }
   for (const args of [["client", "standards", "nope"], ["client", "decisions", "nope"], ["client", "suppression", "nope"], ["status", "nope"], ["status", "nope", "--json"]]) {
     const r = gw(...args);

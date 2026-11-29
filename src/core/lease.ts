@@ -20,7 +20,7 @@ import type { PlayState, StageAttempt } from "./schemas.ts";
 
 /** How often a held lease refreshes its heartbeat. */
 export const HEARTBEAT_MS = 30_000;
-/** A lease whose heartbeat is older than this is stale, whoever holds it. */
+/** Another host's lease whose heartbeat is older than this is stale (on this host the pid decides). */
 export const STALE_MS = 2 * 60_000;
 /** How long a killed stage agent gets between SIGTERM and SIGKILL. */
 export const KILL_GRACE_MS = 5_000;
@@ -179,7 +179,9 @@ function readLeaseFile(path: string): LeaseInfo | null {
 
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
 export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
-  if (lease.host === hostName() && !pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
+  // On this host the pid is the truth: a live owner keeps its run even if a long synchronous step
+  // (e.g. Publish) delayed its heartbeat. The heartbeat only decides for another host's lease.
+  if (lease.host === hostName()) return pidAlive(lease.pid) ? null : `pid ${lease.pid} on ${lease.host} is gone`;
   const beat = Date.parse(lease.heartbeatAt);
   if (!Number.isFinite(beat) || now - beat > STALE_MS) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
@@ -307,7 +309,7 @@ export interface RunInspection {
 
 /**
  * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the
- * lease's process is gone (same host), or its heartbeat is older than STALE_MS, or it belongs to a
+ * lease's process is gone (same host), or (another host) its heartbeat is older than STALE_MS, or it belongs to a
  * different run than the open attempt. A fresh lease on another host is always live: this never guesses
  * about a process it can't see.
  */
