@@ -256,6 +256,23 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   }
 }
 
+/**
+ * Run `fn` as the only process changing this play. A process that already holds the play's lease (a run that
+ * auto-approves its own gate) runs `fn` inside it; otherwise the lease is taken for the call and released after,
+ * and a live holder makes it throw PlayBusyError. `fn` must read the play's state itself, so it sees what the
+ * previous holder saved.
+ */
+export function withPlayLease<T>(f: Factory, ref: PlayRef, fn: () => T): T {
+  if (heldLease(f, ref)) return fn();
+  const lease = acquireLease(f, ref, newRunId());
+  if ("busy" in lease) throw new PlayBusyError(ref, lease.busy);
+  try {
+    return fn();
+  } finally {
+    lease.release();
+  }
+}
+
 function makeLease(ref: PlayRef, path: string, info: LeaseInfo, opts: AcquireOptions): Lease {
   let timer: ReturnType<typeof setInterval> | null = null;
   let lost = false;
