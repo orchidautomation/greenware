@@ -123,7 +123,6 @@ Usage:
                                     on resources that play owns (--acknowledge-unowned <id> for an id no
                                     play owns); new signals start paused and new schedules are paused
                                     right after creation. The action is recorded in your name
-
   gw retire <client>/<play> [--confirm]
                                     preview owned resources. After unpublishing in Clay, confirm to
                                     archive audiences and hide private fields; shared fields stay in use
