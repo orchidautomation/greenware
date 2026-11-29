@@ -104,13 +104,13 @@ describe("injected failures", () => {
     t = tempFactory();
     const { wf, rows } = workflowWithRows();
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: [rows[1]!] });
-    const r = c(["workflows", "test-data", "run", wf, "--all"], "verify");
+    const r = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect(r.code).toBe(0);
     expect(r.json.failedRows).toEqual([{ id: rows[1] }]);
     expect(r.json.data.map((d: { row: { id: string } }) => d.row.id)).toEqual([rows[0], rows[2]]);
     expect((c(["workflows", "runs", "list", wf]).json.data as unknown[]).length).toBe(2);
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: 2 });
-    const counted = c(["workflows", "test-data", "run", wf, "--all"], "verify");
+    const counted = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect([counted.json.failedRows.length, counted.json.data.length]).toEqual([2, 1]);
   });
 
@@ -126,14 +126,20 @@ describe("injected failures", () => {
   });
 });
 
+/** One call straight on the twin, so clayx's own metering reads (which also move the clock) stay out of the way. */
+function twin(args: string[]) {
+  const r = new ClayTwin(t.f.root).exec(args, process.cwd())!;
+  return JSON.parse(r.stdout || "{}") as Record<string, any>;
+}
+const startRuns = (wf: string, rows: string[]) => twin(["workflows", "test-data", "run", wf, "--rows", rows.join(",")]).data.map((d: { run: { id: string } }) => d.run.id) as string[];
+
 describe("the run clock", () => {
   test("a run is pending, then running, then shows its outcome and credits on a later read", () => {
     t = tempFactory();
     const { wf, rows } = workflowWithRows();
     setRunTicks(t.f.root, 2);
-    const started = c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify");
-    const runId = started.json.data[0].run.id as string;
-    const read = () => c(["workflows", "runs", "get", runId], "verify").json;
+    const [runId] = startRuns(wf, [rows[0]!]);
+    const read = () => twin(["workflows", "runs", "get", runId!]);
     const first = read();
     expect([first.status, first.dataCreditsUsed, first.progress.completed]).toEqual(["pending", 0, 0]);
     expect(read().status).toBe("running");
@@ -144,10 +150,10 @@ describe("the run clock", () => {
 
   test("runs list shows unfinished runs too, and each read moves the clock", () => {
     t = tempFactory();
-    const { wf } = workflowWithRows();
+    const { wf, rows } = workflowWithRows();
     setRunTicks(t.f.root, 1);
-    c(["workflows", "test-data", "run", wf, "--all"], "verify");
-    const statuses = () => (c(["workflows", "runs", "list", wf], "verify").json.data as Array<{ status: string }>).map((r) => r.status);
+    startRuns(wf, rows);
+    const statuses = () => (twin(["workflows", "runs", "list", wf]).data as Array<{ status: string }>).map((r) => r.status);
     expect(statuses()).toEqual(["pending", "pending", "pending"]);
     expect(statuses()).toEqual(["completed", "completed", "completed"]);
   });
@@ -156,8 +162,8 @@ describe("the run clock", () => {
     t = tempFactory();
     const { wf, rows } = workflowWithRows();
     setRunTicks(t.f.root, 5);
-    const id = c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify").json.data[0].run.id as string;
-    expect(c(["workflows", "runs", "get", id, "--wait"], "verify").json.status).toBe("completed");
+    const [id] = startRuns(wf, [rows[0]!]);
+    expect(twin(["workflows", "runs", "get", id!, "--wait"]).status).toBe("completed");
   });
 
   test("a run that fails shows its error only once it settles", () => {
@@ -167,11 +173,22 @@ describe("the run clock", () => {
     c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "conditional", name: "Fit?", conditionalMode: "rules", defaultTargetNodeId: "x", incomingEdges: [{ sourceNode: trig.workflowNodeId }] })]);
     const row = (c(["workflows", "test-data", "add", wf, "--rows", '[{"domain":"a.io"}]']).json.data as Array<{ id: string }>)[0]!.id;
     setRunTicks(t.f.root, 1);
-    const runId = c(["workflows", "test-data", "run", wf, "--rows", row], "verify").json.data[0].run.id as string;
-    const early = c(["workflows", "runs", "get", runId], "verify").json;
+    const [runId] = startRuns(wf, [row]);
+    const early = twin(["workflows", "runs", "get", runId!]);
     expect([early.status, early.error]).toEqual(["pending", undefined]);
-    const late = c(["workflows", "runs", "get", runId], "verify").json;
+    const late = twin(["workflows", "runs", "get", runId!]);
     expect([late.status, late.error]).toEqual(["failed", "no default route connected"]);
+  });
+
+  test("through clayx, a Verify run is still unfinished when the call returns (its own metering read is the first tick)", () => {
+    t = tempFactory();
+    const { wf, rows } = workflowWithRows();
+    setRunTicks(t.f.root, 3);
+    const started = c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify");
+    expect(started.code).toBe(0);
+    const run = c(["workflows", "runs", "get", started.json.data[0].run.id as string], "verify").json;
+    expect(run.status).toBe("running");
+    expect(run.dataCreditsUsed).toBe(0);
   });
 
   test("a Build node test is unfinished on the clock too, so clayx has not metered it yet", () => {
@@ -188,11 +205,11 @@ describe("the run clock", () => {
     const { wf, rows } = workflowWithRows();
     process.env.GW_TWIN_RUN_TICKS = "1";
     try {
-      const id = c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify").json.data[0].run.id as string;
-      expect(c(["workflows", "runs", "get", id], "verify").json.status).toBe("pending");
+      const [id] = startRuns(wf, [rows[0]!]);
+      expect(twin(["workflows", "runs", "get", id!]).status).toBe("pending");
       setRunTicks(t.f.root, 0);
-      const sync = c(["workflows", "test-data", "run", wf, "--rows", rows[1]!], "verify").json.data[0].run.id as string;
-      expect(c(["workflows", "runs", "get", sync], "verify").json.status).toBe("completed");
+      const [sync] = startRuns(wf, [rows[1]!]);
+      expect(twin(["workflows", "runs", "get", sync!]).status).toBe("completed");
     } finally {
       delete process.env.GW_TWIN_RUN_TICKS;
     }
