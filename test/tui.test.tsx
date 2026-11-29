@@ -43,7 +43,7 @@ test("the board model counts questions and gates across plays", async () => {
 });
 
 test("the board renders plays × stages, and approving a gate with `a` advances the play and kicks it", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
   await advance(t.f, p, { runner });
   acceptAllDefaults(t.f, p);

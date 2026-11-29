@@ -274,6 +274,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         const ids = c.assertions.map((a) => a.id);
         if (new Set(ids).size !== ids.length) errors.push("contract.json: assertion ids must be unique");
         if (c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
+        for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
       }
       break;
@@ -317,6 +318,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const snap = checkJson(dir, "snapshot.json", SnapshotRecord, errors);
       if (v && c) {
         const ids = new Set(c.assertions.map((a) => a.id));
+        if (new Set(v.verdicts.map((x) => x.id)).size !== v.verdicts.length) errors.push("verification.json: duplicate assertion verdict");
         for (const a of c.assertions) if (!v.verdicts.some((x) => x.id === a.id)) errors.push(`verification.json: no verdict for contract assertion ${a.id}`);
         for (const x of v.verdicts) if (!ids.has(x.id)) errors.push(`verification.json: ${x.id} is not in the contract`);
         for (const x of v.verdicts) if (x.status === "failed" && !x.fix) errors.push(`verification.json: failed ${x.id} needs a fix for the builder`);

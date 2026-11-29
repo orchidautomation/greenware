@@ -16,7 +16,7 @@ let t: TempFactory;
 afterEach(() => t?.cleanup());
 
 test("an approval is void once the reviewed plan changes (approval bound to artifact hash)", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
@@ -35,7 +35,7 @@ test("a gate decision is refused when the play is not at that gate", () => {
 });
 
 test("reopening Gate A from a stopped play voids the approval and replans with the rulings", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
@@ -64,7 +64,7 @@ test("a gate the play hasn't passed can't be reopened", () => {
 });
 
 test("approving Gate A creates the play's prerequisites through clayx and records their ids in a signed setup.json", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
@@ -102,7 +102,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
 });
 
 test("a setup failure leaves Gate A unapproved", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
@@ -123,7 +123,7 @@ test.each([
   ["malformed count", "did not return a valid count"],
   ["wrong existing filter", "saved filter differs from the reviewed AST"],
 ] as const)("Gate A preflights the audience before any setup writes: %s", async (scenario, error) => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes");
   await advance(t.f, ref);
   acceptAllDefaults(t.f, ref);
@@ -174,7 +174,7 @@ esac
 });
 
 async function toGateA() {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
@@ -222,7 +222,7 @@ test("--approve never applies to Gate B", async () => {
 
 /** A play waiting at Gate A whose planner asked for a ruling (the live hr-cs-cross-sell shape). */
 async function atGateAWithRuling() {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });

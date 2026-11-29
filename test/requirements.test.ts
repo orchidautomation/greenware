@@ -51,7 +51,7 @@ const withBlocked: Runner = {
 };
 
 test("Gate A names blocked requirements, renders the graph, and approval records precedent", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   await advance(t.f, ref, { runner: withBlocked });
   acceptAllDefaults(t.f, ref);

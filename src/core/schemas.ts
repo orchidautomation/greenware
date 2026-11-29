@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
+import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS } from "./coverage.ts";
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -54,6 +55,7 @@ export const StageAttempt = z.object({
   owner: z.object({ pid: z.number().int(), host: z.string() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */
   childPid: z.number().int().optional(),
+  testDataRows: z.array(z.object({ id: z.string(), origin: z.string() })).optional(),
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
@@ -72,20 +74,19 @@ export const PlayState = z.object({
   attempts: z.array(StageAttempt).default([]),
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
-  /**
-   * Set by `gw reopen --approve`: the person's ruling doubles as the approval of the replan, unless the
-   * planner writes needs-ruling.md (something the ruling didn't cover). Engine-owned; agents can't set it.
-   */
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean() }).optional(),
+  verifiedReportHash: z.string().optional(),
   /**
    * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
    * test-mode constant to production), Verify reads them back, and the play goes to Gate B.
    */
   goLive: z.enum(["applying", "done"]).optional(),
+  testedDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string(), verifiedAt: z.string() }).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B). */
   accepted: z.array(z.string()).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix` (shown at Gate B). */
   fixed: z.array(z.string()).optional(),
-  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string() }).optional(),
+  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   spend: z
@@ -170,6 +171,7 @@ export const QuestionsFile = z.object({
 export type QuestionsFile = z.infer<typeof QuestionsFile>;
 
 export const Assertion = z.object({
+  pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),
   statement: z.string().min(1),
   kind: z.enum(["deterministic", "holdout", "judgment"]),
@@ -316,12 +318,15 @@ export type SetupRecord = z.infer<typeof SetupRecord>;
 /** Verify stage output (verification.json): one verdict per contract assertion. */
 export const Verification = z.object({
   snapshotId: z.string().min(1),
+  runs: z.array(z.object({ runId: z.string().min(1), rowId: z.string().min(1) })).default([]),
   verdicts: z
     .array(
       z.object({
         id: z.string().regex(/^A\d+$/),
         status: z.enum(["passed", "failed", "unverified"]),
         evidence: z.string().min(1),
+        nodeId: z.string().min(1).optional(),
+        rowIds: z.array(z.string().min(1)).default([]),
         fix: z.string().optional(),
         /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
         needsHuman: z.boolean().optional(),
@@ -354,6 +359,8 @@ export const Approval = z.object({
   by: z.string(),
   at: z.string(),
   comment: z.string().optional(),
+  waiveGold: z.string().min(1).optional(),
+  acceptUnverified: z.string().min(1).optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
@@ -421,6 +428,8 @@ export const FactoryConfig = z.object({
   maxStageAttempts: z.number().int().positive().default(2),
   /** Build → Verify/Audit → Build loops before the play stops for a human. */
   maxBuildLoops: z.number().int().positive().default(3),
+  maxUnverifiedShare: z.number().min(0).max(1).default(DEFAULT_MAX_UNVERIFIED_SHARE),
+  minRealRowsPerAssertion: z.number().int().positive().default(DEFAULT_MIN_REAL_ROWS),
   /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
   maxNewFieldsPerPlay: z.number().int().nonnegative().default(5),

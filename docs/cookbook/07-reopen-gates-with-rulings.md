@@ -12,7 +12,7 @@ This page covers the five moves, from the lightest to the heaviest.
 | Situation | Command | Where the play goes |
 |---|---|---|
 | Gate A, the planner asked you something | `gw approve <play> --gate A --comment "<rulings>"` | Build, with your rulings as feedback |
-| Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>" --approve` | Plan, then straight on to Build unless the replan raises something new |
+| Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>" --approve` | Plan, then Build only within the recorded scope on the first pass |
 | Gate B, the draft needs a fix | `gw reject <play> --gate B --comment "<what to fix>"` | Build |
 | Verify or Audit stopped on something only you can decide | `gw accept <play> --comment "<what you accept and why>"` | On, with your acceptance shown at Gate B |
 | Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them fixed |
@@ -49,7 +49,7 @@ gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65" --approve
 ```
 
-With `--approve`, the replan is approved in your name, citing your ruling, unless the planner writes a new `needs-ruling.md`. Then it stops at Gate A again. On the twin, the approval file reads:
+With `--approve`, unchanged artifacts can be approved in your name, citing your ruling. An exact primitive limit change can also be authorized (for example, the standalone comment line `Plan limit: cap 25 -> 10`). Other changes, any validation retry, a new ruling, and new fields, audiences or assertions require a fresh Gate A decision. On an unchanged twin replan, the approval file reads:
 
 ```json
 { "gate": "A", "decision": "approved", "by": "<you>",
@@ -61,7 +61,7 @@ Good rulings are short, numbered to match the questions, and testable: "1: seed 
 
 ## 2. Fixes at Gate B
 
-Gate B approves publishing one exact snapshot. If the draft needs a change, reject with the fix and the play goes back to Build. Verify and Audit run again on the new snapshot:
+Gate B approves publishing one exact snapshot. Reject to Build for a workflow edit, to Plan for a changed contract, or to Verify for fresh tests on a test-mode draft. Include row IDs in the comment. Each rejection counts toward the loop budget:
 
 ```bash
 gw reject acme/rule-03 --gate B --comment "Rep task due next business day, not same day"

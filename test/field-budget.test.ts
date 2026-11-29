@@ -3,9 +3,10 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync }
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
-import { applyAutoApprove, decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { expectedReplan } from "../src/core/replan.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -34,7 +35,7 @@ async function atGate(id: string) {
 }
 
 test("the scripted play filters on its own status and binds writes to the five signed field ids", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atGate("custom-lookalikes");
   const dir = playDir(t.f, ref);
   const pre = Prereqs.parse(JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")));
@@ -97,7 +98,7 @@ function waiverToken(ref: PlayRef, token?: string): string {
 }
 
 test("Plan counts distinct new fields across entities, not existing fields or repeated declarations", () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const dir = join(t.f.root, "plan");
   cpSync(join(SCRIPTED_DIR, "lookalikes", "plan"), dir, { recursive: true });
   const client = join(dir, ".greenware", "context", "client");
@@ -122,7 +123,7 @@ test("Plan counts distinct new fields across entities, not existing fields or re
 });
 
 test("Gate A requires a fresh explicit waiver before any creation; filters resolve on the correct entity", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atGate("first");
   const dir = playDir(t.f, ref);
   const calls = fakeWorkspace();
@@ -181,7 +182,7 @@ test.each([
   [{ name: "Unexpected" }, /did not match/],
   [{ dataType: "boolean" }, /did not match/],
 ] as const)("Clay field creation with incorrect metadata or reused id cannot approve: %j", async (overrides, error) => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atGate("conflict");
   write(join(playDir(t.f, ref), "prereqs.json"), { fields: shared.slice(0, 2) });
   fakeWorkspace(overrides);
@@ -191,7 +192,7 @@ test.each([
 });
 
 test("catalog drift is rechecked across both entities before setup writes anything", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atGate("drift");
   const dir = playDir(t.f, ref);
   const inventory = join(dir, ".greenware", "context", "client", "workspace.json");
@@ -200,7 +201,8 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   dropOutputAudience(dir);
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
   const calls = fakeWorkspace();
-  savePlay(t.f, { ...loadPlay(t.f, ref), autoApprove: { gate: "A", by: "pat", at: "then", comment: "handle the replan" } });
+  const expected = expectedReplan(dir, GATE_ARTIFACTS.A, "handle the replan");
+  savePlay(t.f, { ...loadPlay(t.f, ref), autoApprove: { gate: "A", by: "pat", at: "then", comment: "handle the replan", expected } });
   expect(applyAutoApprove(t.f, ref)).toBe(false);
   expect(loadPlay(t.f, ref).statusMessage).toContain("Field budget 6/5");
   expect(calls().some((a) => a.includes("create"))).toBe(false);
@@ -211,7 +213,7 @@ test("catalog drift is rechecked across both entities before setup writes anythi
 });
 
 test("a second play reuses the first play's five ledger ids, and a replan cannot reset its creation budget", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const one = await atGate("one");
   const two = await atGate("two");
   const calls = fakeWorkspace();

@@ -6,6 +6,7 @@ You are one stage of Greenware, a factory that turns a GTM engineer's raw idea i
 > {{idea}}
 
 ## Where things are
+- **Read first: `feedback/gate-*.md`. Act on every item**, including Gate B feedback about specific test rows. Keep inside this stage's permissions. If an item needs another stage or conflicts with safety, report it rather than claiming it was done.
 - Play folder (your working directory; write your outputs here): `{{playDir}}`
 - Client context (read first; never write): `{{clientDir}}/CLAUDE.md` and the other files in `{{clientDir}}` (a snapshot for this stage; holdout data is deliberately absent)
 - **Client standards**, when present: `{{clientDir}}/standards.md`. These are always-on rules every play for this client must follow (what a customer is, who may be contacted, default personas, geography and sequencer). They are not questions. Never relax one; if a standard seems wrong for this play, say so at the gate instead.

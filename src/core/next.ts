@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
-import { hasPendingRulings, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { stageDef } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
@@ -133,33 +133,37 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         action: "reject_gate",
         command: `gw reject ${ref} --gate ${gate} --comment "<their words>"`,
         needsHuman: true,
-        reason: gate === "A" ? "the user wants changes: back to Plan" : "the user wants changes: back to Build",
+        reason: gate === "A" ? "the user wants changes: back to Plan" : "back to Build by default; use --to plan for a replan or --to verify for fresh tests",
       };
       if (gate === "A") {
         const pending = pendingRulings(f, play);
+        const gold = existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
+        const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
+        const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
         if (hasPendingRulings(pending)) {
           const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
-            command: `gw approve ${ref} --gate A --comment "<the user's rulings>"`,
+            command: `gw approve ${ref} --gate A --comment "<the user's rulings>"${waiver}`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words`,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}`,
             review: existing(f, play, [NEEDS_RULING, ...GATE_A_FILES]),
-            alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>" --approve`, needsHuman: true, reason: "replan with the rulings; approves the replan unless the planner raises something new" }],
+            alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>" --approve`, needsHuman: true, reason: "replan with the rulings; a retry or out-of-scope change needs another review" }],
           };
         }
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate A`,
+          command: `gw approve ${ref} --gate A${waiver}`,
           needsHuman: true,
-          reason: "Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json",
+          reason: `Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json${goldNote}`,
           review: existing(f, play, GATE_A_FILES),
           alternatives: [reject],
         };
       }
+      const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B`,
+        command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}`,
         needsHuman: true,
         reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them verification.md and audit.md, every unverified assertion included`,
         review: existing(f, play, GATE_B_FILES),
@@ -168,7 +172,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     }
     case "manual":
     case "blocked": {
-      if (play.status === "manual" && (play.stage === "verify" || play.stage === "audit")) {
+      if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash)) {
         const ids = stoppedOn(f, play).map((x) => x.id);
         const fix: Next[] = ids.length
           ? [

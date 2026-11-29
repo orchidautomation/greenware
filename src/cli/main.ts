@@ -81,12 +81,12 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--waive-field-budget <token>] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
-  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve] [--no-run | --detach] [--json]
-                                    back to Plan (A) or Build (B). --approve (Gate A): your comment is the
-                                    ruling and approves the replan, unless the planner raises something new
+  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
+                                    back to Plan (A) or Build (B, unless --to selects another stage).
+                                    --approve (A) covers an in-scope replan only, never a validation retry
   gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
@@ -96,7 +96,7 @@ Usage:
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
                                     void a passed gate from a stopped play: back to Plan (A) or Build (B)
                                     with your rulings as feedback. --approve (Gate A): your ruling approves
-                                    the replan, unless the planner raises something new (needs-ruling.md)
+                                    an in-scope replan only, never a validation retry
   gw retry <client>/<play> [--from <stage>] [--detach] [--json]
                                     re-run a blocked or manual play (fresh budgets; --from build after Gate A),
                                     resume a stopped one where it was, or recover an interrupted run
@@ -607,6 +607,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         comment: p.str("comment"),
         waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
         approveReplan: cmd === "reject" && p.bool("approve"),
+        to: cmd === "reject" ? p.str("to") : undefined,
+        waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
+        acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
     }

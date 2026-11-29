@@ -53,7 +53,7 @@ describe("AC1/AC2: idea to Gate A (scripted runner, twin Clay)", () => {
     await advance(t.f, ref, { runner });
     acceptAllDefaults(t.f, ref);
     await advance(t.f, ref, { runner });
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
     const play = loadPlay(t.f, ref);
     expect(play.stage).toBe("build");
     expect(play.status).toBe("ready");

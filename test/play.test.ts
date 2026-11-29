@@ -62,7 +62,7 @@ test("the questions popup shows the reading first and records a correction", asy
 });
 
 test("the gates popup won't approve past a ruling without one; 'ok' takes the recommendations on record", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });

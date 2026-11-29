@@ -11,7 +11,7 @@ import { nowIso, readJson } from "./fsutil.ts";
 import { nextStage, PIPELINE, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
-import { Breakdown, Contract, type Outcome, type PlayState, type StageId } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -34,10 +34,11 @@ import {
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
+import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -105,7 +106,7 @@ function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcom
   const i = findAttempt(play, k);
   attempts[i] = { ...attempts[i]!, endedAt: nowIso(), outcome, errors, sessionId: sessionId ?? attempts[i]!.sessionId };
   appendEvent(f, ref, "stage.ended", { outcome, errors }, play.stage);
-  return savePlay(f, { ...play, attempts });
+  return savePlay(f, { ...play, attempts, autoApprove: outcome === "flawed" && k.stage === "plan" ? undefined : play.autoApprove });
 }
 
 /**
@@ -212,11 +213,16 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       : ruling
         ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
+    const gold = missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
     const request = loadPrereqs(dir)?.fieldBudgetRequest;
-    const notes = [message, warning, request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`].filter(Boolean);
-    const gated = setStatus(f, moved, "gate", notes.join(" · "));
-    if (blocked.length) return gated; // a blocked requirement always needs a person, even with --approve
+    const notes = [
+      message,
+      gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
+      warning,
+      request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
+    ].filter(Boolean);
+    setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
     return loadPlay(f, moved);
   }
@@ -232,13 +238,10 @@ function moveOn(f: Factory, play: PlayState): PlayState {
 
 function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
-  let unverified = 0;
-  try {
-    unverified = readJson(join(playDir(f, play), "contract.json"), Contract).assertions.filter((a) => a.status === "unverified").length;
-  } catch {
-    /* contract shape is validated elsewhere */
-  }
-  return `Gate B: approve publishing ${snap?.workflowId ?? "the workflow"} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}`;
+  const coverage = gateBCoverage(f, play);
+  const unverified = coverage.unverifiedIds.length;
+  const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
+  return `Gate B: approve publishing ${snap?.workflowId ?? "the workflow"} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${coverage.requiresAcceptance ? ' · --accept-unverified "<reason>" required' : ""}${unchanged}`;
 }
 
 /** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
@@ -289,10 +292,12 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const snap = snapshotOf(f, play);
     play = savePlay(f, {
       ...play,
+      gateFeedback: play.gateFeedback && { ...play.gateFeedback, buildPending: false },
       spend: { ...play.spend, estimatedCredits: snap?.estimatedCredits?.data ?? null, estimatedActionCredits: snap?.estimatedCredits?.action ?? null },
     });
   }
   if (play.stage === "verify") {
+    play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
     const v = applyVerification(f, play);
     const human = humanFindings(f, play);
     if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
@@ -359,7 +364,9 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
       join(playDir(f, play), "feedback", `golive-${Date.now()}.md`),
       `# Go-live pass\n\nApply exactly the edits in golive.md to the draft, and nothing else. Read back every node you change.\n\n${readFileSync(golive, "utf8")}\n`,
     );
-    const back = savePlay(f, { ...play, stage: "build", goLive: "applying" });
+    const snap = snapshotOf(f, play);
+    if (!snap) return setStatus(f, play, "blocked", "Cannot apply go-live edits without the tested snapshot");
+    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso() } });
     return setStatus(f, back, "ready", "Go-live pass: applying golive.md before Gate B");
   }
   return moveOn(f, play);
@@ -379,6 +386,9 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
   const title = stageDef(play.stage).title;
+  if (play.attempts.at(-1)?.outcome === "flawed" || (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play)))) {
+    throw new FactoryError(`${title} did not produce a valid unchanged report; retry the stage before ruling on findings`);
+  }
   if (!d.comment.trim()) {
     throw new FactoryError(d.fix ? "Sending findings back to Build needs a comment: your ruling, which Build follows." : "Accepting findings needs a comment: what you accept and why.");
   }
@@ -556,6 +566,19 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     timeoutMs: f.config.agents.stageTimeoutMs,
   };
 
+  if (play.stage === "verify") {
+    try {
+      const testDataRows = Array.from(verifyRows(f, play), ([id, origin]) => ({ id, origin }));
+      const attempts = [...play.attempts];
+      attempts[attempts.length - 1] = { ...attempts.at(-1)!, testDataRows };
+      play = savePlay(f, { ...play, attempts, verifiedReportHash: undefined });
+      ctx.play = play;
+    } catch (e) {
+      const message = (e as Error).message;
+      play = finishAttempt(f, ref, run, key, "blocked", [message]);
+      return setStatus(f, play, "blocked", message);
+    }
+  }
   const result = await runner.runStage(ctx);
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
@@ -577,6 +600,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (!errors.length && play.stage === "build") {
     const started = play.attempts.at(-1)?.startedAt ?? nowIso();
     errors = postBuildChecks(f, play, started);
+  }
+  if (!errors.length && play.stage === "verify") {
+    try {
+      errors = await verifyRunEvidence(f, play);
+    } catch (e) {
+      errors = [(e as Error).message];
+    }
   }
   if (errors.length) {
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);

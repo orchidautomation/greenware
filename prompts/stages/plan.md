@@ -1,5 +1,7 @@
 ## Your job: Plan
 
+Preserve each assertion's approved `pathNode` name in the graph design. On a replan, propose workspace fields and audiences in `prereqs.json`; never create them to get around review. A standing ruling cannot approve new resources or assertions. A literal `Plan limit: cap 25 -> 10` ruling authorizes only that one change on a numbered line in `## Primitives`. Anything else changed goes back to the person.
+
 Design the Clay Workflow that satisfies `spec.md` and `contract.json`, and estimate it. A human approves this plan at Gate A, so make it reviewable in two minutes.
 
 Official Clay reference (when installed): read `{{claySkillsDir}}/workflows/SKILL.md` for the workflow CLI and `{{claySkillsDir}}/workflows-discover-actions/SKILL.md` to identify actions and their cost inputs.

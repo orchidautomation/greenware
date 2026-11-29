@@ -17,10 +17,10 @@ When the play needs an Audiences ledger, specify the shared latest-state fields 
   "schema": "greenware.contract/v1",
   "play": "{{play}}",
   "assertions": [
-    {"id": "A1", "statement": "Suppression runs before any paid enrichment node", "kind": "deterministic", "evidence": "workflow graph: every paid node is downstream of the suppression conditional", "tool": "gw clay workflows graph get", "status": "pending"},
-    {"id": "A2", "statement": "≥ 60% of the last-45-day closed-won accounts rank in the top 20% when seeded from closed-won 46–135 days ago", "kind": "holdout", "evidence": "verification run over gold/closed_won.csv", "tool": "gw clay workflows test-data run", "threshold": "recall@20% >= 0.60", "status": "pending"},
-    {"id": "A3", "statement": "No record is written to the CRM without an AE approval", "kind": "deterministic", "evidence": "graph: the CRM write node sits only on the approved branch", "tool": "gw clay workflows graph get", "status": "pending"}
+    {"id": "A1", "pathNode": "Paid enrichment", "statement": "Suppression runs before any paid enrichment node", "kind": "deterministic", "evidence": "workflow graph: every paid node is downstream of the suppression conditional", "tool": "gw clay workflows graph get", "status": "pending"},
+    {"id": "A2", "pathNode": "Rank candidate", "statement": "≥ 60% of the last-45-day closed-won accounts rank in the top 20% when seeded from closed-won 46–135 days ago", "kind": "holdout", "evidence": "verification run over gold/closed_won.csv", "tool": "gw clay workflows test-data run", "threshold": "recall@20% >= 0.60", "status": "pending"},
+    {"id": "A3", "pathNode": "AE approval", "statement": "No record is written to the CRM without an AE approval", "kind": "deterministic", "evidence": "graph: the CRM write node sits only on the approved branch", "tool": "gw clay workflows graph get", "status": "pending"}
   ]
 }
 ```
-Use 4–10 assertions: kinds `deterministic` (graph or config facts), `holdout` (scored on gold data), `judgment` (human or LLM review, used sparingly). Each assertion names its evidence and the tool that produces it.
+Use 4–10 assertions: kinds `deterministic` (graph or config facts), `holdout` (scored on gold data), `judgment` (human or LLM review, used sparingly). For each assertion set `pathNode` to the exact planned node name a real row must reach to exercise that assertion. Choose the node on the relevant branch, not an easier upstream step. For each holdout name the exact client-relative `gold/<name>.csv` or `gold/<name>.jsonl` in `evidence`. Gate A asks the person for missing data.

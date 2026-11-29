@@ -642,6 +642,8 @@ Each file splits into **calibration** (at most 10 rows; spec-writer and verifier
 
 **Mechanics:** a trigger's test dataset holds 50 rows, so holdouts run in chunks through `test-data add --rows` (or `{"recordId":…}` for audience triggers), then `test-data run --rows`. Gold rows are real client records, which satisfies Clay's "real record" rule. AI-generated rows (`origin: ai`) never count (`clay/workflows/testing.md`).
 
+**Evidence gates:** Gate A checks each holdout's named `gold/` file before setup. A missing-data waiver is not a passing verdict. Freeze the exact path node name for each assertion; a source row that never ran the relevant branch cannot prove it. Verify records the dataset at entry and cites Clay row/run pairs and completed nodes. Only source-backed rows count toward the minimum (default 3); AI or unproven manual origins do not. A gate rejection invalidates older runs, even on the same snapshot. If more than 30% of assertions remain unverified by default, Gate B asks for a separate reason to publish.
+
 **Temporal backtest, for lookalike and scoring plays:** seed from an older window (days 46 to 135) and measure how many accounts that actually closed in the last 45 days the play ranks highly. This is the closest GTM equivalent to StrongDM's end-to-end scenario: it checks the play against what really happened, not against what looks plausible.
 
 ### 5.2 Assertion types and satisfaction
