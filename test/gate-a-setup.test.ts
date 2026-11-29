@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import known from "../src/clay/commands.json" with { type: "json" };
 import { loadResources } from "../src/clay/resources.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
@@ -57,6 +58,7 @@ function fakeWorkspace(opts: { sleepOn?: string; sleepMs?: number } = {}) {
   writeFileSync(bin, `#!/usr/bin/env bun
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("${known.version}"); process.exit(0); }
 const flag = (name) => args[args.indexOf("--" + name) + 1];
 const dir = ${JSON.stringify(t.f.root)};
 const read = (n) => existsSync(dir + "/" + n) ? JSON.parse(readFileSync(dir + "/" + n, "utf8")) : [];
