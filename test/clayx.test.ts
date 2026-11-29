@@ -21,7 +21,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -256,6 +256,7 @@ describe("bulk reads", () => {
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 sleep 0.2
 echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
@@ -334,6 +335,7 @@ describe("a held test run is approved by a person, never by Verify", () => {
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 case "$1 $2" in
   "whoami ") echo '{"workspace":{"id":"ws_demo"}}';;

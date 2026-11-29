@@ -519,13 +519,15 @@ async function main(argv: string[], io: Io): Promise<number> {
           await Bun.sleep(2000);
         }
       }
-      const { plays, problems } = listPlaysWithProblems(f, client);
+      const { plays, problems, unverified } = listPlaysWithProblems(f, client);
       // An unreadable play folder is named, not hidden; the rest of the board still prints.
       for (const x of problems) console.error(`gw: warning: skipped ${refString(x.ref)}: ${x.message}`);
+      // A play the engine would refuse to run is not healthy, even though its state file reads fine.
+      for (const x of unverified) console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
       else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
       else console.log(plays.length ? renderBoard(plays) : "No plays yet. Try: gw idea <client> \"<raw idea>\"");
-      return problems.length ? 1 : 0;
+      return problems.length || unverified.length ? 1 : 0;
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));

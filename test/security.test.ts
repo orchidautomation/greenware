@@ -11,7 +11,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { stageDisallowedTools } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -30,7 +30,7 @@ describe("clayx: --help can't smuggle a real command", () => {
     t = tempFactory();
     const argvLog = join(t.f.root, "clay-argv.log");
     const fake = join(t.f.root, "fake-clay");
-    writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${argvLog}"\nif [ "$1" = whoami ]; then echo '{"workspace":{"id":"ws_demo"}}'; else echo '{}'; fi\n`);
+    writeFileSync(fake, `#!/usr/bin/env bash\n${CLAY_VERSION_LINE}\nprintf '%s\\n' "$@" > "${argvLog}"\nif [ "$1" = whoami ]; then echo '{"workspace":{"id":"ws_demo"}}'; else echo '{}'; fi\n`);
     chmodSync(fake, 0o755);
     process.env.GW_CLAY_BIN = fake;
     try {
