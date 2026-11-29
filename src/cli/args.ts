@@ -46,7 +46,7 @@ const ADVANCE = ["no-run", "json", "detach"] as const;
 /** Keyed by command, or `command sub` for `client` and `herdr`. `--help`/`-h` are handled before parsing. */
 export const SPECS: Readonly<Record<string, CommandSpec>> = {
   doctor: { boolean: ["fix"], positionals: [] },
-  start: { positionals: [] },
+  start: { boolean: ["check"], positionals: [] },
   demo: { positionals: [] },
   update: { boolean: ["check", "json"], positionals: ["vX.Y.Z"] },
   upgrade: { boolean: ["check", "json"], positionals: ["vX.Y.Z"] },

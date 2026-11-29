@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { clientLogin, recommendedIdeas } from "../src/cli/client-setup.ts";
 import { runDemo } from "../src/cli/demo.ts";
 import { runStart } from "../src/cli/start.ts";
-import { clientDir, findFactoryRoot, type Factory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
+import { addClient, clientDir, findFactoryRoot, type Factory, initFactory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
+import { acceptProposedStandards } from "../src/core/standards.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
 import { tempFactory } from "./helpers.ts";
 
@@ -91,6 +92,28 @@ test("gw start: run again, it skips what's done and stops cleanly where the pers
   expect(asker.asked.some((q) => q.includes("demo"))).toBe(false); // the factory exists: no demo, no folder question
   expect(log.join("\n")).toContain("Continuing with globex");
   expect(log.join("\n")).toContain("Next:\x1b[0m gw client research globex");
+});
+
+test("gw start records completed live setup after checking the pinned Clay login", async () => {
+  const base = tmp();
+  const f = initFactory(join(base, "factory"), { clay: "live" });
+  rememberFactory(f.root);
+  addClient(f, { id: "acme", domain: "acme.com", clayWorkspaceId: "ws-acme" });
+  await fakeResearch(f, "acme");
+  acceptProposedStandards(f, "acme");
+  const bin = join(base, "clay");
+  writeFileSync(bin, '#!/bin/sh\n[ "$*" = whoami ] || exit 1\nprintf \'%s\\n\' \'{"workspace":{"id":"ws-acme"}}\'\n', { mode: 0o755 });
+  const previous = process.env.GW_CLAY_BIN;
+  process.env.GW_CLAY_BIN = bin;
+  try {
+    const asker = answers([""]);
+    expect(await runStart({ asker, log: () => {}, hasClaude: () => true, hasClay: () => true, hasHerdr: () => false })).toBe(0);
+    expect(asker.asked).toEqual([expect.stringContaining("the play in your own words")]);
+    expect(existsSync(join(f.root, ".greenware", "onboarded"))).toBe(true);
+  } finally {
+    if (previous === undefined) delete process.env.GW_CLAY_BIN;
+    else process.env.GW_CLAY_BIN = previous;
+  }
 });
 
 test("gw start: without the Clay CLI it offers to install it", async () => {

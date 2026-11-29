@@ -37,7 +37,8 @@ Usage:
   gw version [--check] [--json]     this gw's version and which copy it is; --check also asks GitHub for the newest release
   gw --version|-V                   just the version number
   gw help <command>                 just that command's usage (also: gw <command> --help)
-  gw start                          guided setup: tools, a demo, your factory, your first client and play
+  gw start [--check]                guided setup: tools, a demo, your factory, your first client and play
+                                    --check only checks if setup has already happened (exit 0 if so, 1 if not)
   gw demo                           a full play on a simulated Clay (no account, no cost, about a minute)
   gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin] [--remember]
                                     gw remembers it (uses it from any folder) unless another factory is remembered
@@ -329,6 +330,10 @@ async function main(argv: string[], io: Io): Promise<number> {
     return printDoctor([...runDoctor(), versionCheckLine(await versionReport())]);
   }
   if (cmd === "start") {
+    if (p.bool("check")) {
+      const { factoryOnboarded } = await import("../core/readiness.ts");
+      return findFactoryRoot() && factoryOnboarded(loadFactory()) ? 0 : 1;
+    }
     if (!process.stdin.isTTY) {
       console.log("gw start asks you a few questions, so run it in a terminal. The same steps by hand:");
       console.log("  gw demo · gw init ~/factory · gw client add <id> --domain <company.com> · gw client login <id> · gw client research <id> · gw client standards <id> --accept · gw idea <id> \"<ask>\"");
