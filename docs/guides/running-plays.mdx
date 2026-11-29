@@ -140,6 +140,16 @@ gw approve acme/lookalikes-01 --gate B
 
 Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Above the unverified-share limit, publishing also needs `--accept-unverified "<reason>"`. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
+### Changing a published workflow
+
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):
+
+```txt
+Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1
+```
+
+Unpublish the old workflow in Clay, then approve. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
+
 ## When a play stops for you
 
 | You see | Do |

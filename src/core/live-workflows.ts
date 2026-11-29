@@ -1,0 +1,123 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx } from "../clay/clayx.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { nowIso, writeJson } from "./fsutil.ts";
+import { type PlayRef, playDir } from "./play.ts";
+import { snapshotOf } from "./snapshot.ts";
+
+/**
+ * Publishing a play never replaces anything: a "change" play builds a new workflow while the old one stays
+ * live, and Greenware cannot unpublish (the Clay CLI has no such command). Gate B therefore lists the
+ * client's other published workflows that look like the same job, and a person acknowledges each one.
+ */
+export interface LiveSibling {
+  id: string;
+  name: string;
+  /** Why it looks like this play's workflow: the same name, or the same trigger source. */
+  reasons: Array<"name" | "trigger">;
+}
+
+interface Listed {
+  id: string;
+  name?: string;
+  publishedSnapshotId?: string | null;
+}
+
+/** The same job under a new play: ignore case, spacing and a trailing version tag ("… v2", "… (v3)"). */
+function nameKey(name: string | undefined): string {
+  return (name ?? "").toLowerCase().replace(/\s+/g, " ").replace(/\s*[-–(]?\s*v\d+\)?\s*$/, "").trim();
+}
+
+/**
+ * What a trigger reads from: a saved segment, a signal or a Find leads query. Webhook, CSV, manual and
+ * plain schedule triggers have no shared source, so two of them are not "the same trigger".
+ */
+function triggerSources(triggers: unknown[]): string[] {
+  const keys: string[] = [];
+  for (const t of triggers as Array<Record<string, unknown> | null>) {
+    const query = (t?.dataSource as { dslQuery?: unknown } | undefined)?.dslQuery;
+    if (typeof t?.segmentId === "string") keys.push(`segment:${t.segmentId}`);
+    if (typeof t?.signalId === "string") keys.push(`signal:${t.signalId}`);
+    if (typeof query === "string") keys.push(`search:${query.replace(/\s+/g, " ").trim().toLowerCase()}`);
+  }
+  return keys;
+}
+
+/**
+ * The client's published workflows, other than `workflowId`, that share its name or its trigger source.
+ * Reads only. A read that fails throws: an unchecked Gate B must not read as "nothing else is live".
+ */
+export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string): LiveSibling[] {
+  const o = { factory: f, client: loadClient(f, ref.client), stage: "human" as const, play: ref, mode: f.config.clay };
+  const read = (args: string[]) => {
+    const r = clayx(args, o);
+    if (r.exitCode !== 0) {
+      throw new FactoryError(`Cannot check the client's other published workflows: \`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 200)}. Nothing was approved; fix it and try again.`);
+    }
+    return r.json;
+  };
+
+  const listed: Listed[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = read(["workflows", "list", ...(cursor ? ["--cursor", cursor] : [])]) as { data?: Listed[]; cursor?: string } | undefined;
+    listed.push(...(page?.data ?? []));
+    cursor = page?.data?.length ? page.cursor : undefined;
+  } while (cursor);
+
+  const others = listed.filter((w) => w.id !== workflowId && w.publishedSnapshotId);
+  if (!others.length) return [];
+
+  const triggersOf = (id: string) => (read(["workflows", "triggers", "list", "--workflow-id", id]) as { data?: unknown[] } | undefined)?.data ?? [];
+  const mine = (read(["workflows", "get", workflowId]) as { name?: string } | undefined)?.name;
+  const mySources = new Set(triggerSources(triggersOf(workflowId)));
+  return others.flatMap((w) => {
+    const reasons: LiveSibling["reasons"] = [];
+    if (nameKey(w.name) && nameKey(w.name) === nameKey(mine)) reasons.push("name");
+    if (mySources.size && triggerSources(triggersOf(w.id)).some((k) => mySources.has(k))) reasons.push("trigger");
+    return reasons.length ? [{ id: w.id, name: w.name ?? w.id, reasons }] : [];
+  });
+}
+
+/** liveSiblings for the workflow Gate B is about to publish (the engine-signed snapshot's). */
+export function liveSiblingsAtGateB(f: Factory, ref: PlayRef): LiveSibling[] {
+  const snap = snapshotOf(f, ref);
+  if (!snap) throw new FactoryError("snapshot.json is missing or was not written by the engine. Reject to Verify before approving.");
+  return liveSiblings(f, ref, snap.workflowId);
+}
+
+export function describeSibling(s: LiveSibling): string {
+  return `${s.id} "${s.name}" (same ${s.reasons.join(" and ")})`;
+}
+
+const LIVE_FILE = "live-workflows.json";
+
+/**
+ * Gate B's check, run when the play reaches the gate: the result goes to live-workflows.json (what `gw show`
+ * and the next-step hint read, so they never call Clay) and a line for the gate's status message. Approving
+ * checks again, so this file is only ever a display.
+ */
+export function gateBLiveNote(f: Factory, ref: PlayRef): string {
+  const file = join(playDir(f, ref), LIVE_FILE);
+  try {
+    const siblings = liveSiblingsAtGateB(f, ref);
+    writeJson(file, { checkedAt: nowIso(), siblings });
+    if (!siblings.length) return "";
+    return ` · still live next to this one: ${siblings.map(describeSibling).join("; ")}. Unpublish in Clay, or approve with ${siblings.map((s) => `--ack-live ${s.id}`).join(" ")}`;
+  } catch (e) {
+    writeJson(file, { checkedAt: nowIso(), error: (e as Error).message });
+    return ` · ${(e as Error).message}`;
+  }
+}
+
+/** The siblings gateBLiveNote last found (display only; empty when it found none or could not check). */
+export function recordedLiveSiblings(f: Factory, ref: PlayRef): LiveSibling[] {
+  const file = join(playDir(f, ref), LIVE_FILE);
+  if (!existsSync(file)) return [];
+  try {
+    return (JSON.parse(readFileSync(file, "utf8")) as { siblings?: LiveSibling[] }).siblings ?? [];
+  } catch {
+    return [];
+  }
+}
