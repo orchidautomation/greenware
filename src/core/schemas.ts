@@ -463,6 +463,8 @@ export const Approval = z.object({
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
   acceptUnverified: z.string().min(1).optional(),
+  /** Other published workflows of the client that stayed live when this was approved at Gate B. */
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
@@ -533,7 +535,7 @@ export const FactoryConfig = z.object({
   maxBuildLoops: z.number().int().positive().default(3),
   maxUnverifiedShare: z.number().min(0).max(1).default(DEFAULT_MAX_UNVERIFIED_SHARE),
   minRealRowsPerAssertion: z.number().int().positive().default(DEFAULT_MIN_REAL_ROWS),
-  /** Hard ceiling on Clay data credits a play may spend before Gate B (test runs). */
+  /** Hard ceiling on the Clay data plus action credits a play's test runs may spend before Gate B: a spend call whose estimate could cross what is left is refused. */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
   maxNewFieldsPerPlay: z.number().int().nonnegative().default(5),
   /** Hard ceiling on records a one-off search play may page out of Clay Search (each counts against the results quota). */

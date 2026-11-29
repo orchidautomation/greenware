@@ -32,6 +32,18 @@ export const EXIT_TWIN_UNSUPPORTED = 80;
 /** The Clay CLI was still running when clayx's time limit ran out and was stopped; it may have finished in Clay. */
 export const EXIT_TIMEOUT = 81;
 
+/** The CLI's own exits that mean the request was refused or never found its target: validation 2, auth 3, rate limit 4, not found 6. */
+const REFUSED_EXITS = new Set([2, 3, 4, 6]);
+
+/**
+ * True when a failed call certainly changed nothing in Clay: a clayx refusal (denied, 77-80, all before Clay is
+ * called) or a CLI refusal (2, 3, 4, 6). Exit 1, 5 (network) and 81 (timeout) are ambiguous: Clay may have accepted
+ * the request. A write-ahead journal or claim is released on this and kept otherwise.
+ */
+export function definitelyNotAccepted(r: Pick<ClayCallResult, "exitCode" | "denied">): boolean {
+  return r.exitCode !== 0 && (r.denied !== undefined || REFUSED_EXITS.has(r.exitCode) || (r.exitCode >= EXIT_DENIED && r.exitCode <= EXIT_TWIN_UNSUPPORTED));
+}
+
 export interface ClayCallOptions {
   factory: Factory;
   client: ClientConfig;
@@ -79,7 +91,7 @@ const CLASS_HINTS: Record<ClayClass, string> = {
   segment: "saving [GREENWARE] audiences is for Research, Spec, Plan, Build and Verify (and people); describe the audience in your artifact instead",
   schema: "a person (or the Gate A setup) adds [GREENWARE] fields; list the field as a prerequisite in your artifact",
   build: "the Build stage does this; describe it in your artifact instead",
-  spend: "the Verify stage does this, within the play's credit budget; describe the test in your artifact instead",
+  spend: "the Verify stage does this, only when its estimate fits what is left of the play's hard credit ceiling; describe the test in your artifact instead",
   gated: "Publish handles the approved workflow after Gate B; for supported operations, ask a person to use gw action with --confirm",
   never: "Greenware never runs this; a person does it in Clay",
 };
@@ -296,7 +308,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   } : {};
   const response = r.json as { data?: unknown; result?: { data?: unknown; body?: { data?: unknown } } } | undefined;
   const rows = path === "workflows test-data run" ? response?.data : path === "approvals approve" ? response?.result?.body?.data ?? response?.result?.data : undefined;
-  const testRuns = o.stage === "verify" && !r.classified.help && r.exitCode === 0 && Array.isArray(rows)
+  const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0 && Array.isArray(rows)
     ? rows.flatMap((r: { row?: { id?: string }; run?: { id?: string } } | null) =>
         typeof r?.row?.id === "string" && typeof r.run?.id === "string" ? [{ rowId: r.row.id, runId: r.run.id }] : [])
     : [];
@@ -363,27 +375,41 @@ function isInside(root: string, p: string): boolean {
 export const METER_DEADLINE_MS = 30_000;
 const METER_CALL_TIMEOUT_MS = 15_000;
 
-function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number): void {
-  if (!o.play) return;
+const SETTLED_RUN = ["completed", "failed", "cancelled"];
+
+/**
+ * What one workflow's runs add up to: `open` runs have not finished (pending, running, waiting or paused), so
+ * the ceiling counts each at its estimate; `complete` is false when any read failed or ran out of time, and
+ * the ceiling then refuses (it can't tell what is already spent).
+ */
+function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number): { complete: boolean; open: number } {
+  const result = { complete: true, open: 0 };
+  if (!o.play) return result;
   const counted = new Set(loadPlay(o.factory, o.play).spend.countedRuns);
   let cursor: string | undefined;
   do {
     const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
-    if (timeout <= 0) return;
+    if (timeout <= 0) return { ...result, complete: false };
     const list = exec(["workflows", "runs", "list", wf, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])], o, timeout);
     const page = parseJson(list.stdout) as { data?: Array<{ runId?: string; status?: string }>; cursor?: string } | undefined;
-    if (list.exitCode !== 0 || !Array.isArray(page?.data)) return;
+    if (list.exitCode !== 0 || !Array.isArray(page?.data)) return { ...result, complete: false };
     for (const r of page.data) {
-      if (!r.runId || counted.has(r.runId) || !["completed", "failed", "cancelled"].includes(r.status ?? "")) continue;
+      if (!r.runId || counted.has(r.runId)) continue;
+      if (!SETTLED_RUN.includes(r.status ?? "")) {
+        result.open++;
+        continue;
+      }
       const remaining = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
-      if (remaining <= 0) return;
+      if (remaining <= 0) return { ...result, complete: false };
       const detail = exec(["workflows", "runs", "get", r.runId], o, remaining);
       if (detail.exitCode === 0) meterRun(o, parseJson(detail.stdout), new Set([wf]));
+      else result.complete = false;
       counted.add(r.runId);
     }
-    if (page.cursor === cursor) return;
+    if (page.cursor === cursor) return result;
     cursor = page.cursor;
   } while (cursor);
+  return result;
 }
 
 /** Add a finished run's metered credits to the play, once per run. */
@@ -392,11 +418,19 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>)
   const ws = workspaceIdOf(json);
   if (ws && ws !== o.client.clayWorkspaceId) return;
   const r = json as { runId?: string; workflow?: { id?: string }; status?: string; dataCreditsUsed?: number; actionCreditsUsed?: number };
-  if (!r.runId || !r.workflow?.id || !owned.has(r.workflow.id) || !["completed", "failed", "cancelled"].includes(r.status ?? "")) return;
+  if (!r.runId || !r.workflow?.id || !owned.has(r.workflow.id)) return;
   const credits = [r.dataCreditsUsed, r.actionCreditsUsed].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
-  if (!credits.length) return;
   const total = Math.max(0, credits.reduce((sum, n) => sum + n, 0));
   const p = loadPlay(o.factory, o.play);
+  // A paused or waiting run is settled as far as Build is concerned: it can't resume it (that is spend), so the
+  // marker would block every later node test. Its credits so far use up Build's allowance; the ceiling still counts
+  // the run as open until it finishes.
+  const pending = p.spend.buildTestPending;
+  if (["paused", "waiting"].includes(r.status ?? "") && pending?.runId === r.runId && pending.workflowId === r.workflow.id) {
+    savePlay(o.factory, { ...p, spend: { ...p.spend, buildTestPending: undefined, buildTestCredits: p.spend.buildTestCredits + Math.max(0, total - 1) } });
+    return;
+  }
+  if (!SETTLED_RUN.includes(r.status ?? "") || !credits.length) return;
   if (p.spend.countedRuns.includes(r.runId)) return;
   const buildTest = p.spend.buildTestPending?.runId === r.runId && p.spend.buildTestPending.workflowId === r.workflow.id;
   savePlay(o.factory, {
@@ -470,12 +504,26 @@ export const TEST_RUN_ACTIONS = new Set([
   "workflows.actions.test",
 ]);
 
+/** How many runs a held test request will start, from what Clay says it holds (undefined when it doesn't say, or it is unbounded). */
+function heldRunCount(input: Record<string, unknown> | undefined): number | undefined {
+  if (!input || input.all === true) return undefined;
+  for (const key of ["rowIds", "rows", "recordIds"]) {
+    const v = input[key];
+    if (Array.isArray(v)) return v.length;
+    if (typeof v === "string" && v.trim()) return v.split(",").filter(Boolean).length;
+  }
+  if (Array.isArray(input.inputs)) return input.inputs.length;
+  if (typeof input.limit === "number" && Number.isInteger(input.limit) && input.limit > 0) return input.limit;
+  return undefined;
+}
+
 /**
- * Clay asks for approval before a test run spends credits. Verify may approve such a request itself when
- * it is a pending test run of this play's own, unpublished draft workflow. It's then metered as spend
- * (budget cap applies). Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
+ * Clay asks for approval before a test run spends credits. Only a person decides that hold
+ * (`gw test-data <client>/<play> run --approve <aar_id>`), and it is priced against the play's credit ceiling
+ * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
+ * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -502,7 +550,9 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     const input = req.input?.input ?? {};
     if (input.launchSequences === true) return `approval request ${id} would launch draft sequences; publish with --no-launch-sequences only`;
   } else if (human) {
-    if (req.action !== `workflows.test-data.${human.operation}`) return `approval request ${id} is ${req.action}, not test-data ${human.operation}`;
+    if (human.operation === "run" ? !TEST_RUN_ACTIONS.has(req.action) : req.action !== `workflows.test-data.${human.operation}`) {
+      return `approval request ${id} is ${req.action}, not test-data ${human.operation}`;
+    }
   } else if (o.stage === "build") {
     const input = req.input?.input;
     if (req.action === "workflows.run" && input && typeof input.startingNodeId === "string" &&
@@ -518,7 +568,7 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
-  return { workflowId: wf, nodeId };
+  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined };
 }
 
 function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
@@ -526,6 +576,50 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
   const wf = parseJson(response.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;
   const ws = workspaceIdOf(wf);
   return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
+}
+
+/** What a spend call will start, priced per run by the caller; a string says why the call can't be bounded. */
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean): { runs: number; node?: string } | string {
+  const { flags, positionals } = argParts(args, pathLen);
+  const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
+  const count = (value: string | undefined) => new Set((value ?? "").split(",").map((v) => v.trim()).filter(Boolean)).size;
+  const unbounded = (what: string) => `\`clay ${command}\` ${what}, so the credits it spends can't be bounded; refused`;
+  if (command === "approvals approve") {
+    if (nodeId) return { runs: 1, node: nodeId };
+    if (held && heldRuns !== undefined) return { runs: heldRuns };
+    return unbounded("holds a request that doesn't say how many runs it starts");
+  }
+  if (has("--all")) return unbounded("runs every row (--all)");
+  if (has("--record-ids")) return unbounded("takes up to 10000 records (--record-ids)");
+  switch (command) {
+    case "workflows test-data run": {
+      const rows = count(flags.get("--rows"));
+      return rows ? { runs: rows } : unbounded("names no test rows (--rows)");
+    }
+    case "workflows runs test": {
+      const limit = Number(flags.get("--limit"));
+      if (has("--limit")) return Number.isInteger(limit) && limit > 0 ? { runs: limit } : unbounded("has an invalid --limit");
+      if ((has("--inputs") || has("--input")) && !has("--trigger") && !has("--audience-segment")) return { runs: 1 };
+      return unbounded(has("--trigger") ? "uses --trigger without --limit" : "has no --limit or --inputs");
+    }
+    case "workflows runs rerun":
+      if (has("--dry-run")) return { runs: 0 };
+      return positionals.length > 1 ? { runs: positionals.length - 1 } : unbounded("names no run ids");
+    case "workflows runs resume":
+      return { runs: 1 };
+    case "workflows nodes test":
+      return nodeId ? { runs: 1, node: nodeId } : unbounded("names no node");
+    case "workflows code test":
+    case "workflows test-data seed":
+    case "workflows runs pause":
+    case "workflows runs bulk pause":
+    case "workflows runs bulk stop":
+      return { runs: 0 };
+    case "workflows runs bulk resume":
+      return has("--dry-run") ? { runs: 0 } : unbounded("resumes every matching run");
+    default:
+      return unbounded("has no price check");
+  }
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
@@ -536,6 +630,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   const approval = command === "approvals approve" && !classified.help;
   let workflowId: string | undefined;
   let nodeId: string | undefined;
+  let heldRuns: number | undefined;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
@@ -564,6 +659,16 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     });
   }
 
+  if (approval && o.stage === "verify" && !human) {
+    const id = args[2] ?? "<aar_id>";
+    const command = `gw test-data ${o.play ? refString(o.play) : "<client>/<play>"} run --approve ${id}`;
+    return deny(EXIT_DENIED, "approval_requires_person", `Clay is holding this run for approval; Verify may not approve credit spend, a person does`, {
+      retryable: false,
+      permittedStages: [],
+      approvalRequestId: id,
+      hint: `stop starting runs. Record the request id and the rows it holds in verification.md, mark the assertions that need those runs unverified, and tell the person to run \`${command}\`. After they approve it, \`gw retry\` re-runs Verify against the finished runs`,
+    });
+  }
   if (approval) {
     const resolved = resolveApproval(o, args, workflowScope(o.factory, o.client, o.play), human);
     if (typeof resolved === "string") {
@@ -575,6 +680,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
     workflowId = resolved.workflowId;
     nodeId = resolved.nodeId;
+    heldRuns = resolved.heldRuns;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
@@ -822,15 +928,34 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     });
   }
 
-  // Hard credit ceiling per play: spend-class commands stop once metered spend reaches the cap.
-  if (classified.cls === "spend" && o.play) {
+  // Hard credit ceiling per play: a spend call is refused unless its estimate fits in what is left of the budget.
+  if (classified.cls === "spend" && o.play && !classified.help) {
+    const live = loadPlay(o.factory, o.play);
+    if (live.goLive === "applying") {
+      return deny(EXIT_DENIED, "go_live_no_spend", `play ${refString(o.play)} is in its go-live pass: the draft is in production mode, so test runs, node tests and seeding are refused`, {
+        retryable: false,
+        hint: "read the draft back with graph get and nodes get, and carry earlier verdicts forward. To test again, a person rejects Gate B to Build",
+      });
+    }
     const deadline = Date.now() + METER_DEADLINE_MS;
-    const pending = buildTest ? loadPlay(o.factory, o.play).spend.buildTestPending : undefined;
+    const pending = buildTest ? live.spend.buildTestPending : undefined;
     if (pending && scope?.ids.has(pending.workflowId)) {
       const run = exec(["workflows", "runs", "get", pending.runId], o, METER_CALL_TIMEOUT_MS);
       if (run.exitCode === 0) meterRun(o, parseJson(run.stdout), new Set([pending.workflowId]));
     }
-    for (const id of scope?.ids ?? []) meterWorkflow(o, id, deadline);
+    let open = 0;
+    let metered = true;
+    for (const id of scope?.ids ?? []) {
+      const m = meterWorkflow(o, id, deadline);
+      open += m.open;
+      metered &&= m.complete;
+    }
+    if (!metered) {
+      return deny(EXIT_BUDGET, "budget_unverifiable", "could not read this play's runs from Clay, so what it has already spent is unknown; spending stops until it can be metered", {
+        retryable: true,
+        hint: "wait a moment and retry the call; do not work around it. If it keeps failing, record what is untested in your artifact",
+      });
+    }
     const p = loadPlay(o.factory, o.play);
     const cap = o.factory.config.maxCreditsPerPlay;
     if (p.spend.actualCredits >= cap) {
@@ -847,17 +972,42 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         hint: "inspect the pending run with gw clay workflows runs get <runId>, or leave further testing to Verify",
       });
     }
-    if (buildTest && workflowId) {
-      if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return scopeDenied("put the node id immediately after the workflow id");
-      const estimate = exec(["workflows", "estimate-credits", workflowId, "--node", nodeId], o, METER_CALL_TIMEOUT_MS);
-      const priced = (parseJson(estimate.stdout) as { estimatedCredits?: { data?: number | null; action?: number | null; hasFanOut?: boolean } } | undefined)?.estimatedCredits;
-      const remaining = Math.min(cap - p.spend.actualCredits, BUILD_TEST_ALLOWANCE - p.spend.buildTestCredits);
-      if (estimate.exitCode !== 0 || typeof priced?.data !== "number" || !Number.isFinite(priced.data) || priced.hasFanOut ||
-        !((priced.action === null || typeof priced.action === "number") && Number.isFinite(priced.action ?? 0)) ||
-        Math.max(1, priced.data + (priced.action ?? 0)) > remaining) {
-        return deny(EXIT_BUDGET, "build_test_allowance", `the single-node estimate is unknown or above Build's remaining ${remaining} credits`, {
+    if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, heldRuns, !!human);
+    if (typeof plan === "string") {
+      return deny(EXIT_BUDGET, "budget_unbounded", plan, {
+        retryable: true,
+        hint: "bound the call so its cost can be priced: name the test rows (--rows a,b,c) or pass --limit N; --all, --record-ids and a trigger without --limit are refused",
+      });
+    }
+    if (plan.runs > 0) {
+      const price = (node?: string) => {
+        const response = workflowId ? exec(["workflows", "estimate-credits", workflowId, ...(node ? ["--node", node] : [])], o, METER_CALL_TIMEOUT_MS) : undefined;
+        const priced = (parseJson(response?.stdout ?? "") as { estimatedCredits?: { data?: number | null; action?: number | null; hasFanOut?: boolean } } | undefined)?.estimatedCredits;
+        if (response?.exitCode !== 0 || typeof priced?.data !== "number" || !Number.isFinite(priced.data) || priced.hasFanOut ||
+          !((priced.action === null || priced.action === undefined || typeof priced.action === "number") && Number.isFinite(priced.action ?? 0))) return undefined;
+        return Math.max(0, priced.data + (priced.action ?? 0));
+      };
+      const perRun = price(plan.node);
+      const openRun = open > 0 ? (plan.node ? price() : perRun) : 0;
+      if (perRun === undefined || openRun === undefined) {
+        return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_unverifiable", buildTest
+          ? "the single-node estimate is unknown or above Build's remaining credits"
+          : "Clay could not price this call (the estimate is missing, or is only a per-item floor because the graph fans out), so it can't be checked against the credit ceiling", {
           retryable: false,
-          hint: "leave testing of this node to Verify; fan-out estimates are only a floor",
+          hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor" : "do not retry; record what is untested in your artifact. A person tests this workflow in Clay or raises the ceiling knowingly",
+        });
+      }
+      const room = cap - p.spend.actualCredits - open * openRun;
+      const remaining = buildTest ? Math.min(room, BUILD_TEST_ALLOWANCE - p.spend.buildTestCredits) : room;
+      const cost = plan.runs * (buildTest ? Math.max(1, perRun) : perRun);
+      if (cost > remaining) {
+        return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_would_exceed",
+          buildTest ? `the single-node estimate is unknown or above Build's remaining ${remaining} credits`
+            : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"} at about ${perRun} credits each (${cost} in all), but only ${Math.max(0, remaining)} of the play's ${cap} credits are left${open ? ` after counting ${open} unfinished run${open === 1 ? "" : "s"} at their estimate` : ""}`, {
+          retryable: !buildTest && plan.runs > 1,
+          hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor"
+            : "run fewer rows, or stop and record what is untested in your artifact; a person may raise maxCreditsPerPlay in the factory config",
         });
       }
     }
@@ -1076,7 +1226,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
   if (raw.exitCode !== 0) {
     const err = parseJson(raw.stderr) as { error?: { code?: string } } | undefined;
     const code = err?.error?.code ?? "";
-    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "not_found", "validation_error", "twin_unsupported", "timeout"];
+    const safe = ["auth_forbidden", "approval_required", "quota_exceeded", "rate_limited", "not_found", "validation_error", "twin_unsupported", "timeout"];
     return failed(raw.exitCode, safe.includes(code) ? code : "search_sizing_failed", "Clay could not size this search; leave the count unknown. Do not fetch records instead.");
   }
   let projected;
@@ -1184,7 +1334,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
         : { buildTestCredits: Math.max(play.spend.buildTestCredits, BUILD_TEST_ALLOWANCE) }),
     } });
   }
-  if ((human || p.buildTest) && p.workflowId && p.classified.cls === "spend" && result.exitCode === 0) {
+  if (p.workflowId && p.classified.cls === "spend" && result.exitCode === 0) {
     const ids = runId ? [runId] : Array.isArray(receipt?.data) ? receipt.data.flatMap((r) => r.run?.id ? [r.run.id] : [])
       : Array.isArray(receipt?.runs) ? receipt.runs.flatMap((r) => r.workflowRunId ? [r.workflowRunId] : []) : [];
     const deadline = Date.now() + METER_DEADLINE_MS;

@@ -2,10 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
@@ -101,4 +102,85 @@ test("an unknown preview is shown as unknown, and the run stops before the resul
   expect(calls).not.toContain("--limit 48");
   expect(calls).not.toMatch(/^(audiences|workflows|routines) /m);
   expect(existsSync(join(dir, "published.json"))).toBe(true);
+});
+
+/** A live fake: `create` and `page` are bash snippets; the first one to run on each call may check files under the factory root. */
+function liveSearch(create: string, page: string) {
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+    "searches preview") echo '{"error":{"code":"auth_forbidden","message":"no preview scope"}}' >&2; exit 3;;
+    "searches query-mode")
+      if [[ "$3" == create ]]; then ${create}
+      else ${page}; fi;;`);
+}
+const handle = `echo '{"searchId":"search_live1","sourceType":"companies"}'`;
+const oneRecord = `echo '{"data":[{"clay_company_id":1,"name":"Co 1"}],"hasMore":false,"sourceType":"companies"}'`;
+const refuse = (code: string, exit: number) => `echo '{"error":{"code":"${code}","message":"x"}}' >&2; exit ${exit}`;
+const journal = () => join(t.f.root, ".greenware", "search-runs", "acme", "search-01.json");
+const creates = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("searches query-mode create")).length;
+
+async function approvedAfterGate() {
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  return advance(t.f, ref, { runner: runner() });
+}
+
+test("a rate-limited create releases the journal and keeps its code; the retry runs the search (GREE-15 #1, GREE-16 #5)", async () => {
+  const flaky = `if [[ ! -f ${t.f.root}/refused ]]; then touch ${t.f.root}/refused; ${refuse("rate_limited", 4)}; fi; ${handle}`;
+  liveSearch(flaky, oneRecord);
+  await toGate();
+  const first = await approvedAfterGate();
+  expect(first.status).toBe("blocked");
+  expect(first.statusMessage).toContain("rate_limited");
+  expect(first.statusMessage).not.toContain("search_sizing_failed");
+  expect(existsSync(journal())).toBe(false);
+  expect(nextStep(t.f, first)).toMatchObject({ action: "retry", needsHuman: false });
+  resetForRetry(t.f, ref);
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(creates()).toBe(2);
+  expect(JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8")).count).toBe(1);
+});
+
+test("a create whose outcome is unknown keeps the journal; gw next names reopening Gate A, and a new approval clears it", async () => {
+  liveSearch(`if [[ ! -f ${t.f.root}/lost ]]; then touch ${t.f.root}/lost; echo 'connection lost' >&2; exit 5; fi; ${handle}`, oneRecord);
+  await toGate();
+  const first = await approvedAfterGate();
+  expect(first.status).toBe("blocked");
+  expect(existsSync(journal())).toBe(true);
+  resetForRetry(t.f, ref);
+  const again = await advance(t.f, ref, { runner: runner() });
+  expect(again.statusMessage).toContain("may have been accepted");
+  expect(creates()).toBe(1);
+  expect(nextStep(t.f, again)).toMatchObject({ action: "reopen", command: "gw reopen acme/search-01 --gate A --comment \"<what Clay shows>\"", needsHuman: true });
+  reopenGate(t.f, ref, { gate: "A", comment: "Checked Clay: no search was started" });
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(creates()).toBe(2);
+});
+
+test("a refused first page leaves the handle unspent: retry pages the same search and creates nothing", async () => {
+  liveSearch(handle, `if [[ ! -f ${t.f.root}/slow ]]; then touch ${t.f.root}/slow; ${refuse("rate_limited", 4)}; fi; ${oneRecord}`);
+  await toGate();
+  const first = await approvedAfterGate();
+  expect(first.status).toBe("blocked");
+  expect(first.statusMessage).toContain("no page was used");
+  expect(existsSync(join(dir, "deliverables", "results.json"))).toBe(false);
+  resetForRetry(t.f, ref);
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(creates()).toBe(1);
+  expect(pages()).toHaveLength(2);
+});
+
+test("a run that paged and then failed is never repeated, and gw next says so instead of offering a retry", async () => {
+  liveSearch(handle, `if [[ ! -f ${t.f.root}/first ]]; then touch ${t.f.root}/first; echo '{"data":[{"clay_company_id":1}],"hasMore":true,"sourceType":"companies"}'; else ${refuse("rate_limited", 4)}; fi`);
+  await toGate();
+  t.f.config.maxSearchResultsPerPlay = 1000;
+  const first = await approvedAfterGate();
+  expect(first.status).toBe("blocked");
+  expect(first.statusMessage).toContain("partial results are saved");
+  resetForRetry(t.f, ref);
+  const again = await advance(t.f, ref, { runner: runner() });
+  expect(again.statusMessage).toContain("already started without finishing");
+  expect(pages()).toHaveLength(2);
+  expect(nextStep(t.f, again)).toMatchObject({ action: "none", command: null, needsHuman: true });
 });
