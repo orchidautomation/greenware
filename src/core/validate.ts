@@ -408,6 +408,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       break;
     case "document": {
       checkHeadings(dir, "deliverables/README.md", errors);
+      const readme = existsSync(join(dir, "deliverables", "README.md")) ? readFileSync(join(dir, "deliverables", "README.md"), "utf8") : "";
+      const change = readme.split(/^## How to change it\s*$/m)[1]?.split(/^## /m)[0];
+      if (change !== undefined && !/unpublish/i.test(change)) errors.push('deliverables/README.md: "## How to change it" must say the old workflow has to be unpublished in Clay: a new play never replaces it');
       if (!existsSync(join(dir, "deliverables", "workflow.mmd"))) errors.push("deliverables/workflow.mmd is missing");
       break;
     }

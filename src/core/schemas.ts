@@ -464,6 +464,8 @@ export const Approval = z.object({
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
   acceptUnverified: z.string().min(1).optional(),
+  /** Other published workflows of the client that stayed live when this was approved at Gate B. */
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
