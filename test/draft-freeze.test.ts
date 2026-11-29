@@ -1,0 +1,233 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { classify } from "../src/clay/classes.ts";
+import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { snapshotOf } from "../src/core/checks.ts";
+import { advance } from "../src/core/engine.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { loadSetup } from "../src/core/setup.ts";
+import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const scripted = new ScriptedRunner("lookalikes");
+
+async function toGateA(plan?: (ctx: StageContext) => Promise<void>) {
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  const planner: Runner = {
+    name: "planner",
+    runStage: async (ctx) => {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "plan") await plan?.(ctx);
+      return r;
+    },
+  };
+  await advance(t.f, ref, { runner: planner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  return ref;
+}
+
+const opts = (ref: { client: string; id: string }, stage: "build" | "verify" | "human" | "publish") =>
+  ({ factory: t.f, client: loadClient(t.f, "acme"), stage, play: ref, mode: "twin" as const });
+
+async function toGateB() {
+  const ref = await toGateA();
+  const play = await advance(t.f, ref, { runner: scripted });
+  expect(play.stage).toBe("gate_b");
+  const snap = snapshotOf(t.f, ref)!;
+  return { ref, snap };
+}
+
+const errorCode = (stderr: string) => (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error: { code: string } }).error.code;
+
+describe("Verify holds no draft-editing class (GREE-16 #3, #9, #10; GREE-14 #9)", () => {
+  test("classify: test-data add is its own class; delete, trigger and node edits stay build", () => {
+    expect(classify(["workflows", "test-data", "add", "wf_1", "--rows", "r.json"]).cls).toBe("testdata");
+    expect(classify(["workflows", "test-data", "seed", "wf_1"]).cls).toBe("spend");
+    expect(classify(["workflows", "test-data", "list", "wf_1"]).cls).toBe("read");
+    for (const path of [["nodes", "update"], ["triggers", "update"], ["triggers", "create"], ["test-data", "delete"], ["nodes", "delete"]]) {
+      expect(classify(["workflows", ...path, "wf_1"]).cls).toBe("build");
+    }
+  });
+
+  test("a workflow stage update takes only --name and --description; budget and failure handling are gated", () => {
+    expect(classify(["workflows", "update", "wf_1", "--name", "x", "--description", "y"]).cls).toBe("build");
+    expect(classify(["workflows", "update", "wf_1", "--name=x"]).cls).toBe("build");
+    for (const flag of [["--budget-id", "b_1"], ["--on-node-failure", "continue_empty"], ["--on-node-failure=continue_empty"], ["--input", "x.json"]]) {
+      expect(classify(["workflows", "update", "wf_1", ...flag]).cls).toBe("gated");
+    }
+  });
+
+  test("Verify can run test-data add and seed but no draft edit; Build keeps its edits", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    const wf = snap.workflowId;
+    const trg = (clayx(["workflows", "triggers", "list", "--workflow-id", wf], opts(ref, "build")).json as { data: { id: string }[] }).data[0]!.id;
+    const denied = [
+      ["workflows", "nodes", "update", wf, "nd_x", "--input", "{}"],
+      ["workflows", "triggers", "update", trg, "--input", '{"batchProcessing":null}'],
+      ["workflows", "update", wf, "--name", "renamed"],
+      ["workflows", "update", wf, "--budget-id", "b_roomy"],
+    ];
+    for (const args of denied) {
+      const r = clayx(args, opts(ref, "verify"));
+      expect(r.exitCode).toBe(EXIT_DENIED);
+      expect(errorCode(r.stderr)).toBe("stage_permission_denied");
+    }
+    expect(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"domain":"extra.example"}]'], opts(ref, "verify")).exitCode).toBe(0);
+    expect(clayx(["workflows", "update", wf, "--name", "renamed"], opts(ref, "build")).exitCode).toBe(0);
+    for (const flag of [["--budget-id", "b_roomy"], ["--on-node-failure", "continue_empty"]]) {
+      const r = clayx(["workflows", "update", wf, ...flag], opts(ref, "build"));
+      expect(r.exitCode).toBe(EXIT_DENIED);
+    }
+  }, 60_000);
+});
+
+describe("trigger settings are recorded at Build and compared at Gate B and Publish (GREE-16 #3)", () => {
+  test("a settings-only trigger edit takes no snapshot (as live), so only the recorded settings catch it", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    expect(Object.keys(snap.triggerSettings ?? {})).toHaveLength(1);
+    const wf = snap.workflowId;
+    const trg = Object.keys(snap.triggerSettings!)[0]!;
+    expect(clayx(["workflows", "triggers", "update", trg, "--input", '{"batchProcessing":null}'], opts(ref, "build")).exitCode).toBe(0);
+    const latest = (clayx(["workflows", "snapshots", "list", wf], opts(ref, "build")).json as { data: { id: string }[] }).data[0]!.id;
+    expect(latest).toBe(snap.snapshotId);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/trigger .* changed after Build: batchProcessing/);
+  }, 60_000);
+
+  test("a trigger edited after Gate B is approved blocks Publish, and gw next names the way out", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    const trg = Object.keys(snap.triggerSettings!)[0]!;
+    clayx(["workflows", "triggers", "update", trg, "--input", '{"scheduleConfig":{"type":"hourly"}}'], opts(ref, "build"));
+    const play = await advance(t.f, ref, { runner: scripted });
+    expect(play.status).toBe("blocked");
+    expect(play.statusMessage).toContain(`trigger ${trg} changed after Build: scheduleConfig`);
+    expect(() => readFileSync(join(playDir(t.f, ref), "published.json"))).toThrow();
+    expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", needsHuman: true, command: expect.stringContaining("--gate B") });
+  }, 60_000);
+
+  test("an unedited draft publishes", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
+  }, 60_000);
+});
+
+describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
+  const everything = '{"type":"GroupOp","combinationMode":"And","items":[]}';
+
+  test("a stage can't replace the filter of a setup audience, but may still rename it", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const id = Object.values(loadSetup(t.f, ref)!.audiences)[0]!;
+    for (const stage of ["build", "verify"] as const) {
+      const r = clayx(["audiences", "update", id, "--filter", everything], opts(ref, stage));
+      expect(r.exitCode).toBe(EXIT_DENIED);
+      expect(errorCode(r.stderr)).toBe("segment_denied");
+      expect(r.stderr).toContain("Gate A approved");
+    }
+  }, 60_000);
+
+  test("a filter changed outside the stages is caught at Gate B and again at Publish", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    const [key, id] = Object.entries(loadSetup(t.f, ref)!.audiences)[0]!;
+    expect(loadSetup(t.f, ref)!.audienceFilters[key]).toBeDefined();
+    expect(clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human")).exitCode).toBe(0);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/filter of .* no longer matches the cut Gate A approved/);
+  }, 60_000);
+
+  test("a filter changed after Gate B is approved blocks Publish", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    const id = Object.values(loadSetup(t.f, ref)!.audiences)[0]!;
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human"));
+    const play = await advance(t.f, ref, { runner: scripted });
+    expect(play.status).toBe("blocked");
+    expect(play.statusMessage).toContain("no longer matches the cut Gate A approved");
+  }, 60_000);
+});
+
+describe("workflow Verify confirms the draft it tested (GREE-16 #9, GREE-14 #9)", () => {
+  test("a draft that moved on during Verify fails the stage check instead of reaching Gate B", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    clayx(["workflows", "nodes", "update", snap.workflowId, JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8")).nodes[0].id, "--input", '{"description":"edited after the snapshot"}'], opts(ref, "build"));
+    const errors = await verifyRunEvidence(t.f, loadPlay(t.f, ref));
+    expect(errors.join(" ")).toContain("The draft changed during Verify");
+  }, 60_000);
+
+  test("live runs get names no snapshot, so a cited run counts only when runs list --snapshot-id returns it", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    expect(await verifyRunEvidence(t.f, loadPlay(t.f, ref))).toEqual([]);
+    const get = clayx(["workflows", "runs", "get", JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8")).runs[0].runId], opts(ref, "verify"));
+    expect(get.json).not.toHaveProperty("snapshotId");
+    const dir = playDir(t.f, ref);
+    const report = JSON.parse(readFileSync(join(dir, "verification.json"), "utf8"));
+    const other = clayx(["workflows", "runs", "list", snap.workflowId, "--snapshot-id", "snap_other"], opts(ref, "verify")).json as { data: unknown[] };
+    expect(other.data).toEqual([]);
+    expect(report.runs.length).toBeGreaterThan(0);
+  }, 60_000);
+});
+
+describe("the go-live pass applies exactly golive.md (GREE-14 #2)", () => {
+  async function toGoLive(golive: string, build?: (ctx: StageContext) => Promise<void>) {
+    const ref = await toGateA(async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), golive));
+    const goLiveBuild: Runner = {
+      name: "golive",
+      runStage: async (ctx) => {
+        const r = await scripted.runStage(ctx);
+        if (ctx.stage === "build" && ctx.play.goLive === "applying") await build?.(ctx);
+        return r;
+      },
+    };
+    return { ref, play: await advance(t.f, ref, { runner: goLiveBuild, maxSteps: 20 }) };
+  }
+
+  test("changing a node golive.md doesn't name fails Build with the node named in the error", async () => {
+    t = tempFactory();
+    const { play } = await toGoLive("- Suppression check: description → 'production'\n");
+    expect(play.stage).toBe("build");
+    expect(play.attempts.at(-1)?.errors.join(" ")).toMatch(/go-live changed node .*Find similar companies.*golive.md does not name/);
+  }, 60_000);
+
+  test("adding a node fails even when golive.md is otherwise satisfied", async () => {
+    t = tempFactory();
+    const { play } = await toGoLive("- Find similar companies: description → 'Go-live read-back fixture'\n", async (ctx) => {
+      const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
+      const trg = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).nodes[0].id as string;
+      clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Paid enrich", incomingEdges: [{ sourceNode: trg }] })], opts(refOf(ctx), "build"));
+    });
+    expect(play.attempts.at(-1)?.errors.join(" ")).toContain("go-live added node");
+  }, 60_000);
+
+  test("a named edit passes, and Gate B says which draft was tested", async () => {
+    t = tempFactory();
+    const { ref, play } = await toGoLive("- Find similar companies: description → 'Go-live read-back fixture'\n");
+    expect(play.stage).toBe("gate_b");
+    expect(play.goLive).toBe("done");
+    expect(play.statusMessage).toContain(`tested draft was ${play.testedDraft?.snapshotId}`);
+    expect(snapshotOf(t.f, ref)?.snapshotId).not.toBe(play.testedDraft?.snapshotId);
+  }, 60_000);
+});
+
+function refOf(ctx: StageContext) {
+  return { client: ctx.play.client, id: ctx.play.id };
+}

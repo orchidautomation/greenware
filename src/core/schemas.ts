@@ -85,7 +85,12 @@ export const PlayState = z.object({
    * test-mode constant to production), Verify reads them back, and the play goes to Gate B.
    */
   goLive: z.enum(["applying", "done"]).optional(),
-  testedDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string(), verifiedAt: z.string() }).optional(),
+  testedDraft: z.object({
+    workflowId: z.string(), snapshotId: z.string(), takenAt: z.string(), verifiedAt: z.string(),
+    /** The tested draft's node fingerprints and trigger settings: the go-live pass is diffed against them. */
+    draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+    triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  }).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B). */
   accepted: z.array(z.string()).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix` (shown at Gate B). */
@@ -222,6 +227,13 @@ export const SnapshotRecord = z.object({
     tested: z.object({ runIds: z.array(z.string()).min(1), artifactsHash: z.string() }).optional(),
   }).optional(),
   hash: z.string().optional(),
+  /**
+   * Each trigger's settings (`triggers get`) as Build left them. Live Clay takes no snapshot for a settings-only trigger
+   * edit, so the snapshot id can't show one: Gate B and Publish compare these to the live triggers instead.
+   */
+  triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */
+  draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
   mac: z.string().optional(),
@@ -409,6 +421,8 @@ export const SetupRecord = z.object({
   appliedAt: z.string(),
   fields: z.record(z.string(), z.string()),
   audiences: z.record(z.string(), z.string()),
+  /** Each audience's filter as saved at setup (`audiences get`): Gate B and Publish re-read the live filters and compare. */
+  audienceFilters: z.record(z.string(), z.unknown()).default({}),
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
   audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
   records: z.record(z.string(), z.number()),

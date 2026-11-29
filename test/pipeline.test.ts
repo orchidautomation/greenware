@@ -194,7 +194,7 @@ describe("the full factory on the Clay twin", () => {
     const planWithGolive = withOverrides({
       plan: async (ctx) => {
         const r = await scripted.runStage(ctx);
-        writeFileSync(join(ctx.dir, "golive.md"), "- node 01: RUN_MODE 'test' → 'production'\n");
+        writeFileSync(join(ctx.dir, "golive.md"), "- Find similar companies: description → 'Go-live read-back fixture'\n");
         return r;
       },
     });
@@ -425,7 +425,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = createPlay(t.f, "acme", "lookalikes");
     const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play: ref, mode: "twin" as const };
-    const created = clayx(["workflows", "create", "--name", "Budget test"], o);
+    const created = clayx(["workflows", "create", "--name", "Budget test"], { ...o, stage: "build" });
     const wf = (created.json as { id: string }).id;
     const play = loadPlay(t.f, ref);
     savePlay(t.f, { ...play, spend: { ...play.spend, actualCredits: 500 } });

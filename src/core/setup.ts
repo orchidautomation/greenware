@@ -226,9 +226,13 @@ export function applySetup(
 
   // The real size of each audience, next to what Plan expected (counts are free reads).
   const audienceCounts: Record<string, number | null> = {};
+  const audienceFilters: Record<string, unknown> = {};
   for (const a of prereqs.audiences) {
     const id = audiences[audienceKey(a)];
     if (!id) continue;
+    const saved = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
+    if (!saved?.filter || typeof saved.filter !== "object") throw new FactoryError(`Clay returned no filter for audience ${id} (${a.name}); Gate A is not approved.`);
+    audienceFilters[audienceKey(a)] = saved.filter;
     const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
     const n = (r.json as { count?: unknown } | undefined)?.count;
     audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
@@ -246,6 +250,7 @@ export function applySetup(
     appliedAt: nowIso(),
     fields,
     audiences,
+    audienceFilters,
     audienceCounts,
     records,
     external: prereqs.external.map((x) => ({ ...x, status: "pending", value: null })),

@@ -22,7 +22,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - each contract assertion, the cost estimate (per run and per month, data plus action credits), the prerequisites the engine will create, `golive.md` if present, and `needs-ruling.md` if present.
 
    Flag anything vague, unverified or expensive.
-3. **Gate B** (before publishing): read `verification.md`, `audit.md`, `snapshot.json` and `contract.json`. Summarize the verdict for each assertion. Call out every **unverified** or failed one plainly, and say that approving publishes exactly snapshot `<id>` (sequences are not launched).
+3. **Gate B** (before publishing): read `verification.md`, `audit.md`, `snapshot.json` and `contract.json`. Summarize the verdict for each assertion. Call out every **unverified** or failed one plainly, and say that approving publishes exactly snapshot `<id>` (sequences are not launched). Approval is refused when a trigger's settings or a Gate A audience's filter no longer match what Build and Gate A recorded; if the play was through a go-live pass, the status line names the tested draft.
 4. Ask the user to approve or reject. Then run exactly one of:
    - `gw approve <client>/<play> --gate A|B --detach`
    - `gw approve <client>/<play> --gate A --comment "<the user's rulings, in their words>" --detach`: required when `needs-ruling.md` exists or a requirement is blocked (plain approve is refused). The rulings go to Build. "As recommended" counts only if the user said it.

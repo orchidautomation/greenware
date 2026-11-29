@@ -19,7 +19,7 @@ import { commandPath } from "./classes.ts";
 
 const Edge = z.object({ sourceNode: z.string(), ruleId: z.string().optional(), routeId: z.string().optional(), isDefaultRoute: z.boolean().optional() });
 const NodeRec = z.record(z.string(), z.unknown()).and(z.object({ id: z.string(), nodeType: z.string(), name: z.string() }));
-const Trigger = z.object({ id: z.string(), nodeId: z.string(), triggerType: z.string() });
+const Trigger = z.object({ id: z.string(), nodeId: z.string(), triggerType: z.string(), settings: z.record(z.string(), z.unknown()).default({}) });
 const Row = z.object({ id: z.string(), origin: z.string(), data: z.record(z.string(), z.unknown()) });
 const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number() });
 const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number() });
@@ -510,7 +510,8 @@ export class ClayTwin {
         if ("exitCode" in w) return w;
         const spec = (input ?? {}) as { triggerType?: string };
         if (!spec.triggerType) return fail(2, "validation_error", "--input must include triggerType");
-        const t = { id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: spec.triggerType };
+        const { triggerType, ...settings } = spec as Record<string, unknown> & { triggerType: string };
+        const t = { id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType, settings };
         w.triggers.push(t);
         this.snapshot(s, w);
         return done(ok({ resourceType: "trigger", resourceId: t.id, workflowNodeId: t.nodeId, operation: "created" }));
@@ -526,11 +527,17 @@ export class ClayTwin {
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
         return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ ...t, reactionSettings: { workflowId: w.id } }))) });
       }
+      case "workflows triggers get": {
+        const trigger = Object.values(s.workflows).flatMap((w) => w.triggers).find((t) => t.id === pos[0]);
+        if (!trigger) return fail(6, "not_found", `No trigger ${pos[0]}`);
+        return ok({ id: trigger.id, workflowNodeId: trigger.nodeId, triggerType: trigger.triggerType, ...trigger.settings });
+      }
       case "workflows triggers update": {
         const w = Object.values(s.workflows).find((w) => w.triggers.some((t) => t.id === pos[0]));
         const trigger = w?.triggers.find((t) => t.id === pos[0]);
         if (!w || !trigger) return fail(6, "not_found", `No trigger ${pos[0]}`);
-        this.snapshot(s, w);
+        // Like live Clay: a trigger's settings are not part of a workflow snapshot, so editing them takes none.
+        Object.assign(trigger.settings, (input ?? {}) as Record<string, unknown>);
         return done(ok({ resourceType: "trigger", resourceId: trigger.id, workflowNodeId: trigger.nodeId, operation: "updated" }));
       }
       case "workflows nodes create":
@@ -634,7 +641,7 @@ export class ClayTwin {
           return fail(80, "twin_unsupported", "The twin only converts a single-entry chain of grouped nodes");
         }
         const fn = Workflow.parse({ id: this.id(s, "wf"), type: "subworkflow", name: flag(args, "name") ?? group.name, createdAt: new Date().toISOString() });
-        const trigger = { id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: "manual" };
+        const trigger = { id: this.id(s, "trg"), nodeId: this.id(s, "tn"), triggerType: "manual", settings: {} };
         fn.triggers.push(trigger);
         fn.nodes = members.map((n) => ({ ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? e : { sourceNode: trigger.nodeId }) }));
         this.snapshot(s, fn);
@@ -741,7 +748,6 @@ export class ClayTwin {
           workflow: { id: w.id, name: w.name },
           status: run.status,
           startedAt: run.startedAt,
-          snapshotId: run.snapshotId,
           duration: "4s",
           error: run.error,
           dataCreditsUsed: run.dataCreditsUsed,
@@ -754,7 +760,9 @@ export class ClayTwin {
       case "workflows runs list": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ data: Object.values(s.runs).filter((r) => r.workflowId === w.id).reverse().map((r) => ({ runId: r.id, status: r.status, workflow: { id: w.id }, workflowSnapshot: { id: r.snapshotId } })) });
+        const onSnapshot = flag(args, "snapshot-id");
+        const status = flag(args, "status");
+        return ok({ data: Object.values(s.runs).filter((r) => r.workflowId === w.id && (!onSnapshot || r.snapshotId === onSnapshot) && (!status || r.status === status)).reverse().map((r) => ({ runId: r.id, status: r.status, workflow: { id: w.id }, workflowSnapshot: { id: r.snapshotId } })) });
       }
       case "workflows nodes test": {
         const w = getWf(pos[0]);

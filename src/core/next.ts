@@ -225,6 +225,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, GATE_A_FILES),
         };
       }
+      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|snapshot.json records no trigger settings/.test(msg)) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`,
+          needsHuman: true,
+          reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
+          review: existing(f, play, GATE_B_FILES),
+        };
+      }
       return {
         action: "retry",
         command: `gw retry ${ref}`,

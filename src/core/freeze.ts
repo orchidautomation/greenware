@@ -1,0 +1,142 @@
+import { isDeepStrictEqual } from "node:util";
+import { clayx } from "../clay/clayx.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { sha256 } from "./fsutil.ts";
+import { canonical } from "./integrity.ts";
+import { loadPlay, type PlayRef } from "./play.ts";
+import type { SnapshotRecord } from "./schemas.ts";
+import { loadSetup } from "./setup.ts";
+import { snapshotOf } from "./snapshot.ts";
+
+/**
+ * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
+ * trigger edit and a saved audience's filter is not part of a workflow snapshot, so the snapshot id alone
+ * can't show either change. The engine records both (setup.json for the Gate A cuts, snapshot.json for the
+ * trigger settings) and re-reads them at Gate B and Publish.
+ */
+
+/** The go-live edits Gate A approved; the go-live pass may change only what this file names. */
+export const GOLIVE_FILE = "golive.md";
+
+type Settings = Record<string, unknown>;
+type Fingerprints = NonNullable<SnapshotRecord["draftNodes"]>;
+type ReadStage = "build" | "publish" | "human";
+
+export interface DraftFreeze {
+  triggerSettings: Record<string, Settings>;
+  draftNodes: Fingerprints;
+}
+
+/** Fields Clay recomputes or rotates; they say nothing about how the trigger behaves. */
+const VOLATILE = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
+
+/** The pseudo-node that fingerprints the graph's wiring. */
+const EDGES = "(edges)";
+
+function reader(f: Factory, ref: PlayRef, stage: ReadStage) {
+  const play = loadPlay(f, ref);
+  return (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+}
+
+/** The draft's trigger settings (`triggers get` for each trigger in the graph) and a fingerprint of every node and edge. A string is the reason a read failed. */
+export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, stage: ReadStage): DraftFreeze | string {
+  const read = reader(f, ref, stage);
+  const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+  const body = graph.json as { summary?: { triggers?: { id?: unknown }[]; edges?: unknown }; nodes?: { id?: unknown; nodeId?: unknown; name?: unknown }[] } | undefined;
+  if (graph.exitCode !== 0 || !Array.isArray(body?.summary?.triggers) || !Array.isArray(body.nodes)) {
+    return `Cannot read the draft's graph and triggers to record or compare them (graph get exit ${graph.exitCode})`;
+  }
+  const draftNodes: Fingerprints = {};
+  for (const node of body.nodes) {
+    const id = node.id ?? node.nodeId;
+    if (typeof id !== "string") return "Cannot fingerprint a draft node without an id";
+    draftNodes[id] = { name: typeof node.name === "string" ? node.name : "", hash: sha256([canonical(node)]) };
+  }
+  draftNodes[EDGES] = { name: "edges", hash: sha256([canonical(body.summary?.edges ?? null)]) };
+  const triggerSettings: Record<string, Settings> = {};
+  for (const { id } of body.summary.triggers) {
+    if (typeof id !== "string") return "Cannot read a trigger without an id";
+    const trigger = read(["workflows", "triggers", "get", id]);
+    if (trigger.exitCode !== 0 || !trigger.json || typeof trigger.json !== "object") return `Cannot read trigger ${id}'s settings (triggers get exit ${trigger.exitCode})`;
+    triggerSettings[id] = Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key)));
+  }
+  return { triggerSettings, draftNodes };
+}
+
+function short(value: unknown): string {
+  const text = value === undefined ? "(unset)" : canonical(value);
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+}
+
+/** What differs between the settings recorded at Build and the live triggers. */
+function triggerDrift(recorded: Record<string, Settings>, live: Record<string, Settings>): Array<{ id: string; text: string }> {
+  const drift: Array<{ id: string; text: string }> = [];
+  for (const [id, was] of Object.entries(recorded)) {
+    const now = live[id];
+    if (!now) {
+      drift.push({ id, text: `trigger ${id} was removed after Build` });
+      continue;
+    }
+    const changed = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => !isDeepStrictEqual(was[key], now[key]));
+    if (changed.length) drift.push({ id, text: `trigger ${id} changed after Build: ${changed.map((key) => `${key} ${short(was[key])} → ${short(now[key])}`).join(", ")}` });
+  }
+  for (const id of Object.keys(live)) if (!recorded[id]) drift.push({ id, text: `trigger ${id} was added after Build` });
+  return drift;
+}
+
+/** The saved cuts Gate A approved, re-read from Clay: any filter that no longer matches setup.json. */
+export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" | "human"): string[] {
+  const setup = loadSetup(f, ref);
+  if (!setup) return [];
+  const read = reader(f, ref, stage);
+  const errors: string[] = [];
+  for (const [key, id] of Object.entries(setup.audiences)) {
+    const approved = setup.audienceFilters[key];
+    if (approved === undefined) {
+      errors.push(`setup.json has no recorded filter for ${key}; reject Gate A and replan so it is recorded`);
+      continue;
+    }
+    const live = read(["audiences", "get", id]);
+    if (live.exitCode !== 0) errors.push(`cannot read audience ${key} (${id}) to compare its filter (exit ${live.exitCode})`);
+    else if (canonical((live.json as { filter?: unknown } | undefined)?.filter ?? null) !== canonical(approved)) {
+      errors.push(`the filter of ${key} (${id}) no longer matches the cut Gate A approved`);
+    }
+  }
+  return errors;
+}
+
+/** Everything about the reviewed draft that a snapshot id can't show: the Gate A cuts and the trigger settings recorded at Build. */
+export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref)): string[] {
+  if (!snap) return ["snapshot.json is missing or was not written by the engine"];
+  const errors = audienceFilterDrift(f, ref, stage);
+  if (!snap.triggerSettings) return [...errors, "snapshot.json records no trigger settings (it predates the draft freeze); retry from Build to record them"];
+  const live = readDraftFreeze(f, ref, snap.workflowId, stage);
+  if (typeof live === "string") return [...errors, live];
+  return [...errors, ...triggerDrift(snap.triggerSettings, live.triggerSettings).map((d) => d.text)];
+}
+
+/**
+ * The go-live pass applies exactly golive.md. Every node and trigger that differs from the tested draft must be
+ * named in golive.md, the wiring may not change, and no node may be added or removed. Without a baseline (a
+ * play that was mid go-live when it upgraded) nothing is compared.
+ */
+export function goLiveDiff(
+  tested: { draftNodes?: Fingerprints; triggerSettings?: Record<string, Settings> },
+  now: DraftFreeze,
+  golive: string,
+): string[] {
+  if (!tested.draftNodes) return [];
+  const named = (id: string, name: string) => golive.includes(id) || (name.length > 0 && golive.includes(name));
+  const errors: string[] = [];
+  for (const [id, node] of Object.entries(now.draftNodes)) {
+    const before = tested.draftNodes[id];
+    if (!before) errors.push(`go-live added node ${id} (${node.name}); golive.md may only edit existing nodes`);
+    else if (before.hash !== node.hash && id === EDGES) errors.push("go-live changed the graph's edges; golive.md edits node fields, not wiring");
+    else if (before.hash !== node.hash && !named(id, node.name || before.name)) errors.push(`go-live changed node ${id} (${node.name}), which golive.md does not name`);
+  }
+  for (const [id, node] of Object.entries(tested.draftNodes)) if (!now.draftNodes[id]) errors.push(`go-live removed node ${id} (${node.name}); golive.md may only edit existing nodes`);
+  for (const { id, text } of triggerDrift(tested.triggerSettings ?? {}, now.triggerSettings)) {
+    if (!golive.includes(id)) errors.push(`go-live: ${text}, and golive.md does not name trigger ${id}`);
+  }
+  return errors;
+}

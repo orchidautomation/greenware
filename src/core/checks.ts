@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
+import { draftDrift, GOLIVE_FILE, goLiveDiff, readDraftFreeze } from "./freeze.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -128,8 +129,15 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const before = snapshotOf(f, play);
     const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
-      (e.class === "segment" || (e.class === "build" && e.args.includes(wf) && (changedDraft || e.changedRows))));
+      (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     if (!changed) return ["No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back."];
+  }
+  const freeze = readDraftFreeze(f, play, wf, "build");
+  if (typeof freeze === "string") return [freeze];
+  if (play.goLive === "applying" && play.testedDraft?.workflowId === wf) {
+    const golive = join(dir, GOLIVE_FILE);
+    const diff = goLiveDiff(play.testedDraft, freeze, existsSync(golive) ? readFileSync(golive, "utf8") : "");
+    if (diff.length) return diff.map((e) => `${e}; the go-live pass applies exactly golive.md and nothing else. Undo it, or reject at Gate B to revise the plan`);
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
@@ -141,6 +149,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       snapshotId: latest.id,
       ...(members ? { functionTarget: { play: refString(play), mode: f.config.clay, workspaceId: loadClient(f, play.client).clayWorkspaceId, groupId: build.functionGroupId, nodeIds: members } } : {}),
       hash: latest.hash,
+      triggerSettings: freeze.triggerSettings,
+      draftNodes: freeze.draftNodes,
       takenAt: nowIso(),
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
@@ -428,6 +438,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
+  const drift = draftDrift(f, play, "publish", snap);
+  if (drift.length) return { ok: false, error: `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve` };
   if (buildsFunction(play.deliverable)) {
     const published = publishFunction(f, play, snap);
     return published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
@@ -435,7 +447,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
   if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
-    return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); re-verify and re-approve` };
+    return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` };
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string; url?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;

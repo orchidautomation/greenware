@@ -44,7 +44,8 @@ Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It
 | sizing | `searches query-mode create` returns an iterator handle, never its rows; `searches preview create` returns only a Clay criteria count estimate | workflow Research, Plan and Verify; one-off search Spec |
 | segment | `audiences create`, `audiences update` (saved filters: free, change no records) | Gate A, Build, Verify, people |
 | schema | `audiences fields create` | Gate A (the engine applying `prereqs.json`), people |
-| build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` | Build and Verify on their own workflow; people can add or confirm deletion of test rows through `gw test-data` |
+| build | `workflows create/update`, `nodes …`, `triggers …`, `groups …` | Build on its own workflow (`workflows update` only with `--name` and `--description`); people can add or confirm deletion of test rows through `gw test-data` |
+| testdata | `test-data add` | Build and Verify, on their own workflow's test dataset; Verify holds no other draft edit |
 | spend | `runs test`, `nodes test`, `test-data run`, `triggers csv` | Verify on its own workflow; Build may run single-node and sandbox code tests; people can run draft rows through `gw test-data`; the engine's Run search step pages its own approved search |
 | gated | publishing, approvals, signals, schedules, alerts, audience archive, field updates, … | Publish only publishes the Gate B-approved draft and approves that publish (for a routine play, it also registers the published function as the reviewed routine). A person can separately confirm a [listed operator action](/reference/cli#gw-action); other gated writes stay denied |
 | never | `login`, `logout`, `update`, `feedback`, `api-keys`, `credits top-up`, `workspaces switch` | nobody, from the factory |
@@ -87,7 +88,7 @@ Stage agents can write files in their own play folder, so the engine signs what 
 ## Gates
 
 - **Gate A** is bound to a hash of `spec.md`, the contract's definitions, `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md`. Gate A's prerequisites are created by the engine, not an agent, and only after your approval.
-- **Gate B** is bound to `verification.md`, `audit.md` and `snapshot.json`. Publish runs only with a Gate B approval of the current artifacts, only if the workflow's latest snapshot is still the one you approved, and always with `--no-launch-sequences`.
+- **Gate B** is bound to `verification.md`, `audit.md` and `snapshot.json`. Publish runs only with a Gate B approval of the current artifacts, only if the workflow's latest snapshot is still the one you approved, only if every trigger's settings (recorded in `snapshot.json`) and every Gate A audience's filter (recorded in `setup.json`) still match Clay, and always with `--no-launch-sequences`. After Gate A only Build edits the draft: Verify holds just `test-data add` among the draft commands, `workflows update` takes only `--name` and `--description`, and a stage can't replace a Gate A audience's filter. The go-live pass may change only the nodes `golive.md` names.
 - Changing a reviewed file afterwards voids the approval. Approvals record who decided and when, and only a person makes them: the Claude Code gates skill and the maestro run `gw approve` only on your explicit go-ahead, and Claude Code asks you to confirm.
 
 ## What a person still owns

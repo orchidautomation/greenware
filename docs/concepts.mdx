@@ -81,7 +81,7 @@ Decompose classifies the deliverable and the engine records it in the signed pla
 | Plan | `plan.md`, `workflow.mmd`, `prereqs.json` | strong | read, sizing |
 | **Gate A** | your approval | | read, segment, schema (the engine applies `prereqs.json`) |
 | Build | `build.json`, `build.md` | mid | read, segment, build |
-| Verify | `verification.json`, `verification.md` | mid | read, segment, sizing, build, spend |
+| Verify | `verification.json`, `verification.md` | mid | read, segment, sizing, testdata, spend |
 | Audit | `audit.json`, `audit.md` | mid | read |
 | **Gate B** | your approval | | none |
 | Publish | `published.json`, `ops.md` | engine step, no agent | read, gated (publish) |
@@ -102,7 +102,7 @@ Two points where only a person decides.
 
 Gate A warns if the plan is missing a per-run or monthly credit estimate. Gate B warns if Clay couldn't price the exact draft snapshot, so you know which cost checks you can't rely on. Neither warning treats an unknown estimate as zero or approves anything for you.
 
-An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` (its definitions, not verdicts), `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md` for Gate A; `verification.md`, `audit.md` and `snapshot.json` for Gate B. **Change any of them afterwards and the approval is void.** Approvals are signed with the factory's secret, so a file an agent wrote is refused.
+An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` (its definitions, not verdicts), `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md` for Gate A; `verification.md`, `audit.md` and `snapshot.json` for Gate B. **Change any of them afterwards and the approval is void.** Some changes leave no trace in those files: Clay takes no snapshot for a settings-only trigger edit, and a saved audience's filter isn't part of a workflow snapshot. So the engine records each trigger's settings in `snapshot.json` and each Gate A audience's filter in `setup.json`, and re-reads both from Clay when you approve Gate B and again at Publish. Only Build edits the draft; Verify may only add test rows. Approvals are signed with the factory's secret, so a file an agent wrote is refused.
 
 When the planner needs a ruling (it writes `needs-ruling.md`, or a requirement is blocked), Gate A requires your rulings as `--comment`. See [Running plays](/guides/running-plays#gate-a).
 

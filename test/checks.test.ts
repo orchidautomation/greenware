@@ -23,7 +23,8 @@ test("post-build pricing is bound to the signed snapshot and distinguishes unava
   try {
     const run = (body: string) => {
       process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
-      "workflows graph") echo '{"valid":true}';;
+      "workflows graph") echo '{"valid":true,"summary":{"triggers":[{"id":"trg_demo"}],"edges":[]},"nodes":[{"id":"wfn_demo","name":"Sample"}]}';;
+      "workflows triggers") echo '{"id":"trg_demo","triggerType":"manual"}';;
       "workflows snapshots") echo '{"data":[{"id":"wfs_exact"}]}';;
       "workflows estimate-credits") ${body};;
       `);

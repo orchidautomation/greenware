@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { classify } from "../src/clay/classes.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, type PlayRef } from "../src/core/play.ts";
@@ -15,7 +16,7 @@ afterEach(() => {
 });
 
 function c(args: string[]) {
-  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", mode: "twin", play: play ??= createPlay(t.f, "acme", "lookalikes") });
+  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: classify(args).cls === "build" || classify(args).cls === "testdata" ? "build" : "verify", mode: "twin", play: play ??= createPlay(t.f, "acme", "lookalikes") });
   return { code: r.exitCode, json: r.json as Record<string, any>, err: r.stderr };
 }
 

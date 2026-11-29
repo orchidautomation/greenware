@@ -15,6 +15,7 @@ import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
+import { draftDrift } from "./freeze.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -215,6 +216,10 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
     if (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
     const coverage = gateBCoverage(f, ref);
     if (coverage.requiresAcceptance && !d.acceptUnverified) throw new FactoryError(`Gate B: ${coverage.unverifiedIds.length}/${coverage.total} assertions unverified. Review ${coverage.unverifiedIds.join(", ")} and pass --accept-unverified "<reason>" to publish.`);
+  }
+  if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
+    const drift = draftDrift(f, ref, "human");
+    if (drift.length) throw new FactoryError(`Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it.`);
   }
   const approval = Approval.parse({
     gate: d.gate,

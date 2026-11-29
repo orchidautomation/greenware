@@ -74,7 +74,7 @@ The play spent `maxCreditsPerPlay` in test runs. Raise it in `factory.yaml` if t
 
 ### `stage_permission_denied` (exit 77)
 
-A stage tried a Clay command its class doesn't allow. The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call. Play Research can read record contents; web research happens separately at [client onboarding](/guides/onboarding).
+A stage tried a Clay command its class doesn't allow. (Verify can't edit the draft, `workflows update --budget-id` and `--on-node-failure` are refused for every stage, and a stage can't change a Gate A audience's filter.) The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call. Play Research can read record contents; web research happens separately at [client onboarding](/guides/onboarding).
 
 ### Gate A can't verify a saved audience
 
@@ -161,7 +161,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 
 ### Publish failed: "the draft changed after Gate B"
 
-Someone (or something) edited the workflow in Clay after you approved, and Publish refuses anything but the exact snapshot you approved. The play is `blocked` at Publish. Reopen Gate B so it goes back through Build, Verify and Audit to a fresh Gate B:
+Someone (or something) edited the workflow in Clay after you approved, and Publish refuses anything but the exact snapshot you approved. The same applies to what a snapshot can't show: a trigger's settings (schedule, batching, data source) and the filters of the audiences Gate A saved are re-read from Clay at Gate B and at Publish, and the error names the one that moved ("trigger trg_… changed after Build: batchProcessing …", "the filter of … no longer matches the cut Gate A approved"). `gw next` suggests the reopen below; `gw retry` would repeat the same failure. The play is `blocked` at Publish. Reopen Gate B so it goes back through Build, Verify and Audit to a fresh Gate B:
 
 ```bash
 gw reopen acme/lookalikes-01 --gate B --comment "The draft was edited in Clay after approval; re-verify it"

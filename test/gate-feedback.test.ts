@@ -124,7 +124,7 @@ test("Clay's run start time, row association and approved assertion path determi
   report.runs[0].rowId = "wfts_wrong";
   writeFileSync(file, JSON.stringify(report));
   expect(await verifyRunEvidence(t.f, play)).toContainEqual(expect.stringContaining("No matching test run"));
-  const wf = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")).workflowId;
+  const { workflowId: wf, snapshotId } = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Retest row:wfts_x", to: "verify" });
   const before = process.env.GW_CLAY_BIN;
   try {
@@ -132,7 +132,8 @@ test("Clay's run start time, row association and approved assertion path determi
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
   "workflows test-data") if [[ "$3" == run ]]; then echo '{"data":[{"row":{"id":"wfts_x"},"run":{"id":"wfr_late_receipt"}}]}'; else echo '{"data":[{"id":"wfts_x","origin":"record"}]}'; fi;;
-  "workflows runs") echo '{"workflow":{"id":"${wf}"},"runId":"wfr_late_receipt","startedAt":"2001-01-01T00:00:00Z","status":"completed"}';;`);
+  "workflows snapshots") echo '{"data":[{"id":"${snapshotId}"}]}';;
+  "workflows runs") if [[ "$3" == list ]]; then echo '{"data":[{"runId":"wfr_late_receipt","workflowSnapshot":{"id":"${snapshotId}"}}]}'; else echo '{"workflow":{"id":"${wf}"},"runId":"wfr_late_receipt","startedAt":"2001-01-01T00:00:00Z","status":"completed"}'; fi;;`);
     const pending = loadPlay(t.f, ref);
     const r = clayx(["workflows", "test-data", "run", wf, "--rows", "wfts_x"], { factory: t.f, client: loadClient(t.f, "acme"), play: pending, mode: "live", stage: "verify" });
     expect(r.exitCode).toBe(0);
