@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -83,4 +86,19 @@ test("the twin serves real-shaped action schemas and rejects tool nodes that ski
   const v = c(["workflows", "graph", "validate", wf]);
   expect(v.code).toBe(2);
   expect(JSON.stringify(v.json)).toContain('does not map required input \\"domain\\"');
+});
+
+describe("the twin never runs a command for a help request", () => {
+  test("ClayTwin.exec declines every help form (no state is written); clayx answers help instead", () => {
+    t = tempFactory();
+    const twin = new ClayTwin(t.f.root);
+    for (const args of [["workflows", "create", "--help"], ["workflows", "create", "-h"], ["help", "workflows", "create"], ["workflows", "publish", "wf_1", "--help"]]) {
+      expect(twin.exec(args, t.f.root)).toBeNull();
+    }
+    expect(existsSync(join(t.f.root, ".greenware", "twin", "state.json"))).toBe(false);
+    const r = c(["workflows", "create", "--help"]);
+    expect(r.code).toBe(0);
+    expect(r.json.simulated).toBe(true);
+    expect(c(["workflows", "list"]).json.data).toEqual([]);
+  });
 });
