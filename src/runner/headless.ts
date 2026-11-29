@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { Factory } from "../core/factory.ts";
+import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
 import { webEnabledStage } from "../core/pipeline.ts";
 import type { StageId } from "../core/schemas.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -84,13 +85,75 @@ export interface ClaudeRun {
   env: Record<string, string>;
   prompt: string;
   onEvent?: StageContext["onEvent"];
+  /** Abort to kill the agent's process group (SIGTERM, then SIGKILL after 5 s); resolves `interrupted`. */
+  signal?: AbortSignal;
+  /** The agent's pid, which is also its process group id. */
+  onPid?: (pid: number) => void;
+  /** Kill the agent and fail after this long (ms). */
+  timeoutMs?: number;
+}
+
+const EXIT_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * While an agent runs in its own process group, a signal to gw no longer reaches it through the terminal,
+ * so gw passes it on: SIGTERM to the group. When nothing else handles the signal (the CLI may install its
+ * own handlers), gw then dies of it as it would have. Returns the uninstall function.
+ */
+function forwardExitSignals(pgid: number): () => void {
+  const handlers = EXIT_SIGNALS.map((sig) => {
+    const h = () => {
+      signalGroup(pgid, "SIGTERM");
+      if (process.listenerCount(sig) === 1) {
+        uninstall();
+        process.kill(process.pid, sig);
+      }
+    };
+    process.on(sig, h);
+    return [sig, h] as const;
+  });
+  const onExit = () => signalGroup(pgid, "SIGTERM");
+  process.on("exit", onExit);
+  const uninstall = () => {
+    for (const [sig, h] of handlers) process.off(sig, h);
+    process.off("exit", onExit);
+  };
+  return uninstall;
 }
 
 /** Run `claude -p` once (stream-json on stdout) and resolve with its result. Shared by stages and onboarding. */
 export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
   const bin = run.bin ?? process.env.GW_CLAUDE_BIN ?? "claude";
+  if (run.signal?.aborted) return Promise.resolve({ ok: false, interrupted: true, error: "interrupted before the agent started" });
   return new Promise((resolvePromise) => {
-    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ["pipe", "pipe", "pipe"] });
+    // Its own process group (detached), so the agent and everything it starts can be killed together.
+    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const pgid = child.pid;
+    let stopped: { interrupted: boolean; error: string } | null = null;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+    const kill = (why: { interrupted: boolean; error: string }) => {
+      if (stopped || !pgid) return;
+      stopped = why;
+      signalGroup(pgid, "SIGTERM");
+      killTimer = setTimeout(() => signalGroup(pgid, "SIGKILL"), KILL_GRACE_MS);
+      killTimer.unref?.();
+    };
+    const onAbort = () => {
+      const r = run.signal?.reason;
+      kill({ interrupted: true, error: `interrupted: ${r instanceof Error ? r.message : typeof r === "string" ? r : "the run was stopped"}` });
+    };
+    run.signal?.addEventListener("abort", onAbort, { once: true });
+    const timeout = run.timeoutMs
+      ? setTimeout(() => kill({ interrupted: false, error: `the agent ran past agents.stageTimeoutMs (${Math.round(run.timeoutMs! / 60_000)} min) and was stopped; gw retry runs it again` }), run.timeoutMs)
+      : null;
+    const unforward = pgid ? forwardExitSignals(pgid) : () => {};
+    if (pgid) run.onPid?.(pgid);
+    const settle = (r: StageRunResult) => {
+      run.signal?.removeEventListener("abort", onAbort);
+      if (timeout) clearTimeout(timeout);
+      unforward();
+      resolvePromise(r);
+    };
     let buf = "";
     let stderr = "";
     let result: StageRunResult = { ok: false, error: "claude exited without a result" };
@@ -130,12 +193,22 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
     child.stderr.on("data", (d: Buffer) => {
       stderr += d.toString();
     });
-    child.on("error", (e) => resolvePromise({ ok: false, error: `could not start ${bin}: ${e.message}` }));
+    child.on("error", (e) => settle({ ok: false, error: `could not start ${bin}: ${e.message}` }));
     child.on("close", (code) => {
+      if (killTimer) clearTimeout(killTimer);
+      // Whatever the agent left in its group (a tool's subprocess) goes with it.
+      if (pgid) signalGroup(pgid, "SIGKILL", true);
       handle(buf);
+      if (stopped) {
+        settle({ ok: false, interrupted: stopped.interrupted, error: stopped.error, sessionId: result.sessionId });
+        return;
+      }
       if (code !== 0 && result.ok) result = { ...result, ok: false, error: `claude exited ${code}` };
       if (!result.ok && stderr.trim()) result.error = `${result.error ?? "failed"}: ${stderrTail(stderr, 500)}`;
-      resolvePromise(result);
+      settle(result);
+    });
+    child.stdin.on("error", () => {
+      /* the agent exited before reading its prompt; close reports why */
     });
     child.stdin.end(run.prompt);
   });
@@ -147,6 +220,16 @@ export class HeadlessRunner implements Runner {
   constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
 
   runStage(ctx: StageContext): Promise<StageRunResult> {
-    return runClaude({ bin: this.bin, args: claudeArgs(ctx), cwd: ctx.dir, env: ctx.env, prompt: ctx.prompt, onEvent: ctx.onEvent });
+    return runClaude({
+      bin: this.bin,
+      args: claudeArgs(ctx),
+      cwd: ctx.dir,
+      env: ctx.env,
+      prompt: ctx.prompt,
+      onEvent: ctx.onEvent,
+      signal: ctx.signal,
+      onPid: ctx.onChildPid,
+      timeoutMs: ctx.timeoutMs,
+    });
   }
 }

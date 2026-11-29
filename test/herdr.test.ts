@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
+import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
@@ -371,4 +372,45 @@ test("a Herdr updated while its server runs: HERDR_BIN_PATH '<path> (deleted)' r
   expect(herdrBin({ HERDR_BIN_PATH: bin })).toBe(bin);
   expect(herdrBin({ HERDR_BIN_PATH: join(dir, "gone (deleted)") })).toBe("herdr");
   expect(herdrBin({})).toBe("herdr");
+});
+
+test("aborting a Herdr stage closes its pane and records the attempt as interrupted", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startDelayMs: 2_000 });
+  const ctl = new AbortController();
+  const run = advance(t.f, play, { runner: new HerdrRunner(herdr), signal: ctl.signal });
+  const t0 = Date.now();
+  while (!loadPlay(t.f, play).herdr.stagePaneId && Date.now() - t0 < 5_000) await Bun.sleep(10);
+  const pane = loadPlay(t.f, play).herdr.stagePaneId!;
+  expect(pane).toBeTruthy();
+  ctl.abort(new Error("SIGTERM to gw"));
+  const p = await run;
+  expect(Date.now() - t0).toBeLessThan(1_900); // didn't wait out the agent start
+  expect(p.status).toBe("ready");
+  expect(p.attempts[0]!.outcome).toBe("interrupted");
+  expect(p.herdr.stagePaneId).toBeUndefined();
+  expect(calls()).toContainEqual(["pane", "close", pane]);
+});
+
+test("a driving viewer leaves a play another live process is running alone", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const lease = acquireLease(t.f, play, "r-live");
+  if ("busy" in lease) throw new Error("busy");
+  const ts = new Date().toISOString();
+  savePlay(t.f, {
+    ...loadPlay(t.f, play),
+    status: "running",
+    attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "r-live", owner: { pid: process.pid, host: hostName() } }],
+  });
+  try {
+    await runWatch(t.f, play, { drive: true, herdr: null, maxTicks: 3, intervalMs: 5, render: () => {} });
+    const p = loadPlay(t.f, play);
+    expect(p.status).toBe("running"); // not reset to ready and re-run under the live run
+    expect(p.attempts).toHaveLength(1);
+  } finally {
+    lease.release();
+  }
 });

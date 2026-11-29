@@ -26,6 +26,15 @@ export interface StageContext {
   updateHerdr?: (patch: Partial<PlayState["herdr"]>) => void;
   /** Called for each streamed agent event so views can show live activity. */
   onEvent?: (type: "agent.text" | "agent.tool" | "agent.result", data: Record<string, unknown>) => void;
+  /**
+   * Aborted when the run must stop (a signal to gw, `gw stop --force`, a lost lease). The runner kills its
+   * agent and resolves with `interrupted: true`.
+   */
+  signal?: AbortSignal;
+  /** Called with the agent's process id (the leader of its own process group) once it has started. */
+  onChildPid?: (pid: number) => void;
+  /** Kill the agent and fail the stage after this long (ms); from factory.yaml agents.stageTimeoutMs. */
+  timeoutMs?: number;
 }
 
 export interface StageRunResult {
@@ -34,6 +43,8 @@ export interface StageRunResult {
   error?: string;
   sessionId?: string;
   costUsd?: number;
+  /** The run was stopped by ctx.signal before the agent finished (the engine records the attempt as interrupted). */
+  interrupted?: boolean;
 }
 
 export interface Runner {

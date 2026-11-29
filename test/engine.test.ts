@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance } from "../src/core/engine.ts";
+import { advance, inspectRun, PlayBusyError, recoverInterrupted, resetForRetry, RunSupersededError, stopPlay } from "../src/core/engine.ts";
+import { breakLease, hostName } from "../src/core/lease.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { spawnDriver, until } from "./run-helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -143,4 +145,154 @@ test("a non-workflow request (one-off search) stops as manual after Decompose", 
   const play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("manual");
   expect(play.statusMessage).toContain("one off search");
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Run ownership: a killed run is recoverable, a live one is never run twice (src/core/lease.ts).
+
+function caught(fn: () => unknown): Error {
+  try {
+    fn();
+  } catch (e) {
+    return e as Error;
+  }
+  throw new Error("expected a throw");
+}
+
+describe("run ownership", () => {
+  test("a killed run is recoverable with retry; while it was alive, retry, stop and run refused naming its pid", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const proc = spawnDriver(t.f.root, "p1", "hang");
+    await until(() => loadPlay(t.f, ref).status === "running");
+
+    const busy = caught(() => resetForRetry(t.f, ref));
+    expect(busy).toBeInstanceOf(PlayBusyError);
+    expect(busy.message).toContain(`pid ${proc.pid}`);
+    expect((busy as PlayBusyError).lease.host).toBe(hostName());
+    expect(caught(() => stopPlay(t.f, ref, { comment: "wait" }))).toBeInstanceOf(PlayBusyError);
+    await expect(advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).rejects.toBeInstanceOf(PlayBusyError);
+    expect(inspectRun(t.f, loadPlay(t.f, ref)).state).toBe("live");
+
+    proc.kill("SIGKILL"); // what a Bash tool timeout does to a foreground gw
+    await proc.exited;
+    expect(loadPlay(t.f, ref).status).toBe("running"); // nothing cleaned up after it
+    expect(inspectRun(t.f, loadPlay(t.f, ref)).state).toBe("stale");
+
+    const p = resetForRetry(t.f, ref);
+    expect(p.status).toBe("ready");
+    expect(p.statusMessage).toStartWith("Interrupted: ");
+    expect(p.statusMessage).toContain(`pid ${proc.pid}`);
+    expect(p.attempts).toHaveLength(1);
+    expect(p.attempts[0]).toMatchObject({ stage: "decompose", outcome: "interrupted", owner: { pid: proc.pid, host: hostName() } });
+
+    const after = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+    expect(after.status).toBe("waiting_human");
+    expect(after.attempts.filter((a) => a.stage === "decompose").map((a) => a.outcome)).toEqual(["interrupted", "success"]);
+  });
+
+  test("gw run (advance) recovers a stale running play by itself", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const proc = spawnDriver(t.f.root, "p1", "hang");
+    await until(() => loadPlay(t.f, ref).status === "running");
+    proc.kill("SIGKILL");
+    await proc.exited;
+    const play = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+    expect(play.status).toBe("waiting_human");
+    expect(play.attempts[0]!.outcome).toBe("interrupted");
+  });
+
+  test("stop works on a stale running play: recovered, then stopped; retry puts it back to ready", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const ts = new Date().toISOString();
+    const dead = Bun.spawnSync(["true"]).pid;
+    savePlay(t.f, {
+      ...loadPlay(t.f, ref),
+      status: "running",
+      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "r-old", owner: { pid: dead, host: hostName() } }],
+    });
+    const stopped = stopPlay(t.f, ref, { comment: "pausing" });
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.attempts[0]!.outcome).toBe("interrupted");
+    expect(resetForRetry(t.f, ref).status).toBe("ready");
+  });
+
+  test("two concurrent advance calls on one play: exactly one runs, the other is busy", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    let calls = 0;
+    const runner: Runner = {
+      name: "slow",
+      async runStage(ctx) {
+        calls++;
+        await Bun.sleep(150);
+        return new ScriptedRunner("lookalikes").runStage(ctx);
+      },
+    };
+    const results = await Promise.allSettled([advance(t.f, ref, { runner }), advance(t.f, ref, { runner })]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(PlayBusyError);
+    const play = loadPlay(t.f, ref);
+    expect(play.attempts.filter((a) => a.stage === "decompose")).toHaveLength(1);
+    expect(play.attempts.filter((a) => a.stage === "decompose")[0]!.attempt).toBe(1);
+    expect(calls).toBe(2); // decompose + clarify, by the one run
+  });
+
+  test("a late writer can't close an attempt another process recovered: its result is discarded", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const runner: Runner = {
+      name: "late",
+      async runStage(ctx) {
+        await gate;
+        return new ScriptedRunner("lookalikes").runStage(ctx);
+      },
+    };
+    const run = advance(t.f, ref, { runner });
+    await until(() => loadPlay(t.f, ref).status === "running");
+    breakLease(t.f, ref); // as if this process had stopped heartbeating and another took over
+    const recovered = recoverInterrupted(t.f, ref, "taken over");
+    expect(recovered.status).toBe("ready");
+    release();
+    await expect(run).rejects.toBeInstanceOf(RunSupersededError);
+    await run.catch(() => {});
+    const play = loadPlay(t.f, ref);
+    expect(play.stage).toBe("decompose");
+    expect(play.status).toBe("ready");
+    expect(play.attempts.map((a) => a.outcome)).toEqual(["interrupted"]);
+  });
+
+  test("an interrupted attempt doesn't count toward the retry budget, and the retry still gets the last errors", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const prompts: string[] = [];
+    let ctl = new AbortController();
+    const runner: Runner = {
+      name: "broken",
+      async runStage(ctx) {
+        prompts.push(ctx.prompt);
+        if (prompts.length === 2) {
+          ctl.abort(new Error("signal to gw"));
+          return { ok: false, interrupted: true, error: "interrupted" };
+        }
+        writeFileSync(join(ctx.dir, "breakdown.md"), "# Breakdown\n");
+        return { ok: true };
+      },
+    };
+    let play = await advance(t.f, ref, { runner, signal: ctl.signal });
+    expect(play.status).toBe("ready");
+    expect(play.attempts.map((a) => a.outcome)).toEqual(["flawed", "interrupted"]);
+    expect(play.statusMessage).toContain("signal to gw");
+    ctl = new AbortController();
+    play = await advance(t.f, ref, { runner, signal: ctl.signal });
+    expect(play.attempts.map((a) => a.outcome)).toEqual(["flawed", "interrupted", "flawed"]);
+    expect(play.status).toBe("manual"); // two flawed attempts, the interrupted one between them doesn't reset or spend the budget
+    expect(prompts[2]).toContain("previous attempt failed validation");
+  });
 });

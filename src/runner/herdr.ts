@@ -45,6 +45,36 @@ export function typedLaunchLine(bin: string, args: string[]): string {
 
 const SETTLED: AgentStatus[] = ["idle", "done"];
 
+const ABORTED = Symbol("aborted");
+
+/** `p`, or ABORTED as soon as `signal` aborts (the Herdr call itself is left to fail once its pane closes). */
+function untilAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | typeof ABORTED> {
+  if (!signal) return p;
+  if (signal.aborted) {
+    p.catch(() => {});
+    return Promise.resolve(ABORTED);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+function abortReason(signal?: AbortSignal): string {
+  const r = signal?.reason;
+  return r instanceof Error ? r.message : typeof r === "string" ? r : "the run was stopped";
+}
+
 /** What a play says while its stage pane waits on Claude Code's folder trust prompt. */
 export const TRUST_ATTENTION =
   'Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder" (that covers this play only; gw doctor --fix trusts the whole factory, so no play asks again)';
@@ -119,9 +149,24 @@ export class HerdrRunner implements Runner {
       const promptFile = join(ctx.dir, ".greenware", "prompts", `${ctx.stage}-${ctx.attempt}.md`);
       writeAtomic(promptFile, ctx.prompt);
 
+      // Stopped mid-stage (a signal to gw, gw stop --force): close the stage pane, which ends its agent.
+      const interrupted = (): StageRunResult => {
+        try {
+          h.paneClose(pane);
+        } catch {
+          /* already closed */
+        }
+        ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
+        return { ok: false, interrupted: true, error: `interrupted: ${abortReason(ctx.signal)}` };
+      };
+      if (ctx.signal?.aborted) return interrupted();
+
       const stopWatching = watchForTrustPrompt(h, pane, ctx, this.trustPollMs);
       try {
-        await h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx));
+        if ((await untilAbort(h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx)), ctx.signal)) === ABORTED) {
+          stopWatching();
+          return interrupted();
+        }
         // The person accepted the prompt while the start waited: the stage runs on.
         if (stopWatching()) ctx.setAttention?.(null);
       } catch (e) {
@@ -133,22 +178,22 @@ export class HerdrRunner implements Runner {
         // Usually Claude Code's folder trust prompt. Accepting it in the pane trusts this play's folder only;
         // trusting the factory root (gw doctor --fix) covers every play.
         ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane");
-        const s = await h.agentWait(name, SETTLED, timeout);
+        const s = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
+        if (s === ABORTED) return interrupted();
         if (!SETTLED.includes(s)) return { ok: false, error: `stage agent did not become ready (${s})` };
         ctx.setAttention?.(null);
       }
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
 
-      let status = await h.agentPrompt(
-        name,
-        `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`,
-        [...SETTLED, "blocked"],
-        timeout,
+      let status = await untilAbort(
+        h.agentPrompt(name, `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`, [...SETTLED, "blocked"], timeout),
+        ctx.signal,
       );
       while (status === "blocked") {
         ctx.setAttention?.("The stage agent is waiting for you in its pane");
-        status = await h.agentWait(name, SETTLED, timeout);
+        status = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
       }
+      if (status === ABORTED) return interrupted();
       ctx.setAttention?.(null);
       ctx.onEvent?.("agent.result", { ok: SETTLED.includes(status), status, agent: name });
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.
