@@ -439,7 +439,7 @@ gw clay [--client <id>] <args...>
 
 The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. Arguments after the client pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
 
-It runs for the client named by `--client`, else `GW_CLIENT`, else the play in `GW_PLAY`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
+Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 
 ```bash
 gw clay --client acme audiences list

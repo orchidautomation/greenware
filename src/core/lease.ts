@@ -51,7 +51,7 @@ export class PlayBusyError extends FactoryError {
   constructor(
     readonly ref: PlayRef,
     readonly lease: LeaseInfo,
-    hint = `wait for it (gw status ${refString(ref)}), or stop it: gw stop ${refString(ref)} --force --comment "<why>"`,
+    hint = `wait for it: gw wait ${refString(ref)}; or stop it: gw stop ${refString(ref)} --force --comment "<why>"`,
   ) {
     super(`${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt}); ${hint}`);
   }
