@@ -50,7 +50,7 @@ test("two gw approve calls at once run Gate A setup once (GREE-13 #1)", async ()
   const ref = await atGateA("lookalikes-01");
   injectFault(t.f.root, { command: "audiences fields list", kind: "delay", delayMs: 400, times: 6 });
   const startAt = Date.now() + 1500;
-  const spawn = (delay: number) => Bun.spawn([process.execPath, join(import.meta.dir, "twin-workers", "approve.ts"), t.f.root, ref.id, String(startAt + delay)], { stdout: "pipe", stderr: "inherit" });
+  const spawn = (delay: number) => Bun.spawn([process.execPath, join(import.meta.dir, "twin-workers", "approve.ts"), t.f.root, ref.id, String(startAt + delay)], { stdout: "pipe", stderr: "inherit", env: { ...process.env } });
   const procs = [spawn(0), spawn(150)];
   const out = await Promise.all(procs.map(async (p) => (await new Response(p.stdout).text()).trim()));
   expect(out.filter((line) => line === "approved")).toHaveLength(1);
