@@ -1,6 +1,6 @@
 ---
 name: greenware-client
-description: Onboard a client into Greenware from a company domain, for example "set up acme.com as a client" or "onboard globex.com". Adds the client, checks its Clay login, then researches the company and its Clay workspace (read-only) to write the client context (CLAUDE.md) and an onboarding brief with recommended first plays. Also use to refresh a client's context ("re-research acme").
+description: Onboard a client into Greenware from a company domain, for example "set up acme.com as a client" or "onboard globex.com". Adds the client, checks its Clay login, then researches the company and its Clay workspace (read-only) to write the client context (CLAUDE.md) and an onboarding brief with recommended first plays. Also use to refresh a client's context ("re-research acme") or to sign a Greenware client in to Clay again ("acme's Clay login expired"): each client has its own Clay login, so use this, not Clay's own CLI sign-in. With no factory yet, use greenware-setup.
 argument-hint: <client-id> <domain>
 allowed-tools: Bash(gw client add *), Bash(gw client list), Bash(gw client status *), Bash(gw client research *), Bash(gw client refresh *), Bash(gw client standard *), Bash(gw client standards *), Bash(gw client decide *), Bash(gw client decisions *), Bash(gw client functions *), Bash(gw client gold *), Bash(gw clay *), Bash(gw doctor), Read, Edit
 ---
