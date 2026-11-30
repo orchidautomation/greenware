@@ -16,10 +16,10 @@
 3. Code: union, dedupe on domain, drop the seed and accounts already surfaced (look up earlier receipts in run history or the approved CRM task).
 4. Per candidate: resolve the company (domain → LinkedIn company id), match against CRM accounts, then the **suppression check**: customers, open opportunities, accounts owned by other reps, partners, competitors.
 5. Per candidate: hard ICP filters in rules first (geography, headcount band, business model), then a fit score. Use a formula or code; use Claygent only for the judgment calls, with fixed labels.
-6. Conditional: fit ≥ threshold → continue; **default route** → stamp the shared ledger with `<play>:skipped:below_fit` and the run receipt.
+6. Conditional: fit ≥ threshold → continue; **default route** → stamp the shared ledger with `<play>:skipped:below_fit` and the run receipt, and the play's own status with `skipped:below_fit`.
 7. Per qualified account: find contacts by persona (buying committee, at most 3 per account).
 8. Code: assemble a review card (seed account, similarity reason, fit reasons, contacts).
-9. Stamp the shared ledger (field lessons P1): `[GREENWARE] Play Status = <play>:held:pending_ae_review`. Put the review card and AE assignment in the task or Slack destination, not in new record fields. Test runs emit the same decision in run outputs only.
+9. Stamp the ledger (field lessons P1): the play's own `[GREENWARE] <play-id>: Status = held:pending_ae_review` (the review audience filters on it), plus the shared `[GREENWARE] Play Status = <play>:held:pending_ae_review` receipt. Put the review card and AE assignment in the task or Slack destination, not in new record fields. Test runs emit the same decision in run outputs only.
 10. Rep task or Slack message to the seed's AE: approve or deny.
 11. Approval re-entry: a second trigger on segment "Lookalike approved" (the same workflow if the workspace allows multiple triggers; otherwise a second workflow, agreed at Gate A). Then email waterfall → draft message → QA gate → enroll or AE task. **Rep tasks don't pause a run; this is why the re-entry trigger exists.**
 

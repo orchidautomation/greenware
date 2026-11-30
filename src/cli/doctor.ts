@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
-import { listPlaysWithProblems, refString } from "../core/play.ts";
+import { sharedFilterErrors } from "../core/field-budget.ts";
+import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
+import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
@@ -81,6 +83,35 @@ export function factoryTrustCheck(f: Factory): Check {
   return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix (marks the factory folder trusted in ~/.claude.json, after a backup)" };
 }
 
+/**
+ * Plays whose Gate A already applied a held, review or output audience that filters on a shared ledger field.
+ * Any other play's write to that field removes records from the list, and the engine can't rewrite an approved
+ * workflow, so the play has to replan to use its own status field. A warning, never a failure.
+ */
+export function sharedStatusFilterChecks(f: Factory): Check[] {
+  const checks: Check[] = [];
+  for (const play of listPlaysWithProblems(f).plays) {
+    const ref = refString(play);
+    const dir = playDir(f, play);
+    let prereqs: ReturnType<typeof loadPrereqs>;
+    try {
+      prereqs = loadPrereqs(dir);
+    } catch {
+      continue;
+    }
+    if (!prereqs || !loadSetup(f, play)) continue;
+    const found = sharedFilterErrors(prereqs, ref);
+    if (!found.length) continue;
+    checks.push({
+      name: `play ${ref}`,
+      ok: null,
+      detail: `${found.length} approved audience${found.length === 1 ? "" : "s"} filter on a shared ledger field that other plays overwrite, so records can drop out of the list`,
+      fix: `replan to use its own status field: gw reopen ${ref} --gate A --comment "Filter held and review audiences on [GREENWARE] ${play.id}: Status"`,
+    });
+  }
+  return checks;
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -131,6 +162,7 @@ export function runDoctor(): Check[] {
   if (f.config.clay === "live" && !clay) clayCheck.ok = false;
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
+  checks.push(...sharedStatusFilterChecks(f));
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
   for (const id of clients) {

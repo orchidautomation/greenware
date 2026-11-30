@@ -82,7 +82,7 @@ Check, in this order:
 
 1. **Suppression before the first paid step**, on the union of every account that shares the new company's domain **or** company LinkedIn URL. Hold when the matches disagree (field lesson 11). Matching uses the registrable domain with a multi-part public suffix list, so `eu.lumenforge.example` matches `lumenforge.example` and `othercompany.co.uk` doesn't match `acme.co.uk` (lesson 13).
 2. **"Same company" compares the most recent current role by start date**, not any current role (lesson 14).
-3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] Play Status=champions-01:held:kill_switch_off` (exact equality; not all holds). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
+3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] champions-01: Status=held:kill_switch_off`, on the play's own status field (exact equality; not all holds; another play can't overwrite it). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON (lessons 4–6).
 5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). The engine applies exactly those edits after Audit and before Gate B, so Gate B approves the production version (pattern P2).
 
@@ -105,7 +105,7 @@ Check, in this order:
 
 Verify runs test rows through the draft; when Clay returns `approval_required` it stops and hands you `gw test-data <client>/<play> run --approve <aar_id>` (Verify never approves credit spend itself, lesson 8). It runs the golden records, checks the run outputs, and confirms live ledger values are unchanged.
 
-What it can't prove is the end of the funnel. With about 1 in 20 people passing suppression (lesson 3), a 10-row test sample rarely gets anyone to the draft. That's why the first production batch is supervised: the switch is OFF, so every survivor lands on the HELD LIST, and you follow its `[GREENWARE] Play Receipt` to read the payload preview in the run output before anything reaches an AE. If other plays can concurrently process these records, release from a durable queue or run history instead: the shared ledger holds only the latest state. Expect weeks with zero output at small batches. That's the play working, not failing.
+What it can't prove is the end of the funnel. With about 1 in 20 people passing suppression (lesson 3), a 10-row test sample rarely gets anyone to the draft. That's why the first production batch is supervised: the switch is OFF, so every survivor lands on the HELD LIST, and you follow its `[GREENWARE] Play Receipt` to read the payload preview in the run output before anything reaches an AE. If other plays can concurrently process these records, release from a durable queue or run history instead: each play's status field keeps only that play's latest state per record, and the shared ledger fields keep only the latest write of any play. Expect weeks with zero output at small batches. That's the play working, not failing.
 
 ## The commands, in order
 
