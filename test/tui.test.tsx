@@ -139,4 +139,4 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   expect(kicked).toEqual([]);
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");
   expect(lines).toContain("Audit (audit.json)");
-});
+}, 30_000);

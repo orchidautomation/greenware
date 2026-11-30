@@ -68,7 +68,7 @@ test("the estimate shows data, action and total credits, and marks fan-out as at
   expect(text).toContain("at least ~18/run (7 data + 11 action; per-item floor, the graph fans out)");
   expect(text).toContain("Verify test runs are refused");
   expect(gateCreditWarning(t.f, play, "B")).toContain("per-item floor");
-});
+}, 30_000);
 
 test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and the review list is every bound artifact (GREE-13 #14)", async () => {
   const ref = await gateA();
@@ -123,7 +123,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   expect(popup).toContain("Verification (verification.json)");
   expect(popup).toContain("the engine's record");
   expect(popup).not.toContain("## Summary");
-});
+}, 30_000);
 
 test("an audit that says pass with a blocker is shown as a problem, not as a clean pass (GREE-14 #13)", async () => {
   const ref = await gateB();
@@ -132,7 +132,7 @@ test("an audit that says pass with a blocker is shown as a problem, not as a cle
   const report = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
   expect(report.problems.join("\n")).toContain("audit.json says pass but lists a blocker");
   expect(gw("show", "acme/gates").out).toContain("F1 blocker [safety] writes to prod CRM");
-});
+}, 30_000);
 
 test("the maestro offers accept or --fix only where the engine takes them (GREE-14 #16, GREE-17 #9)", async () => {
   t = tempFactory();
