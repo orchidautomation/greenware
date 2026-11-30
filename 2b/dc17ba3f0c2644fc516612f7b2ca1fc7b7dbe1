@@ -1,0 +1,28 @@
+docs/cookbook/01-closed-won-lookalikes.md
+  s_d8e4e1e973f065::t_be1226487ef6b2 161
+docs/cookbook/index.md
+  s_d8e4e1e973f065::t_be1226487ef6b2 53
+  ai_agent 58
+docs/install.mdx
+  s_d8e4e1e973f065::t_be1226487ef6b2 87,100
+test/walkthrough.test.ts
+  s_d8e4e1e973f065::t_7a6672fcce7c29 48-51,56-59
+claude-plugin/skills/greenware-guide/SKILL.md
+  s_d8e4e1e973f065::t_be1226487ef6b2 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "2bdc17ba3f0c2644fc516612f7b2ca1fc7b7dbe1",
+  "prompts": {},
+  "sessions": {
+    "s_d8e4e1e973f065": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "05adea6a-be64-454a-93a9-e6964901405c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
