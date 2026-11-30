@@ -1,0 +1,21 @@
+claude-plugin/hooks/update-notice.sh
+  s_d8e4e1e973f065::t_32046e5f3b21b9 10,12-19,21-24
+test/update-hook.test.ts
+  s_d8e4e1e973f065::t_b17e124ccf992f 1-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "b23183f5f16dfae0baaf3644ab020e9b46bd44bb",
+  "prompts": {},
+  "sessions": {
+    "s_d8e4e1e973f065": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "05adea6a-be64-454a-93a9-e6964901405c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
