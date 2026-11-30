@@ -77,6 +77,8 @@ gw doctor [--fix]
 
 Checks Bun, Claude Code, the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo) and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
 
+It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
+
 ### gw init
 
 ```bash
@@ -358,7 +360,7 @@ gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
 
-The normal budget is five new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. Existing compatible fields are reused. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
+The normal budget is `maxNewFieldsPerPlay` (default five) new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. The five shared ledger fields do not count, and neither does reusing an existing field; the play's own `[GREENWARE] <play-id>: Status` field does. A reused field must have the data type the plan declares: Plan and Gate A refuse a clash. Gate A also refuses a held, review or output audience that filters on a shared ledger field, because another play's write overwrites it; filter on the play's own status field. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
 
 Gate A takes the play's run lease for the whole decision. `gw approve`, `gw reject`, `gw reopen` and `gw accept` exit 4 (`play_busy`) while another process runs the play or decides on it, and change nothing. Before it creates anything, Gate A checks existing tables, named records, field data types and the budget, and compares any audience that already exists under the same name with the reviewed filter, so a refusal leaves Clay as it was. If a create fails partway, the error lists the Clay ids already created; the next approval reuses them. Prerequisite fields take the data types text, number, date, boolean, url or email.
 
@@ -378,7 +380,7 @@ gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --t
 
 Gate B defaults to Build. Use `--to plan` if the contract or design must change (Gate A must approve again), or `--to verify` to exercise new rows on a test-mode draft. Name Clay test row IDs such as `wfts_21` in your comment, or use `row:<id>` for another ID format. Verify must cite fresh runs covering every named row. After go-live edits, send the play to Build to restore a safe test draft first. Every B rejection spends one build loop; reaching the limit stops at the requested stage without running it.
 
-At Gate A, `--approve` lets the person pre-authorize a first-pass replan. A prose ruling permits unchanged approval artifacts. To authorize a specific numeric edit, put one line such as `Plan limit: cap 25 -> 10` in the comment. It must match exactly one numbered primitive under `## Primitives` in `plan.md` (`cap`, `max`, or `batch size`). Any other edit, newly proposed field, audience or assertion, new ruling, or validation retry returns to the person before setup. Reject without `--approve` for a broader replan.
+At Gate A, `--approve` lets the person pre-authorize a first-pass replan of one numeric limit. Put one line such as `Plan limit: cap 25 -> 10` in the comment. It must match exactly one numbered primitive under `## Primitives` in `plan.md` (`cap`, `max`, or `batch size`), and the plan's `Estimate:` line may be re-priced with it. A prose ruling is refused: it asks for a change, so a replan that left the artifacts unchanged ignored it. `--approve` is also refused up front when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other edit, newly proposed field, audience or assertion, new ruling, or validation retry returns to the person before setup, with the reason in the gate status. If Clay is unavailable while it is applied, the standing approval stays and `gw run` tries it again. Reject without `--approve` for a broader replan.
 
 Segment and function plays go back to Spec from Gate A and to Build from Gate B. `--to` and `--approve` apply only to workflows, so a native deliverable always needs a fresh review.
 
@@ -396,7 +398,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach]
 ```
 
-Voids a passed gate from a `blocked` or `manual` play: back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope and retry limits as `gw reject` above. Only workflow Gate A supports `--approve`.
+Voids a passed gate from a `blocked` or `manual` play: back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope and retry limits as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`.
 
 ### gw retry
 

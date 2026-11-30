@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
-import { planFieldBudget } from "./field-budget.ts";
+import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
@@ -351,7 +351,8 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
-export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow"): string[] {
+/** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
+export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
   switch (stage) {
     case "decompose": {
@@ -421,7 +422,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (c) {
         const ids = c.assertions.map((a) => a.id);
         if (new Set(ids).size !== ids.length) errors.push("contract.json: assertion ids must be unique");
-        if (c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
+        if (!atGate && c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
         if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
         if (play && c.play !== play) errors.push(`contract.json: play is "${c.play}", but this play is "${play}"`);
@@ -436,9 +437,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkFunctionReuse(dir, errors);
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
       if (prereqs?.fields.length) {
         try {
-          const { fresh, total } = planFieldBudget(dir, prereqs.fields, play);
+          const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
+          for (const c of clashes) errors.push(`prereqs.json: field data type clash: ${c}. Reuse it with its existing type, or pick another name.`);
           if (fresh.length && total.length > config.maxNewFieldsPerPlay && !prereqs.fieldBudgetRequest) {
             errors.push(`prereqs.json: field budget ${total.length}/${config.maxNewFieldsPerPlay} (${fresh.length} proposed new: ${fresh.join(", ")}). Reuse fields, or explain the exception in fieldBudgetRequest for a human Gate A waiver.`);
           }

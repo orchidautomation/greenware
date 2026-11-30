@@ -415,6 +415,9 @@ export const ClaySignals = z.object({ data: z.array(z.object({
 /** The engine's record of an applied prereqs.json (setup.json). */
 export const SetupRecord = z.object({
   appliedAt: z.string(),
+  /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
+  mode: z.enum(["live", "twin"]).optional(),
+  workspaceId: z.string().nullable().optional(),
   fields: z.record(z.string(), z.string()),
   audiences: z.record(z.string(), z.string()),
   /** Audience ids this play's plan reuses as `existing` (it didn't create them): other plays' cleanup keeps them. */
