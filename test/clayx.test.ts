@@ -21,8 +21,9 @@ import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientF
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
+import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -246,7 +247,7 @@ describe("clayx", () => {
     for (const [stage, args] of [
       ["research", ["claygents", "list"]],
       ["research", ["budgets", "list"]],
-      ["verify", ["workflows", "runs", "test", wf]],
+      ["verify", ["workflows", "analysis", "runs", wf]],
     ] as Array<["research" | "verify", string[]]>) {
       const r = clayx(args, { factory: t.f, client, stage, play, mode: "twin" });
       expect(r.exitCode).toBe(EXIT_TWIN_UNSUPPORTED);
@@ -268,6 +269,7 @@ describe("bulk reads", () => {
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
 sleep 0.2
 echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
@@ -337,28 +339,34 @@ test("Research can read Clay records, deal distributions, counts and activity su
   }
 });
 
-describe("Verify approves its own test runs", () => {
-  /** A stand-in `clay` with two pending approval requests and a published/unpublished switch. */
+describe("a held test run is approved by a person, never by Verify", () => {
+  /** A stand-in `clay` with pending approval requests, a per-run estimate of 5 credits and a published/unpublished switch. */
   function fakeClay(root: string, opts: { published?: boolean } = {}): string {
     const bin = join(root, "fake-clay");
+    const request = (id: string, action: string, input: object, decision = "null") =>
+      `      aar_${id}) echo '{"workspace":{"id":"ws_demo"},"id":"aar_${id}","action":"${action}","decision":${decision},"input":${JSON.stringify(input)}}';;`;
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
+${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
-ws='"workspace":{"id":"ws_demo"}'
 case "$1 $2" in
-  "whoami ") echo "{$ws}";;
+  "whoami ") echo '{"workspace":{"id":"ws_demo"}}';;
   "approvals get")
     case "$3" in
-      aar_test) echo "{$ws,\\"id\\":\\"aar_test\\",\\"action\\":\\"workflows.test-data.run\\",\\"decision\\":null,\\"input\\":{\\"workflowId\\":\\"wf_own\\"}}";;
-      aar_other) echo "{$ws,\\"id\\":\\"aar_other\\",\\"action\\":\\"workflows.test-data.run\\",\\"decision\\":null,\\"input\\":{\\"workflowId\\":\\"wf_someone\\"}}";;
-      aar_pub) echo "{$ws,\\"id\\":\\"aar_pub\\",\\"action\\":\\"workflows.publish\\",\\"decision\\":null,\\"input\\":{\\"workflowId\\":\\"wf_own\\"}}";;
-      aar_done) echo "{$ws,\\"id\\":\\"aar_done\\",\\"action\\":\\"workflows.run\\",\\"decision\\":\\"approved\\",\\"input\\":{\\"workflowId\\":\\"wf_own\\"}}";;
+${request("test", "workflows.test-data.run", { workflowId: "wf_own", input: { triggerId: "trg_1", rowIds: ["wfts_1", "wfts_2"] } })}
+${request("big", "workflows.test-data.run", { workflowId: "wf_own", input: { triggerId: "trg_1", rowIds: ["wfts_1", "wfts_2", "wfts_3"] } })}
+${request("segment", "workflows.runs.test", { workflowId: "wf_own", input: { audienceSegmentId: "audseg_1", recordIds: ["1", "2"] } })}
+${request("vague", "workflows.runs.test", { workflowId: "wf_own", input: { audienceSegmentId: "audseg_1" } })}
+${request("other", "workflows.test-data.run", { workflowId: "wf_someone", input: { rowIds: ["wfts_1"] } })}
+${request("pub", "workflows.publish", { workflowId: "wf_own" })}
+${request("done", "workflows.run", { workflowId: "wf_own" }, '"approved"')}
     esac;;
-  "workflows get") echo "{$ws,\\"id\\":\\"wf_own\\",\\"publishedSnapshotId\\":${opts.published ? '\\"snap_1\\"' : "null"}}";;
-  "workflows runs") echo "{$ws,\\"data\\":[]}";;
-  "approvals approve") echo "{$ws,\\"id\\":\\"$3\\",\\"decision\\":\\"approved\\"}";;
-  *) echo "{$ws}";;
+  "workflows get") echo '{"workspace":{"id":"ws_demo"},"id":"wf_own","publishedSnapshotId":${opts.published ? '"snap_1"' : "null"}}';;
+  "workflows estimate-credits") echo '{"workspace":{"id":"ws_demo"},"estimatedCredits":{"data":5,"action":0,"hasFanOut":false}}';;
+  "workflows runs") echo '{"workspace":{"id":"ws_demo"},"data":[]}';;
+  "approvals approve") echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","decision":"approved"}';;
+  *) echo '{"workspace":{"id":"ws_demo"}}';;
 esac
 `,
     );
@@ -369,65 +377,71 @@ esac
 
   function setup(published = false) {
     t = tempFactory();
+    t.f.config.clay = "live";
     process.env.GW_CLAY_BIN = fakeClay(t.f.root, { published });
     const play = createPlay(t.f, "acme", "champion job change");
-    // The engine records the draft under review (signed); agent-written build.json is not trusted.
-    writeFileSync(join(t.f.root, "plays", "acme", play.id, "build.json"), JSON.stringify({ workflowId: "wf_someone" }));
     writeFileSync(
       join(t.f.root, "plays", "acme", play.id, "snapshot.json"),
       JSON.stringify(signRecord(t.f.root, { play: `acme/${play.id}`, workflowId: "wf_own", snapshotId: "wfs_1", takenAt: "2026-11-27T00:00:00Z", estimatedCredits: null })),
     );
     return { play, o: { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "live" as const } };
   }
+  const approve = (play: ReturnType<typeof createPlay>, id: string) => manageTestData(t.f, play, { operation: "run", approvalId: id, confirmed: false });
+  const approved = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").match(/^approvals approve .+$/gm) ?? [];
 
-  test("a pending test run of the play's own unpublished draft is approved and metered as spend", () => {
-    const { o } = setup();
-    const r = clayx(["approvals", "approve", "aar_test"], o);
-    expect(r.exitCode).toBe(0);
-    expect(r.classified.cls).toBe("spend");
-    expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).toContain("approvals approve aar_test");
-  });
-
-  test("anything else is refused before Clay is asked to approve", () => {
-    const { o } = setup();
-    const cases: Array<[string[], string]> = [
-      [["approvals", "approve", "aar_other"], "not this play's draft"],
-      [["approvals", "approve", "aar_pub"], "not a test run"],
-      [["approvals", "approve", "aar_done"], "already approved"],
-      [["approvals", "approve", "aar_test", "--always-allow"], "standing rules"],
-    ];
-    for (const [args, why] of cases) {
-      const r = clayx(args, o);
+  test("Verify is refused for every request, with the person's command as the next step, and Clay is never asked", () => {
+    const { o, play } = setup();
+    for (const id of ["aar_test", "aar_segment", "aar_other", "aar_pub", "aar_done"]) {
+      const r = clayx(["approvals", "approve", id], o);
       expect(r.exitCode).toBe(EXIT_DENIED);
-      expect(r.stderr).toContain(why);
+      const e = errorOf(r);
+      expect(e.code).toBe("approval_requires_person");
+      expect(e.details!.hint).toContain(`gw test-data acme/${play.id} run --approve ${id}`);
     }
-    // Other stages and people at the terminal can't approve at all.
+    expect(errorOf(clayx(["approvals", "approve", "aar_test", "--always-allow"], o)).code).toBe("approval_requires_person");
     expect(clayx(["approvals", "approve", "aar_test"], { ...o, stage: "build" }).exitCode).toBe(EXIT_DENIED);
     expect(clayx(["approvals", "approve", "aar_test"], { ...o, stage: "human", play: undefined }).exitCode).toBe(EXIT_DENIED);
     expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("approvals approve");
   });
 
-  test("an unsigned or edited snapshot.json doesn't count", () => {
-    const { o, play } = setup();
-    const p = join(t.f.root, "plays", "acme", play.id, "snapshot.json");
-    writeFileSync(p, readFileSync(p, "utf8").replace("wf_own", "wf_someone"));
-    const r = clayx(["approvals", "approve", "aar_test"], o);
-    expect(r.exitCode).toBe(EXIT_DENIED);
-    expect(r.stderr).toContain("engine-recorded draft");
+  test("a person approves a held run of the play's own unpublished draft; it is priced and billed", () => {
+    const { play } = setup();
+    expect(approve(play, "aar_test").exitCode).toBe(0);
+    expect(approved()).toEqual(["approvals approve aar_test"]);
+    expect(loadPlay(t.f, play).spend.actualCredits).toBe(0);
   });
 
-  test("a published workflow's test runs are never approved by the factory", () => {
-    const { o } = setup(true);
-    const r = clayx(["approvals", "approve", "aar_test"], o);
-    expect(r.exitCode).toBe(EXIT_DENIED);
-    expect(r.stderr).toContain("unpublished drafts only");
+  test("a person's approval is refused when it isn't their draft's test run, or is a standing rule", () => {
+    const { play } = setup();
+    expect(approve(play, "aar_other").stderr).toContain("not this play's draft");
+    expect(approve(play, "aar_pub").stderr).toContain("not test-data run");
+    expect(approve(play, "aar_done").stderr).toContain("already approved");
+    expect(approved()).toEqual([]);
+    const published = setup(true);
+    expect(approve(published.play, "aar_test").stderr).toContain("published");
+    expect(approved()).toEqual([]);
   });
 
-  test("an exhausted budget stops the approval", () => {
-    const { o, play } = setup();
+  test("a held run that could cross the credit ceiling is refused before Clay approves it", () => {
+    const { play } = setup();
+    t.f.config.maxCreditsPerPlay = 12;
+    const r = approve(play, "aar_big");
+    expect(r.exitCode).toBe(EXIT_BUDGET);
+    expect(errorOf(r).code).toBe("budget_would_exceed");
+    expect(approve(play, "aar_vague").stderr).toContain("budget_unbounded");
+    t.f.config.maxCreditsPerPlay = 9;
+    expect(approve(play, "aar_segment").stderr).toContain("budget_would_exceed");
+    expect(approved()).toEqual([]);
+    t.f.config.maxCreditsPerPlay = 10;
+    expect(approve(play, "aar_test").exitCode).toBe(0);
+    expect(approved()).toEqual(["approvals approve aar_test"]);
+  });
+
+  test("an exhausted budget stops a person's approval", () => {
+    const { play } = setup();
     const p = loadPlay(t.f, play);
     savePlay(t.f, { ...p, spend: { ...p.spend, actualCredits: t.f.config.maxCreditsPerPlay } });
-    expect(clayx(["approvals", "approve", "aar_test"], o).exitCode).toBe(EXIT_BUDGET);
+    expect(approve(play, "aar_test").exitCode).toBe(EXIT_BUDGET);
   });
 });
 

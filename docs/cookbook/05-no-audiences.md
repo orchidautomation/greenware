@@ -46,7 +46,7 @@ What happens on import:
 
 - The column is found by its header (`domain`, `company domain`, `website`, `company website`, `url`, or `email`, `email address`, `work email`). Name another with `--column`.
 - Values are normalized (`https://www.Brightpath-Freight.example/` → `brightpath-freight.example`, `MAILTO:Jules@…` → `jules@…`) and deduplicated. Rows with no usable value are counted and skipped: the sample customers file has one, and the output says so.
-- A person confirms the list, because every play will exclude it. At a terminal you're asked; in a script, pass `--yes`. Without either, nothing is saved and the command exits 1.
+- A person confirms the list, because every play will exclude it. At a terminal you're asked (`--yes` skips the question there). Without a terminal, including from an agent or a script, nothing is saved: `--yes` is refused (exit 2) and without it the command prints the command to run and exits 1.
 - The list is saved to `clients/acme/suppression/<name>.csv`, with the code node it becomes (`<name>.py`) beside it. The folder is gitignored: it's client data.
 - Up to 10,000 entries per list. A code node has a 1-second limit; past that, split the list.
 
@@ -140,7 +140,7 @@ The same as the Audiences version, plus one: the suppression code nodes cost not
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `Not saved: confirm with --yes.` | A script imported a list without confirming | Pass `--yes` once you've checked the count and the examples it printed |
+| `Not saved: a person confirms each suppression list …` | A script or agent imported a list without a terminal | Run the printed command in your own terminal, check the count and examples it shows, and answer yes |
 | `… has no domain or email column` | The header isn't one Greenware recognizes | `--column "<header>"` |
 | `… more than a code node should hold (10000)` | The list is too big for one node | Split it into two lists |
 | The plan waits on a list you thought you saved | The name differs (`customer` vs `customers`) | Save it under the exact name the message prints |

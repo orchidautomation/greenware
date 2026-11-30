@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { listPlaysWithProblems, refString } from "../core/play.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
@@ -114,6 +115,19 @@ export function runDoctor(): Check[] {
     return checks;
   }
   checks.push({ name: "factory", ok: true, detail: `${f.root} · runner=${f.config.runner} · clay=${f.config.clay}` });
+  if (f.config.agents.mcpStages !== undefined) {
+    checks.push({ name: "factory.yaml", ok: null, detail: "agents.mcpStages is retired and has no effect: play stages never load MCP", fix: "delete the agents.mcpStages key" });
+  }
+  const { unverified } = listPlaysWithProblems(f);
+  if (unverified.length) {
+    const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
+    checks.push({
+      name: "play signatures",
+      ok: false,
+      detail: `${unverified.length} play${unverified.length === 1 ? "" : "s"} can't be run here (${shown}${unverified.length > 3 ? ", …" : ""}): ${unverified[0]!.message}`,
+      fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+    });
+  }
   if (f.config.clay === "live" && !clay) clayCheck.ok = false;
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));

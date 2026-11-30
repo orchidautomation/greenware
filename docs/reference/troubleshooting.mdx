@@ -48,9 +48,19 @@ gw client login acme --workspace <the client's workspace id>
 gw client status acme      # shows "workspace <id> (<name>)"
 ```
 
+`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal.
+
 ### "workspace check failed" / `workspace_mismatch` (exit 78)
 
 The client's Clay login now resolves to a different workspace than the one pinned in `client.yaml`. Every non-read call checks this. Sign the client in again with `gw client login <id>` (each client has its own login in `clients/<id>/.clay`), or re-pin with `gw client pin <id>` if the new workspace is right.
+
+### `workspace_check_unavailable` (exit 82)
+
+Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
+
+### A stage is `blocked` with "Clay unavailable"
+
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw next` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_unpinned`
 
@@ -70,7 +80,15 @@ gw client suppression acme customers --csv customers.csv
 
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs. Raise it in `factory.yaml` if the spend is expected, then `gw retry`.
+The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself or raise the ceiling knowingly.
+
+### `approval_requires_person` (exit 77)
+
+Clay is holding a test run for approval and Verify may not approve credit spend. Approve the held run yourself: `gw test-data <client>/<play> run --approve <aar_id>` (the error and Verify's notes name the id), then `gw retry <client>/<play>` so Verify cites the finished runs.
+
+### `go_live_no_spend` (exit 77)
+
+A test run, node test or seeding was tried during the go-live pass. The draft is in production mode, so the call is refused. To test again, reject Gate B to Build.
 
 ### `stage_permission_denied` (exit 77)
 
@@ -184,7 +202,7 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 ## Your factory in git
 
 - **What to commit:** client context, standards, decisions, answers, function shortlists, `resources.json`, `workspace.json`, and play artifacts with their `events.jsonl` and signed `approvals/`. `gw init` writes a `.gitignore` that keeps logins, holdouts, ledgers, suppression lists, the engine secret and context snapshots out.
-- **Switching machines:** commit, `git pull` on the other machine, and `gw status` continues where you left off. Don't run the same play on two machines at once.
+- **Switching machines:** commit, `git pull` on the other machine, and copy `.greenware/secret` there by a secure channel (never through git): without it every play is refused, and `gw status` and `gw doctor` say so. Don't run the same play on two machines at once.
 - **Your edits to `CLAUDE.md` or `functions.md`** are normal commits. Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 
 See [Your factory in git](/guides/factory-in-git).

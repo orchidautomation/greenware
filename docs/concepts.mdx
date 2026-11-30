@@ -87,7 +87,7 @@ Decompose classifies the deliverable and the engine records it in the signed pla
 | Publish | `published.json`, `ops.md` | engine step, no agent | read, gated (publish) |
 | Document | `deliverables/README.md` | mid | read |
 
-Each stage's output is checked by deterministic code (`src/core/validate.ts`), never by an LLM. An invalid artifact makes the attempt `flawed`: the stage runs once more with the validation errors, and if that fails too the play goes to `manual`. There is no fallback that hides a failed stage.
+Each stage's output is checked by deterministic code (`src/core/validate.ts`), never by an LLM. An invalid artifact makes the attempt `flawed` (a Clay read the engine itself couldn't complete, such as a rate limit or a network error during the segment count or the evidence check, makes it `blocked` instead, and `gw retry` re-runs only the check): the stage runs once more with the validation errors, and if that fails too the play goes to `manual`. There is no fallback that hides a failed stage.
 
 **Clarify** answers what it can from your client context and Clay, and marks those `answered by agent`. It asks you every P0 question it couldn't answer (one that changes the graph, a contract assertion, a destination or the budget), however many there are, plus at most 5 P1/P2 questions a round (`maxQuestionsPerRound`). Each comes with a recommended default. It assumes the remaining P1/P2s with their defaults, and never assumes a P0. When you answer in your own words, Clarify runs another round to follow up on those answers, up to `maxClarifyRounds` (2) in all; the last round says so, and after it the play goes on to Research. Taking the defaults goes straight on. Gate A lists every answer nobody typed (`assumed: … (default)` or `(agent)`) with the command to change it.
 
@@ -140,7 +140,7 @@ Every Clay call goes through `clayx` (`src/clay/`), the only path to the officia
 - classifies each command against Clay's real command tree into a class: **read**, **sizing** (an iterator handle or preview count, never rows), **segment** (saved `[GREENWARE]` audiences: free, change no records), **schema** (a `[GREENWARE]` field), **build** (draft edits only), **spend** (test runs, costs credits), **gated** (publish, delete, sequences, webhooks…) or **never** (login, logout, api-keys, credits top-up, workspace switching). Unknown commands are refused.
 - allows each stage only its classes (the table above). The planner can't build; the builder can't publish.
 - asserts the client's pinned workspace on every non-read call.
-- limits workflow writes and spend to the play's own workflows, and meters settled data plus action credits against `maxCreditsPerPlay`. The Build snapshot and state retain both estimates.
+- limits workflow writes and spend to the play's own workflows, and prices every spend call against `maxCreditsPerPlay` before it runs (the estimate times the runs it starts, with unfinished runs counted at their estimate), refusing any call that could cross what is left. The Build snapshot and state retain both estimates.
 - writes every call to the client's ledger and the play's events.
 
 See the [security model](/reference/security).

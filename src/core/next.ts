@@ -129,9 +129,9 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const name = names[0] ?? "<name>";
         return {
           action: "supply_list",
-          command: `gw client suppression ${play.client} ${name} --csv <file> --yes`,
+          command: `gw client suppression ${play.client} ${name} --csv <file>`,
           needsHuman: true,
-          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV and their OK on what every play will exclude; saving the last one moves the play to Gate A`,
+          reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
         };
       }
       return {
@@ -250,6 +250,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       }
       if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
         return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
+      }
+      if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: false,
+          reason: `${cut(msg, 200)}. Nothing in the output was judged wrong; retry once Clay answers (only the checks run again, the stage agent does not)`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
       }
       return {
         action: "retry",

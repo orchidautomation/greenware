@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted } from "../clay/clayx.ts";
+import { clayx, definitelyNotAccepted, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { loadResources, workflowScope } from "../clay/resources.ts";
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
-import { type PlayRef, playDir, refString } from "./play.ts";
+import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
@@ -14,7 +14,7 @@ import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
-import { buildsFunction } from "./pipeline.ts";
+import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { runSearch } from "./searches.ts";
 
 /**
@@ -23,6 +23,13 @@ import { runSearch } from "./searches.ts";
 
 function clay(f: Factory, play: PlayState, stage: StageId, args: string[]) {
   return clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+}
+
+/** A read the engine's own checks depend on: a transport or login failure throws ClayUnavailableError (the stage blocks) instead of scoring the agent's output as invalid. */
+function checkRead(f: Factory, play: PlayState, stage: StageId, args: string[]) {
+  const r = clay(f, play, stage, args);
+  if (r.exitCode !== 0) throwIfClayUnavailable(r);
+  return r;
 }
 
 /** The approval request id in a Clay `approval_required` error, if that's what this is. */
@@ -91,7 +98,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const members = buildsFunction(play.deliverable) ? functionGroup(f, play, build) : null;
   if (buildsFunction(play.deliverable) && !members) return ["build.json: functionGroupId must name a group created by this play in its own unpublished workflow; list its member nodes"];
 
-  const v = clay(f, play, "build", ["workflows", "graph", "validate", wf]);
+  const v = checkRead(f, play, "build", ["workflows", "graph", "validate", wf]);
   if (members && (v.json as { valid?: boolean } | undefined)?.valid !== true) errors.push("Clay did not confirm the function draft is valid");
   if (v.exitCode !== 0) {
     const issues = ((v.json as { errors?: Array<{ message: string }> } | undefined)?.errors ?? []).map((e) => e.message);
@@ -122,7 +129,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   });
   if (errors.length) return errors;
 
-  const snaps = clay(f, play, "build", ["workflows", "snapshots", "list", wf]);
+  const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
   if (feedback?.buildPending) {
@@ -182,7 +189,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const value = (key: string) => call.args.find((a) => a.startsWith(key + "="))?.slice(key.length + 1) ?? (call.args.includes(key) ? call.args[call.args.indexOf(key) + 1] : undefined);
     const rows = value("--rows")?.split(",").sort();
     const trigger = value("--trigger");
-    const read = clay(f, play, "verify", ["approvals", "get", id]);
+    const read = checkRead(f, play, "verify", ["approvals", "get", id]);
     const held = z.object({
       id: z.literal(id), action: z.literal("workflows.test-data.run"), decision: z.enum(["approved", "denied"]).nullable(), result: z.unknown(),
       input: z.object({ workflowId: z.literal(wf), input: z.object({ triggerId: z.string(), rowIds: z.array(z.string()) }).strict() }),
@@ -200,7 +207,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     receipts.push(...result.data.body.runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
   if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
-  const list = clay(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
+  const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
@@ -208,7 +215,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const runIds = new Set<string>();
   const realRows = new Set<string>();
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
-    const rows = clay(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
+    const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
     const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
     const sourceRows = new Set(dataset.data.data.filter((row) => ["record", "csv", "search", "run"].includes(row.origin)).map((row) => row.id));
@@ -421,14 +428,30 @@ These published workflows share this play's name or trigger and were still live 
 ${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
 }
 
-/** Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero. */
+
+/** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
+export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
+  const path = join(playDir(f, ref), "plan.md");
+  const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
+  const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
+  if (!totals || !totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
+  return { perRun: Number(totals[1]), perMonth: Number(totals[2]) };
+}
+
+/**
+ * Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero.
+ * At Gate A it also checks the plan against the hard ceiling: Verify must test `minRealRowsPerAssertion` real rows, so a
+ * plan that costs more than cap / rows per run can't be verified inside `maxCreditsPerPlay`.
+ */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   if (gate === "A") {
-    const path = join(playDir(f, ref), "plan.md");
-    const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
-    const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
-    if (totals && totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
-    return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    if (!pipelineFor(loadPlay(f, ref).deliverable).some((s) => s.id === "plan")) return null;
+    const estimate = planEstimate(f, ref);
+    if (!estimate) return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
+    const { maxCreditsPerPlay: cap, minRealRowsPerAssertion: rows } = f.config;
+    const needed = Math.round(estimate.perRun * rows * 10) / 10;
+    if (needed <= cap) return null;
+    return `Warning: the plan estimates ${estimate.perRun} credits/run and Verify must test at least ${rows} real rows per assertion (about ${needed} credits), above this factory's hard ceiling of ${cap} credits per play (maxCreditsPerPlay). Verify would be refused before it finishes. Raise maxCreditsPerPlay in factory.yaml, or reject and ask Plan for a cheaper design, before approving.`;
   }
   if (snapshotOf(f, ref)?.estimatedCredits?.data != null) return null;
   return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";

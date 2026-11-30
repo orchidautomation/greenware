@@ -102,7 +102,7 @@ gw update [vX.Y.Z]
 gw update --check [--json]
 ```
 
-Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
+Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
 
 ### gw version
 
@@ -157,7 +157,7 @@ gw client add acme --domain acme.com --workspace-id ws_demo    # twin
 gw client login <id> [--workspace <id>] [--yes]
 ```
 
-Signs the client in to Clay in its own login and pins the workspace. `--workspace` picks one of several signed-in workspaces; `--yes` pins one whose name doesn't look like the client's without asking. See [Onboarding](/guides/onboarding#2-sign-in-to-clay-and-pin-the-workspace).
+Signs the client in to Clay in its own login and pins the workspace. `--workspace` picks one of several signed-in workspaces; at a terminal, `--yes` pins one whose name doesn't look like the client's without asking; it is refused without a terminal, so an agent can't confirm a workspace for you. See [Onboarding](/guides/onboarding#2-sign-in-to-clay-and-pin-the-workspace).
 
 ### gw client pin
 
@@ -165,7 +165,7 @@ Signs the client in to Clay in its own login and pins the workspace. `--workspac
 gw client pin <id>
 ```
 
-Pins the workspace the client's Clay login resolves to now.
+Pins the workspace the client's Clay login resolves to now. It refuses one whose name doesn't look like the client's until a person has confirmed it with `gw client login`.
 
 ### gw client research
 
@@ -260,7 +260,7 @@ gw client suppression <id>                                          # list saved
 gw client suppression <id> <name> --csv <file> [--column <c>] [--yes]
 ```
 
-Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal, or with `--yes`. Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
 
 ### gw client list
 
@@ -480,6 +480,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds). A bare `--wait` or one above 570 reaches Clay as `--wait 570`, so Clay answers before clayx stops the call |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
+| `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
 | `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |
@@ -496,7 +497,7 @@ gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 
 Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
-If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count both credit types against the same play budget as Verify.
+If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. This is also how a held test run is approved: Verify never approves credit spend, so when it stops on a hold, run `gw test-data <client>/<play> run --approve <aar_id>` and then `gw retry`. For `run`, the approval accepts a pending `test-data run` or `runs test` request. Calls are logged as `human` with your local username; added row contents aren't logged. Runs are priced against the play's hard credit ceiling exactly like Verify's: a run, or a held request, whose estimate could cross what is left is refused, and so is `--all` or a request that doesn't say how many runs it starts. No test run starts during the go-live pass.
 
 ### gw action
 
@@ -504,13 +505,16 @@ If Clay responds with `approval_required`, inspect the request, then use the sam
 gw action acme/watch-01 --confirm -- signals create --type JobChange --input signal.json
 gw action acme/watch-01 --confirm -- signals resume td_example
 gw action acme/watch-01 --confirm -- workflows alerts create wf_example --input alert.json
+gw action acme/watch-01 --confirm --acknowledge-unowned td_clients_own -- signals pause td_clients_own
 ```
 
 A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
 
-Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
+Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**, so Greenware pauses it right after creating it; if the pause fails, the command exits 2 and names the schedule to pause in Clay. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
 
-Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an ID another play reused at Gate A. Managed field names cannot be changed this way. Deleting a field can change saved audience filters: inspect `audiences fields segments` first. Prefer hiding it.
+Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources. What an action creates (signals, schedules, alerts) is recorded in `resources.json` for the play, and the ledger records every target ID.
+
+Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an audience or field another play reuses (named in the refusal), including an `existing` audience that play's Gate A recorded. They get the same checks as `gw retire`: they stop while one of the play's workflows is published or has live triggers, or can't be verified. Every action takes the play's run lease and refuses while the play is running. Managed field names cannot be changed this way. Deleting a field also needs `audiences fields segments` (a read you can run yourself with `gw clay`) to come back empty: Clay drops a deleted field's clauses from saved audience filters, so Greenware refuses while any audience uses it, or when the read fails. Prefer hiding it.
 
 ### gw retire
 
@@ -521,9 +525,9 @@ gw retire acme/watch-01 --confirm
 
 Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
 
-Confirmation archives the play's audiences and **hides**, rather than deletes, its private fields. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
+Confirmation archives the play's audiences and **hides**, rather than deletes, its private fields. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records, including the `existing` audiences those plays' plans reuse. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
 
-Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Inspect separately configured signals, routines and schedules yourself. A partial failure stops the batch; completed actions are in the ledger. Once you've checked the result in Clay, archive and hide can be safely repeated. Start a new play if you need to build with those resources again.
+Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Signals, schedules and alerts created through `gw action` are listed in the preview but left in place; check them in Clay. Routines and functions aren't registered yet, so inspect those yourself. A partial failure stops the batch; completed actions are in the ledger. Once you've checked the result in Clay, archive and hide can be safely repeated. Start a new play if you need to build with those resources again.
 
 ## Herdr
 

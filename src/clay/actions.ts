@@ -4,47 +4,86 @@ import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
 import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
-import { loadResources } from "./resources.ts";
+import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
-const PERSON_ACTIONS = new Set([
-  "signals create", "signals update", "signals pause", "signals resume", "signals delete",
-  "schedules create", "schedules update", "schedules delete",
-  "workflows alerts create", "workflows alerts update", "workflows alerts delete", "workflows alerts subscribe",
-  "workflows ensure-audience-writeback", "workflows groups publish-as-function",
-  "routines create", "routines update",
-  "audiences archive", "audiences fields update", "audiences fields delete",
-]);
+type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
+
+/** Every person action, and the kind of resource its first argument names (null: it creates one). */
+const PERSON_ACTIONS: Record<string, TargetKind | null> = {
+  "signals create": null, "signals update": "signal", "signals pause": "signal", "signals resume": "signal", "signals delete": "signal",
+  "schedules create": null, "schedules update": "schedule", "schedules delete": "schedule",
+  "workflows alerts create": "workflow", "workflows alerts update": "workflow", "workflows alerts delete": "workflow", "workflows alerts subscribe": "workflow",
+  "workflows ensure-audience-writeback": "workflow", "workflows groups publish-as-function": "workflow",
+  "routines create": "workflow", "routines update": "workflow",
+  "audiences archive": "audience", "audiences fields update": "field", "audiences fields delete": "field",
+};
+
+/** Verbs that remove or hide something a published workflow may read or write. */
+export const DESTRUCTIVE_ACTIONS = new Set(["audiences archive", "audiences fields update", "audiences fields delete"]);
+
+/** The id a confirmed action targets (the workflow, for alerts, routines and writeback), or undefined for a create. */
+export function actionTarget(path: string[], args: string[]): { kind: TargetKind; id: string | undefined } | null {
+  const kind = PERSON_ACTIONS[path.join(" ")];
+  if (!kind) return null;
+  const words = args.slice(path.length, path.length + 2);
+  const id = path[0] === "routines" ? words.map((w) => /^(?:workflow:)?(wf_[A-Za-z0-9_-]+)$/.exec(w)?.[1]).find(Boolean) : words[0];
+  return { kind, id: id && !id.startsWith("-") ? id : undefined };
+}
+
+/** The play that owns a workflow: its registry entry, else the snapshot or build a play's signed records name. */
+export function workflowOwner(f: Factory, clientId: string, id: string): string | null {
+  const client = loadClient(f, clientId);
+  const listed = loadResources(f, client).find((r) => r.kind === "workflow" && r.id === id)?.play;
+  if (listed) return listed;
+  for (const other of playDirs(f, clientId)) if (workflowScope(f, client, other).ids.has(id)) return refString(other);
+  return null;
+}
 
 export function ownedResources(f: Factory, ref: PlayRef) {
   const client = loadClient(f, ref.client);
-  const reused = new Set<string>();
+  const reused = new Map<string, string>();
   for (const other of playDirs(f, ref.client)) {
     if (other.id === ref.id || !existsSync(join(playDir(f, other), "setup.json"))) continue;
     const setup = loadSetup(f, other);
     if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}; check which resources it uses before cleanup.`);
-    for (const id of Object.values(setup.fields)) reused.add(`field:${id}`);
-    for (const id of Object.values(setup.audiences)) reused.add(`audience:${id}`);
+    for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
+    for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
   return loadResources(f, client).filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
-    const keep = r.kind === "field" && isSharedLedgerField(r.name) ? "shared ledger field" : reused.has(`${r.kind}:${r.id}`) ? "used by another play" : null;
+    const user = reused.get(`${r.kind}:${r.id}`);
+    const keep = r.kind === "field" && isSharedLedgerField(r.name) ? "shared ledger field" : user ? `used by another play (${user})` : null;
     return { resource: r, keep };
   });
 }
 
-export function personActionDenial(f: Factory, ref: PlayRef, path: string[], args: string[]): string | null {
+/** Whose a target is: this play's, another play's (`play` names it), or nobody's the factory knows. */
+function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { state: "mine" | "other" | "unowned"; play?: string } {
+  const me = refString(ref);
+  if (kind === "workflow") {
+    const owner = workflowOwner(f, ref.client, id);
+    return owner === me ? { state: "mine" } : owner ? { state: "other", play: owner } : { state: "unowned" };
+  }
+  const entry: FactoryResource | undefined = loadResources(f, loadClient(f, ref.client)).find((r) => r.kind === kind && r.id === id);
+  if (entry?.play === me) return { state: "mine" };
+  return entry?.play ? { state: "other", play: entry.play } : { state: "unowned" };
+}
+
+export function personActionDenial(f: Factory, ref: PlayRef, path: string[], args: string[], acknowledged: readonly string[] = []): string | null {
   const command = path.join(" ");
-  if (!PERSON_ACTIONS.has(command) || args.includes("--") || !path.every((word, i) => args[i] === word)) {
+  if (!(command in PERSON_ACTIONS) || args.includes("--") || !path.every((word, i) => args[i] === word)) {
     return "not a supported person action; use gw clay for reads, or the normal gates to publish";
   }
   if (command === "signals create" && args.some((a) => a.split("=")[0] === "--activate")) {
     return "new signals must start paused; omit --activate and confirm a separate signals resume after review";
   }
+  const target = actionTarget(path, args);
+  if (!target) return null;
   const field = command === "audiences fields update" || command === "audiences fields delete";
   if (field || command === "audiences archive") {
-    const id = args[path.length];
+    const id = target.id;
     const kind = field ? "field" : "audience";
     const match = ownedResources(f, ref).find(({ resource: r }) => r.kind === kind && r.id === id);
     if (!match || match.keep) return `Refusing to change ${kind} ${id ?? "(missing)"}: ${match?.keep ?? "not owned by this play (put its ID immediately after the command)"}.`;
@@ -56,6 +95,13 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
       }
       if (tail.some((a) => a.split("=")[0] === "--name")) return "Renaming a managed field would invalidate setup references; use its recorded name.";
     }
+    return null;
+  }
+  if (!target.id) return `Refusing ${command}: it needs the ${target.kind} ID immediately after the command.`;
+  const own = ownership(f, ref, target.kind, target.id);
+  if (own.state === "other") return `Refusing to change ${target.kind} ${target.id}: it belongs to ${own.play}, not ${refString(ref)}.`;
+  if (own.state === "unowned" && !acknowledged.includes(target.id)) {
+    return `${target.kind} ${target.id} wasn't created by this factory for ${refString(ref)}. If you checked in Clay that it is the client's and you mean to change it, repeat with --acknowledge-unowned ${target.id}.`;
   }
   return null;
 }

@@ -70,6 +70,7 @@ const READ_EXPLICIT: string[][] = [
   ["workflows", "analysis"], // "Read-only; investigate workflow execution data"
   ["audiences", "activities", "summary"],
   ["audiences", "signals", "summary"],
+  ["audiences", "fields", "segments"], // lists the saved audiences that filter on a field: the impact read before a field delete
   ["audiences", "records", "search-calls"],
   ["workflows", "actions", "dynamic-fields"],
   ["workflows", "alerts", "metrics"],
