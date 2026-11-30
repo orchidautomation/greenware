@@ -147,6 +147,7 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
     expect(perms.allow.join(",")).toBe(headless[headless.indexOf("--allowedTools") + 1]!);
     expect(perms.deny.join(",")).toBe(headless[headless.indexOf("--disallowedTools") + 1]!);
     expect(perms.deny).toContain(`Read(/${deep}/.greenware/**)`);
+    expect(perms.deny).toContain(`Edit(/${ctx.dir}/.clay-recheck.json)`); // the engine's marker that skips an agent
     expect(perms.additionalDirectories).toEqual(ctx.readDirs);
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "dontAsk"]);
     // The old flags put the same rules on the line: well over a shell's 1024-byte limit.

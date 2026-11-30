@@ -41,7 +41,7 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, re
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
-import { signRecord } from "./integrity.ts";
+import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
@@ -74,12 +74,23 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
 const RECHECK_FILE = ".clay-recheck.json";
 const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
 
+/**
+ * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
+ * an unsigned or unreadable one is no marker (the stage runs its agent as usual).
+ */
 function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undefined {
   const path = join(playDir(f, play), RECHECK_FILE);
   if (!existsSync(path)) return undefined;
-  const marker = Recheck.safeParse(JSON.parse(readFileSync(path, "utf8")));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    raw = null;
+  }
   rmSync(path, { force: true });
-  if (!marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
+  const signed = !!raw && typeof raw === "object" && verifyRecord(f.root, raw as Record<string, unknown>);
+  const marker = Recheck.safeParse(raw);
+  if (!signed || !marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
   return { startedAt: marker.data.startedAt };
 }
 
@@ -769,7 +780,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const message = `Clay unavailable during the ${def.title} checks: ${e.message}`;
     play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
     const kept = play.attempts.filter((a) => a.stage !== play.stage || a.outcome === "success").length;
-    writeJson(join(playDir(f, play), RECHECK_FILE), { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept });
+    writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept }));
     return setStatus(f, play, "blocked", message);
   }
   if (errors.length) {
