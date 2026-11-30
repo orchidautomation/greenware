@@ -1,0 +1,21 @@
+src/clay/target.ts
+  s_e029037234be3d::t_48effea665b73f 92-93
+test/clayx.test.ts
+  s_e029037234be3d::t_d7e2dc045c3fa0 743-747
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d9b08dfae3cd29a5c35a16a049f86ef018befbc2",
+  "prompts": {},
+  "sessions": {
+    "s_e029037234be3d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "55059009-ccda-4c7b-b81d-a2260e7dcc30",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
