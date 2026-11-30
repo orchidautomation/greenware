@@ -114,7 +114,14 @@ gw client decisions acme
 outreach.sequencer	instantly	(AEs already use it)	you 2026-11-28
 ```
 
-The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`. Clarify also records your answers as precedent in `answers.md`, so the next play doesn't ask again.
+The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`. ### Precedent
+
+`clients/<id>/answers.md` is what earlier plays established for the client, and every stage reads it so the next play doesn't ask again. A play adds to it only when you approve its **Gate B**, never at Gate A and never from Clarify on its own: the requirements Verify stood behind (`verified` rows), and the answers you marked as standing with `gw answer <play> <Qn> "…" --standing`. Guesses, inferences and every other answer stay with the play they were given in, so "EMEA only for this campaign" never becomes the client's ICP.
+
+```bash
+gw client precedent acme                         # list what's recorded: key, answer, source, play
+gw client precedent acme --forget seeds.closed_won   # remove an entry for good
+```
 
 ### Holdouts for Verify
 
