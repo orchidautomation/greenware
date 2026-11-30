@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
-import { planFieldBudget } from "./field-budget.ts";
+import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
+import { PACKAGE_ROOT } from "./factory.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join } from "node:path";
 import type { z } from "zod";
@@ -32,6 +33,7 @@ function checkHeadings(dir: string, file: string, errors: string[]): void {
   for (const h of REQUIRED_HEADINGS[file] ?? []) {
     const re = new RegExp(`^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
     if (!re.test(text)) errors.push(`${file} is missing the heading "${h}"`);
+    else if (!section(text, h)) errors.push(`${file}: "${h}" is empty (write "none" and why, never leave it blank)`);
   }
 }
 
@@ -135,13 +137,23 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
 
 /** The saved-segment ids a plan reuses: every audseg_ (or fixture seg_) id in an `## Audiences` row whose origin is `existing`. */
 export function planExistingAudienceIds(planText: string): string[] {
-  const ids = new Set<string>();
+  return [...new Set(planExistingAudiences(planText).map((a) => a.id))].sort();
+}
+
+/** A saved Clay audience id: audseg_ in a live workspace, seg_ in the twin's fixtures. */
+const SAVED_SEGMENT_ID = /\b(?:audseg|seg)_[A-Za-z0-9_]+/g;
+
+/** The saved audiences a plan reuses, with the role and expected count its row gives them. */
+export function planExistingAudiences(planText: string): Array<{ id: string; role: string; expected: string }> {
+  const found = new Map<string, { id: string; role: string; expected: string }>();
   for (const row of section(planText, "## Audiences").split("\n")) {
     const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
     if (audienceOrigin(cells[2] ?? "") !== "existing") continue;
-    for (const id of cells.slice(1, 3).join(" ").match(/\b(?:audseg|seg)_[A-Za-z0-9_]+/g) ?? []) ids.add(id);
+    for (const id of cells.slice(1, 3).join(" ").match(SAVED_SEGMENT_ID) ?? []) {
+      if (!found.has(id)) found.set(id, { id, role: (cells[0] ?? "").toLowerCase(), expected: cells[3] ?? "" });
+    }
   }
-  return [...ids].sort();
+  return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
@@ -211,7 +223,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     if (!AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number])) {
       errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")}`);
     }
-    for (const id of audience.match(/audseg_[A-Za-z0-9]+/g) ?? []) {
+    const ids = audience.match(SAVED_SEGMENT_ID) ?? [];
+    for (const id of ids) {
       if (known && !known.has(id)) errors.push(`plan.md "## Audiences" names ${id}, which isn't in the workspace (workspace.json) or the factory's resources`);
     }
     // The Origin cell leads with its kind; the rest is free prose ("saved in Research", "no Clay Search needed").
@@ -225,6 +238,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
       if (!entry || ((role === "source" || role === "suppression") && !entry.query)) {
         errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry with a DSL query and AST (only new staging/held/output fields can use a symbolic filter)");
       }
+    } else if (kind === "existing" && !ids.length) {
+      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id (audseg_…) in its Audience cell; Gate A reads it back and counts it`);
     } else if (kind === "net-new" && !/because|why|not in|no crm|isn't in|doesn't/i.test(cells.slice(2).join(" "))) {
       errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a reason the CRM doesn't already hold it (Audiences → Search escalation)`);
     }
@@ -274,6 +289,67 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
   }
 }
 
+/** The blueprint ids that have a folder: the play's context snapshot when it has one, else the package's. */
+export function blueprintIds(dir: string): string[] {
+  const root = [join(dir, ".greenware", "context", "blueprints"), join(PACKAGE_ROOT, "blueprints")].find((p) => existsSync(p));
+  return root ? readdirSync(root).filter((id) => existsSync(join(root, id, "blueprint.md"))).sort() : [];
+}
+
+/** Decompose's unknowns, in order: they are cited as U1, U2, … by position. */
+function breakdownUnknowns(dir: string): string[] | null {
+  try {
+    return Breakdown.parse(JSON.parse(readFileSync(join(dir, "breakdown.json"), "utf8"))).unknowns;
+  } catch {
+    return null;
+  }
+}
+
+const unknownLabel = (u: string) => `"${u.length > 60 ? `${u.slice(0, 57)}...` : u}"`;
+
+/** Every Decompose unknown must become a question (answered, assumed or asked): Clarify cites it as U<n>. */
+function checkUnknownQuestions(dir: string, q: QuestionsFile, errors: string[]): void {
+  const unknowns = breakdownUnknowns(dir);
+  if (!unknowns) return;
+  const covered = new Set(q.questions.flatMap((x) => x.unknowns ?? []));
+  unknowns.forEach((u, i) => {
+    if (!covered.has(`U${i + 1}`)) errors.push(`questions.json: breakdown.json unknown U${i + 1} (${unknownLabel(u)}) has no question. Add its id to "unknowns" on the question that asks or answers it, or add a question that assumes it`);
+  });
+  for (const x of q.questions) {
+    for (const id of x.unknowns ?? []) {
+      if (Number(id.slice(1)) > unknowns.length) errors.push(`questions.json: ${x.id} cites ${id}, but breakdown.json lists ${unknowns.length} unknown${unknowns.length === 1 ? "" : "s"}`);
+    }
+  }
+}
+
+/** Routes without Clarify (segment, search, function, routine): each unknown is settled in the spec's Assumptions, by its U<n>. */
+function checkUnknownAssumptions(dir: string, errors: string[]): void {
+  const spec = join(dir, "spec.md");
+  if (!existsSync(spec)) return;
+  const assumptions = section(readFileSync(spec, "utf8"), "## Assumptions");
+  (breakdownUnknowns(dir) ?? []).forEach((u, i) => {
+    if (!new RegExp(`\\bU${i + 1}\\b`).test(assumptions)) errors.push(`spec.md: "## Assumptions" must settle breakdown.json unknown U${i + 1} (${unknownLabel(u)}): write U${i + 1} and the assumption or ruling it needs at Gate A`);
+  });
+}
+
+/** Acceptance criteria name the contract assertion each maps to, like (A1); every id they cite must exist. */
+function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: string[]): void {
+  const spec = join(dir, "spec.md");
+  if (!existsSync(spec)) return;
+  const body = section(readFileSync(spec, "utf8"), "## Acceptance criteria");
+  if (!body) return;
+  const known = new Set(assertionIds);
+  const cited = [...body.matchAll(/\bA\d+\b/g)].map((m) => m[0]);
+  for (const id of new Set(cited)) if (!known.has(id)) errors.push(`spec.md: "## Acceptance criteria" cites ${id}, which is not in contract.json`);
+  const items: string[] = [];
+  for (const line of body.split("\n")) {
+    if (/^\s*\d+[.)]\s/.test(line)) items.push(line);
+    else if (items.length) items[items.length - 1] += " " + line;
+  }
+  const unmapped = items.filter((x) => !/\bA\d+\b/.test(x));
+  if (!cited.length) errors.push(`spec.md: "## Acceptance criteria" must cite the contract assertion each criterion maps to, like (A1)`);
+  else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
+}
+
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
@@ -283,11 +359,15 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkHeadings(dir, "breakdown.md", errors);
       const b = checkJson(dir, "breakdown.json", Breakdown, errors);
       if (b?.requestType === "workflow") checkDestinations(dir, b.destinations, errors);
+      if (b?.blueprint && !blueprintIds(dir).includes(b.blueprint)) {
+        errors.push(`breakdown.json: blueprint "${b.blueprint}" has no folder under blueprints/ (available: ${blueprintIds(dir).join(", ") || "none"}). Use one of those ids exactly, or null when nothing fits`);
+      }
       break;
     }
     case "clarify": {
       const q = checkJson(dir, "questions.json", QuestionsFile, errors);
       if (q) {
+        checkUnknownQuestions(dir, q, errors);
         const ids = q.questions.map((x) => x.id);
         if (new Set(ids).size !== ids.length) errors.push("questions.json: question ids must be unique");
         // Every P0 is asked; the per-round limit applies to the P1/P2 questions only.
@@ -325,14 +405,16 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "spec": {
       checkHeadings(dir, "spec.md", errors);
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
-        errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment"));
+        errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
       if (kind === "segment") {
         errors.push(...validateSegmentContract(dir));
+        checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
         errors.push(...validateSearchContract(dir, config));
+        checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "routine") checkJson(dir, "routine.json", RoutineContract, errors);
@@ -343,7 +425,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         if (!atGate && c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
         if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
+        if (play && c.play !== play) errors.push(`contract.json: play is "${c.play}", but this play is "${play}"`);
+        for (const a of c.assertions) if (a.kind === "holdout" && !a.threshold?.trim()) errors.push(`contract.json: holdout ${a.id} needs a threshold (the score Verify must reach, like "recall@20% >= 0.60")`);
+        checkAcceptanceCriteria(dir, ids, errors);
       }
+      if (kind !== "workflow") checkUnknownAssumptions(dir, errors);
       break;
     }
     case "plan": {
@@ -351,9 +437,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkFunctionReuse(dir, errors);
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
       if (prereqs?.fields.length) {
         try {
-          const { fresh, total } = planFieldBudget(dir, prereqs.fields, play);
+          const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
+          for (const c of clashes) errors.push(`prereqs.json: field data type clash: ${c}. Reuse it with its existing type, or pick another name.`);
           if (fresh.length && total.length > config.maxNewFieldsPerPlay && !prereqs.fieldBudgetRequest) {
             errors.push(`prereqs.json: field budget ${total.length}/${config.maxNewFieldsPerPlay} (${fresh.length} proposed new: ${fresh.join(", ")}). Reuse fields, or explain the exception in fieldBudgetRequest for a human Gate A waiver.`);
           }

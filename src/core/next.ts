@@ -174,7 +174,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
         if (hasPendingRulings(pending)) {
-          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : ""].filter(Boolean).join(" and ");
+          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
             command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { printDoctor, sharedStatusFilterChecks } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
 import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
@@ -10,6 +11,7 @@ import { expectedReplan } from "../src/core/replan.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -21,7 +23,9 @@ const shared = ["Play", "Play Status", "Play At", "Play Mode", "Play Receipt"].m
   entityType: "companies", name: `[GREENWARE] ${n}`, dataType: n === "Play At" ? "date" : "text", purpose: "latest live receipt",
 }));
 const status = shared[1]!;
-const both = [...shared, { ...status, entityType: "people" }];
+const field = (name: string, entityType = "companies", dataType = "text") => ({ entityType, name: `[GREENWARE] ${name}`, dataType, purpose: "play field" });
+const five = Array.from({ length: 5 }, (_, i) => field(`Key ${i + 1}`));
+const six = [...five, field("Key 6")];
 const request = "Both entity types need a release segment.";
 const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
 /** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
@@ -39,12 +43,12 @@ async function atGate(id: string) {
   return ref;
 }
 
-test("the scripted play filters on its own status and binds writes to the five signed field ids", async () => {
+test("the scripted play filters on its own status and binds writes to the signed ids of the shared fields and its own status", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("custom-lookalikes");
   const dir = playDir(t.f, ref);
   const pre = Prereqs.parse(JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")));
-  expect(pre.audiences[0]).toMatchObject({ name: "[GREENWARE] custom-lookalikes: qualified", filter: "field:[GREENWARE] Play Status=custom-lookalikes:held:pending_ae_review" });
+  expect(pre.audiences[0]).toMatchObject({ name: "[GREENWARE] custom-lookalikes: qualified", filter: "field:[GREENWARE] custom-lookalikes: Status=held:pending_ae_review" });
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   const fields = loadSetup(t.f, ref)!.fields;
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes"), maxSteps: 1 })).stage).toBe("verify");
@@ -54,6 +58,7 @@ test("the scripted play filters on its own status and binds writes to the five s
   expect(map["recordFields|selectedRecordFields"].value.sort()).toEqual(Object.values(fields).sort());
   expect(map[`recordFields|${fields["[GREENWARE] Play"]}`].value).toBe("custom-lookalikes");
   expect(map[`recordFields|${fields["[GREENWARE] Play Status"]}`].value).toBe("custom-lookalikes:held:pending_ae_review");
+  expect(map[`recordFields|${fields["[GREENWARE] custom-lookalikes: Status"]}`].value).toBe("held:pending_ae_review");
   expect(map[`recordFields|${fields["[GREENWARE] Play Mode"]}`].expression).toBe("{{run_mode}}");
   expect(map[`recordFields|${fields["[GREENWARE] Play At"]}`].expression).toBe("{{processed_at}}");
   expect(map[`recordFields|${fields["[GREENWARE] Play Receipt"]}`].expression).toBe("{{run_id}}");
@@ -114,30 +119,112 @@ test("Plan counts distinct new fields across entities, not existing fields or re
     write(join(dir, "prereqs.json"), { fields, fieldBudgetRequest });
     return validateStage("plan", dir, t.f.config, "acme/p");
   };
-  expect(plan([...shared, status])).toEqual([]);
-  expect(plan(both).join(" ")).toContain("field budget 6/5");
-  expect(plan(both, request)).toEqual([]);
-  write(join(client, "workspace.json"), { audiences: { companies: [{ id: "audseg_closedwon45d" }] }, fields: { companies: [{ ...status, id: "audf_existing" }] } });
-  expect(plan(both)).toEqual([]);
+  const audiences = { companies: [{ id: "audseg_closedwon45d" }] };
+  expect(plan([...shared, ...five])).toEqual([]);
+  expect(plan([...shared, ...five, { ...status, entityType: "people" }])).toEqual([]);
+  expect(plan([...shared, ...six]).join(" ")).toContain("field budget 6/5");
+  expect(plan([...shared, ...six], request)).toEqual([]);
+  write(join(client, "workspace.json"), { audiences, fields: { companies: [{ name: six[5]!.name, dataType: "text", id: "audf_existing" }] } });
+  expect(plan([...shared, ...six])).toEqual([]);
   write(join(client, "resources.json"), { resources: [{ kind: "field", entityType: "companies", name: "[GREENWARE] Previous", play: "acme/p" }] });
-  expect(plan(both).join(" ")).toContain("field budget 6/5");
+  expect(plan([...shared, ...six]).join(" ")).toContain("field budget 6/5");
+  write(join(client, "resources.json"), { resources: shared.map((s) => ({ kind: "field", entityType: "companies", name: s.name, play: "acme/p" })) });
+  expect(plan([...shared, ...six])).toEqual([]);
   expect(shared.every((f) => isSharedLedgerField(f.name))).toBe(true);
   expect(isSharedLedgerField("[GREENWARE] Old Play Status")).toBe(false);
   expect(() => Prereqs.parse({ fields: [{ ...status, dataType: "number" }] })).toThrow(/requires data type text/);
+  write(join(client, "workspace.json"), { audiences, fields: { companies: [{ name: five[0]!.name, dataType: "text", id: "audf_t" }, { name: five[1]!.name, dataType: "unknown", id: "audf_u" }] } });
+  write(join(client, "resources.json"), { resources: [] });
+  expect(plan([{ ...five[0]!, dataType: "number" }, { ...five[1]!, dataType: "number" }]).join(" ")).toContain("data type clash: companies:[GREENWARE] Key 1 already exists as text, not number");
+  expect(plan([{ ...five[0]!, dataType: "number" }, five[1]!]).join(" ")).toContain("data type clash");
+  expect(plan([five[0]!, { ...five[1]!, dataType: "number" }])).toEqual([]);
   expect(plan([{ ...status, name: "[GREENWARE] first: payload_preview" }], request).join(" ")).toContain("in run outputs or the approved destination");
   expect(() => Prereqs.parse({ fields: shared, audiences: [{ entityType: "people", name: "[GREENWARE] Held", description: "held", filter: "field:[GREENWARE] Play Status=p:held:kill_switch_off" }] })).toThrow(/created by this plan on the same entity type/);
 });
+
+test("the Plan prompt states the configured field limit and the shared-field exemption, never a hard-coded five", () => {
+  t = tempFactory({ gold: true });
+  const play = createPlay(t.f, "acme", "lookalikes", { id: "limit" });
+  const text = (limit: number) => {
+    t.f.config.maxNewFieldsPerPlay = limit;
+    return renderStagePrompt(t.f, loadPlay(t.f, play), "plan", []);
+  };
+  expect(text(7)).toContain("The budget is 7 new fields per play");
+  expect(text(2)).toContain("The budget is 2 new fields per play");
+  expect(text(2)).not.toContain("normal budget is five");
+  expect(text(2)).toContain("shared ledger fields");
+  expect(text(2)).toContain("[GREENWARE] <play-id>: Status");
+});
+
+test("a held or review audience on a shared ledger field is refused at Plan and at Gate A; the play's own status field is accepted", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("first");
+  const dir = playDir(t.f, ref);
+  const held = (filter: string) => ({ entityType: "companies", name: "[GREENWARE] first: HELD LIST", description: "live holds", role: "held", expectedCount: "0", filter });
+  const own = [...shared, field("first: Status")];
+  const plan = (fields: unknown[], filter: string) => {
+    write(join(dir, "prereqs.json"), { fields, audiences: [held(filter)] });
+    return validateStage("plan", dir, t.f.config, "acme/first").filter((m) => m.includes("shared field"));
+  };
+  const clobbered = plan(shared, "field:[GREENWARE] Play Status=first:held:kill_switch_off");
+  expect(clobbered).toHaveLength(1);
+  expect(clobbered[0]).toContain("[GREENWARE] first: Status");
+  expect(plan(own, "field:[GREENWARE] first: Status=held:kill_switch_off")).toEqual([]);
+  const calls = fakeWorkspace();
+  write(join(dir, "prereqs.json"), { fields: shared, audiences: [held("field:[GREENWARE] Play Status=first:held:kill_switch_off")] });
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/shared field/);
+  expect(calls().some((a) => a.includes("create"))).toBe(false);
+});
+
+test("doctor warns about approved plays whose held audience filters on a shared ledger field, and only those", async () => {
+  t = tempFactory({ gold: true });
+  fakeWorkspace();
+  const audience = (filter: string) => ({ entityType: "companies", name: "[GREENWARE] HELD LIST", description: "live holds", filter });
+  const legacy = await atGate("legacy");
+  const current = await atGate("current");
+  const early = await atGate("early");
+  decideGate(t.f, legacy, { gate: "A", decision: "approved" });
+  decideGate(t.f, current, { gate: "A", decision: "approved" });
+  write(join(playDir(t.f, legacy), "prereqs.json"), { fields: shared, audiences: [audience("field:[GREENWARE] Play Status=legacy:held:kill_switch_off")] });
+  write(join(playDir(t.f, early), "prereqs.json"), { fields: shared, audiences: [audience("field:[GREENWARE] Play Status=early:held:kill_switch_off")] });
+  const checks = sharedStatusFilterChecks(t.f);
+  expect(checks).toHaveLength(1);
+  expect(checks[0]).toMatchObject({ name: "play acme/legacy", ok: null });
+  expect(checks[0]!.fix).toContain('gw reopen acme/legacy --gate A --comment "Filter held and review audiences on [GREENWARE] legacy: Status"');
+  expect(printDoctor(checks)).toBe(0);
+}, 30_000);
+
+test("two plays of one client hold their records in separate status fields", async () => {
+  t = tempFactory({ gold: true });
+  const calls = fakeWorkspace();
+  const filters: string[] = [];
+  for (const id of ["one", "two"]) {
+    const ref = await atGate(id);
+    write(join(playDir(t.f, ref), "prereqs.json"), {
+      fields: [...shared, field(`${id}: Status`)],
+      audiences: [{ entityType: "companies", name: `[GREENWARE] ${id}: HELD LIST`, description: "live holds", filter: `field:[GREENWARE] ${id}: Status=held:kill_switch_off` }],
+    });
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    const saved = calls().filter((a) => a[0] === "audiences" && a[1] === "create").at(-1)!;
+    filters.push(JSON.parse(saved[saved.indexOf("--filter") + 1]!).items[0].key as string);
+    expect(loadSetup(t.f, ref)!.fields[`[GREENWARE] ${id}: Status`]).toBe(filters.at(-1));
+  }
+  expect(new Set(filters).size).toBe(2);
+  expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(7);
+}, 30_000);
 
 test("Gate A requires a fresh explicit waiver before any creation; filters resolve on the correct entity", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("first");
   const dir = playDir(t.f, ref);
   const calls = fakeWorkspace();
+  const statuses = ["companies", "people"].map((entityType) => field("first: Status", entityType));
+  const over = [...shared, ...statuses, ...five.slice(0, 4)];
   const audiences = ["companies", "people"].map((entityType) => ({
-    entityType, name: "[GREENWARE] first: HELD LIST", description: "live holds", filter: "field:[GREENWARE] Play Status=first:held:kill_switch_off",
+    entityType, name: "[GREENWARE] first: HELD LIST", description: "live holds", filter: "field:[GREENWARE] first: Status=held:kill_switch_off",
   }));
-  const pre = { fields: both, fieldBudgetRequest: request, audiences };
-  write(join(dir, "prereqs.json"), { fields: both, audiences });
+  const pre = { fields: over, fieldBudgetRequest: request, audiences };
+  write(join(dir, "prereqs.json"), { fields: over, audiences });
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/field budget 6\/5/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
   write(join(dir, "prereqs.json"), pre);
@@ -171,13 +258,13 @@ test("Gate A requires a fresh explicit waiver before any creation; filters resol
   expect(saves).toHaveLength(2);
   for (const a of saves) {
     const entity = a[a.indexOf("--entity-type") + 1];
-    const id = setup.fields[`${entity}:[GREENWARE] Play Status`];
-    expect(id).toBe(entity === "companies" ? "audf_1" : "audf_5");
-    expect(JSON.parse(a[a.indexOf("--filter") + 1]!).items).toMatchObject([{ key: id, operator: "Equal", value: "first:held:kill_switch_off" }]);
+    const id = setup.fields[`${entity}:[GREENWARE] first: Status`];
+    expect(id).toBe(entity === "companies" ? "audf_5" : "audf_6");
+    expect(JSON.parse(a[a.indexOf("--filter") + 1]!).items).toMatchObject([{ key: id, operator: "Equal", value: "held:kill_switch_off" }]);
   }
   expect(Object.values(setup.audiences).sort()).toEqual(["audseg_companies", "audseg_people"]);
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
-  write(join(dir, "prereqs.json"), { ...pre, fields: shared });
+  write(join(dir, "prereqs.json"), { ...pre, fields: over.slice(0, -1) });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });
 
@@ -202,8 +289,8 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   const ref = await atGate("drift");
   const dir = playDir(t.f, ref);
   const inventory = join(dir, ".greenware", "context", "client", "workspace.json");
-  write(inventory, { audiences: { companies: [{ id: "audseg_closedwon45d" }] }, fields: { companies: [{ id: "old", name: status.name }] } });
-  write(join(dir, "prereqs.json"), { fields: both });
+  write(inventory, { audiences: { companies: [{ id: "audseg_closedwon45d" }] }, fields: { companies: [{ id: "old", name: six[0]!.name, dataType: "text" }] } });
+  write(join(dir, "prereqs.json"), { fields: [...shared, ...six] });
   dropOutputAudience(dir);
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
   const calls = fakeWorkspace();
@@ -214,30 +301,30 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   expect(applyAutoApprove(t.f, ref)).toBe(false);
   expect(loadPlay(t.f, ref).statusMessage).toContain("Field budget 6/5");
   expect(calls().some((a) => a.includes("create"))).toBe(false);
-  write(join(dir, "prereqs.json"), { fields: both, fieldBudgetRequest: request });
-  write(join(t.f.root, "fields.json"), [{ id: "changed", name: status.name, entityType: "companies", dataType: "number" }]);
+  write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
+  write(join(t.f.root, "fields.json"), [{ id: "changed", name: six[0]!.name, entityType: "companies", dataType: "number" }]);
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/expected a single text field/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });
 
-test("a second play reuses the first play's five ledger ids, and a replan cannot reset its creation budget", async () => {
+test("a second play reuses the first play's shared ledger ids, and a replan cannot reset its creation budget", async () => {
   t = tempFactory({ gold: true });
   const one = await atGate("one");
   const two = await atGate("two");
   const calls = fakeWorkspace();
   for (const ref of [one, two]) {
-    write(join(playDir(t.f, ref), "prereqs.json"), { fields: shared });
+    write(join(playDir(t.f, ref), "prereqs.json"), { fields: ref === one ? [...shared, ...five] : shared });
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
   }
-  expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(5);
-  expect(loadSetup(t.f, two)?.fields).toEqual(loadSetup(t.f, one)?.fields);
+  expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(10);
+  expect(loadSetup(t.f, two)?.fields).toEqual(Object.fromEntries(shared.map((s) => [s.name, loadSetup(t.f, one)!.fields[s.name]!])));
   expect(new Set(Object.values(loadSetup(t.f, two)!.fields)).size).toBe(5);
   setStatus(t.f, loadPlay(t.f, one), "manual", "replan");
-  reopenGate(t.f, one, { gate: "A", comment: "Switch the held segment to people.\nPlan limit: cap 25 -> 10", approve: true });
+  reopenGate(t.f, one, { gate: "A", comment: "Add a sixth routing key.\nPlan limit: cap 25 -> 10", approve: true });
   const dir = playDir(t.f, one);
   const rerun = { name: "replan", async runStage() {
-    write(join(dir, "prereqs.json"), { fields: [{ ...status, entityType: "people" }], fieldBudgetRequest: request });
+    write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
     dropOutputAudience(dir);
     return { ok: true };
   } };
@@ -245,5 +332,5 @@ test("a second play reuses the first play's five ledger ids, and a replan cannot
   expect(loadPlay(t.f, one)).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(isGateApproved(t.f, one, "A")).toBe(false);
   expect(waiverToken(one)).toHaveLength(64);
-  expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(5);
+  expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(10);
 });

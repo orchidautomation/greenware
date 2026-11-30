@@ -53,7 +53,7 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | `minRealRowsPerAssertion` | `3` | Positive integer. Distinct real rows that must have completed the assertion's approved path node before Verify can pass it. |
 | `maxCreditsPerPlay` | `500` | Hard ceiling on the sum of Clay data and action credits for the play's tests. clayx refuses any spend call whose estimate (`estimate-credits` times the runs it starts) could cross what is left, counting unfinished runs at their estimate (`budget_would_exceed`), refuses calls it can't bound (`budget_unbounded`) or can't meter or price (`budget_unverifiable`), and refuses everything once settled spend reaches it (`budget_exhausted`). An estimate is Clay's own forecast, so actual credits can differ from it, but a call is never started on a guess that already crosses the cap. |
 | `maxSearchResultsPerPlay` | `1000` | Most records a one-off search play may page out of Clay Search. Each record counts against the workspace's results quota |
-| `maxNewFieldsPerPlay` | `5` | Number of new Audiences fields a play may create across people and companies without an [explicit Gate A waiver](/reference/cli#gw-approve). Reusing an existing compatible field does not spend another slot |
+| `maxNewFieldsPerPlay` | `5` | Number of new Audiences fields a play may create across people and companies without an [explicit Gate A waiver](/reference/cli#gw-approve). Reusing an existing compatible field does not spend another slot, and the five shared ledger fields never count. The limit is rendered into the Plan prompt |
 
 `gw init [folder] --runner <r> --clay <c>` sets `runner` and `clay` when it creates the file.
 
