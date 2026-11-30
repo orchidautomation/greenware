@@ -33,7 +33,7 @@ Read the script first if you like: [scripts/install.sh](https://github.com/orchi
 | `GREENWARE_HOME` | Install folder (default `~/.greenware/app`) |
 | `GREENWARE_BIN` | Launcher folder (default `~/.local/bin`) |
 | `GREENWARE_REPO` | Install from a fork; a private fork downloads with your `gh` login |
-| `GREENWARE_VERSION` | A release tag to install, same as `sh -s -- v0.10.0` |
+| `GREENWARE_VERSION` | A release tag to install, same as `sh -s -- v0.11.0` |
 | `GREENWARE_SKIP_CLAUDE=1` | Skip the Claude Code plugin |
 | `GREENWARE_SKIP_HERDR=1` | Skip the Herdr plugin and keys |
 | `GREENWARE_SKIP_CLAY=1` | Skip the Clay CLI and official skill refresh for offline twin use |
@@ -41,7 +41,7 @@ Read the script first if you like: [scripts/install.sh](https://github.com/orchi
 | `GREENWARE_NO_PROFILE=1` | Leave your shell's PATH alone |
 | `GREENWARE_TARBALL` | Install a local `greenware.tar.gz` instead of downloading (maintainers) |
 
-Pin a release with `curl -fsSL greenware.sh | sh -s -- v0.10.0`.
+Pin a release with `curl -fsSL greenware.sh | sh -s -- v0.11.0`.
 
 ## Guided setup: gw start
 
@@ -151,7 +151,7 @@ The installer and `gw upgrade` rebuild the local command catalog and help refere
 
 ```bash
 gw upgrade            # the newest release (same as gw update)
-gw upgrade v0.10.0    # pin one
+gw upgrade v0.11.0    # pin one
 gw version --check    # is a newer release out? installs nothing
 ```
 
@@ -161,14 +161,14 @@ gw version --check    # is a newer release out? installs nothing
 
 Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.
 
-`gw version` says which copy you're running (`gw 0.10.0 · installed release · ~/.greenware/app`); `gw --version` prints just the number. `gw version --check --json` (or `gw update --check --json`) prints the current and newest version as JSON.
+`gw version` says which copy you're running (`gw 0.11.0 · installed release · ~/.greenware/app`); `gw --version` prints just the number. `gw version --check --json` (or `gw update --check --json`) prints the current and newest version as JSON.
 
 ### Update notices
 
 `gw` tells you when a newer release is out. At most once a day it asks GitHub for the latest release (one unauthenticated request, nothing about you is sent) and caches the answer in `~/.greenware`. After an interactive command it prints one dim line:
 
 ```txt
-Greenware 0.11.0 is available (you have 0.10.0): gw upgrade
+Greenware 0.12.0 is available (you have 0.11.0): gw upgrade
 ```
 
 `gw doctor` shows the same thing as a `greenware version` line, and the Claude Code plugin tells Claude at the start of a session so it can offer to run `gw upgrade`. The check is silent offline, in pipes, with `--json`, in CI and inside stage agents, and never fails a command. Turn it off with `GW_NO_UPDATE_CHECK=1`.
