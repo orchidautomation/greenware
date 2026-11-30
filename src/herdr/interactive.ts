@@ -7,7 +7,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
-import { correctReading, decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
@@ -113,6 +113,15 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
   return 0;
 }
 
+/** The hash of the gate review as it stands, or null when it can't be taken (artifacts missing mid-write). */
+function reviewedHash(f: Factory, play: PlayState, gate: "A" | "B"): string | null {
+  try {
+    return gateHash(f, play, gate);
+  } catch {
+    return null;
+  }
+}
+
 function section(text: string, heading: string, maxLines = 12): string {
   const m = new RegExp(`^${heading}\\s*$([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, "m").exec(text);
   return (m?.[1] ?? "").trim().split("\n").slice(0, maxLines).join("\n");
@@ -131,8 +140,16 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
     for (const play of plays) {
       const gate = stageDef(play.stage).gate!;
       const dir = playDir(f, play);
+      // What the person is shown below. A popup can sit open for hours: if the play's gate artifacts change
+      // meanwhile (rejected and replanned from the maestro or the CLI), a keypress would decide a review they
+      // never saw, so a decision is taken only against the artifacts shown here.
+      const shown = reviewedHash(f, play, gate);
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
       const decide = (d: Parameters<typeof decideGate>[2]) => {
+        if (shown === null || reviewedHash(f, play, gate) !== shown) {
+          console.log(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`);
+          return;
+        }
         try {
           decideGate(f, play, d);
         } catch (e) {

@@ -28,6 +28,12 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     ...engineOwned.map((p) => `Edit(${abs(p)})`),
     // Claude Code reads its config and memory from the session's folder: an agent that wrote them would steer later stages.
     ...[".claude/**", "CLAUDE.md", "CLAUDE.local.md"].map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
+    // The person's answers: Clarify writes the questions, every later stage only reads them.
+    `Edit(${abs(`${ctx.dir}/questions-round-*.json`)})`,
+    ...(ctx.stage === "clarify" ? [] : [`Edit(${abs(`${ctx.dir}/questions.json`)})`]),
+    // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
+    // play's copy (a Verify of another play of the same client may be running next to this one).
+    ...(ctx.stage === "verify" ? [] : [`Read(${abs(`${root}/plays/**/.greenware/context/client/gold/**`)})`]),
     `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];

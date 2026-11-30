@@ -1,6 +1,6 @@
 ---
 name: greenware-client
-description: Onboard a client into Greenware from a company domain, for example "set up acme.com as a client" or "onboard globex.com". Adds the client, checks its Clay login, then researches the company and its Clay workspace (read-only) to write the client context (CLAUDE.md) and an onboarding brief with recommended first plays. Also use to refresh a client's context ("re-research acme").
+description: Onboard a client into Greenware from a company domain, for example "set up acme.com as a client" or "onboard globex.com". Adds the client, checks its Clay login, then researches the company and its Clay workspace (read-only) to write the client context (CLAUDE.md) and an onboarding brief with recommended first plays. Also use to refresh a client's context ("re-research acme") or to sign a Greenware client in to Clay again ("acme's Clay login expired"): each client has its own Clay login, so use this, not Clay's own CLI sign-in. With no factory yet, use greenware-setup.
 argument-hint: <client-id> <domain>
 allowed-tools: Bash(gw client add *), Bash(gw client list), Bash(gw client status *), Bash(gw client research *), Bash(gw client refresh *), Bash(gw client standard *), Bash(gw client standards *), Bash(gw client decide *), Bash(gw client decisions *), Bash(gw client functions *), Bash(gw client gold *), Bash(gw clay *), Bash(gw doctor), Read, Edit
 ---
@@ -21,7 +21,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - `clients/<id>/research/brief.md`: the ICP critique, the signals, the ranked recommended plays (each ends with a paste-ready `gw idea` line) and the kickoff questions.
 5. Run `gw client status <id>` and work down its list. Review the proposed standards with the user, then `gw client standards <id> --accept`.
 6. Walk the user through the **(confirm)** items one at a time, each with the default you'd assume. Edit `CLAUDE.md` with their answers.
-7. Build the holdouts from Clay Audiences, where the CRM sync already lives. Don't ask for a CRM export.
+7. Build the holdouts from Clay Audiences, where the CRM sync already lives. Don't ask for a CRM export, unless `gw client status <id>` says Audiences are unavailable on this Clay plan: then every `gw clay … audiences` call fails, so skip the audience steps below. Ask the user for CRM CSVs instead: holdouts with `gw client gold <id> <name> --csv <file>`, and suppression lists (customers, open opportunities) that the user saves in their own terminal with `gw client suppression <id> <name> --csv <file>` (never `--yes`).
    - Size each cut the brief's plays need: `gw clay --client <id> audiences records search-count --query '<DSL>'`, for example `count from companies where opportunities.exists(is_won = true and close_date >= today() - interval 365 day)`.
    - Reuse an existing audience if one fits. Otherwise save it as `gw clay --client <id> audiences create --entity-type <companies|people> --name "[GREENWARE] <cut>" --filter <file>.json`. It's free and changes no records. The filter is an AST (`gw clay --client <id> audiences create --help`); check it with `search-count --filter` against the DSL count.
    - Export it: `gw client gold <id> <name> --audience <audience-id>`. Email and phone fields are removed.

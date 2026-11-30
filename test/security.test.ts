@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED, unsafePathArg } from "../src/clay/clayx.ts";
@@ -227,3 +227,32 @@ test("spend is metered after every spend command and before the next, even when 
   expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // and the next spend command meters whatever is left first
   expect(loadPlay(t.f, play).spend.actualCredits).toBe(first * 2);
 });
+
+test("a play's holdouts leave its folder when its Verify run ends, and other stages can't read any play's copy", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const gold = join(playDir(t.f, ref), ".greenware", "context", "client", "gold");
+  let seenDuringVerify = false;
+  // A Verify that stops before it finishes (Clay down, a crash): the play waits on a person, maybe for days,
+  // while another play of the same client runs its Build next to it.
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      if (ctx.stage !== "verify") return scripted.runStage(ctx);
+      seenDuringVerify = existsSync(join(gold, "closed_won.csv"));
+      return { ok: false, error: "the agent crashed" };
+    },
+  };
+  const play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "verify", status: "blocked" });
+  expect(seenDuringVerify).toBe(true);
+  expect(existsSync(gold)).toBe(false);
+
+  const other = loadPlay(t.f, createPlay(t.f, "acme", "routing", { id: "routing-01" }));
+  const holdouts = `Read(/${t.f.root}/plays/**/.greenware/context/client/gold/**)`;
+  for (const stage of ["research", "spec", "plan", "build", "audit"] as const) {
+    expect(stageDisallowedTools({ factory: t.f, play: other, stage, dir: playDir(t.f, other) } as StageContext)).toContain(holdouts);
+  }
+  expect(stageDisallowedTools({ factory: t.f, play: other, stage: "verify", dir: playDir(t.f, other) } as StageContext)).not.toContain(holdouts);
+}, 40_000);

@@ -1,6 +1,6 @@
 ---
 name: greenware-idea
-description: Start a Greenware play from a raw GTM idea, for example "lookalikes off last 45 days of closed-won routed to AEs" or "route inbound demo requests to the right AE". Use when the user wants the factory to build a Clay workflow from an idea. Creates a play and starts it.
+description: Start a Greenware play from a raw GTM idea, for example "lookalikes off last 45 days of closed-won routed to AEs" or "route inbound demo requests to the right AE". Use when the user wants the factory to build a Clay workflow from an idea. For a client Greenware already has (`gw client list`), use this instead of Clay's own workflow-building skills: the play builds through gw's guarded Clay CLI in that client's pinned workspace, with Gate A and Gate B. Creates a play and starts it.
 argument-hint: <client> <raw idea>
 allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw wait *)
 ---

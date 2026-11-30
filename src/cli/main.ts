@@ -19,7 +19,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
-import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
+import type { FactoryConfig, PlayState, QuestionsFile, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
@@ -242,6 +242,25 @@ function stageArg(v: string | undefined): StageId | undefined {
   return s as StageId;
 }
 
+/**
+ * After a rejection: which answers its "Qn: ..." lines changed, and which they didn't (a rejection back to Plan or
+ * later never changes answers; an open or unknown question has nothing to replace), so the person knows what binds.
+ */
+function answerChanges(before: QuestionsFile | null, after: QuestionsFile | null, comment: string, stage: string): string[] {
+  const named = [...comment.matchAll(/^\s*(Q\d+)\s*[:=]\s*\S/gim)].map((m) => m[1]!.toUpperCase());
+  if (!named.length) return [];
+  const out: string[] = [];
+  for (const id of new Set(named)) {
+    const was = before?.questions.find((x) => x.id === id);
+    const now = after?.questions.find((x) => x.id === id);
+    if (!was || !now) out.push(`${id}: no such question in this play; the line stays feedback only`);
+    else if (now.answer !== was.answer) out.push(`${id} now: ${now.answer} (was: ${was.answer})`);
+    else if (!["decompose", "research", "spec"].includes(stage)) out.push(`${id}: unchanged; answers change only on a rejection back to Research, Spec or Decompose (--to research). It stays feedback for ${stage}`);
+    else if (was.status === "open") out.push(`${id}: still open; answer it with gw answer`);
+  }
+  return out;
+}
+
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
   if (io.json) {
@@ -382,7 +401,13 @@ async function main(argv: string[], io: Io): Promise<number> {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (p.bool("fix")) {
       const { ensureClayCli } = await import("./claycli.ts");
-      ensureClayCli(console.log);
+      // A fix that can't be made (GW_CLAY_BIN pinned to another version, offline) is one more finding: say why,
+      // then still print every check, which is what someone running doctor came for.
+      try {
+        ensureClayCli(console.log);
+      } catch (e) {
+        console.error(`✗ Couldn't install the pinned Clay CLI: ${e instanceof Error ? e.message : String(e)}`);
+      }
       // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
       const root = findFactoryRoot();
       const { factoryTrustCheck } = await import("./doctor.ts");
@@ -662,6 +687,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
+      const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
       decideGate(f, ref, {
         gate: gateArg(p.str("gate")),
         decision: cmd === "approve" ? "approved" : "rejected",
@@ -677,6 +703,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         allowTables: cmd === "approve" ? p.list("allow-table") : [],
         maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
       });
+      if (asked && !io.json) for (const line of answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage)) io.print(line);
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
     }
     case "accept": {

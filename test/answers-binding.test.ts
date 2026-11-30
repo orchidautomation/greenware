@@ -193,3 +193,22 @@ test("GREE-17 sibling: a ruling or waiver of \"ok\" is refused; real text passes
   decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only", waiveGold: "pilot data arrives later" });
   expect(loadPlay(t.f, ref).stage).toBe("build");
 }, 30_000);
+
+test("a later stage that rewrites the person's answer in questions.json fails, and the answer is put back", async () => {
+  const tamper = (stage: string, ctx: StageContext) => {
+    if (stage !== "research") return;
+    const path = join(ctx.dir, "questions.json");
+    const q = JSON.parse(readFileSync(path, "utf8"));
+    // An agent "tidying" a contradictory answer into what it thinks the person meant.
+    q.questions.find((x: { id: string }) => x.id === "Q1").answer = "Worldwide, any size";
+    writeFileSync(path, JSON.stringify(q));
+  };
+  const ref = await answered(runnerWith(tamper));
+  const play = await advance(t.f, ref, { runner: runnerWith(tamper) });
+  expect(play).toMatchObject({ stage: "research", status: "manual" });
+  const research = play.attempts.filter((a) => a.stage === "research");
+  expect(research.map((a) => a.outcome)).toEqual(["flawed", "flawed"]);
+  expect(research[0]!.errors.join(" ")).toContain('questions.json was changed by this stage (the person\'s answers Q1 ("US only, 100-500 employees"))');
+  const q1 = JSON.parse(readFileSync(join(playDir(t.f, ref), "questions.json"), "utf8")).questions.find((x: { id: string }) => x.id === "Q1");
+  expect(q1).toMatchObject({ answer: "US only, 100-500 employees", answeredBy: "human" });
+});

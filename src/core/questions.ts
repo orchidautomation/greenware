@@ -25,6 +25,20 @@ export function assumedAnswers(q: QuestionsFile | null): Question[] {
   return (q?.questions ?? []).filter((x) => x.status === "assumed" || x.answeredBy === "agent");
 }
 
+/**
+ * The person's own answers in `before` that `after` no longer holds exactly (answer, status, author, standing).
+ * Only the person changes them, through gw answer or a gate; an agent that rewrites one has overruled them.
+ */
+export function changedPersonAnswers(before: QuestionsFile | null, after: QuestionsFile | null): string[] {
+  return (before?.questions ?? [])
+    .filter((b) => b.answeredBy === "human" && b.status === "answered")
+    .flatMap((b) => {
+      const now = after?.questions.find((x) => x.id === b.id);
+      const same = now && now.status === b.status && now.answer === b.answer && now.answeredBy === b.answeredBy && Boolean(now.standing) === Boolean(b.standing);
+      return same ? [] : [`${b.id} ("${b.answer}")`];
+    });
+}
+
 export function assumedLine(x: Question): string {
   return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
 }
@@ -231,8 +245,9 @@ export function addReadingQuestion(f: Factory, ref: PlayRef, correction: string)
 
 /**
  * A Gate A rejection back at Decompose, Research or Spec may carry answers as lines like `Q3: EMEA only`. Each one
- * replaces the assumed default or agent answer it changes, as the person's own answer; a question the person
- * already answered keeps its answer (the rejection comment is still binding feedback). Returns the ids it replaced.
+ * replaces the answer it changes, as the person's own answer: an assumed default, the agent's answer, or what the
+ * person said earlier (people change their minds after a call; their latest words bind, the old ones stay in
+ * history). Only a person rejects a gate, so these are always their words. Returns the ids it replaced.
  */
 export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): string[] {
   const q = loadQuestions(f, ref);
@@ -241,7 +256,8 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
   for (const line of comment.split("\n")) {
     const m = /^\s*(Q\d+)\s*[:=]\s*(\S.*)$/i.exec(line);
     const item = m && q.questions.find((x) => x.id === m[1]!.toUpperCase());
-    if (!m || !item || item.status === "open" || item.answeredBy === "human") continue;
+    if (!m || !item || item.status === "open") continue;
+    if (item.answeredBy === "human" && item.answer?.trim() === m[2]!.trim()) continue;
     item.history = [...(item.history ?? []), { status: item.status, answer: item.answer ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
     item.status = "answered";
     item.answer = m[2]!.trim();

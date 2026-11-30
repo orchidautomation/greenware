@@ -104,3 +104,42 @@ test("skills point at greenware-gates as a command the user types: Claude can't 
 test("the skills docs don't claim a client wildcard the skills don't pre-approve", () => {
   for (const doc of DOCS) expect(readFileSync(doc, "utf8"), doc).not.toContain("`gw client *`");
 });
+
+function description(skill: string): string {
+  const line = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").split("\n").find((l) => l.startsWith("description:"));
+  return line ? line.slice("description:".length).trim() : "";
+}
+
+test("skill descriptions stay within the Agent Skills limit", () => {
+  for (const skill of readdirSync(SKILLS)) {
+    const d = description(skill);
+    expect(d.length, skill).toBeGreaterThan(0);
+    expect(d.length, skill).toBeLessThanOrEqual(1024);
+  }
+});
+
+// Users often have Clay's own skills installed too. Its workflow skills claim "build a Clay workflow" and "route
+// inbound leads", and its setup skill runs a raw `clay login`; for a Greenware client both skip the factory
+// (no pinned workspace, no ledger, no gates), so the Greenware descriptions say when they win.
+test("the Greenware descriptions claim a client's workflows and Clay sign-in over Clay's own skills", () => {
+  expect(description("greenware-idea")).toContain("instead of Clay's own workflow-building skills");
+  expect(description("greenware-client")).toContain("not Clay's own CLI sign-in");
+  expect(description("greenware-client")).toContain("With no factory yet, use greenware-setup");
+});
+
+// A play on a client without Audiences waits (status waiting_human) on a suppression list, not on answers. Routing
+// it to the inbox shows answered questions; the person has to save the list at their own terminal.
+test("the skills route a play waiting on a suppression list to the user's terminal, not to the inbox", () => {
+  for (const skill of ["greenware", "greenware-inbox", "greenware-unblock"]) {
+    const body = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8");
+    expect(body, skill).toContain("`supply_list`");
+    expect(body, skill).toContain("in their own terminal");
+  }
+  for (const skill of ["greenware-client", "greenware-guide"]) {
+    const body = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8");
+    expect(body, skill).toContain("gw client gold <id> <name> --csv <file>");
+    expect(body, skill).toContain("gw client suppression <id> <name> --csv <file>");
+  }
+  // gw export reads the play's [GREENWARE] result node; a workflow that writes to Audiences has none.
+  expect(readFileSync(join(SKILLS, "greenware-unblock", "SKILL.md"), "utf8")).toContain("only when they go to a `[GREENWARE] result` node");
+});

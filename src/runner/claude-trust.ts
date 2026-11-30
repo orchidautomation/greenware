@@ -52,7 +52,8 @@ export class TrustError extends Error {}
 
 /**
  * Mark `dir` trusted in Claude Code's config. Only after a person agreed. Backs the file up first
- * (`.claude.json.greenware-backup`), changes nothing but this folder's flag, and swaps the file in whole.
+ * (`.claude.json.greenware-backup`), changes nothing but this folder's flag, and swaps the file in whole (at a
+ * symlink's target, so the link stays).
  * Refuses when Claude Code has never run (no config yet) or the config isn't valid JSON.
  */
 export function trustFolder(dir: string, file = claudeConfigFile()): { dir: string; backup: string } {
@@ -68,9 +69,11 @@ export function trustFolder(dir: string, file = claudeConfigFile()): { dir: stri
   copyFileSync(file, backup);
   const projects = (config.projects && typeof config.projects === "object" ? config.projects : {}) as Projects;
   const next = { ...config, projects: { ...projects, [real]: { ...(projects[real] ?? {}), hasTrustDialogAccepted: true } } };
-  const tmp = `${file}.greenware-${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: statSync(file).mode & 0o777 });
-  renameSync(tmp, file);
+  // A symlinked config (dotfiles) is swapped at its target: renaming over the link would replace it with a copy.
+  const target = realpathSync(file);
+  const tmp = `${target}.greenware-${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: statSync(target).mode & 0o777 });
+  renameSync(tmp, target);
   return { dir: real, backup };
 }
 

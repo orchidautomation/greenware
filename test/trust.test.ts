@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { factoryTrustCheck } from "../src/cli/doctor.ts";
@@ -95,6 +95,24 @@ test("a factory set up for Herdr panes is offered trust when a person can answer
   expect(folderTrusted(join(root, "plays", "acme", "p1"))).toBe(true);
   await offerPaneTrust(root, "herdr", async (q) => (asked.push(q), "y"), (l) => log.push(l));
   expect(asked).toHaveLength(1); // already trusted: not asked again
+});
+
+test("trusting through a symlinked config (dotfiles) updates the linked file and keeps the link", () => {
+  const root = folder();
+  const dotfiles = folder();
+  const target = join(dotfiles, "claude.json");
+  writeFileSync(target, JSON.stringify({ numStartups: 7, projects: {} }));
+  chmodSync(target, 0o600);
+  const file = claudeConfigFile();
+  rmSync(file, { force: true });
+  symlinkSync(target, file);
+  trustFolder(root);
+  expect(lstatSync(file).isSymbolicLink()).toBe(true);
+  expect(realpathSync(file)).toBe(realpathSync(target));
+  expect(JSON.parse(readFileSync(target, "utf8"))).toEqual({ numStartups: 7, projects: { [realpathSync(root)]: { hasTrustDialogAccepted: true } } });
+  expect(statSync(target).mode & 0o777).toBe(0o600);
+  expect(folderTrusted(root)).toBe(true);
+  rmSync(file, { force: true });
 });
 
 test("setup's offer writes nothing on no, trusts on yes, and doesn't ask again once trusted", async () => {
