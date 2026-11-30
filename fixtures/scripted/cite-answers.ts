@@ -19,10 +19,14 @@ export function citeAnswersInRequirements(): void {
 }
 
 export function citeAnswersInSpec(): void {
-  let spec = readFileSync("spec.md", "utf8");
-  for (const x of humanAnswers()) {
-    if (new RegExp(`\\b${x.id}\\b`).test(spec.split(/^## Assumptions\s*$/m)[1] ?? "")) continue;
-    spec = `${spec.trimEnd()}\n- ${x.id}, the person's answer: ${x.answer}\n`;
-  }
-  writeFileSync("spec.md", spec);
+  const lines = readFileSync("spec.md", "utf8").split("\n");
+  const at = lines.findIndex((l) => l.trim() === "## Assumptions");
+  if (at < 0) return;
+  const next = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  const end = next < 0 ? lines.length : next;
+  const added = humanAnswers()
+    .filter((x) => !new RegExp(`\\b${x.id}\\b`).test(lines.slice(at, end).join("\n")))
+    .map((x) => `- ${x.id}, the person's answer: ${x.answer}`);
+  lines.splice(end, 0, ...added, ...(next < 0 || !added.length ? [] : [""]));
+  writeFileSync("spec.md", lines.join("\n"));
 }
