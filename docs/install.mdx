@@ -91,10 +91,12 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id loo
 gw questions acme/lookalikes-01              # how the agent read the idea, and its questions
 gw answer acme/lookalikes-01 --defaults      # Research → Spec → Plan, stops at Gate A
 gw show acme/lookalikes-01                   # state, artifacts, what's next
-gw approve acme/lookalikes-01 --gate A       # Build → Verify → Audit on the twin, stops at Gate B
+gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"   # Build → Verify → Audit on the twin, stops at Gate B
 gw approve acme/lookalikes-01 --gate B       # Publish → Document → done
 gw status                                    # the board
 ```
+
+The twin factory has no holdout data, so Gate A refuses a bare approval until you waive the missing holdout with a reason (`gw demo` does the same). With a real client, import the holdout with `gw client gold` instead.
 
 `gw status` at the end:
 
