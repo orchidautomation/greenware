@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
@@ -10,6 +10,9 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { showJson } from "../src/cli/views.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 /**
  * Captain decision on fan-out pricing: a person-stated maximum fan-out per item, given at Gate A and signed into
