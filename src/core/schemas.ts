@@ -96,6 +96,8 @@ export const PlayState = z.object({
   idea: z.string().min(1),
   deliverable: Deliverable.default("workflow"),
   blueprint: z.string().nullable().default(null),
+  /** The version of `blueprint` Decompose matched: its source and content hash, from the play's context snapshot (src/core/blueprints.ts). */
+  blueprintVersion: z.object({ source: z.enum(["package", "factory"]), hash: z.string() }).optional(),
   stage: StageId,
   status: PlayStatus,
   statusMessage: z.string().optional(),

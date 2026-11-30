@@ -155,6 +155,8 @@ Usage:
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
   gw blueprints [--json]            the blueprints Decompose can match: the shipped ones plus the factory's own
                                     (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
+  gw blueprint show <id> [--json]   every play that used a blueprint, across clients: version, outcome, date
+                                    and the deviations its plan declared
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
   gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
@@ -580,17 +582,44 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "blueprints": {
       const { factoryBlueprintsDir, resolveBlueprints } = await import("../core/blueprints.ts");
+      const { blueprintUseCounts } = await import("../core/blueprint-usage.ts");
       const set = resolveBlueprints(f.root);
+      const uses = blueprintUseCounts(f);
       if (io.json) {
-        io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set });
+        io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set.map((b) => ({ ...b, uses: uses.get(b.id) ?? 0 })) });
         return 0;
       }
-      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", b.title] as const);
+      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${uses.get(b.id) ?? 0} play${uses.get(b.id) === 1 ? "" : "s"}`, b.title] as const);
       const w0 = Math.max(0, ...rows.map((r) => r[0].length));
       const w1 = Math.max(0, ...rows.map((r) => r[1].length));
-      for (const [id, source, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${title}`);
+      const w2 = Math.max(0, ...rows.map((r) => r[2].length));
+      for (const [id, source, count, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${count.padEnd(w2)}  ${title}`);
       if (!set.length) console.log("No blueprints.");
       console.log(`\nAdd your own: ${factoryBlueprintsDir(f.root)}/<id>/blueprint.md (gw update never touches it).`);
+      return 0;
+    }
+    case "blueprint": {
+      // `gw blueprint show <id>`: every play that used it, across clients.
+      const { blueprintHash, resolveBlueprints } = await import("../core/blueprints.ts");
+      const { blueprintUsage, usageLine } = await import("../core/blueprint-usage.ts");
+      const id = need(p.positional[0], "blueprint id");
+      const blueprint = resolveBlueprints(f.root).find((b) => b.id === id) ?? null;
+      const plays = blueprintUsage(f, id);
+      if (!blueprint && !plays.length) {
+        const known = resolveBlueprints(f.root).map((b) => b.id);
+        const s = closest(id, known);
+        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} Known: ${known.join(", ") || "none"} (gw blueprints).`);
+      }
+      if (io.json) {
+        io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir) }, plays });
+        return 0;
+      }
+      console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
+      if (!plays.length) console.log("No play has used it yet.");
+      for (const u of plays) {
+        console.log(`  ${usageLine(u)}`);
+        if (u.deviation) console.log(`    plan: ${u.deviation}`);
+      }
       return 0;
     }
     case "status": {

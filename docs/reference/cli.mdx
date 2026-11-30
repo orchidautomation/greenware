@@ -144,7 +144,15 @@ The model and effort every agent runs with, and which `factory.yaml` key set eac
 gw blueprints [--json]
 ```
 
-The blueprints Decompose can match: the ones Greenware ships plus your factory's own, one line each with its id, where it comes from (`shipped`, `factory`, or `factory, replaces shipped`) and its title. A factory blueprint is a folder `<factory>/blueprints/<id>/blueprint.md`, shared by every client in the factory; one with the same id as a shipped blueprint replaces it for that factory's plays. Each play's context snapshot copies the set its stages saw and records each blueprint's source in `.greenware/context/blueprints/index.json`. `gw update` never touches `<factory>/blueprints/`. `--json`: `{factoryDir, blueprints:[{id, title, source: "package"|"factory", dir, overrides}]}`.
+The blueprints Decompose can match: the ones Greenware ships plus your factory's own, one line each with its id, where it comes from (`shipped`, `factory`, or `factory, replaces shipped`), how many plays used it and its title. A factory blueprint is a folder `<factory>/blueprints/<id>/blueprint.md`, shared by every client in the factory; one with the same id as a shipped blueprint replaces it for that factory's plays. Each play's context snapshot copies the set its stages saw and records each blueprint's source in `.greenware/context/blueprints/index.json`. `gw update` never touches `<factory>/blueprints/`. `--json`: `{factoryDir, blueprints:[{id, title, source: "package"|"factory", dir, overrides, uses}]}`.
+
+### gw blueprint show
+
+```bash
+gw blueprint show <id> [--json]
+```
+
+Every play in the factory that used a blueprint, across clients: the version Decompose matched (its source and a content hash, with `(since edited)` when the blueprint has changed since), how the play turned out and when, and the first line of its plan's `## Blueprint` section, where the plan names any deviations. Outcomes: `done`, `manual at <stage>`, `blocked at <stage>`, `abandoned at <stage>` (stopped), `retired`, `waiting at <stage>` (a gate) and `in progress at <stage>`; `(Gate B approved)` marks a play that was approved for publishing but did not finish. A play recorded before versions were tracked shows `version unknown`. Read from the plays' own files; nothing else is stored. `--json`: `{id, blueprint: {id, title, source, dir, overrides, hash} | null, plays:[{play, client, version: {source, hash} | null, current, outcome, stage, gateBApproved, statusMessage, createdAt, updatedAt, deviation}]}`.
 
 ## Clients
 

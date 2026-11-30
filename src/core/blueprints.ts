@@ -11,7 +11,9 @@
  * - `factoryBlueprintsDir(factoryRoot)`: where a factory keeps its own (the folder a promoted blueprint goes to).
  * - `snapshotBlueprints(factoryRoot, dest)`: copy the set into a context folder and record each id's source.
  * - `readBlueprintSnapshot(dest)`: what a snapshot recorded (which blueprints a play's stages saw, from where).
+ * - `blueprintHash(dir)` / `snapshotVersion(dest, id)`: the version of a blueprint a play used (ORCHID-256).
  */
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "./factory.ts";
@@ -105,4 +107,35 @@ export function readBlueprintSnapshot(dest: string): SnapshotEntry[] | null {
 /** The blueprint ids with a folder in a snapshot (or any blueprints folder). */
 export function blueprintIdsIn(dir: string): string[] {
   return idsIn(dir);
+}
+
+/** Which version of a blueprint a play used: where it came from and a hash of its folder's content. */
+export interface BlueprintVersion {
+  source: BlueprintSource;
+  hash: string;
+}
+
+/**
+ * A short content hash of a blueprint folder: every file's path (relative, sorted) and bytes, symlinks followed
+ * (as a snapshot copies them). Two folders with the same files hash the same wherever they sit, so a play's
+ * snapshot copy and the factory folder it came from agree until someone edits the blueprint.
+ */
+export function blueprintHash(dir: string): string {
+  const h = createHash("sha256");
+  const walk = (rel: string): void => {
+    for (const name of readdirSync(join(dir, rel)).sort()) {
+      const path = rel ? `${rel}/${name}` : name;
+      if (statSync(join(dir, path)).isDirectory()) walk(path);
+      else h.update(`${path}\0`).update(readFileSync(join(dir, path))).update("\0");
+    }
+  };
+  walk("");
+  return h.digest("hex").slice(0, 12);
+}
+
+/** The version of `id` a snapshot holds (its source from index.json, its hash from the copied folder), or null when it has none. */
+export function snapshotVersion(dest: string, id: string): BlueprintVersion | null {
+  const entry = readBlueprintSnapshot(dest)?.find((b) => b.id === id);
+  if (!entry || !existsSync(join(dest, id, "blueprint.md"))) return null;
+  return { source: entry.source, hash: blueprintHash(join(dest, id)) };
 }
