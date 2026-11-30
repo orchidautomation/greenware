@@ -8,9 +8,9 @@ import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
 import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
-import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
-import { stageDef } from "../core/pipeline.ts";
+import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
@@ -118,6 +118,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
       if (play.deliverable !== "workflow") {
         console.log(play.statusMessage ?? "");
+        console.log(clayTarget(f, play));
+        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) console.log(l.tone === "bad" ? bold(l.text) : l.tone === "dim" ? dim(l.text) : l.text);
         for (const file of gateArtifacts(play.deliverable, gate)) console.log(`${bold(file)}\n${read(file)}`);
       } else if (gate === "A") {
         console.log(`${bold("Goal")}\n${section(read("spec.md"), "## Goal", 6)}`);
@@ -144,11 +146,14 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       }
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
-        const gaps = gate === "A" && play.deliverable === "workflow" ? missingGold(f, play) : [];
+        const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
+        const gaps = gate === "A" && checksEvidence ? missingGold(f, play) : [];
         const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
         if (gaps.length && !waiveGold) continue;
-        const coverage = gate === "B" && play.deliverable === "workflow" ? gateBCoverage(f, play) : null;
-        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${coverage.unverifiedIds.join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
+        const coverage = gate === "B" && checksEvidence ? gateBCoverage(f, play) : null;
+        const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed and accepted (blank = wait) › `))?.trim() : undefined;
+        if (coverage?.requiresFailedAcceptance && !acceptFailed) continue;
+        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) continue;
         let ackLive: string[] | undefined;
         if (gate === "B" && play.deliverable === "workflow") {
@@ -183,9 +188,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables, ackLive, maxFanout });
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables, ackLive, maxFanout });
+        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();

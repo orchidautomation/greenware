@@ -63,6 +63,28 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
+/**
+ * A person's ruling on a finding Verify or Audit stopped on (`gw accept`). It is keyed by the snapshot it was
+ * made on, so Gate B shows it only for the draft it was about.
+ */
+export const Ruling = z.object({
+  /** The assertion id (A3) or audit finding id (F1) it rules on; null when a whole stop (a spent loop budget) was accepted. */
+  finding: z.string().nullable(),
+  stage: z.enum(["verify", "audit"]),
+  text: z.string(),
+  /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
+  snapshotId: z.string().nullable(),
+  /** `--fix` entries: "sent" to Build until a later run passes without raising the finding, then "fixed". */
+  state: z.enum(["sent", "fixed"]).optional(),
+  /** The snapshot a later passing run confirmed the fix on. */
+  fixedAt: z.string().nullable().optional(),
+});
+export type Ruling = z.infer<typeof Ruling>;
+
+/** Plays recorded before rulings were structured stored each as one line of text. */
+const rulings = (legacy: Pick<Ruling, "state">) =>
+  z.array(z.preprocess((x) => (typeof x === "string" ? { finding: null, stage: /^audit\b/i.test(x) ? "audit" : "verify", text: x, snapshotId: null, ...legacy } : x), Ruling));
+
 export const PlayState = z.object({
   schema: z.literal("greenware.play/v1"),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -87,10 +109,10 @@ export const PlayState = z.object({
    */
   goLive: z.enum(["applying", "done"]).optional(),
   testedDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string(), verifiedAt: z.string() }).optional(),
-  /** Findings a person accepted with `gw accept` (shown at Gate B). */
-  accepted: z.array(z.string()).optional(),
-  /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix` (shown at Gate B). */
-  fixed: z.array(z.string()).optional(),
+  /** Findings a person accepted with `gw accept` (shown at Gate B for the snapshot they were made on). */
+  accepted: rulings({}).optional(),
+  /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix`: "sent to Build" until a later passing run confirms them. */
+  fixed: rulings({ state: "sent" }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -471,6 +493,8 @@ export const Approval = z.object({
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
   acceptUnverified: z.string().min(1).optional(),
+  /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
+  acceptFailed: z.string().min(1).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

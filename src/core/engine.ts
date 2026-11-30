@@ -13,7 +13,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -46,6 +46,7 @@ import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts"
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
+import { confirmFixes, currentRulings, withRulings } from "./rulings.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -239,7 +240,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     }
     if (buildsFunction(play.deliverable)) {
       const routine = play.deliverable === "routine" ? " and routine.json (how the tested function will be registered)" : "";
-      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft`);
+      const gold = missingGold(f, moved);
+      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}`);
     }
     if (play.deliverable === "one_off_search") {
       const dir = playDir(f, moved);
@@ -284,8 +286,14 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     return loadPlay(f, moved);
   }
   if (def.gate === "B") {
-    const accepted = moved.accepted?.length ? ` · ${moved.accepted.length} finding${moved.accepted.length === 1 ? "" : "s"} accepted by a person` : "";
-    const fixed = moved.fixed?.length ? ` · ${moved.fixed.length} fixed on a person's ruling` : "";
+    const ruled = currentRulings(f, moved);
+    const plural = (n: number) => (n === 1 ? "" : "s");
+    const accepted = ruled.accepted.length ? ` · ${ruled.accepted.length} finding${plural(ruled.accepted.length)} accepted by a person` : "";
+    const fixed = [
+      ruled.fixed.length && ` · ${ruled.fixed.length} fixed on a person's ruling, confirmed by a later passing run`,
+      ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
+      ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
+    ].filter(Boolean).join("");
     const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
     return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
@@ -298,9 +306,14 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
+  const failed = coverage.failedIds.length ? ` · ${coverage.failedIds.length} failed (accepted): ${coverage.failedIds.join(", ")}` : "";
+  const required = [
+    coverage.requiresAcceptance && '--accept-unverified "<reason>"',
+    coverage.requiresFailedAcceptance && '--accept-failed "<reason>"',
+  ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${coverage.requiresAcceptance && play.deliverable === "workflow" ? ' · --accept-unverified "<reason>" required' : ""}${unchanged}`;
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 /** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
@@ -319,7 +332,10 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   if (noBuildLoopLeft(f, play)) {
     return setStatus(f, savePlay(f, { ...play, buildLoops: loops }), "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   }
-  const back = savePlay(f, { ...play, buildLoops: loops, stage: "build" });
+  // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
+  // The go-live read-back keeps its own evidence window (the runs on the tested draft), so it takes no checkpoint.
+  const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true } };
+  const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
   return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
 
@@ -355,6 +371,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const human = humanFindings(f, play);
     if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
     if (v.failed.length) return loopToBuild(f, play, "verify", v.failed.map((x) => `${x.id}: ${x.fix ?? x.evidence}`));
+    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
+    play = confirmFixes(f, play, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
   }
   if (play.stage === "verify" && play.goLive === "applying") {
     // Go-live read-back passed: Audit already passed on the test-mode draft, so go straight to Gate B.
@@ -368,7 +386,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
       const blockers = a.findings.filter((x) => x.severity === "blocker");
       return loopToBuild(f, play, "audit", (blockers.length ? blockers : a.findings).map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`));
     }
-    return afterAuditPassed(f, play);
+    return afterAuditPassed(f, confirmFixes(f, play, "audit", () => true));
   }
   if (play.stage === "plan") return awaitSuppressionLists(f, play) ?? moveOn(f, play);
   return moveOn(f, play);
@@ -483,13 +501,12 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     play.stage,
   );
   const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
+  // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
+  const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
+  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), snapshotId });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
-  const acceptedNow = stopped.length ? accepted.map(entry) : [`${play.stage}: ${comment}`];
-  const cleared = savePlay(f, {
-    ...play,
-    accepted: acceptedNow.length ? [...(play.accepted ?? []), ...acceptedNow] : play.accepted,
-    fixed: fixed.length ? [...(play.fixed ?? []), ...fixed.map(entry)] : play.fixed,
-  });
+  const acceptedNow = stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
+  const cleared = savePlay(f, { ...play, ...withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) }) });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
   const toFix = fixed.map(findingLine);
   if (play.stage === "verify") {

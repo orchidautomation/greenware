@@ -57,7 +57,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(nodes.find((n) => n.name === "Run output: held:pending_ae_review")?.incomingEdges).toEqual(expect.arrayContaining([
       expect.objectContaining({ isDefaultRoute: true }), { sourceNode: write.id },
     ]));
-    expect(gw("approve", "small", "--gate", "B").code).toBe(0);
+    expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");
     expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);
     expect(gw("action", "small", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}').out).toContain("Paused");

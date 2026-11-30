@@ -71,7 +71,7 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(approved.code).toBe(0);
   expect(approved.out).toContain("Gate B · gate"); // Build → Verify → Audit ran on the twin
 
-  const published = gw("approve", "acme/lookalikes-01", "--gate", "B");
+  const published = gw("approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts");
   expect(published.code).toBe(0);
   expect(published.out).toContain("done");
 }, 60_000);
@@ -271,9 +271,10 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(ruled.code).toBe(0);
   expect(ruled.out).toContain("Gate B · gate"); // Build → Verify → Audit ran again on the twin
   const gateB = gw("show", "acme/p-01");
-  expect(gateB.out).toContain("1 finding accepted by a person · 1 fixed on a person's ruling");
-  expect(gateB.out).toContain("fixed on a person's ruling: Audit F1: [prompts] no candidate can reach qualified");
-  expect(gateB.out).toContain("accepted by a person: Audit F2: [credits] budget counts data credits only");
+  // F1 was sent to Build and a later passing Audit confirmed it; F2 was accepted on the draft before the rebuild, so this snapshot doesn't carry it.
+  expect(gateB.out).toContain("1 fixed on a person's ruling, confirmed by a later passing run · 1 earlier ruling on other drafts not carried");
+  expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
+  expect(gateB.out).not.toContain("accepted by a person: Audit F2");
   expect(gateB.out).toContain("build loops 1");
   expect(gw("help", "accept").out).toContain("--fix all|<ids>");
 }, 90_000);

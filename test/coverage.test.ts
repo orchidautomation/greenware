@@ -78,7 +78,7 @@ const verdicts = (unverified: number) => Array.from({ length: 10 }, (_, i) => ({
 }));
 
 test("Gate B requires explicit acceptance above the configured unverified share, never at equality", () => {
-  expect(unverifiedCoverage(verdicts(3))).toEqual({ total: 10, unverifiedIds: ["A1", "A2", "A3"], requiresAcceptance: false });
+  expect(unverifiedCoverage(verdicts(3))).toEqual({ total: 10, unverifiedIds: ["A1", "A2", "A3"], failedIds: [], requiresAcceptance: false });
   expect(unverifiedCoverage(verdicts(7)).requiresAcceptance).toBe(true);
   expect(unverifiedCoverage(verdicts(7), 0.7).requiresAcceptance).toBe(false);
   expect(unverifiedCoverage(verdicts(1), 0).requiresAcceptance).toBe(true);

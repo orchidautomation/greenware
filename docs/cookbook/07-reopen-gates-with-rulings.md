@@ -15,7 +15,7 @@ This page covers the five moves, from the lightest to the heaviest.
 | Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>"` (add a `Plan limit: cap 25 -> 10` line and `--approve` for one numeric limit change) | Plan, then back to Gate A for your review (Build directly only for an approved numeric limit change) |
 | Gate B, the draft needs a fix | `gw reject <play> --gate B --comment "<what to fix>"` | Build |
 | Verify or Audit stopped on something only you can decide | `gw accept <play> --comment "<what you accept and why>"` | On, with your acceptance shown at Gate B |
-| Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them fixed |
+| Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them as sent to Build until a later passing run confirms them fixed |
 | A passed gate turned out wrong | `gw reopen <play> --gate A\|B --comment "<rulings>"` | Plan (A) or Build (B) |
 
 ## 1. Rulings at Gate A

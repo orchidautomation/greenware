@@ -89,6 +89,11 @@ function missingLists(f: Factory, play: PlayState): string[] {
   }
 }
 
+/** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
+function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {
+  return `${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${coverage?.requiresFailedAcceptance ? ' --accept-failed "<the user\'s reason>"' : ""}`;
+}
+
 function snapshotId(f: Factory, play: PlayState): string {
   try {
     return snapshotOf(f, play)?.snapshotId ?? "?";
@@ -151,11 +156,14 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         reason: play.deliverable === "workflow" ? (gate === "A" ? "the user wants changes: back to Plan" : "back to Build by default; use --to plan for a replan or --to verify for fresh tests") : (gate === "A" ? "the user wants changes: back to Spec" : "the user wants changes: back to Build"),
       };
       if (play.deliverable !== "workflow") {
+        const fn = buildsFunction(play.deliverable);
+        const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
+        const coverage = fn && gate === "B" && existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate ${gate}`,
+          command: `gw approve ${ref} --gate ${gate}${gold.length ? ' --waive-gold "<the user\'s reason>"' : ""}${acceptFlags(coverage)}`,
           needsHuman: true,
-          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}`,
+          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : ""}`,
           review: gateReviewFiles(f, play, gate),
           alternatives: [reject],
         };
@@ -197,7 +205,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       const live = recordedLiveSiblings(f, play);
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
+        command: `gw approve ${ref} --gate B${acceptFlags(coverage)}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
         needsHuman: true,
         reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),
