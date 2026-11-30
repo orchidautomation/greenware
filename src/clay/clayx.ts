@@ -675,10 +675,17 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
       return rows ? { runs: rows } : unbounded("names no test rows (--rows)");
     }
     case "workflows runs test": {
+      // `--limit` bounds only audience members (`--audience-segment`); Clay doesn't apply it to a Find leads or
+      // CSV source trigger, and `--replay` re-runs every record the source has found. `--live` runs the
+      // published version, which the draft's estimate doesn't price. Bounded draft tests: --inputs (one run),
+      // --audience-segment with --limit, or `workflows test-data run --trigger <id> --rows a,b`.
+      if (has("--trigger")) return unbounded("uses --trigger, whose run count --limit doesn't bound for every source; use test-data run --trigger <id> --rows a,b, or --audience-segment with --limit");
+      if (has("--replay")) return unbounded("re-runs every record the source has found (--replay)");
+      if (has("--live")) return unbounded("runs the published version (--live), which the draft's estimate doesn't price");
       const limit = Number(flags.get("--limit"));
       if (has("--limit")) return Number.isInteger(limit) && limit > 0 ? { runs: limit } : unbounded("has an invalid --limit");
-      if ((has("--inputs") || has("--input")) && !has("--trigger") && !has("--audience-segment")) return { runs: 1 };
-      return unbounded(has("--trigger") ? "uses --trigger without --limit" : "has no --limit or --inputs");
+      if ((has("--inputs") || has("--input")) && !has("--audience-segment")) return { runs: 1 };
+      return unbounded("has no --limit or --inputs");
     }
     case "workflows runs rerun":
       if (has("--dry-run")) return { runs: 0 };
@@ -1095,7 +1102,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
-        hint: "bound the call so its cost can be priced: name the test rows (--rows a,b,c) or pass --limit N; --all, --record-ids and a trigger without --limit are refused",
+        hint: "bound the call so its cost can be priced: name the test rows (--rows a,b,c), or pass --limit N with --audience-segment; --all, --record-ids, --replay, --live and runs test --trigger are refused",
       });
     }
     if (plan.runs > 0) {
