@@ -737,6 +737,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Clarify's first round over an existing questions.json is a re-read of the idea: the person's answers carry over.
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
+  // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
+  // (a stopped Verify can wait days on a person while another play of the client builds next to it).
+  if (play.stage === "verify") rmSync(join(dirs.client, "gold"), { recursive: true, force: true });
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
     // Stopped by the caller's signal. interruptCurrentRun may have recorded it already (and released the lease).
