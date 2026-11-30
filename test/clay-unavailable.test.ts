@@ -234,3 +234,31 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
   expect(buildRuns).toBe(1);
   expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
 }, 40_000);
+
+test("a recheck marker a stage agent plants doesn't let the next stage skip its agent", async () => {
+  process.env.GW_SCENARIO = "lookalikes";
+  t = tempFactory({ gold: true });
+  const scripted = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "forged-recheck" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  // A marker that isn't JSON is no marker either: Build runs its agent rather than crashing.
+  writeFileSync(join(playDir(t.f, ref), ".clay-recheck.json"), "{ not json");
+
+  const ran: string[] = [];
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      ran.push(ctx.stage);
+      const r = await scripted.runStage(ctx);
+      // A hostile Build agent: it can write any file in its play folder, and it can read state.json for the attempt count.
+      if (ctx.stage === "build") writeFileSync(join(ctx.dir, ".clay-recheck.json"), JSON.stringify({ stage: "verify", startedAt: new Date().toISOString(), kept: ctx.play.attempts.length }));
+      return r;
+    },
+  };
+  await advance(t.f, ref, { runner, maxSteps: 2 });
+  expect(ran).toEqual(["build", "verify"]);
+  expect(existsSync(join(playDir(t.f, ref), ".clay-recheck.json"))).toBe(false);
+}, 40_000);

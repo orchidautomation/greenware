@@ -20,7 +20,8 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
   const abs = (p: string) => `/${p}`; // "/abs/path" -> "//abs/path"
   const protectedPaths = [`${root}/clients/**`, `${root}/.greenware/**`, `${root}/factory.yaml`];
   // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
-  const engineOwned = ["state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "feedback/**"].map((x) => `${ctx.dir}/${x}`);
+  // .clay-recheck.json lets the next attempt skip its agent; the engine signs it too, so a planted one is ignored.
+  const engineOwned = ["state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "feedback/**", ".clay-recheck.json"].map((x) => `${ctx.dir}/${x}`);
   return [
     ...STAGE_DISALLOWED_TOOLS,
     ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),
