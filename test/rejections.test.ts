@@ -350,6 +350,10 @@ test("a person who changes their own answer at Gate A gets the new one bound, an
   expect(toResearch.out).toContain("Q9: no such question in this play");
   expect(q1()).toMatchObject({ answer: "US only, 200-2000 employees", answeredBy: "human" });
   expect(q1().history?.at(-1)).toMatchObject({ answer: "US + UK, 100-500 employees", answeredBy: "human" });
+  // The re-run stages take the new answer as the person's own: none of them is flagged for changing it.
+  expect(gw("run", "acme/rej").code).toBe(0);
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(q1().answer).toBe("US only, 200-2000 employees");
 }, 60_000);
 
 test("Clarify's re-run after a re-read keeps what the person answered", async () => {
