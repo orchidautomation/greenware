@@ -46,6 +46,8 @@ const Workflow = z.object({
   createdAt: z.string(),
   publishedSnapshotId: z.string().nullable().default(null),
   versions: z.number().default(0),
+  budgetId: z.string().nullable().default(null),
+  onNodeFailure: z.string().nullable().default(null),
   triggers: z.array(Trigger).default([]),
   nodes: z.array(NodeRec).default([]),
   groups: z.array(z.object({ id: z.string(), name: z.string(), nodeIds: z.array(z.string()) })).default([]),
@@ -786,14 +788,14 @@ export class ClayTwin {
         if (name.length > 255) return bad(invalidOption(key, "--name", name, "--name must be at most 255 characters"));
         if (flag(args, "budget-id") === "") return bad(invalidOption(key, "--budget-id", "", "--budget-id must not be empty"));
         const id = this.id(s, "wf");
-        s.workflows[id] = Workflow.parse({ id, name, createdAt: new Date().toISOString() });
+        s.workflows[id] = Workflow.parse({ id, name, createdAt: new Date().toISOString(), budgetId: flag(args, "budget-id") ?? null });
         const w = s.workflows[id]!;
         return done(ok({ id, name, description: null, publishedSnapshotId: null, url: `https://app.clay.com/workflows/${id}`, createdAt: w.createdAt, creator: { id: "usr_demo" } }));
       }
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, type: w.type, publishedSnapshotId: w.publishedSnapshotId, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, type: w.type, publishedSnapshotId: w.publishedSnapshotId, budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const budget = flag(args, "budget-id");
@@ -807,6 +809,9 @@ export class ClayTwin {
         if ("exitCode" in w) return w;
         const name = flag(args, "name");
         if (name) w.name = name;
+        if (budget !== undefined) w.budgetId = budget;
+        if (parsed!.flags.has("--on-node-failure")) w.onNodeFailure = flag(args, "on-node-failure") ?? null;
+        if (parsed!.flags.has("--clear-on-node-failure")) w.onNodeFailure = null;
         return done(ok({ id: w.id, name: w.name }));
       }
       case "workflows triggers create": {
@@ -830,6 +835,11 @@ export class ClayTwin {
         }
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
         return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ id: t.id, nodeId: t.nodeId, triggerType: t.triggerType, status: t.status, ...t.settings, reactionSettings: { workflowId: w.id } }))) });
+      }
+      case "workflows triggers get": {
+        const trigger = Object.values(s.workflows).flatMap((w) => w.triggers).find((t) => t.id === pos[0]);
+        if (!trigger) return fail(6, "not_found", `No trigger ${pos[0]}`);
+        return ok({ id: trigger.id, workflowNodeId: trigger.nodeId, triggerType: trigger.triggerType, ...trigger.settings });
       }
       case "workflows triggers update": {
         const w = Object.values(s.workflows).find((w) => w.triggers.some((t) => t.id === pos[0]));

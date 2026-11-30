@@ -83,6 +83,7 @@ if (cmd === "audiences" && noun === "fields" && verb === "create") {
 }
 if (cmd === "audiences" && noun === "list") result = {data:[]};
 if (cmd === "audiences" && noun === "create") result = {id:"audseg_" + entityType, name, entityType};
+if (cmd === "audiences" && noun === "get") result = {id:noun, name:"saved", filter:{type:"GroupOp",combinationMode:"And",items:[]}};
 if (cmd === "audiences" && noun === "records") result = {count:0};
 console.log(JSON.stringify({workspace:{id:"ws_demo"},...result}));
 `);

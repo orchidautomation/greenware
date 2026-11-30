@@ -186,9 +186,10 @@ test("spend is metered after every spend command and before the next, even when 
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes");
   const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "twin" as const };
-  const wf = (clayx(["workflows", "create", "--name", "Test workflow"], o).json as { id: string }).id;
-  const trig = clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], o).json as { workflowNodeId: string };
-  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Enrich", tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }], incomingEdges: [{ sourceNode: trig.workflowNodeId }] })], o);
+  const build = { ...o, stage: "build" as const };
+  const wf = (clayx(["workflows", "create", "--name", "Test workflow"], build).json as { id: string }).id;
+  const trig = clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build).json as { workflowNodeId: string };
+  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Enrich", tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }], incomingEdges: [{ sourceNode: trig.workflowNodeId }] })], build);
   const rows = (clayx(["workflows", "test-data", "seed", wf], o).json as { data: { id: string }[] }).data.map((r) => r.id).join(",");
   expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // never followed by runs get
   const first = loadPlay(t.f, play).spend.actualCredits;

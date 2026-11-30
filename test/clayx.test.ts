@@ -466,7 +466,7 @@ describe("help is inert", () => {
     for (const args of forms) {
       const r = clayx(args, twin("research", { play }));
       expect(r.exitCode).toBe(0);
-      expect(r.json).toMatchObject({ command: "clay workflows create", simulated: true, class: "build", thisStageMayRun: false, permittedStages: ["build", "verify"] });
+      expect(r.json).toMatchObject({ command: "clay workflows create", simulated: true, class: "build", thisStageMayRun: false, permittedStages: ["build"] });
     }
     expect((clayx(["workflows", "list"], twin("research")).json as { data: unknown[] }).data).toEqual([]);
     expect(existsSync(join(t.f.root, ".greenware", "twin", "state.json"))).toBe(false);
@@ -510,7 +510,7 @@ describe("help is inert", () => {
       const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
       expect(calls).toContain("workflows create --help");
       // Control: the same answer to the real command is metered.
-      expect(clayx(["workflows", "create", "--name", "Test workflow"], o).exitCode).toBe(0);
+      expect(clayx(["workflows", "create", "--name", "Test workflow"], { ...o, stage: "build" }).exitCode).toBe(0);
       expect(clayx(["workflows", "runs", "get", "run_1"], o).exitCode).toBe(0);
       expect(loadPlay(t.f, play).spend.actualCredits).toBe(50);
     } finally {
@@ -568,10 +568,10 @@ describe("denials are actionable", () => {
       stage: "research",
       class: "build",
       allowedClasses: ["read", "sizing"],
-      permittedStages: ["build", "verify"],
+      permittedStages: ["build"],
       retryable: false,
     });
-    expect(e.details!.hint).toContain("stages that may run it: build, verify");
+    expect(e.details!.hint).toContain("stages that may run it: build");
     const spend = errorOf(clayx(["workflows", "runs", "test", "wf_1"], { factory: t.f, client, stage: "build", mode: "twin" }));
     expect(spend.details).toMatchObject({ class: "spend", permittedStages: ["verify"] });
     expect(spend.details!.hint).toContain("stages that may run it: verify");
