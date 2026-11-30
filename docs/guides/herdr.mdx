@@ -57,7 +57,7 @@ The plugin also has actions for onboarding a client from its domain and for reop
 
 The first time Claude Code starts in a folder, it asks whether you trust it. A stage pane waiting on that prompt would look hung, so Greenware handles it three ways:
 
-- **Trust the factory once:** `gw start` and `gw herdr setup` offer it, and `gw doctor --fix` does it. Every play under the factory then starts without the prompt. Greenware writes the single flag in `~/.claude.json` only on your yes, after a backup to `~/.claude.json.greenware-backup`, keeping every other key.
+- **Trust the factory once:** `gw start`, `gw herdr setup` and `gw init --runner herdr` offer it at a terminal (without one, `gw init` prints how), and `gw doctor --fix` does it. Every play under the factory then starts without the prompt. Greenware writes the single flag in `~/.claude.json` only on your yes, after a backup to `~/.claude.json.greenware-backup`, keeping every other key.
 - **Detection:** if a stage is waiting on the prompt anyway, within about 2 seconds the play says "Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder"". Accepting there covers only that play.
 - **Doctor:** `gw doctor` shows `✗ claude trusts the factory` when stages run in Herdr panes and the folder isn't trusted.
 

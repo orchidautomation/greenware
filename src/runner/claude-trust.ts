@@ -98,3 +98,17 @@ export async function offerTrust(dir: string, ask: (q: string) => Promise<string
     return false;
   }
 }
+
+/** What a factory set up for Herdr stage panes says when nobody can be asked to trust it. */
+export const PANE_TRUST_HINT =
+  "Herdr stage panes stop at Claude Code's \"trust this folder?\" prompt (its cursor starts on \"No, exit\") until a person answers. Trust the whole factory once: gw herdr setup at a terminal asks, or gw doctor --fix does it.";
+
+/**
+ * After a factory is set up to run stages in Herdr panes: offer to trust it when a person can answer (`ask`), or
+ * say how when nobody can. Factories whose stages run headless never show the prompt, so nothing is said.
+ */
+export async function offerPaneTrust(dir: string, runner: string, ask: ((q: string) => Promise<string | null>) | null, log: (l: string) => void): Promise<void> {
+  if (runner !== "herdr" || folderTrusted(dir)) return;
+  if (!ask) return log(PANE_TRUST_HINT);
+  await offerTrust(dir, ask, log);
+}
