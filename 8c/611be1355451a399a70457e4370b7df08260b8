@@ -1,0 +1,27 @@
+src/cli/main.ts
+  s_fac6e06763e69c::t_b935ce3c585419 241
+  s_fac6e06763e69c::t_96f9e0eee860cf 23
+src/core/engine.ts
+  s_fac6e06763e69c::t_b935ce3c585419 847-849
+test/cli.test.ts
+  s_fac6e06763e69c::t_011bf4ce5a1e53 518-523
+test/native-pipelines.test.ts
+  s_fac6e06763e69c::t_25a3d83118e376 84
+  s_fac6e06763e69c::t_011bf4ce5a1e53 178-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "8c611be1355451a399a70457e4370b7df08260b8",
+  "prompts": {},
+  "sessions": {
+    "s_fac6e06763e69c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fe2818c5-7f2d-4501-ab1e-e066af37c7a9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
