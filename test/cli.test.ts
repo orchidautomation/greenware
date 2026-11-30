@@ -420,6 +420,34 @@ test("the factory's gw shim follows the copy of Greenware that runs the factory 
   }
 });
 
+test("gw doctor reports what herdr config check finds, such as a Greenware key another binding disables", () => {
+  twinPlay();
+  const herdr = join(root, "fake-herdr");
+  const run = (configCheck: string) => {
+    writeFileSync(herdr, `#!/bin/sh
+case "$*" in
+  --version) echo "herdr 0.9.4";;
+  "status server") echo "status: running";;
+  "config check") ${configCheck};;
+  *) exit 2;;
+esac
+`, { mode: 0o755 });
+    return gwEnv({ HERDR_BIN_PATH: herdr }, "doctor");
+  };
+  // What Herdr 0.9.x prints when the installer's prefix+a collides with a key bound earlier.
+  const clash = run(`printf 'config: issues found\\nprefix+a: kept keys.command[0].key, disabled keys.command[2].key\\n'; exit 1`);
+  expect(clash.out).toContain("· herdr config");
+  expect(clash.out).toContain("prefix+a: kept keys.command[0].key, disabled keys.command[2].key");
+  expect(clash.out).toContain("herdr config check");
+  const broken = run(`printf 'config: issues found\\nconfig parse error: TOML parse error at line 1, column 9\\n; using defaults\\n'; exit 1`);
+  expect(broken.out).toContain("TOML parse error at line 1");
+  expect(run(`echo "config: ok"`).out).toMatch(/✓ herdr config\s+config.toml ok/);
+  // A Herdr without the subcommand is a note, not a failure.
+  const old = run(`echo "error: unrecognized subcommand 'config'" >&2; exit 2`);
+  expect(old.out).toContain("not checked (this Herdr has no `herdr config check`)");
+  expect(old.out).not.toContain("✗ herdr config");
+});
+
 test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silently)", async () => {
   const { herdrCheck } = await import("../src/cli/doctor.ts");
   const old = herdrCheck("herdr 0.9.3", true);
