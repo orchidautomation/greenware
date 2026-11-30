@@ -1,0 +1,21 @@
+src/runner/claude-trust.ts
+  s_a357dbcc89eb47::t_eaae89b167966a 55-56,72-76
+test/trust.test.ts
+  s_a357dbcc89eb47::t_6e9393f28ac93c 2,99-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "86c1872fc3a5101b53dc063aef9023f4b2ae4f59",
+  "prompts": {},
+  "sessions": {
+    "s_a357dbcc89eb47": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9da334d-6761-4480-ba28-bb23f26ae27c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
