@@ -10,7 +10,7 @@
 - Default: a Find leads trigger (`action_source_scheduled`) running a Clay Search that combines company, people and job criteria; one run per company. It runs the **published** version only.
 - Other sources: save the search as an Audience and use `audience_segment` on entry.
 - Run small first (200–500 records), then raise the limit. The run limit is set explicitly, never inferred from an estimate.
-- No-Audiences path: source `search: <the ICP query>` (Find leads, where enabled) or `csv: search export`; suppression `list: suppression/customers` and `list: suppression/open-opps` (and `list: suppression/existing-accounts` when the CRM already holds part of the market); output `export: deliverables/results.csv` with segment, fit, tier and reasons per account (contacts for T1 in the same export or a second one). A search-sourced row is a data origin, not a `net-new` audience.
+- No-Audiences path: source `search: <the ICP query>` (Find leads, where enabled) or `csv: search export`; suppression `list: suppression/customers` and `list: suppression/open-opps` (and `list: suppression/existing-accounts` when the CRM already holds part of the market); output `export: deliverables/results.csv` with segment, fit, tier and reasons per account (contacts for T1 in the same export or a second one). Keep the search-sourced row on its `search:` origin; never relabel it.
 
 ## Node graph (reference)
 1. Trigger: Find leads (one run per company).
