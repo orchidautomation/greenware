@@ -10,7 +10,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { reportHash, verifyRunEvidence } from "../src/core/verify-evidence.ts";
@@ -232,6 +232,19 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     expect(loadSetup(t.f, ref)!.audienceFilters[key]).toBeDefined();
     expect(clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human")).exitCode).toBe(0);
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/filter of .* no longer matches the cut Gate A approved/);
+    // ORCHID-231: Build may not change a Gate A cut, so the refusal hands the person the command that restores it,
+    // and following it is enough: no Gate B rejection (and no second Build and Verify spend) is needed.
+    let message = "";
+    try {
+      decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("never by Build");
+    const restore = new RegExp(`\`gw clay --client acme audiences update ${id} --filter '([^']+)'\``).exec(message);
+    expect(restore).not.toBeNull();
+    expect(clayx(["audiences", "update", id, "--filter", restore![1]!], opts(ref, "human")).exitCode).toBe(0);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).not.toThrow();
   }, 60_000);
 
   test("a filter changed after Gate B is approved blocks Publish", async () => {
@@ -243,6 +256,10 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("blocked");
     expect(play.statusMessage).toContain("no longer matches the cut Gate A approved");
+    // The next step is the person's restore and a retry, not a Gate B reopen that would send Build to fix what it may not touch.
+    const step = nextStep(t.f, play);
+    expect(step.command).toBe(`gw retry ${refString(ref)}`);
+    expect(step.reason).toContain("no stage may change it back");
   }, 60_000);
 });
 

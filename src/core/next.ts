@@ -315,6 +315,16 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, GATE_A_FILES),
         };
       }
+      // A changed Gate A cut is a person's to restore: Build may not change its filter, so reopening Gate B would loop.
+      if (play.status === "blocked" && play.stage === "publish" && /a Gate A cut changed in Clay after Gate B/.test(msg)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `a Gate A cut's filter changed in Clay (${cut(msg, 200)}); no stage may change it back, so the user restores it with the gw clay command in that message (or reopens Gate A for a new cut), then retries Publish`,
+          review: existing(f, play, GATE_B_FILES),
+        };
+      }
       if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/.test(msg)) {
         return {
           action: "reopen",

@@ -17,7 +17,7 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, GOLIVE_FILE, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, GOLIVE_FILE, onlyCutDrift, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
 
@@ -522,7 +522,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
     const drift = draftDrift(f, play, "publish", snap);
-    if (drift.length) return { ok: false, error: `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve` };
+    if (drift.length) return { ok: false, error: driftError(drift) };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -560,7 +560,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (typeof before === "string") return { ok: false, error: before };
   if (before.publishedSnapshotId === snap.snapshotId) return record(before, null, true);
   const drift = draftDrift(f, play, "publish", snap);
-  if (drift.length) return { ok: false, error: `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve` };
+  if (drift.length) return { ok: false, error: driftError(drift) };
   const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
   if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
@@ -587,4 +587,11 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not the snapshot ${snap.snapshotId} Gate B approved. Nothing was recorded; inspect the workflow in Clay.` };
   }
   return record(after, out?.publishedVersion ?? null, false);
+}
+
+/** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
+function driftError(drift: string[]): string {
+  return onlyCutDrift(drift)
+    ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
+    : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;
 }
