@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { Breakdown, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
@@ -187,6 +188,12 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
   if (!c.clayWorkspaceId) {
     throw new FactoryError(
       `Client ${client} has no Clay workspace pinned, so a play would stop at Build. Run gw client login ${client} (checklist: gw client status ${client})`,
+    );
+  }
+  const doubt = workspaceDoubt(f, c);
+  if (doubt) {
+    throw new FactoryError(
+      `Client ${client}'s pinned Clay workspace ${c.clayWorkspaceId} (${c.clayWorkspaceName}) may not be ${c.name}'s (${doubt}), and nobody has confirmed it. Every stage after Gate A would build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client}`,
     );
   }
   const id = opts.id ?? uniqueId(f, client, playSlug(idea));
