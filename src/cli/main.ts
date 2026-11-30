@@ -17,7 +17,7 @@ import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema, STAGES } from "../core/schemas.ts";
@@ -476,7 +476,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const detach = p.bool("detach");
       if (usingHerdr(f)) {
         // In Herdr each play's viewer pane drives its own engine: make sure every active play has one.
-        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped");
+        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired");
         if (!active.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = [];
         let code = 0;
@@ -493,6 +493,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
         const before = loadPlay(f, ref);
+        assertNotRetired(before, "run");
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");

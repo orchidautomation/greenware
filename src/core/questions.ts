@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { withPlayLease } from "./lease.ts";
@@ -130,6 +130,7 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
 export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean } = {}): QuestionsFile {
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
     if (!q) throw new FactoryError("This play has no questions.");
     const item = q.questions.find((x) => x.id === id);
@@ -166,6 +167,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
 export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
     if (answerWindow(play) !== "clarify") refuseOutsideWindow(play, "the defaults are taken");
     const q = loadQuestions(f, ref);
     if (!q) throw new FactoryError("This play has no questions.");

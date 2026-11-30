@@ -525,3 +525,48 @@ gw action acme/watch-01 --confirm --acknowledge-unowned td_clients_own -- signal
 ```
 
 A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
+
+Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**, so Greenware pauses it right after creating it; if the pause fails, the command exits 2 and names the schedule to pause in Clay. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
+
+Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources. What an action creates (signals, schedules, alerts) is recorded in `resources.json` for the play, and the ledger records every target ID.
+
+A signal's `--input` (inline JSON or a readable file) may name only audiences this play created, or that its approved plan reuses as `existing` (recorded in the signed setup). An audience another play owns is refused; one no play owns needs `--acknowledge-unowned <id>`.
+
+Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an audience or field another play reuses (named in the refusal), including an `existing` audience that play's Gate A recorded. They get the same checks as `gw retire`: they stop while one of the play's workflows is published or has live triggers, or can't be verified. Every action takes the play's run lease and refuses while the play is running. Managed field names cannot be changed this way. Deleting a field also needs `audiences fields segments` (a read you can run yourself with `gw clay`) to come back empty: Clay drops a deleted field's clauses from saved audience filters, so Greenware refuses while any audience uses it, or when the read fails. Prefer hiding it.
+
+### gw retire
+
+```bash
+gw retire acme/watch-01
+gw retire acme/watch-01 --confirm
+```
+
+Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
+
+Confirmation archives the play's audiences, **hides** (rather than deletes) its private fields, and pauses its signals and schedules. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records, including the `existing` audiences those plays' plans reuse. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
+
+The registry lists every kind Greenware creates: audiences, fields, workflows, node groups, signals, schedules, alerts, routines and published functions, each recorded when Clay confirms it (including the ones `gw action` creates). Node groups and alerts stay with their workflow. The CLI can't remove a published function or a routine, so the preview and the final lines list them as still live. If a create timed out or answered something unreadable, the registry holds a pending entry; `gw retire` reads Clay back for the exact name, adopts the single match (or drops the entry when nothing exists) and stops when several match.
+
+**Retire is terminal.** Confirming sets the play to `retired` before the first change in Clay: `gw run`, `retry`, `reopen`, `accept`, `answer` and gate decisions refuse it, `gw show` and `gw status` show `retired`, and Herdr stops driving it. A failed or interrupted cleanup resumes with `gw retire <play> --confirm` again: resources already archived, hidden, paused or deleted are marked in the registry and skipped, and a resource Clay no longer has counts as done.
+
+Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Once you've checked the result in Clay, start a new play if you need to build with those resources again.
+
+## Herdr
+
+With `runner: herdr`, every client is a workspace, every play a tab and every stage a live Claude Code pane. See [Herdr](/guides/herdr).
+
+| Command | What it does |
+| --- | --- |
+| `gw herdr setup` | Check Herdr, link the Greenware plugin, install the Factory view, set `runner: herdr`, offer to trust the factory folder |
+| `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
+| `gw herdr inbox` | The questions popup |
+| `gw herdr gates` | The gates popup |
+| `gw herdr idea` | The new-idea popup |
+| `gw herdr client` | The onboard-a-client popup |
+| `gw herdr doctor` | What Greenware sees in Herdr: binary, session, server, socket, plugin, each play's tab |
+
+`gw herdr view` and `gw herdr open-pane` are hooks the plugin itself calls.
+
+## Environment
+
+`GW_HOME` (factory root), `GW_RUNNER`, `GW_CLAY=twin`, `GW_SCENARIO`, `GW_CLIENT` (the client `gw clay` runs for), `GW_DEBUG=1` (stack traces for internal errors). The full list is in [Configuration](/reference/configuration#environment-variables).

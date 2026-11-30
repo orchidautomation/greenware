@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -194,6 +194,7 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
+  assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate} (stage ${state.stage}, status ${state.status})`);
@@ -410,6 +411,7 @@ export function reopenGate(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comme
 function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
+  assertNotRetired(state, "be reopened");
   if (state.deliverable !== "workflow" && d.approve) throw new FactoryError("Native deliverables need an explicit approval of the revised contract.");
   const order = pipelineFor(state.deliverable).map((s) => s.id);
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
@@ -462,6 +464,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
 export function correctReading(f: Factory, ref: PlayRef, correction: string): void {
   withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
     const atClarify = play.stage === "clarify" && play.status === "waiting_human";
     const atGateA = play.stage === "gate_a" && play.status === "gate";
     if (!atClarify && !atGateA) {

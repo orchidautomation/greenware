@@ -111,6 +111,12 @@ export function loadPlay(f: Factory, ref: PlayRef): PlayState {
   return state;
 }
 
+/** Retirement is terminal: a retired play refuses to run, retry, reopen, accept or take a gate decision. */
+export function assertNotRetired(play: PlayState, doing: string): void {
+  if (play.status !== "retired") return;
+  throw new FactoryError(`${refString(play)} is retired: its Clay resources were cleaned up, so it can't ${doing}. Start a new play (gw idea ${play.client} "<idea>"); gw retire ${refString(play)} --confirm finishes any cleanup still pending.`);
+}
+
 export function savePlay(f: Factory, state: PlayState): PlayState {
   const next = PlayState.parse({ ...state, updatedAt: nowIso() });
   writeJson(join(playDir(f, state), "state.json"), signRecord(f.root, next as unknown as Record<string, unknown>));

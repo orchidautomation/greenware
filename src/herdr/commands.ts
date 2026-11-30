@@ -148,7 +148,7 @@ export async function herdrCommand(f: Factory, sub: string, args: string[]): Pro
       // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening
       // Herdr is all it takes to see and drive your plays.
       if (h.available()) {
-        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped")) {
+        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired")) {
           try {
             ensurePlayTab(f, h, p);
           } catch {

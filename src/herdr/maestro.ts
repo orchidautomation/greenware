@@ -130,6 +130,8 @@ export function maestroMessage(f: Factory, play: PlayState, openCount: number): 
     }
     case "stopped":
       return { key: at, text: `[greenware] ${ref} is stopped: ${play.statusMessage ?? "stopped by the user"}. Nothing runs until the user asks to resume. ${renderNext(nextStep(f, play))}` };
+    case "retired":
+      return { key: at, text: `[greenware] ${ref} is retired: its Clay resources were cleaned up. Nothing resumes it; start a new play for any further work.` };
     case "done":
       return { key: at, text: `[greenware] ${ref} is done. Summarise what was published and anything the user should check.` };
     default:

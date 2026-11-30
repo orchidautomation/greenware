@@ -27,6 +27,7 @@ function setup(workspaceId = "ws_demo") {
   ].join("\n"));
   const ref = createPlay(t.f, "acme", "Monitor a company", { id: "watch" });
   addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: "wf_demo", name: "Watch", stage: "build", play: refString(ref), createdAt: "2026-01-01" });
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "audience", id: "audseg_demo", name: "[GREENWARE] Watch", stage: "gate_a", play: refString(ref), createdAt: "2026-01-01" });
   return ref;
 }
 
@@ -62,7 +63,7 @@ test("a person separately confirms each supported action; no agent or Publish ca
 test("an unverified or non-paused signal response is a failed action, not a create to retry", () => {
   const ref = setup();
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, '"signals create") echo \'{"id":"td_demo","runStatus":"Active"}\';;');
-  const r = runPersonAction(t.f, ref, ["signals", "create", "--type", "News", "--input", "signal.json"], true);
+  const r = runPersonAction(t.f, ref, ["signals", "create", "--type", "News", "--input", "{}"], true);
   expect(r.exitCode).toBe(2);
   expect(r.stderr).toContain("Do not retry");
   expect(readEvents(t.f, ref).at(-1)?.data.exitCode).toBe(2);
