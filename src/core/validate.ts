@@ -188,25 +188,77 @@ export function audienceOrigin(cell: string): (typeof AUDIENCE_ORIGINS)[number] 
   return word === "existing" ? "existing" : word === "new" ? "new" : "net-new";
 }
 
+/** The stated reason a net-new row must carry (prompts/stages/plan.md): presence is checked, not wording. */
+export const NET_NEW_REASON = "why not CRM:";
+const NET_NEW_REASON_FIELD = /\bwhy not (?:in )?(?:the )?CRM\s*:\s*\S/i;
+
+/** The cells of a `## Audiences` table row; markdown escapes a literal pipe inside a cell as "\\|". */
+function audienceCells(row: string): string[] {
+  return row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+
+/** The data rows of a `## Audiences` section (no header or divider). */
+function audienceRows(body: string): string[] {
+  return body.split("\n").filter((l) => /^\|/.test(l.trim()) && !/^\|\s*-/.test(l.trim()) && !/^\|\s*role\s*\|/i.test(l.trim()));
+}
+
+/** The data-plan origin kind an Origin cell leads with (csv, webhook, …), or null. */
+function dataOrigin(cell: string): (typeof NO_AUDIENCE_ORIGINS)[number] | null {
+  const kind = /^[\s`*_]*([a-z-]+)/i.exec(cell)?.[1]?.toLowerCase() ?? "";
+  return NO_AUDIENCE_ORIGINS.includes(kind as (typeof NO_AUDIENCE_ORIGINS)[number]) ? (kind as (typeof NO_AUDIENCE_ORIGINS)[number]) : null;
+}
+
+/**
+ * True when the client's snapshot shows at least one saved Audiences segment. False with no snapshot, an
+ * unreadable one, or one that lists none (a workspace that was never researched, or whose Audiences are empty).
+ */
+function hasSavedSegments(dir: string): boolean {
+  try {
+    const w = JSON.parse(readFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), "utf8")) as { audiences?: Record<string, unknown[]> };
+    return Object.values(w.audiences ?? {}).some((a) => Array.isArray(a) && a.length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when the play's `## Audiences` table describes its data (csv, webhook, schedule, search, list, export or
+ * table origins, knowledge 01 §1.3a) rather than Audiences: always when the client's plan lacks Audiences, and,
+ * when the workspace has no saved segment (or no snapshot), whenever every row leads with a data origin and not
+ * every one is a `table:` source (valid on either plan). A client
+ * with saved segments keeps the Audiences vocabulary.
+ */
+export function planDescribesData(dir: string): boolean {
+  if (audiencesUnavailable(dir)) return true;
+  if (hasSavedSegments(dir)) return false;
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan)) return false;
+  const rows = audienceRows(section(readFileSync(plan, "utf8"), "## Audiences"));
+  const kinds = rows.map((r) => dataOrigin(audienceCells(r)[2] ?? ""));
+  // A `table: t_ID` source is valid on either plan, so it never decides the vocabulary on its own.
+  return kinds.every((k) => k !== null) && kinds.some((k) => k !== "table");
+}
+
 /**
  * Plans declare the audiences they run on in `## Audiences`: role, audience, origin, expected count.
  * Existing audiences (audseg_ ids) must exist in the client's workspace snapshot; a net-new origin (Clay
- * Search) must say why the CRM doesn't already hold the cut.
+ * Search) states why the CRM doesn't already hold the cut (`why not CRM: …`).
  */
 function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return;
   const body = section(readFileSync(plan, "utf8"), "## Audiences");
   if (!body) return; // the heading check reports a missing section
-  const rows = body.split("\n").filter((l) => /^\|/.test(l.trim()) && !/^\|\s*-/.test(l.trim()) && !/^\|\s*role\s*\|/i.test(l.trim()));
+  const rows = audienceRows(body);
   if (!rows.length) {
     errors.push('plan.md "## Audiences" needs a table: Role | Audience | Origin | Expected count');
     return;
   }
-  if (audiencesUnavailable(dir)) {
+  if (planDescribesData(dir)) {
     checkDataPlan(dir, rows, errors);
     return;
   }
+  const segments = hasSavedSegments(dir);
   let known: Set<string> | null = null;
   const ws = join(dir, ".greenware", "context", "client", "workspace.json");
   if (existsSync(ws)) {
@@ -224,8 +276,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
   }
   if (!rows.some((r) => /\|\s*source\s*\|/i.test(r))) errors.push('plan.md "## Audiences" has no source audience (what the workflow runs on)');
   for (const row of rows) {
-    // Markdown escapes a literal pipe inside a cell as "\\|".
-    const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
+    const cells = audienceCells(row);
     const [rawRole = "", audience = "", origin = ""] = cells;
     const role = rawRole.toLowerCase();
     if (!AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number])) {
@@ -238,8 +289,10 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     // The Origin cell leads with its kind; the rest is free prose ("saved in Research", "no Clay Search needed").
     if (/^table\b/i.test(origin)) continue;
     const kind = audienceOrigin(origin);
+    // With no saved segment the table may describe data instead, but only as a whole: say so.
+    const alternative = segments ? "" : `; with no saved segment in this workspace, the table may instead describe the play's data, with every row's origin starting ${NO_AUDIENCE_ORIGINS.join(", ")}`;
     if (!kind) {
-      errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
+      errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")${alternative}`);
     } else if (kind === "new" && prereqs) {
       const name = audience.replace(/^`|`$/g, "");
       const entry = prereqs.audiences.find((a) => a.name === name);
@@ -248,8 +301,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
       }
     } else if (kind === "existing" && !ids.length) {
       errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id (audseg_…) in its Audience cell; Gate A reads it back and counts it`);
-    } else if (kind === "net-new" && !/because|why|not in|no crm|isn't in|doesn't/i.test(cells.slice(2).join(" "))) {
-      errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a reason the CRM doesn't already hold it (Audiences → Search escalation)`);
+    } else if (kind === "net-new" && !cells.slice(1).some((c) => NET_NEW_REASON_FIELD.test(c))) {
+      errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
     }
   }
 }
@@ -260,29 +313,33 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
  * `[GREENWARE] suppress: <name>` code node), and the run export it writes results to.
  */
 function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
-  const cellsOf = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim().replace(/\\\|/g, "|"));
+  // Why the table can't name audiences: the client's Clay plan lacks them, or the play chose to describe its data.
+  const why = audiencesUnavailable(dir) ? "this client's Clay plan doesn't include" : "this plan's data table (no saved segment in the workspace) doesn't use";
   let source = false;
   let exported = false;
   for (const row of rows) {
-    const [role = "", what = "", origin = ""] = cellsOf(row);
+    const [role = "", what = "", origin = ""] = audienceCells(row);
     const r = role.toLowerCase();
-    const kind = /^[\s`*_]*([a-z-]+)/i.exec(origin)?.[1]?.toLowerCase() ?? "";
+    const kind = dataOrigin(origin);
     if (!NO_AUDIENCE_ROLES.includes(r as (typeof NO_AUDIENCE_ROLES)[number])) {
-      errors.push(`plan.md "## Audiences": role "${role}" needs Audiences, which this client's plan doesn't include; use ${NO_AUDIENCE_ROLES.join(", ")}`);
+      errors.push(`plan.md "## Audiences": role "${role}" needs Audiences, which ${why}; use ${NO_AUDIENCE_ROLES.join(", ")}`);
       continue;
     }
-    if (!NO_AUDIENCE_ORIGINS.includes(kind as (typeof NO_AUDIENCE_ORIGINS)[number])) {
+    if (!kind) {
       errors.push(`plan.md "## Audiences": without Audiences, the origin of "${what}" must start with ${NO_AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
       continue;
     }
-    if (/audseg_/.test(what)) errors.push(`plan.md "## Audiences": "${what}" is an audience, which this client's plan can't read`);
+    if (/audseg_/.test(what)) errors.push(`plan.md "## Audiences": "${what}" is an audience, which ${why}`);
     if (r === "source") source = true;
     if (r === "output" && kind === "export") exported = true;
     if (r === "suppression") {
+      // A suppression set the trigger delivers (a webhook payload field or a CSV) is the play's own input.
+      if (kind === "webhook" || kind === "csv") continue;
       // A list the client hasn't saved yet is not a flaw in the plan: the engine stops the play for a person
       // to save it (planSuppressionLists), with no agent retry. Here only the form is checked.
-      if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression)`);
-      else if (!SUPPRESSION_REF.test(what)) errors.push(`plan.md "## Audiences": suppression "${what}" must name its list as suppression/<name>`);
+      if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression) or delivered with the records (origin webhook or csv)`);
+      // planSuppressionLists reads the whole row, so the name may sit in the Audience or the Origin cell.
+      else if (!SUPPRESSION_REF.test(`${what} ${origin}`)) errors.push(`plan.md "## Audiences": suppression "${what}" must name its list as suppression/<name>`);
     }
   }
   if (!source) errors.push('plan.md "## Audiences" has no source (what the workflow runs on: csv, webhook, schedule or search)');
@@ -290,8 +347,8 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
   const prereqs = join(dir, "prereqs.json");
   try {
     const p = JSON.parse(readFileSync(prereqs, "utf8")) as { audiences?: unknown[]; fields?: unknown[] };
-    if (p.audiences?.length) errors.push("prereqs.json: lists audiences, which this client's Clay plan can't create; leave audiences empty");
-    if (p.fields?.length) errors.push("prereqs.json: lists Audiences fields, which this client's Clay plan can't create; leave fields empty");
+    if (p.audiences?.length) errors.push(`prereqs.json: lists audiences, which ${why}; leave audiences empty`);
+    if (p.fields?.length) errors.push(`prereqs.json: lists Audiences fields, which ${why}; leave fields empty`);
   } catch {
     /* the schema check reports a missing or broken prereqs.json */
   }
@@ -486,7 +543,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkHeadings(dir, "build.md", errors);
       const b = checkJson(dir, "build.json", BuildRecord, errors);
       if (b && kind === "workflow") {
-        if (audiencesUnavailable(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
+        if (planDescribesData(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
           errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
         }
         const prereqs = existsSync(join(dir, "prereqs.json")) ? checkJson(dir, "prereqs.json", Prereqs, errors) : null;
