@@ -63,6 +63,7 @@ test("gw retire previews the play's IDs, then archives and hides exactly the pri
   expect(cli(["action", "watch", "--", "signals", "pause", "td_demo", "--confirm"]).stderr.toString()).toContain("pass --confirm");
   const action = cli(["action", "watch", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", JSON.stringify({ segmentIds: [privateAudience], entityType: "CONTACT" })]);
   expect(action.exitCode).toBe(0);
+  const signalId = (JSON.parse(action.stdout.toString()) as { id: string }).id;
   expect(JSON.parse(action.stdout.toString())).toMatchObject({ runStatus: "Paused" });
   const preview = cli(["retire", "watch"]);
   expect(preview.exitCode).toBe(0);
@@ -80,7 +81,7 @@ test("gw retire previews the play's IDs, then archives and hides exactly the pri
   expect(result.stdout.toString()).toContain("3 action(s)");
   expect(writes()).toHaveLength(4);
   expect(readEvents(f, play).at(-1)?.data.retirement).toMatchObject({ actions: expect.arrayContaining([
-    ["audiences", "archive", privateAudience], ["audiences", "fields", "update", privateField, "--entity-type", "companies", "--hidden", "true"], ["signals", "pause", "td_twin_demo"],
+    ["audiences", "archive", privateAudience], ["audiences", "fields", "update", privateField, "--entity-type", "companies", "--hidden", "true"], ["signals", "pause", signalId],
   ]) });
   const human = { ...opts, stage: "human" as const };
   const fields = clayx(["audiences", "fields", "list", "--entity-type", "companies", "--include-system"], human).json as { data: unknown[] };
