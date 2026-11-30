@@ -45,17 +45,20 @@ export interface CreditEstimate {
 const round = (n: number) => Math.round(n * 10) / 10;
 
 export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
-  const maxFanout = currentApproval(f, ref, "A")?.maxFanout ?? null;
-  const worst = (total: number | null, atLeast: boolean) => (atLeast && maxFanout !== null && total !== null ? round(total * maxFanout) : null);
+  // The signed Gate A approval is only read when the graph fans out: the board asks for every play every second.
+  const fanOut = (total: number | null, atLeast: boolean) => {
+    const maxFanout = atLeast ? (currentApproval(f, ref, "A")?.maxFanout ?? null) : null;
+    return { maxFanout, worstCase: maxFanout !== null && total !== null ? round(total * maxFanout) : null };
+  };
   const snap = snapshotOf(f, ref)?.estimatedCredits;
   if (snap) {
     const total = snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null;
-    return { source: "draft", data: snap.data, action: snap.action, total, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null, maxFanout, worstCase: worst(total, snap.hasFanOut) };
+    return { source: "draft", data: snap.data, action: snap.action, total, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null, ...fanOut(total, snap.hasFanOut) };
   }
   const plan = planEstimate(f, ref);
   if (!plan) return null;
   const atLeast = planFansOut(f, ref);
-  return { source: "plan", data: null, action: null, total: plan.perRun, atLeast, perMonth: plan.perMonth, maxFanout, worstCase: worst(plan.perRun, atLeast) };
+  return { source: "plan", data: null, action: null, total: plan.perRun, atLeast, perMonth: plan.perMonth, ...fanOut(plan.perRun, atLeast) };
 }
 
 /** `~18/run (7 data + 11 action)`, `at least ~18/run (… per-item floor)` or `~320/run planned`; "?" for an unknown part. */
