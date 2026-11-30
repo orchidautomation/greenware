@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
@@ -71,6 +71,29 @@ function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { st
   return entry?.play ? { state: "other", play: entry.play } : { state: "unowned" };
 }
 
+const AUDIENCE_KEY = /^(segment|audience)Ids?$/i;
+
+/** Every audience id a signal's input names (`segmentIds`, `audienceIds`, … at any depth); null when the input can't be read. */
+function inputAudienceIds(args: string[], from: number): string[] | null {
+  const at = args.findIndex((a, i) => i >= from && (a === "--input" || a.startsWith("--input=")));
+  if (at < 0) return [];
+  const raw = (args[at]!.startsWith("--input=") ? args[at]!.slice(8) : args[at + 1] ?? "").trim();
+  let body: unknown;
+  try {
+    body = JSON.parse(/^[{[]/.test(raw) ? raw : readFileSync(raw, "utf8"));
+  } catch {
+    return null;
+  }
+  const ids: string[] = [];
+  const walk = (node: unknown, key = ""): void => {
+    if (typeof node === "string" && AUDIENCE_KEY.test(key)) ids.push(node);
+    else if (Array.isArray(node)) for (const x of node) walk(x, key);
+    else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) walk(v, k);
+  };
+  walk(body);
+  return ids;
+}
+
 export function personActionDenial(f: Factory, ref: PlayRef, path: string[], args: string[], acknowledged: readonly string[] = []): string | null {
   const command = path.join(" ");
   if (!(command in PERSON_ACTIONS) || args.includes("--") || !path.every((word, i) => args[i] === word)) {
@@ -78,6 +101,23 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
   }
   if (command === "signals create" && args.some((a) => a.split("=")[0] === "--activate")) {
     return "new signals must start paused; omit --activate and confirm a separate signals resume after review";
+  }
+  if (command === "signals create" || command === "signals update") {
+    const ids = inputAudienceIds(args, path.length);
+    if (!ids) return "Cannot read the signal's --input to check which audiences it watches; pass inline JSON or a readable file.";
+    const mine = new Set<string>();
+    const setup = loadSetup(f, ref);
+    for (const id of [...Object.values(setup?.audiences ?? {}), ...(setup?.existingAudiences ?? [])]) mine.add(id);
+    const registry = loadResources(f, loadClient(f, ref.client)).filter((r) => r.kind === "audience" && !r.pending);
+    for (const r of registry) if (r.play === refString(ref)) mine.add(r.id);
+    for (const id of ids) {
+      if (mine.has(id)) continue;
+      const owner = registry.find((r) => r.id === id)?.play;
+      if (owner) return `Refusing ${command}: its --input watches audience ${id}, which belongs to ${owner}, not ${refString(ref)}.`;
+      if (!acknowledged.includes(id)) {
+        return `Refusing ${command}: its --input watches audience ${id}, which isn't one this play created or its approved plan reuses as existing. If you checked in Clay that it is the client's and you mean to watch it, repeat with --acknowledge-unowned ${id}.`;
+      }
+    }
   }
   const target = actionTarget(path, args);
   if (!target) return null;

@@ -10,6 +10,7 @@ export const STATUS_GLYPH: Record<PlayStatus, string> = {
   blocked: "⊘",
   done: "✓",
   stopped: "■",
+  retired: "✕",
 };
 
 /** One row per play, one column per stage: the plain-text board (the OpenTUI board renders the same model). */
@@ -19,6 +20,7 @@ export function stageCells(play: PlayState): string[] {
   return PIPELINE.map((s, i) => {
     if (!route.some((p) => p.id === s.id)) return "–";
     if (play.status === "done") return "✓";
+    if (play.status === "retired") return "✕";
     if (i < idx) return "✓";
     if (i === idx) return STATUS_GLYPH[play.status];
     return " ";

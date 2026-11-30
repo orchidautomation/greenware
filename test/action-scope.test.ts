@@ -140,16 +140,16 @@ test("a schedule that can't be paused is reported as active and still recorded",
   expect(noId.exitCode).toBe(2);
 });
 
-test("retire lists the signals, schedules and alerts a play created instead of failing on them", () => {
+test("retire previews pausing the play's signals and pausing its schedules, and keeps its alerts with their workflow", () => {
   const { f, play, own } = setup();
   setStatus(f, play, "stopped", "done");
   own("signal", "td_a", play);
   own("schedule", "sch_a", play);
   own("alert", "war_a", play, { workflowId: "wf_a" });
   const lines = retirePlay(f, play, false).join("\n");
-  expect(lines).toContain("signal td_a");
-  expect(lines).toContain("schedule sch_a");
-  expect(lines).toContain("alert war_a on workflow wf_a");
+  expect(lines).toContain("Pause signal td_a");
+  expect(lines).toContain("Pause schedule sch_a");
+  expect(lines).toContain("Keep alert war_a (war_a) with its workflow wf_a");
 });
 
 const published = `"workflows get") echo '{"id":"wf_mine","publishedSnapshotId":"snap_live"}';;`;
