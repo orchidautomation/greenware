@@ -77,11 +77,17 @@ test("calls whose run count is unbounded are refused, and a bounded one is price
   refused(["workflows", "runs", "test", d.wf, "--trigger", "trg_1"]);
   refused(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1"]);
   refused(["workflows", "runs", "rerun", d.wf]);
+  // ORCHID-231: Clay's --limit bounds only audience members, not a Find leads or CSV source trigger; --replay
+  // re-runs every record a source found; --live runs the published version, which the draft's estimate doesn't price.
+  refused(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "2"]);
+  refused(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "1", "--replay"]);
+  refused(["workflows", "runs", "test", d.wf, "--inputs", "{}", "--live"]);
+  refused(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1", "--live"]);
   expect(d.runCount()).toBe(0);
-  const bounded = clayx(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "2"], verify);
+  const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify);
   expect(errorOf(bounded).code).toBe("twin_unsupported");
   t.f.config.maxCreditsPerPlay = d.perRun;
-  expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
+  expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
 });
 
 test("unfinished runs count at their estimate, so a second call can't start before the first settles (GREE-16 failure r1)", () => {
