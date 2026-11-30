@@ -150,3 +150,47 @@ esac
     rmSync(home, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a read-only Herdr config.toml is left alone: the installer says so, doesn't claim keys, and finishes (twice)", () => {
+  const home = mkdtempSync(join(tmpdir(), "gw-install-ro-"));
+  try {
+    const bin = join(home, "bin");
+    const cfgDir = join(home, "xdg", "herdr");
+    const cfg = join(cfgDir, "config.toml");
+    const tarball = join(home, "greenware.tar.gz");
+    mkdirSync(bin);
+    mkdirSync(cfgDir, { recursive: true });
+    expect(Bun.spawnSync(["tar", "-czf", tarball, "-C", join(root, ".."), ...["src", "package.json", "bun.lock"].map((file) => join(basename(root), file))]).exitCode).toBe(0);
+    writeFileSync(join(bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 }); // installed; plugin link "succeeds"
+    writeFileSync(cfg, '[ui]\ntheme = "mine"\n', { mode: 0o444 });
+    const env = {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH}`,
+      XDG_CONFIG_HOME: join(home, "xdg"),
+      BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"),
+      GREENWARE_STATE_DIR: join(home, "state"),
+      GREENWARE_TARBALL: tarball,
+      GREENWARE_HOME: join(home, "app"),
+      GREENWARE_BIN: bin,
+      GREENWARE_NO_PROFILE: "1",
+      GREENWARE_NO_START: "1",
+      GREENWARE_SKIP_CLAUDE: "1",
+      GREENWARE_SKIP_CLAY: "1",
+      GW_NO_UPDATE_CHECK: "1",
+    };
+    for (const run of ["first", "again"]) {
+      const r = Bun.spawnSync(["sh", install], { cwd: home, env, stdin: "ignore" });
+      const out = r.stdout.toString() + r.stderr.toString();
+      expect(r.exitCode, `${run}: ${out}`).toBe(0);
+      expect(out).toContain(`Can't edit ${cfg}`);
+      expect(out).not.toContain("✓ Herdr keys");
+      expect(out).not.toContain("Permission denied");
+      expect(out).toContain("Update later with: gw update"); // got past the Herdr step to the end
+    }
+    expect(readFileSync(cfg, "utf8")).toBe('[ui]\ntheme = "mine"\n');
+    expect(existsSync(`${cfg}.bak-greenware`)).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60_000);

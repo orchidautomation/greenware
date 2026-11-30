@@ -143,7 +143,11 @@ else
     note "Couldn't link the Herdr plugin (is Herdr running?). Later: herdr plugin link $DEST/herdr-plugin"
   fi
   cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
-  if [ -f "$cfg" ] && grep -q 'greenware\.' "$cfg"; then :
+  # A config we can't read and write (dotfiles kept read-only, another owner) is left alone: the keys are
+  # optional, so the install goes on to Clay setup instead of stopping at a cp or >> under set -e.
+  if [ -e "$cfg" ] && { [ ! -r "$cfg" ] || [ ! -w "$cfg" ]; }; then
+    note "Can't edit $cfg (it isn't readable and writable), so Greenware's Herdr keys weren't added. Fix its permissions and run this again, or add the keys by hand (gw herdr setup prints them)."
+  elif [ -f "$cfg" ] && grep -q 'greenware\.' "$cfg"; then :
   else
     mkdir -p "$(dirname "$cfg")"
     [ -f "$cfg" ] && cp "$cfg" "$cfg.bak-greenware"
