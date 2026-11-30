@@ -1012,21 +1012,34 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
     if (plan.runs > 0) {
+      // A fan-out graph's estimate is a per-item floor. Only the person's own maximum (--max-fanout at Gate A, signed into the approval) turns it into a price: floor × that maximum.
+      const maxFanout = currentApproval(o.factory, o.play, "A")?.maxFanout;
+      let fanOutFloor = false;
+      let fanOutPriced = false;
       const price = (node?: string) => {
         const response = workflowId ? exec(["workflows", "estimate-credits", workflowId, ...(node ? ["--node", node] : [])], o, METER_CALL_TIMEOUT_MS) : undefined;
         const priced = (parseJson(response?.stdout ?? "") as { estimatedCredits?: { data?: number | null; action?: number | null; hasFanOut?: boolean } } | undefined)?.estimatedCredits;
-        if (response?.exitCode !== 0 || typeof priced?.data !== "number" || !Number.isFinite(priced.data) || priced.hasFanOut ||
+        if (response?.exitCode !== 0 || typeof priced?.data !== "number" || !Number.isFinite(priced.data) ||
           !((priced.action === null || priced.action === undefined || typeof priced.action === "number") && Number.isFinite(priced.action ?? 0))) return undefined;
-        return Math.max(0, priced.data + (priced.action ?? 0));
+        if (priced.hasFanOut && !maxFanout) {
+          fanOutFloor = true;
+          return undefined;
+        }
+        fanOutPriced ||= !!priced.hasFanOut;
+        return Math.max(0, priced.data + (priced.action ?? 0)) * (priced.hasFanOut ? maxFanout! : 1);
       };
       const perRun = price(plan.node);
       const openRun = open > 0 ? (plan.node ? price() : perRun) : 0;
       if (perRun === undefined || openRun === undefined) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_unverifiable", buildTest
           ? "the single-node estimate is unknown or above Build's remaining credits"
-          : "Clay could not price this call (the estimate is missing, or is only a per-item floor because the graph fans out), so it can't be checked against the credit ceiling", {
+          : fanOutFloor
+            ? "this graph fans out, so Clay's estimate is only a per-item floor, and no maximum fan-out was approved at Gate A to price it against the credit ceiling"
+            : "Clay could not price this call (the estimate is missing), so it can't be checked against the credit ceiling", {
           retryable: false,
-          hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor" : "do not retry; record what is untested in your artifact. A person tests this workflow in Clay or raises the ceiling knowingly",
+          hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor" : fanOutFloor
+            ? "do not retry; record what is untested in your artifact. A person who knows the most items one input fans out to can reopen Gate A and approve with --max-fanout N, which prices each run at floor × N against the ceiling"
+            : "do not retry; record what is untested in your artifact. A person tests this workflow in Clay or raises the ceiling knowingly",
         });
       }
       const room = cap - p.spend.actualCredits - open * openRun;
@@ -1035,7 +1048,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       if (cost > remaining) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_would_exceed",
           buildTest ? `the single-node estimate is unknown or above Build's remaining ${remaining} credits`
-            : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"} at about ${perRun} credits each (${cost} in all), but only ${Math.max(0, remaining)} of the play's ${cap} credits are left${open ? ` after counting ${open} unfinished run${open === 1 ? "" : "s"} at their estimate` : ""}`, {
+            : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"} at about ${perRun} credits each${fanOutPriced ? ` (the fan-out floor × the ${maxFanout} a person approved at Gate A)` : ""} (${cost} in all), but only ${Math.max(0, remaining)} of the play's ${cap} credits are left${open ? ` after counting ${open} unfinished run${open === 1 ? "" : "s"} at their estimate` : ""}`, {
           retryable: !buildTest && plan.runs > 1,
           hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor"
             : "run fewer rows, or stop and record what is untested in your artifact; a person may raise maxCreditsPerPlay in the factory config",

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
+import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -58,6 +59,14 @@ test("the board renders plays × stages, and approving a gate with `a` advances 
   s.mockInput.pressKey("a");
   await Bun.sleep(80);
   await s.renderOnce();
+  // One key never approves: the confirm step shows what is being approved and waits for the word.
+  expect(loadPlay(t.f, p).stage).toBe("gate_a");
+  expect(s.captureCharFrame()).toContain("Type approve to confirm");
+  await s.mockInput.typeText("approve");
+  await s.renderOnce();
+  s.mockInput.pressEnter();
+  await Bun.sleep(80);
+  await s.renderOnce();
   frame = s.captureCharFrame();
   expect(loadPlay(t.f, p).stage).toBe("build");
   expect(kicked).toEqual(["acme/lookalikes-01"]);
@@ -96,4 +105,38 @@ test("detail tabs: the graph renders as box drawing and the contract shows verdi
   expect(contract[0]!.text).toStartWith("· A1");
   expect(graphAscii("flowchart LR\n A --> B")).toContain("A");
   expect(graphAscii("flowchart TD\n A --> B")).not.toContain("\x1b"); // regression: ANSI codes leaked into a real terminal
+});
+
+test("one key never approves: a wrong word or escape leaves the gate open, and the Review tab shows the engine's verdicts (GREE-14 #13)", async () => {
+  t = tempFactory({ gold: true });
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
+  await advance(t.f, p, { runner });
+  acceptAllDefaults(t.f, p);
+  await advance(t.f, p, { runner });
+  decideGate(t.f, p, { gate: "A", decision: "approved" });
+  await advance(t.f, p, { runner });
+  expect(loadPlay(t.f, p).stage).toBe("gate_b");
+  const kicked: string[] = [];
+  const s = await render(kicked);
+  s.mockInput.pressKey("a");
+  await Bun.sleep(60);
+  await s.renderOnce();
+  const frame = s.captureCharFrame();
+  expect(frame).toContain("Type approve to confirm");
+  expect(frame).toContain("Verification (verification.json)");
+  expect(frame).toContain("passed");
+  await s.mockInput.typeText("yes");
+  s.mockInput.pressEnter();
+  await Bun.sleep(60);
+  await s.renderOnce();
+  expect(loadPlay(t.f, p).stage).toBe("gate_b");
+  s.mockInput.pressKey("a");
+  await Bun.sleep(60);
+  s.mockInput.pressKey("escape");
+  await Bun.sleep(60);
+  await s.renderOnce();
+  expect(loadPlay(t.f, p).stage).toBe("gate_b");
+  expect(kicked).toEqual([]);
+  const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");
+  expect(lines).toContain("Audit (audit.json)");
 });
