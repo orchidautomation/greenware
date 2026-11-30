@@ -1,0 +1,28 @@
+src/runner/claude-trust.ts
+  s_a357dbcc89eb47::t_964bb0a96420d0 101-114
+src/cli/main.ts
+  s_a357dbcc89eb47::t_964bb0a96420d0 463-473
+test/trust.test.ts
+  s_a357dbcc89eb47::t_964bb0a96420d0 9,79-97
+test/cli.test.ts
+  s_a357dbcc89eb47::t_b5e25052fc044e 449
+  s_a357dbcc89eb47::t_68b838f5190048 445-448,450-454
+docs/guides/herdr.mdx
+  ai_agent 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cb073f519d9dd49842c0a4d9783eea264621f978",
+  "prompts": {},
+  "sessions": {
+    "s_a357dbcc89eb47": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9da334d-6761-4480-ba28-bb23f26ae27c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
