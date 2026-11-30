@@ -18,6 +18,7 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, GOLIVE_FILE, goLiveDiff, readDraftFreeze } from "./freeze.ts";
+import { planEstimate } from "./credits.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -440,14 +441,7 @@ ${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): stil
 }
 
 
-/** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
-export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
-  const path = join(playDir(f, ref), "plan.md");
-  const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
-  const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
-  if (!totals || !totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
-  return { perRun: Number(totals[1]), perMonth: Number(totals[2]) };
-}
+export { planEstimate } from "./credits.ts";
 
 /**
  * Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero.
@@ -464,8 +458,10 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
     if (needed <= cap) return null;
     return `Warning: the plan estimates ${estimate.perRun} credits/run and Verify must test at least ${rows} real rows per assertion (about ${needed} credits), above this factory's hard ceiling of ${cap} credits per play (maxCreditsPerPlay). Verify would be refused before it finishes. Raise maxCreditsPerPlay in factory.yaml, or reject and ask Plan for a cheaper design, before approving.`;
   }
-  if (snapshotOf(f, ref)?.estimatedCredits?.data != null) return null;
-  return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";
+  const priced = snapshotOf(f, ref)?.estimatedCredits;
+  if (priced?.data == null) return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";
+  // Clay prices no action credits as null (the credit ceiling counts it as 0 too); a fan-out graph's figure is only a per-item floor.
+  return priced.hasFanOut ? "Warning: the draft fans out (repeat, map or fork), so its estimate is only a per-item floor: a run costs at least that, per item." : null;
 }
 
 /**

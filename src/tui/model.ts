@@ -7,6 +7,8 @@ import { readJson } from "../core/fsutil.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
+import { creditEstimate, creditsShort } from "../core/credits.ts";
+import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
@@ -24,7 +26,10 @@ export interface BoardModel {
   counts: { running: number; questions: number; gates: number; stuck: number; done: number };
   oldestWaitMin: number | null;
   creditsSpent: number;
+  /** Sum of the plays' per-run estimates (data plus action); plays with no estimate yet add nothing. */
   creditsEstimatedPerRun: number;
+  /** A fan-out play is in the sum: its figure is a per-item floor, so the total is "at least". */
+  creditsAtLeast: boolean;
 }
 
 export const STAGE_HEADERS = PIPELINE.map((s) => STAGE_SHORT[s.id]);
@@ -40,6 +45,7 @@ export function loadBoard(f: Factory, now = Date.now()): BoardModel {
     const since = waitingSince(f, play);
     return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
   });
+  const estimates = rows.map((r) => creditEstimate(f, r.play));
   const by = (s: string) => rows.filter((r) => r.play.status === s).length;
   const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
   return {
@@ -53,11 +59,12 @@ export function loadBoard(f: Factory, now = Date.now()): BoardModel {
     },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
     creditsSpent: Math.round(rows.reduce((n, r) => n + r.play.spend.actualCredits, 0) * 10) / 10,
-    creditsEstimatedPerRun: Math.round(rows.reduce((n, r) => n + (r.play.spend.estimatedCredits ?? 0), 0) * 10) / 10,
+    creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
+    creditsAtLeast: estimates.some((e) => e?.atLeast),
   };
 }
 
-export const DETAIL_TABS = ["Spec", "Plan", "Graph", "Contract", "Log", "Cost"] as const;
+export const DETAIL_TABS = ["Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
 export type DetailTab = (typeof DETAIL_TABS)[number];
 
 function read(dir: string, file: string): string | null {
@@ -123,6 +130,11 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
         return [{ text: "contract.json is being written…", tone: "dim" }];
       }
     }
+    case "Review": {
+      const g = play.status === "gate" ? stageDef(play.stage).gate : null;
+      if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
+      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
+    }
     case "Log":
       return readEvents(f, play)
         .slice(-60)
@@ -142,7 +154,7 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Estimated per run: ${play.spend.estimatedCredits ?? "unknown (priced at Build)"}` },
+        { text: `Estimated per run: ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "unknown (priced at Build)"}` },
         { text: `Spent in tests:    ${play.spend.actualCredits}  (${play.spend.countedRuns.length} metered runs)` },
         { text: `Build loops:       ${play.buildLoops}` },
       ];
@@ -151,7 +163,7 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
         try {
           const s = JSON.parse(snap) as { workflowId: string; snapshotId: string; estimatedCredits?: { data: number | null; action: number | null; hasFanOut: boolean } | null };
           lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: `${s.workflowId} @ ${s.snapshotId}` });
-          if (s.estimatedCredits?.hasFanOut) lines.push({ text: "Fan-out: the estimate is a per-item floor", tone: "warn" });
+          if (s.estimatedCredits?.hasFanOut) lines.push({ text: "Fan-out: the estimate is a per-item floor (at least)", tone: "warn" });
         } catch {
           /* mid-write */
         }

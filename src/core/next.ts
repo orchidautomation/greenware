@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { planFansOut } from "./credits.ts";
+import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { gateReviewFiles } from "./review.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
@@ -49,8 +51,8 @@ export type NextAction =
   | "resume"
   | "none";
 
+const GATE_B_FILES = ["audit.md", "verification.md"];
 const GATE_A_FILES = ["spec.md", "contract.json", "plan.md", "requirements.json"];
-const GATE_B_FILES = ["verification.md", "audit.md"];
 
 function existing(f: Factory, play: PlayState, files: string[]): string[] {
   const dir = playDir(f, play);
@@ -155,7 +157,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           command: `gw approve ${ref} --gate ${gate}`,
           needsHuman: true,
           reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}`,
-          review: gateArtifacts(play.deliverable, gate),
+          review: gateReviewFiles(f, play, gate),
           alternatives: [reject],
         };
       }
@@ -166,16 +168,20 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
         const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw stop, gw answer, then gw retry --from research` : "";
-        const tableFlags = (loadPrereqs(playDir(f, play))?.existingTables ?? []).map((u) => ` --allow-table ${u}`).join("");
-        const review = tableFlags ? [...GATE_A_FILES, "prereqs.json"] : GATE_A_FILES;
+        // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
+        const tables = loadPrereqs(playDir(f, play))?.existingTables ?? [];
+        const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
+        const tableNote = tables.length ? `; the plan asks to use ${tables.map((u) => `${u} (${u.startsWith("source:") ? "reads its rows" : "a CSV they import by hand"})`).join(", ")}: ask the user about each exact use, and put only the ones they approve in --allow-table` : "";
+        const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
+        const review = gateReviewFiles(f, play, "A");
         if (hasPendingRulings(pending)) {
           const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
             command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}`,
-            review: existing(f, play, [NEEDS_RULING, ...review]),
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${fanOutNote}`,
+            review,
             alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>" --approve`, needsHuman: true, reason: "replan with the rulings; a retry or out-of-scope change needs another review" }],
           };
         }
@@ -183,8 +189,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           action: "approve_gate",
           command: `gw approve ${ref} --gate A${tableFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json${assumedNote}${goldNote}`,
-          review: existing(f, play, review),
+          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${fanOutNote}`,
+          review,
           alternatives: [reject],
         };
       }
@@ -194,8 +200,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         action: "approve_gate",
         command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
         needsHuman: true,
-        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them verification.md and audit.md, every unverified assertion included${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
-        review: existing(f, play, GATE_B_FILES),
+        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
+        review: gateReviewFiles(f, play, "B"),
         alternatives: [reject],
       };
     }

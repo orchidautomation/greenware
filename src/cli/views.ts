@@ -6,7 +6,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { isGateApproved, pendingRulings } from "../core/gates.ts";
-import { gateCreditWarning, planEstimate, stoppedOn } from "../core/checks.ts";
+import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
+import { creditEstimate, planEstimate } from "../core/credits.ts";
+import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -17,7 +19,7 @@ import type { PlayEvent, PlayState } from "../core/schemas.ts";
 /** Statuses where the play waits on someone; `waitingSince` is when it got there. */
 const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
 
-export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "build.json", "snapshot.json", "verification.md", "audit.md", "published.json", "deliverables/README.md"];
+export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
 /** `acme/p-01  Clarify · waiting_human · <message>` */
 export function playLine(play: PlayState): string {
@@ -60,10 +62,21 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
   return [];
 }
 
+/** Per-run cost: the draft's data, action and total (a fan-out graph is "at least"), or the plan's figure before Build. */
 function credits(f: Factory, play: PlayState) {
+  const e = creditEstimate(f, play);
   return {
-    estimated: play.spend.estimatedCredits === null ? null : Math.round(play.spend.estimatedCredits * 10) / 10,
+    /** Data plus action credits per run; null until Build prices the draft, or when either part is unknown. */
+    estimated: e?.source === "draft" ? e.total : null,
+    data: e?.source === "draft" ? e.data : null,
+    action: e?.source === "draft" ? e.action : null,
+    /** True when the graph fans out: every figure here is a per-item floor. */
+    atLeast: e?.atLeast ?? false,
+    /** The person-stated most items one input fans out to (signed into the Gate A approval), and floor × that. */
+    maxFanout: e?.maxFanout ?? null,
+    worstCase: e?.worstCase ?? null,
     planned: planEstimate(f, play)?.perRun ?? null,
+    perMonth: planEstimate(f, play)?.perMonth ?? null,
     spent: Math.round(play.spend.actualCredits * 10) / 10,
     cap: f.config.maxCreditsPerPlay,
   };
@@ -98,7 +111,7 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; approved: boolean; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[] } | undefined;
+  let gateJson: { id: "A" | "B"; approved: boolean; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
     gateJson = {
@@ -107,6 +120,9 @@ export function showJson(f: Factory, play: PlayState) {
       creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
+      review: gateReviewFiles(f, play, gate),
+      summary: gateReviewLines(f, play, gate).map((l) => l.text),
+      ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
     };
   }
   return {

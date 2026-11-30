@@ -30,6 +30,20 @@ const AGENT_RUNNABLE = /^gw client (research|refresh|functions)\b/;
 /** The standards every client should have; plays stop mid-build when these are left to chance. */
 export const CORE_STANDARDS = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
 
+/**
+ * A play on a live client that was never onboarded runs to publish without anyone knowing who it must not
+ * contact: the standards (`reach.*.exclude`) and the client's context come from onboarding. Names what is
+ * missing; null for a ready client and for twin mode, which has no workspace to onboard.
+ */
+export function readinessWarning(f: Factory, clientId: string): string | null {
+  if (f.config.clay !== "live") return null;
+  const { ready, items } = clientReadiness(f, clientId);
+  if (ready) return null;
+  const todo = items.filter((i) => i.required && i.state !== "done");
+  const next = todo.find((i) => i.next)?.next;
+  return `Warning: client ${clientId} is not onboarded (${todo.map((i) => `${i.title}: ${i.detail}`).join("; ")}). Its plays never learn who must not be contacted or what the client already decided${next ? `. Start with: ${next}` : ""} (gw client status ${clientId} lists everything).`;
+}
+
 export function factoryOnboarded(f: Factory): boolean {
   const clients = listClients(f);
   if (!clients.length) return false;
