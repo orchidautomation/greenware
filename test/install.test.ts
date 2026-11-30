@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { addClient, initFactory } from "../src/core/factory.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 const root = join(import.meta.dir, "..");
 

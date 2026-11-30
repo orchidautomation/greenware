@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
@@ -24,6 +24,9 @@ import { loadResources } from "../src/clay/resources.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
 import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -264,14 +267,22 @@ describe("clayx", () => {
 
 describe("bulk reads", () => {
   /** A stand-in `clay` that logs each call and answers as workspace ws_demo. */
-  function fakeClay(root: string): string {
+  function fakeClay(root: string, opts: { barrier?: number } = {}): string {
     const bin = join(root, "fake-clay");
+    const hold = opts.barrier
+      ? `if [ "$1" = functions ]; then
+  echo + >> "${root}/clay-inflight.txt"
+  for _ in $(seq 100); do [ "$(grep -c + "${root}/clay-inflight.txt")" -ge ${opts.barrier} ] && break; sleep 0.02; done
+  if [ "$(grep -c + "${root}/clay-inflight.txt")" -ge ${opts.barrier} ]; then echo met >> "${root}/clay-barrier.txt"; else echo missed >> "${root}/clay-barrier.txt"; fi
+fi
+`
+      : "";
     writeFileSync(
       bin,
       `#!/usr/bin/env bash
 ${CLAY_VERSION_LINE}
 echo "$*" >> "${root}/clay-calls.txt"
-sleep 0.2
+${hold}sleep 0.2
 echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
 `,
     );
@@ -282,12 +293,12 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
 
   test("clayxReads runs reads in parallel, in order, with one workspace check; writes still check every time", async () => {
     t = tempFactory();
-    process.env.GW_CLAY_BIN = fakeClay(t.f.root);
+    process.env.GW_CLAY_BIN = fakeClay(t.f.root, { barrier: 4 });
     const client = loadClient(t.f, "acme");
     const o = { factory: t.f, client, stage: "human" as const, mode: "live" as const };
-    const started = Date.now();
     const r = await clayxReads(["t_1", "t_2", "t_3", "t_4", "t_5", "t_6", "t_7", "t_8"].map((id) => ["functions", "get", id]), o, 4);
-    expect(Date.now() - started).toBeLessThan(8 * 200); // concurrent, not one after another
+    // Every read waits (up to 2 s) until four reads are in flight at once: run one after another, the first would miss that.
+    expect(readFileSync(join(t.f.root, "clay-barrier.txt"), "utf8").trim().split("\n")).toEqual(Array(8).fill("met"));
     expect(r.map((x) => (x.json as { id: string }).id)).toEqual(["t_1", "t_2", "t_3", "t_4", "t_5", "t_6", "t_7", "t_8"]);
     const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n");
     expect(calls().filter((c) => c === "whoami").length).toBe(1);

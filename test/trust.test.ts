@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,10 @@ import { claudeConfigFile, folderTrusted, offerTrust, TrustError, trustFolder } 
 import { HerdrRunner, TRUST_ATTENTION } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
+
+// The Herdr stage runs call a real subprocess (the fake herdr); bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory | undefined;
 const made: string[] = [];
@@ -112,9 +116,14 @@ test("a stage pane showing the trust prompt says so on the play right away, and 
   writeFileSync(log, "");
   process.env.FAKE_HERDR_LOG = log;
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);
-  // The start takes a while (the person is reading the prompt), then succeeds once they accept.
-  process.env.FAKE_HERDR_SCRIPT = JSON.stringify({ startDelayMs: 800, paneText: " Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder", onPrompt: `cp "${decompose}"/* .` });
-  const next = await advance(t.f, play, { runner: new HerdrRunner(new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") }), 50), maxSteps: 1 });
+  // The start is held (the person is reading the prompt) until the play shows the warning, then succeeds as if they accepted.
+  const release = join(t.f.root, "release-start");
+  process.env.FAKE_HERDR_SCRIPT = JSON.stringify({ startUntilFile: release, paneText: " Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder", onPrompt: `cp "${decompose}"/* .` });
+  const run = advance(t.f, play, { runner: new HerdrRunner(new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") }), 50), maxSteps: 1 });
+  const f = t.f;
+  await until(() => loadPlay(f, play).attention === TRUST_ATTENTION);
+  writeFileSync(release, "");
+  const next = await run;
   expect(next.stage).toBe("clarify");
   expect(loadPlay(t.f, play).attention).toBeUndefined();
   const notes = readEvents(t.f, play).filter((e) => e.type === "note").map((e) => (e.data as { attention?: string | null }).attention);
