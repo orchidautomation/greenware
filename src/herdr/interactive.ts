@@ -219,20 +219,30 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
 }
 
 /** Capture a raw idea: pick a client, type the idea, the play opens in its own tab. */
-export async function ideaPopup(f: Factory, open: (play: PlayState) => void): Promise<number> {
+export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker } = {}): Promise<number> {
   const clients = listClients(f);
   if (!clients.length) {
     console.log("No clients yet. Run: gw client add <id> --workspace-id <clay-workspace-id>");
     await Bun.sleep(2000);
     return 1;
   }
-  const r = rl();
+  const r = opts.asker ?? rl();
   try {
     let client = clients[0]!;
     if (clients.length > 1) {
       clients.forEach((c, i) => console.log(`  ${i + 1}. ${c}`));
-      const pick = ((await r.question(`client [1-${clients.length}] › `)) ?? "").trim();
-      client = clients[Number(pick) - 1] ?? clients.find((c) => c === pick) ?? client;
+      // The client decides whose Clay workspace the play builds in: a pick that names no client is asked again,
+      // never read as the first client. Blank or a closed popup creates nothing.
+      for (;;) {
+        const pick = ((await r.question(`client [1-${clients.length} or its id] › `)) ?? "").trim();
+        if (!pick) return 0;
+        const chosen = /^\d+$/.test(pick) ? clients[Number(pick) - 1] : clients.find((c) => c === pick);
+        if (chosen) {
+          client = chosen;
+          break;
+        }
+        console.log(`No client ${pick}. Pick 1-${clients.length} or type a client id.`);
+      }
     }
     console.log(dim(`client: ${client}`));
     const idea = ((await r.question("raw idea › ")) ?? "").trim();
