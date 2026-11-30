@@ -844,7 +844,9 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     const order = route.map((p) => p.id);
     const target = order.indexOf(from);
     const lastGate = Math.max(...route.map((p, i) => (p.gate && i < order.indexOf(play.stage) ? i : -1)));
-    if (target < 0 || target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
+    // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
+    if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
+    if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
     if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate; reject at the gate instead`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;

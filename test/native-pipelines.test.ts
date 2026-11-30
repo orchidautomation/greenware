@@ -81,7 +81,7 @@ test("native specs retry and then stop when they omit a client standard", async 
     expect(p).toMatchObject({ stage: "spec", status: "manual", deliverable: kind });
     expect(p.attempts.slice(-2).map((a) => a.outcome)).toEqual(["flawed", "flawed"]);
     expect(p.statusMessage).toContain("Standards");
-    expect(() => resetForRetry(t.f, ref, "clarify")).toThrow(/earlier stage/);
+    expect(() => resetForRetry(t.f, ref, "clarify")).toThrow(`--from clarify isn't a stage of a ${kind} play`);
   }
 });
 
@@ -175,3 +175,15 @@ test("gw runs a one-off search play to done: sized before Gate A, paged once aft
   expect(ledger.filter((e) => e.class === "spend").map((e) => [e.stage, e.args.slice(0, 3).join(" ")])).toEqual([["publish", "searches query-mode run"], ["publish", "searches query-mode run"]]);
   expect(JSON.parse(gw("search", "show", name, "--json")).next.reason).toContain("results.json");
 }, 30_000);
+
+test("retry --from a stage the route doesn't have names the stages it does have", async () => {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Let ops run domain normalization on a list", { id: "routine-02" });
+  await advance(t.f, ref, { runner: new ScriptedRunner("routine") });
+  const { stopPlay } = await import("../src/core/engine.ts");
+  stopPlay(t.f, ref, { comment: "client wants to rethink the inputs" });
+  // It used to say "--from must be gate_a or an earlier stage": research isn't later, it doesn't exist here.
+  expect(() => resetForRetry(t.f, ref, "research")).toThrow("--from research isn't a stage of a routine play; it runs decompose, spec, build, verify");
+  expect(() => resetForRetry(t.f, ref, "verify")).toThrow("--from must be gate_a or an earlier stage");
+  expect(resetForRetry(t.f, ref, "spec")).toMatchObject({ stage: "spec", status: "ready" });
+});
