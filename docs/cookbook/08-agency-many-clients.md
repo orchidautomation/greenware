@@ -44,7 +44,7 @@ gw client standards kestrel --accept   # after you've read the proposed standard
 
 Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `CLAY_CONFIG_HOME`). You don't need `--clay-config-home` unless you keep logins elsewhere. The default folder is gitignored, and a path outside the factory is outside its git repo anyway.
 
-**Pinning is checked.** If a client's login is signed in to several workspaces, `gw client login` lists them and you choose one (`--workspace <id>` when there's no terminal to ask). If the pinned workspace's name doesn't look like the client's (a personal workspace, say), it asks before pinning: "Every play for kestrel would read and build there." Pass `--yes` only after checking. The confirmation is kept in `client.yaml`, so it's asked once.
+**Pinning is checked.** If a client's login is signed in to several workspaces, `gw client login` lists them and you choose one (`--workspace <id>` when there's no terminal to ask). If the pinned workspace's name doesn't look like the client's (a personal workspace, say), it asks before pinning: "Every play for kestrel would read and build there." Only a person at a terminal can say yes (`--yes` is refused without one). `gw client pin`, `gw client research` and `gw idea` refuse the same workspace until you have. The confirmation is kept in `client.yaml`, so it's asked once.
 
 **Unpinned clients can't start plays.** A play would stop at Build, so `gw idea` refuses up front:
 
@@ -108,7 +108,7 @@ Keep the factory in its own private repo. `gw init` writes a `.gitignore` that k
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `Not pinned: … may not be <client>'s workspace` | The login's workspace name doesn't match the client | Sign the client in to its own workspace; `--yes` only if it really is theirs |
+| `Not pinned: … may not be <client>'s workspace` | The login's workspace name doesn't match the client | Sign the client in to its own workspace; if it really is theirs, run `gw client login <id>` in your terminal and answer yes |
 | `… is signed in to 3 workspaces … Choose one` | A shared Clay login | `gw client login <id> --workspace <id>`, or better, a login per client |
 | A play for one client reads another client's data | It can't. Every Clay call asserts the pinned workspace | If you see a workspace error mid-play, someone changed the login. Re-pin with `gw client pin <id>` |
 | Two clients need different budgets | `maxCreditsPerPlay` is per factory | Two factories |
