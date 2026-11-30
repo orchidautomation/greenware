@@ -17,6 +17,7 @@ import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
+import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -123,23 +124,26 @@ export interface PendingRulings {
   /** needs-ruling.md, when the planner wrote one. */
   needsRuling: string | null;
   blocked: Requirement[];
+  /** Source or suppression cuts that match no records right now (audience-counts.json): the person rules on running with none. */
+  emptyCuts?: CutCount[];
 }
 
 export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   const dir = playDir(f, ref);
   const p = join(dir, NEEDS_RULING);
   const text = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  return { needsRuling: text || null, blocked: blockedRequirements(dir) };
+  return { needsRuling: text || null, blocked: blockedRequirements(dir), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
 export function hasPendingRulings(r: PendingRulings): boolean {
-  return Boolean(r.needsRuling) || r.blocked.length > 0;
+  return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.emptyCuts?.length);
 }
 
 function describePending(r: PendingRulings): string {
   const parts: string[] = [];
   if (r.needsRuling) parts.push("the planner's questions in needs-ruling.md");
   if (r.blocked.length) parts.push(`${r.blocked.length} blocked requirement${r.blocked.length === 1 ? "" : "s"} (${r.blocked.map((x) => x.key).join(", ")})`);
+  if (r.emptyCuts?.length) parts.push(`${r.emptyCuts.length} audience cut${r.emptyCuts.length === 1 ? "" : "s"} with no records (${r.emptyCuts.map(cutLine).join("; ")})`);
   return parts.join(" and ");
 }
 
@@ -206,6 +210,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   const expected = d.approveReplan ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment!) : undefined;
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
+  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow") {
+    // Live counts, read before anything is written: an audience that isn't in the workspace stops the approval, and an empty cut needs a ruling.
+    const missing = missingAudiences(previewCuts(f, ref));
+    if (missing.length) throw new FactoryError(`Gate A: plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace. Reject and replan with a saved audience that exists.`);
+  }
   const pending = d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] };
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.comment?.trim()) {
     throw new FactoryError(
@@ -285,6 +294,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const answers = [
       pending.needsRuling ? "the planner's questions in needs-ruling.md" : "",
       pending.blocked.length ? `the blocked requirements in requirements.json (${pending.blocked.map((r) => `\`${r.key}\``).join(", ")})` : "",
+      pending.emptyCuts?.length ? `the audience cuts with no records (${pending.emptyCuts.map(cutLine).join("; ")})` : "",
     ].filter(Boolean);
     writeAtomic(
       join(playDir(f, ref), "feedback", `gate-A-rulings-${Date.now()}.md`),

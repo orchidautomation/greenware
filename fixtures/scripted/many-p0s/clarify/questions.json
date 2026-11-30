@@ -8,7 +8,10 @@
       "default": "US + Canada, 50-1000 employees, B2B software",
       "source": "human",
       "priority": "P0",
-      "status": "open"
+      "status": "open",
+      "unknowns": [
+        "U1"
+      ]
     },
     {
       "id": "Q2",
@@ -17,7 +20,10 @@
       "default": "Last 45 days",
       "source": "human",
       "priority": "P0",
-      "status": "open"
+      "status": "open",
+      "unknowns": [
+        "U2"
+      ]
     },
     {
       "id": "Q3",
@@ -26,7 +32,10 @@
       "default": "A CSV export for the AE team",
       "source": "human",
       "priority": "P0",
-      "status": "open"
+      "status": "open",
+      "unknowns": [
+        "U3"
+      ]
     },
     {
       "id": "Q4",
