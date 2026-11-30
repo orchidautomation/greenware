@@ -325,6 +325,33 @@ test("gw reject --to and gw answer reading work from the command line at Gate A"
   expect(show.out).toMatch(/makes: +workflow/);
 }, 60_000);
 
+test("a person who changes their own answer at Gate A gets the new one bound, and is told when a rejection doesn't change it", async () => {
+  t?.cleanup();
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Lookalikes off closed-won, routed by territory", { id: "rej" });
+  await advance(t.f, ref, { runner: scripted });
+  const { answerQuestion } = await import("../src/core/questions.ts");
+  answerQuestion(t.f, ref, "Q1", "US + UK, 100-500 employees");
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+  const q1 = () => loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q1")!;
+  // Back to Plan (the default) never changes answers: the person hears so instead of believing it did.
+  const toPlan = gw("reject", "acme/rej", "--gate", "A", "--comment", "Q1: US only, 200-2000 employees", "--no-run");
+  expect(toPlan.code).toBe(0);
+  expect(toPlan.out).toContain("Q1: unchanged; answers change only on a rejection back to Research, Spec or Decompose");
+  expect(q1().answer).toBe("US + UK, 100-500 employees");
+  expect(gw("run", "acme/rej").code).toBe(0);
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+  // Back to Research: their latest words replace their earlier ones, which stay in history.
+  const toResearch = gw("reject", "acme/rej", "--gate", "A", "--to", "research", "--comment", "Q1: US only, 200-2000 employees\nQ9: n/a", "--no-run");
+  expect(toResearch.code).toBe(0);
+  expect(toResearch.out).toContain("Q1 now: US only, 200-2000 employees (was: US + UK, 100-500 employees)");
+  expect(toResearch.out).toContain("Q9: no such question in this play");
+  expect(q1()).toMatchObject({ answer: "US only, 200-2000 employees", answeredBy: "human" });
+  expect(q1().history?.at(-1)).toMatchObject({ answer: "US + UK, 100-500 employees", answeredBy: "human" });
+}, 60_000);
+
 test("Clarify's re-run after a re-read keeps what the person answered", async () => {
   t?.cleanup();
   t = tempFactory();
