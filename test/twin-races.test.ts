@@ -36,6 +36,9 @@ async function atGateA(id: string, fields: string[] = [FIELD]) {
     fields: fields.map((name) => ({ entityType: "people", name, dataType: "text", purpose: "ledger" })),
     audiences: [], records: [], external: [],
   }));
+  // The hand-written prereqs.json declares no output audience, so the plan drops it too (Gate A re-runs the Plan validator).
+  const plan = join(playDir(t.f, ref), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| output \|.*\n/m, ""));
   return ref;
 }
 

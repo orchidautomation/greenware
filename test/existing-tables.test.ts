@@ -30,6 +30,8 @@ function atGate(uses: string[]) {
   const ref = createPlay(t.f, "acme", "Existing table handoff", { id: "table-play" });
   const dir = playDir(t.f, ref);
   for (const stage of ["decompose", "spec", "plan"]) cpSync(join(SCRIPTED_DIR, "lookalikes", stage), dir, { recursive: true });
+  const contract = join(dir, "contract.json");
+  writeFileSync(contract, readFileSync(contract, "utf8").replace("acme/lookalikes-01", "acme/table-play"));
   const pre = join(dir, "prereqs.json");
   writeFileSync(pre, JSON.stringify({ existingTables: uses }));
   writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
