@@ -55,8 +55,6 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const v = readJson(join(playDir(f, play), "verification.json"), Verification);
   const snap = snapshotOf(f, play);
   if (!snap || v.snapshotId !== snap.snapshotId) return ["Verify needs the engine-recorded draft snapshot"];
-  const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
-  if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
   const feedback = play.gateFeedback;
   const tested = play.goLive === "applying" ? play.testedDraft : snap;
   if (!tested || tested.workflowId !== snap.workflowId) return ["Go-live read-back needs the previously tested workflow"];
@@ -76,6 +74,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const nodeNames = new Map<string, string>();
   const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
   for (const [id, origin] of verifyRows(f, play)) dataset.set(id, origin);
+  const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
+  if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
   const onTested = runsOnSnapshot(f, play, tested.workflowId, tested.snapshotId);
   const cited = new Map<string, string>();
   for (const { runId, rowId } of v.runs) {
