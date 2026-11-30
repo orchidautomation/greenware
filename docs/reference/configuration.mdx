@@ -160,6 +160,7 @@ clayConfigHome: .clay
 | `GW_RUNNER` | Override `runner` for this command: `headless`, `herdr` or `scripted`; any other value is an error (exit 2) |
 | `GW_CLAY` | Override `clay` for this command: `live` or `twin`; any other value is an error (exit 2) |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
+| `GW_TWIN_RUN_TICKS` | Twin only: how many later reads a new workflow run stays pending or running for (default 0, runs finish at once). The `runTicks` setting in `.greenware/twin/config.json` wins |
 | `GW_TWIN_WORKSPACE` | `seeded` makes a new twin workspace start with one saved audience (`audseg_closedwon45d`) and the Active Customer field, which the scripted `lookalikes` scenario and `gw demo` expect. By default a twin workspace starts empty, like a fresh Clay one |
 | `GW_TWIN_WORKSPACE_NAME` | The workspace name the twin reports (default `<client name> (twin)`). Set it to another company's name to see the workspace-name check refuse it |
 | `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess. Stage agents and Herdr panes get their play's client here whatever your shell exported, so an exported `GW_CLIENT` never reaches them |
