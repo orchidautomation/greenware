@@ -168,7 +168,9 @@ test("an unchanged draft fails Build after rejection, even when a write returned
 test("a replan cannot create audiences or auto-approve a new field, and a validation retry revokes the ruling", async () => {
   const ref = await gateA();
   const dir = playDir(t.f, ref);
-  const reject = () => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Leave the budget alone", approveReplan: true });
+  const plan = join(dir, "plan.md");
+  const original = readFileSync(plan, "utf8");
+  const reject = () => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Plan limit: cap 25 -> 10", approveReplan: true });
   reject();
   expect(clayx(["audiences", "create", "--name", "[GREENWARE] unapproved", "--entity-type", "companies"], {
     factory: t.f, client: loadClient(t.f, "acme"), stage: "plan", play: ref, mode: "twin",
@@ -178,15 +180,15 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   const expanded = JSON.parse(before);
   expanded.fields.splice(-1, 1, { name: "[GREENWARE] New field", entityType: "companies", purpose: "out of scope", dataType: "text" });
   writeFileSync(prereqs, JSON.stringify(expanded));
+  writeFileSync(plan, original.replace("cap 25 per seed", "cap 10 per seed"));
   const idle: Runner = { name: "plan", runStage: async () => ({ ok: true }) };
   const held = await advance(t.f, ref, { runner: idle });
   expect(held).toMatchObject({ stage: "gate_a", status: "gate" });
-  expect(held.statusMessage).toContain("Gate A needs your review: Outside the ruling's scope: prereqs.json");
+  expect(held.statusMessage).toContain("your --approve did not apply: Outside the ruling's scope: prereqs.json");
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   writeFileSync(prereqs, before);
+  writeFileSync(plan, original);
   reject();
-  const plan = join(dir, "plan.md");
-  const original = readFileSync(plan, "utf8");
   writeFileSync(plan, "# Incomplete plan");
   expect((await runCurrentStage(t.f, ref, { runner: idle })).attempts.at(-1)?.outcome).toBe("flawed");
   writeFileSync(plan, original);

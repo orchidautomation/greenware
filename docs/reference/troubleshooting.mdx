@@ -158,7 +158,7 @@ It stopped on something only a person can resolve. Read `verification.md` or `au
 
 - `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build);
 - `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling; the rest are accepted. It counts against `maxBuildLoops` and is refused when none is left;
-- `gw reopen <play> --gate A --comment "<ruling>" --approve` when the plan or contract itself was wrong;
+- `gw reopen <play> --gate A --comment "<ruling>"` when the plan or contract itself was wrong (it replans and stops at Gate A for your review);
 - `gw retry <play> --from build` to rebuild without a ruling.
 
 ### A play is in `manual` elsewhere

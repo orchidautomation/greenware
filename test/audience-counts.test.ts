@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadCutCounts } from "../src/core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
@@ -34,6 +34,12 @@ test("Gate A shows each cut's live count beside the count Plan expected (13 #10)
   expect(loadPlay(t!.f, ref).statusMessage).toContain("live counts: source audseg_closedwon45d: 3 records (plan expected ~40 seeds)");
   expect(loadCutCounts(playDir(t!.f, ref))).toEqual([expect.objectContaining({ name: "audseg_closedwon45d", origin: "existing", role: "source", dsl: 3, expected: "~40 seeds" })]);
 });
+
+/** The hand-written prereqs.json declares no output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
+function dropOutputAudience(ref: PlayRef) {
+  const plan = join(playDir(t!.f, ref), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| output \|.*\n/m, ""));
+}
 
 const CUT = {
   entityType: "companies", name: "[GREENWARE] Deal cut", description: "Has a won deal", role: "source", expectedCount: "~40",
@@ -75,6 +81,7 @@ esac
 test("a source cut that matches no records needs the person's ruling before anything is written (13 #10)", async () => {
   const ref = await toGateA({ gold: true });
   writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ fields: [], audiences: [CUT], records: [], external: [] }));
+  dropOutputAudience(ref);
   const clay = fakeClay({ cut: 0, existing: 40 });
   const restore = clay.env();
   try {
@@ -94,6 +101,7 @@ test("a source cut that matches no records needs the person's ruling before anyt
 test("a source cut with records needs no ruling, and an existing audience Clay can't find stops the approval (13 #10, #20)", async () => {
   const ref = await toGateA({ gold: true });
   writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ fields: [], audiences: [CUT], records: [], external: [] }));
+  dropOutputAudience(ref);
   const missing = fakeClay({ cut: 1, existing: 40 }, "echo '{\"error\":{\"code\":\"not_found\",\"message\":\"No audience\"}}' >&2; exit 6");
   const restore = missing.env();
   try {

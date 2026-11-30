@@ -777,6 +777,11 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
   const run = startRun(f, ref, opts.signal);
   try {
     let play = recoverIfRunning(f, loadPlay(f, ref), inspected);
+    if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
+      // A standing --approve that Clay's unavailability left unapplied.
+      applyAutoApprove(f, play);
+      play = loadPlay(f, ref);
+    }
     for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
       const resumed = resumeAnsweredClarify(f, play);

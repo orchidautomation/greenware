@@ -372,7 +372,7 @@ gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --t
 
 Gate B defaults to Build. Use `--to plan` if the contract or design must change (Gate A must approve again), or `--to verify` to exercise new rows on a test-mode draft. Name Clay test row IDs such as `wfts_21` in your comment, or use `row:<id>` for another ID format. Verify must cite fresh runs covering every named row. After go-live edits, send the play to Build to restore a safe test draft first. Every B rejection spends one build loop; reaching the limit stops at the requested stage without running it.
 
-At Gate A, `--approve` lets the person pre-authorize a first-pass replan. A prose ruling permits unchanged approval artifacts. To authorize a specific numeric edit, put one line such as `Plan limit: cap 25 -> 10` in the comment. It must match exactly one numbered primitive under `## Primitives` in `plan.md` (`cap`, `max`, or `batch size`). Any other edit, newly proposed field, audience or assertion, new ruling, or validation retry returns to the person before setup. Reject without `--approve` for a broader replan.
+At Gate A, `--approve` lets the person pre-authorize a first-pass replan of one numeric limit. Put one line such as `Plan limit: cap 25 -> 10` in the comment. It must match exactly one numbered primitive under `## Primitives` in `plan.md` (`cap`, `max`, or `batch size`), and the plan's `Estimate:` line may be re-priced with it. A prose ruling is refused: it asks for a change, so a replan that left the artifacts unchanged ignored it. `--approve` is also refused up front when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other edit, newly proposed field, audience or assertion, new ruling, or validation retry returns to the person before setup, with the reason in the gate status. If Clay is unavailable while it is applied, the standing approval stays and `gw run` tries it again. Reject without `--approve` for a broader replan.
 
 Segment and function plays go back to Spec from Gate A and to Build from Gate B. `--to` and `--approve` apply only to workflows, so a native deliverable always needs a fresh review.
 
@@ -390,7 +390,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach]
 ```
 
-Voids a passed gate from a `blocked` or `manual` play: back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope and retry limits as `gw reject` above. Only workflow Gate A supports `--approve`.
+Voids a passed gate from a `blocked` or `manual` play: back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope and retry limits as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`.
 
 ### gw retry
 
