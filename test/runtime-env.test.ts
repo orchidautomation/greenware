@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,9 @@ import { runWatch } from "../src/herdr/watch.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const ENV_KEYS = ["GW_CLIENT", "GW_CLAY", "GW_RUNNER", "GW_CLAY_BIN", "GW_HOME", "HOME", "XDG_CONFIG_HOME", "FAKE_HERDR_LOG", "FAKE_HERDR_SCRIPT"] as const;

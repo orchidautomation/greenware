@@ -1,10 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, FACTORY_GITIGNORE } from "../src/core/factory.ts";
 import { importGoldCsv } from "../src/core/gold.ts";
 import { MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, saveSuppressionList, suppressionLists } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

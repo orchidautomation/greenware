@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { clayx } from "../src/clay/clayx.ts";
 import { clearFaults, injectFault, setRunTicks } from "../src/clay/twin-faults.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 let play: PlayRef | undefined;

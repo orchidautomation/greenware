@@ -1,8 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createPlay, loadPlay, savePlay } from "../src/core/play.ts";
 import { acquireLease, hostName, inspectRun, type Lease, leasePath, readLease, STALE_MS } from "../src/core/lease.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 const held: Lease[] = [];

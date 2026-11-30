@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
@@ -11,6 +11,9 @@ import type { StageContext } from "../src/runner/types.ts";
 import { FactoryConfig, STAGES } from "../src/core/schemas.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Every test here runs real subprocesses (claude stand-ins, a gw driver); bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -154,13 +157,16 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
 // ---------------------------------------------------------------------------------------------------------
 // The agent runs in its own process group: stopping a run kills it and everything it started.
 
-/** A `claude -p` stand-in that never finishes: it starts a child (`sleep`) and waits, recording both pids. */
-function hangingClaude(root: string): string {
+/**
+ * A `claude -p` stand-in that never finishes: it starts a child (`sleep`) and waits, recording both pids.
+ * `ignoreTerm`: it (and its child) ignore SIGTERM, so only the SIGKILL that follows the grace period ends it.
+ */
+function hangingClaude(root: string, opts: { ignoreTerm?: boolean } = {}): string {
   const bin = join(root, "hanging-claude");
   writeFileSync(
     bin,
     `#!/usr/bin/env bash
-echo '{"type":"system","subtype":"init","session_id":"sess-hang"}'
+${opts.ignoreTerm ? "trap '' TERM\n" : ""}echo '{"type":"system","subtype":"init","session_id":"sess-hang"}'
 sleep 300 &
 echo $! > "${root}/grandchild.pid"
 echo $$ > "${root}/claude.pid"
@@ -190,7 +196,7 @@ test("aborting the run's signal kills the agent's whole process group and record
   expect(play.status).toBe("ready");
   expect(play.statusMessage).toBe("Interrupted: SIGINT to gw; gw run resumes");
   expect(play.attempts[0]).toMatchObject({ outcome: "interrupted", childPid: leader, errors: ["SIGINT to gw"] });
-  await until(() => !groupAlive(leader) && !pidAlive(grandchild), 8_000);
+  await until(() => !groupAlive(leader) && !pidAlive(grandchild));
 });
 
 test("SIGTERM to gw (a Bash tool timeout) takes the agent's group with it; gw retry then recovers the play", async () => {
@@ -203,16 +209,18 @@ test("SIGTERM to gw (a Bash tool timeout) takes the agent's group with it; gw re
   const grandchild = pidFile(t.f.root, "grandchild.pid");
   proc.kill("SIGTERM");
   await proc.exited;
-  await until(() => !groupAlive(leader) && !pidAlive(grandchild), 8_000);
+  await until(() => !groupAlive(leader) && !pidAlive(grandchild));
   expect(loadPlay(t.f, ref).status).toBe("running");
   const p = resetForRetry(t.f, ref);
   expect(p.status).toBe("ready");
   expect(p.attempts[0]!.outcome).toBe("interrupted");
 });
 
+// The agent ignores SIGTERM, so the driver (which gw stop signals first) is gone by the time the group is SIGKILLed.
+// With a SIGTERM-able agent, the driver can instead see its agent die first and record the attempt as blocked.
 test("gw stop --force ends a live run on this host: its gw process, its agent's group, then stops the play", async () => {
   t = tempFactory();
-  const bin = hangingClaude(t.f.root);
+  const bin = hangingClaude(t.f.root, { ignoreTerm: true });
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
   const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
   await until(() => existsSync(join(t.f.root, "claude.pid")));
@@ -229,11 +237,11 @@ test("gw stop --force ends a live run on this host: its gw process, its agent's 
 
 test("agents.stageTimeoutMs kills a stage agent that runs too long and blocks the stage", async () => {
   t = tempFactory();
-  t.f.config.agents.stageTimeoutMs = 300;
+  t.f.config.agents.stageTimeoutMs = 2_000;
   const bin = hangingClaude(t.f.root);
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
   const play = await advance(t.f, ref, { runner: new HeadlessRunner(bin) });
   expect(play.status).toBe("blocked");
   expect(play.statusMessage).toContain("agents.stageTimeoutMs");
-  await until(() => !groupAlive(pidFile(t.f.root, "claude.pid")), 8_000);
+  await until(() => !groupAlive(play.attempts[0]!.childPid!));
 });

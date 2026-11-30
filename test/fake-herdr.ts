@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // A stand-in for the herdr CLI. Appends each call to $FAKE_HERDR_LOG and answers with canned JSON.
 // $FAKE_HERDR_SCRIPT (optional JSON) tunes behaviour: {"busyStarts": n, "promptStatus": [..], "startNotReady": bool, "onPrompt": "<shell>",
-//   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startDelayMs": n, "agents": {"<name>": "<pane>"} (already running)}
+//   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -36,7 +36,11 @@ else if (a === "agent" && b === "get") {
 } else if (a === "agent" && b === "start" && script.failStartPrefix && args[2]?.startsWith(script.failStartPrefix)) err("agent_start_failed");
 else if (a === "agent" && b === "prompt" && !args.includes("--wait")) out({ agent: { name: args[2], agent_status: "working", pane_id: state.agents[args[2] ?? ""] ?? "w1:p9" } });
 else if (a === "agent" && b === "start") {
-  if (script.startDelayMs) Bun.sleepSync(script.startDelayMs);
+  if (script.startUntilFile) {
+    const giveUp = Date.now() + 30_000;
+    while (!existsSync(script.startUntilFile) && Date.now() < giveUp) Bun.sleepSync(20);
+    if (!existsSync(script.startUntilFile)) writeFileSync(`${script.startUntilFile}.gaveup`, "");
+  }
   state.starts++;
   state.agents[args[2]!] = args[args.indexOf("--pane") + 1];
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(args[2] ?? "")) err("invalid_agent_name");

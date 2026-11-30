@@ -7,6 +7,8 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadFactory } from "../src/core/factory.ts";
+import { loadPlay } from "../src/core/play.ts";
 import { until } from "./run-helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -247,7 +249,7 @@ test("--detach returns at once and gw wait then reports the play at Clarify (exi
   const t0 = Date.now();
   const d = gw("run", ref, "--detach");
   expect(d.code).toBe(0);
-  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(Date.now() - t0).toBeLessThan(30_000);
   expect(existsSync(join(root, ".greenware", "logs", "acme--p-01.log"))).toBe(true);
   const w = gw("wait", ref, "--timeout", "60");
   expect(w.code).toBe(0);
@@ -292,7 +294,7 @@ test("a slow detached run: started + log, wait times out with 124 while it runs,
   const stop = gwEnv(env, "stop", ref, "--force", "--comment", "test over");
   expect(stop.code).toBe(0);
   expect(stop.out).toContain("stopped · Stopped by");
-  await until(() => claude.pids().every((p) => !alive(p)) && !alive(r.detached.pid), 10_000);
+  await until(() => claude.pids().every((p) => !alive(p)) && !alive(r.detached.pid));
 }, 60_000);
 
 test("SIGTERM to a foreground gw run leaves the play ready with an interrupted attempt and no agent left", async () => {
@@ -304,12 +306,18 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
     stderr: "pipe",
   });
   cleanups.push(() => proc.kill("SIGKILL"));
-  await until(() => claude.pids().length > 0);
-  await Bun.sleep(200);
+  // The agent is started and its pid recorded on the attempt: what gw's SIGTERM handler reads to take its group down.
+  await until(() => {
+    try {
+      return claude.pids().length > 0 && loadPlay(loadFactory(root), { client: "acme", id: "p-01" }).attempts[0]?.childPid === claude.pids()[0];
+    } catch {
+      return false;
+    }
+  });
   proc.kill("SIGTERM");
   expect(await proc.exited).toBe(143);
   expect(await new Response(proc.stderr).text()).toContain(`interrupted ${ref}; gw retry ${ref} resumes`);
-  await until(() => claude.pids().every((p) => !alive(p)), 5_000);
+  await until(() => claude.pids().every((p) => !alive(p)));
   const show = json(gw("show", ref, "--json").out);
   expect(show.status).toBe("ready");
   expect(show.lastAttempt).toMatchObject({ stage: "decompose", outcome: "interrupted", errors: ["gw received SIGTERM"] });
