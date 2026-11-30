@@ -20,13 +20,13 @@ starts:   Weekly schedule over the closed-won-last-45-days segment
 results:  Audiences: pending_ae_review; Rep task to seed AE
 ```
 
-If the reading is wrong ("no, route to whoever owns the territory, not the seed's AE"), correct it while Clarify is waiting on you:
+If the reading is wrong ("no, route to whoever owns the territory, not the seed's AE"), correct it while Clarify is waiting on you (or at Gate A, with the same command):
 
 ```bash
 gw answer acme/lookalikes-01 reading "candidates go to the territory owner of the candidate, not the seed's AE"
 ```
 
-The correction is recorded as an answered P0 question in your words, which Research, Spec and Plan all read. `breakdown.md` isn't rewritten, so `gw questions` still prints the original reading above your correction. Once Clarify has moved on, the place to correct the reading is Gate A: `gw reject … --gate A --comment "<the correction>"`.
+The correction is recorded as an answered P0 question in your words, which Research, Spec and Plan all read, and Decompose runs again with it, so the deliverable (workflow, segment, function, routine or one-off search), the blueprint and the destination are recomputed. The reading shows them (`makes: workflow (blueprint lookalikes)`). Once Gate A is approved, use `gw reopen` instead; a rejection at Gate A with `gw reject … --gate A --to decompose --comment "<the correction>"` does the same as the command above.
 
 ## Client setup this play needs
 

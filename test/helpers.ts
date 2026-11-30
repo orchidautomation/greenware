@@ -7,6 +7,12 @@ import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 /** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
 export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;
 
+/** What a stage agent that reads its feedback and rewrites its files does, minimally: every named output that exists is written again as it stands. */
+export function rewriteOutputs(dir: string, names: string[]): void {
+  const { existsSync, readFileSync } = require("node:fs") as typeof import("node:fs");
+  for (const name of names) if (existsSync(join(dir, name))) writeFileSync(join(dir, name), readFileSync(join(dir, name)));
+}
+
 export interface TempFactory {
   f: Factory;
   cleanup: () => void;

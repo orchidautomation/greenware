@@ -217,12 +217,12 @@ test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A
   expect(text).toContain("  Q3 [P0] Where do approved lookalikes go? assumed: A CSV export for the AE team (default)");
   expect(text).toContain("  Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
   expect(text).toContain("  Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
-  expect(text).toContain(`  change one: gw stop ${ref} --comment "change Qn" && gw answer ${ref} Qn "<your answer>" && gw retry ${ref} --from research`);
+  expect(text).toContain(`  change one: gw reject ${ref} --gate A --to research --comment "Qn: <your answer>"`);
   const shown = json(gwEnv(env, "show", ref, "--json").out);
   expect(shown.assumed).toHaveLength(10);
   expect(shown.assumed.find((x: { id: string }) => x.id === "Q10")).toEqual({
     id: "Q10", priority: "P0", question: "What marks an opportunity as closed-won?", answer: "Opportunity stage = Closed Won (client CLAUDE.md, Systems)", by: "agent",
-    change: `gw stop ${ref} --comment "change Q10" && gw answer ${ref} Q10 "<your answer>" && gw retry ${ref} --from research`,
+    change: `gw reject ${ref} --gate A --to research --comment "Q10: <your answer>"`,
   });
   expect(shown.next.reason).toContain("and the 10 answers Clarify assumed");
   const contract = () => readFileSync(join(root, "plays", "acme", "p-01", "contract.json"), "utf8");
