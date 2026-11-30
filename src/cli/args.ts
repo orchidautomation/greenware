@@ -3,8 +3,8 @@
  * and positionals it takes in SPECS; anything else is a usage error (exit 2), never silently ignored.
  *
  * Rules: `--k=v` and `--k v` both work; a declared value flag always takes the next argument (even one that
- * starts with `--`); `--` ends options; a single-value flag given twice is an error; integer flags must be
- * positive integers; extra positionals are an error unless the command's last positional is free text,
+ * starts with `--`); `--` ends options; a single-value flag given twice is an error; a value is never empty or
+ * only spaces; integer flags must be positive integers; extra positionals are an error unless the command's last positional is free text,
  * which collects the rest. A token that starts with `--` but whose name has a space (`"--no competitors"`)
  * is text, not a flag. Inside free text, a single-dash token that isn't one of the command's short flags
  * (`-n`, `-3`, `-`) is text too.
@@ -166,6 +166,8 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
     }
     if (value === undefined) throw new UsageError(`${display} needs a value (gw ${command})`);
     if (kind === "int") positiveInt(display, value, command);
+    // An empty value is no value: `--workspace-id ""` used to pin the client to workspace "", `--model ""` reached the agent.
+    else if (!value.trim()) throw new UsageError(`${display} needs a value, got an empty one (gw ${command})`);
     const had = values.get(name) ?? [];
     if (had.length && kind !== "repeatable") throw new UsageError(`${display} given twice (gw ${command}); pass it once`);
     values.set(name, [...had, value]);

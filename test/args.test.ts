@@ -23,7 +23,19 @@ test("--flag=value works for every value flag (init --clay=twin used to make a l
   expect(parse("approve", "acme/p", "--comment=looks good", "--gate=A").str("comment")).toBe("looks good");
   expect(parse("retry", "acme/p", "--from=plan").str("from")).toBe("plan");
   expect(parse("idea", "acme", "x", "--id=route").str("id")).toBe("route");
-  expect(parse("approve", "acme/p", "--comment=").str("comment")).toBe(""); // an explicit empty value
+});
+
+test("an empty or blank value is refused like a missing one (--workspace-id \"\" used to pin workspace \"\")", () => {
+  for (const v of ["", "   ", "\t"]) {
+    expect(usage(() => parse("approve", "acme/p", `--comment=${v}`))).toBe("--comment needs a value, got an empty one (gw approve)");
+    expect(usage(() => parse("approve", "acme/p", "--waive-gold", v))).toContain("--waive-gold needs a value");
+    expect(usage(() => parse("client add", "acme", "--workspace-id", v))).toContain("--workspace-id needs a value");
+    expect(usage(() => parse("client research", "acme", "--model", v))).toContain("--model needs a value");
+    expect(usage(() => parse("client precedent", "acme", "--forget", v))).toContain("--forget needs a value"); // repeatable too
+  }
+  // Integer flags keep their own message; a value with text around spaces is kept as typed.
+  expect(usage(() => parse("client gold", "acme", "cw", "--limit="))).toContain("--limit must be a positive whole number");
+  expect(parse("approve", "acme/p", "--comment", " 1-4 as recommended ").str("comment")).toBe(" 1-4 as recommended ");
 });
 
 test("a declared value flag takes the next argument even when it starts with --", () => {
