@@ -16,9 +16,9 @@ import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /**
  * Regression tests for the races and ambiguous failures the GREE-12..17 reviews found, built on the twin's
- * failure injection and cross-process store. The engine fixes belong to other workstreams, so these are
- * test.todo with the workstream id: each one runs (and fails on main) with `bun test --todo`. Turn it into a
- * test when its workstream lands.
+ * failure injection and cross-process store. Where the engine fix belongs to a workstream that has not landed,
+ * the test is test.todo with the workstream id: it runs, and fails, with `bun test --todo`. Turn it into a test
+ * when its workstream lands.
  */
 
 let t: TempFactory;
@@ -41,8 +41,8 @@ async function atGateA(id: string, fields: string[] = [FIELD]) {
 
 const twinFields = () => (JSON.parse(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")) as { fields: Array<{ name: string } | null> }).fields.flatMap((f) => (f ? [f.name] : []));
 
-// GREE-13 #1: Gate A decisions take no lease. Two approvals at once both run setup.
-test.todo("M2: two gw approve calls at once run Gate A setup once (GREE-13 #1)", async () => {
+// GREE-13 #1: Gate A decisions took no lease, so two approvals at once both ran setup (fixed by M2's play lease).
+test("two gw approve calls at once run Gate A setup once (GREE-13 #1)", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGateA("lookalikes-01");
   injectFault(t.f.root, { command: "audiences fields list", kind: "delay", delayMs: 400, times: 6 });
