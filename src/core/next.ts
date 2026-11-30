@@ -53,6 +53,7 @@ export type NextAction =
   | "resume"
   | "none";
 
+const GATE_B_FILES = ["audit.md", "verification.md"];
 const GATE_A_FILES = ["spec.md", "contract.json", "plan.md", "requirements.json"];
 
 function existing(f: Factory, play: PlayState, files: string[]): string[] {
@@ -284,6 +285,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           needsHuman: true,
           reason: "Gate A's approval is missing or no longer matches spec, contract and plan: the user reviews them again; reopening replans and stops at Gate A",
           review: existing(f, play, GATE_A_FILES),
+        };
+      }
+      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/.test(msg)) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`,
+          needsHuman: true,
+          reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
+          review: existing(f, play, GATE_B_FILES),
         };
       }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;

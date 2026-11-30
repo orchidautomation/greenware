@@ -58,6 +58,7 @@ case "$1 $2 $3" in
   "audiences list --entity-type") echo '{"data":[]}';;
   "audiences get audseg_closedwon45d") ${get};;
   "audiences create --entity-type") echo '{"id":"audseg_new"}';;
+  "audiences get audseg_new") echo '{"id":"audseg_new","entityType":"companies","filter":{"type":"GroupOp","combinationMode":"And","items":[]}}';;
   "audiences records search-ids") echo '{"data":[103]}';;
   "audiences records search-count")
     if [[ "$*" == *audseg_closedwon45d* ]]; then echo '{"count":${counts.existing}}'; else echo '{"count":${counts.cut}}'; fi;;

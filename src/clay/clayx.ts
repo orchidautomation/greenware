@@ -17,6 +17,7 @@ import { type Classified, classify, isKnownCommand, subcommandsOf, suggestComman
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
+import { loadSetup } from "../core/setup.ts";
 import { z } from "zod";
 
 /**
@@ -118,6 +119,7 @@ const CLASS_HINTS: Record<ClayClass, string> = {
   segment: "describe the audience in your artifact instead",
   schema: "a person (or the Gate A setup) adds [GREENWARE] fields; list the field as a prerequisite in your artifact",
   build: "describe it in your artifact instead",
+  testdata: "Build and Verify add real test rows to the play's own draft; Verify never edits the graph, so send a draft change back to Build in your fix list",
   spend: "it runs only when its estimate fits what is left of the play's hard credit ceiling; describe the test in your artifact instead",
   gated: "Publish handles the approved workflow after Gate B; for supported operations, ask a person to use gw action with --confirm",
   never: "Greenware never runs this; a person does it in Clay",
@@ -270,6 +272,10 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
       return `audience ${id} belongs to ${own.play ?? "no play (created by a person)"}; a stage may only update its own play's audiences`;
     }
     if (name !== undefined && !name.startsWith(SEGMENT_PREFIX)) return `a factory audience keeps its "${SEGMENT_PREFIX}" name prefix`;
+    // Gate A approved these cuts and the engine recorded their filters in setup.json: a stage may not replace them.
+    if (o.stage !== "human" && flags.has("--filter") && o.play && Object.values(loadSetup(o.factory, o.play)?.audiences ?? {}).includes(id)) {
+      return `audience ${id} is one of the saved cuts Gate A approved; a stage can't change its filter. Reject Gate A and replan to change a cut`;
+    }
   }
   return null;
 }
@@ -864,7 +870,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "spend") && !engineSearch;
+  const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "testdata" || classified.cls === "spend") && !engineSearch;
   const creates = command === "workflows create";
   const sandbox = command === "workflows code test";
   const triggerTarget = command === "workflows triggers update" || command === "workflows triggers delete" || command.startsWith("workflows triggers csv ");
@@ -944,7 +950,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (why) {
       return deny(EXIT_DENIED, "segment_denied", why, {
         retryable: true,
-        hint: `fix the arguments: names start with "${SEGMENT_PREFIX} ", and a stage only updates audiences its own play created`,
+        hint: `fix the arguments: names start with "${SEGMENT_PREFIX} ", a stage only updates audiences its own play created, and never the filter of a cut Gate A approved`,
       });
     }
   }

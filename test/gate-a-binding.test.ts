@@ -198,6 +198,7 @@ const FAKE_CLAY = [
   'if (key === "audiences fields create") { result = { id: "audf_" + fields.length, name: flag("name"), entityType, dataType: flag("data-type") }; fields.push(result); writeFileSync(dir + "/fields.json", JSON.stringify(fields)); }',
   'if (args[0] === "audiences" && args[1] === "list") result = { data: audiences.filter((a) => a.entityType === entityType) };',
   'if (args[0] === "audiences" && args[1] === "create") { result = { id: "audseg_" + audiences.length, name: flag("name"), entityType, filter: JSON.parse(flag("filter")) }; audiences.push(result); writeFileSync(dir + "/audiences.json", JSON.stringify(audiences)); }',
+  'if (args[0] === "audiences" && args[1] === "get") result = audiences.find((a) => a.id === args[2]) ?? {};',
   'if (args[0] === "audiences" && args[1] === "records") result = { count: 0 };',
   'console.log(JSON.stringify({ workspace: { id: "ws_demo" }, ...result }));',
 ].join("\n");
