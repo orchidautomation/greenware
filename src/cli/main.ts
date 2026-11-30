@@ -53,7 +53,8 @@ Usage:
                                     then write CLAUDE.md (or CLAUDE.proposed.md) and research/brief.md
   gw client login <id> [--workspace <id>] [--yes]
                                     sign the client in to its Clay workspace and pin it (--workspace picks one of
-                                    several signed in; --yes pins one whose name doesn't look like the client's)
+                                    several signed in; at a terminal, --yes pins one whose name doesn't look like
+                                    the client's without asking; it is refused without a terminal)
   gw client pin <id>                pin the workspace the client's Clay login resolves to
   gw client functions <id> [--model <m>] [--force]
                                     shortlist the workspace's Clay functions: which to reuse for
@@ -69,7 +70,8 @@ Usage:
   gw client gold <id> <name> --audience <audience-id> | --csv <file> [--limit <n>] [--keep-contact]
                                     export a saved audience (or, without Audiences, a CRM CSV) into clients/<id>/gold/<name>.jsonl
   gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
-                                    save a suppression list (domains or emails) for plays on a plan without Audiences
+                                    save a suppression list (domains or emails) for plays on a plan without Audiences;
+                                    a person confirms it at the terminal (--yes is refused without one)
                                     (holdouts only Verify reads; email and phone fields removed)
   gw client list [--json]
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
@@ -719,6 +721,11 @@ async function main(argv: string[], io: Io): Promise<number> {
   }
 }
 
+/** `--yes` stands in for a person at the keyboard, so it is refused where nobody can be: an agent's shell has no terminal. */
+function yesNeedsTerminal(command: string): string {
+  return `--yes needs a terminal: a person confirms this, and an agent never does. Ask the user to run this in their own terminal and answer its prompt:\n  ${command}`;
+}
+
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io): Promise<number> {
   const sub = p.command.slice("client ".length);
   const id = p.positional[0];
@@ -766,6 +773,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "login") {
+    if (p.bool("yes") && !process.stdin.isTTY) throw new UsageError(yesNeedsTerminal(`gw client login ${cid}`));
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
@@ -883,9 +891,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       console.log(lists.length ? lists.join("\n") : `No suppression lists. Add one: gw client suppression ${cid} <name> --csv <file>`);
       return 0;
     }
+    if (p.bool("yes") && !process.stdin.isTTY) throw new UsageError(yesNeedsTerminal(`gw client suppression ${cid} ${p.positional[1]} --csv <file>`));
     const list = readSuppressionCsv(p.positional[1], need(p.str("csv"), "--csv <file>"), { column: p.str("column") });
     console.log(`${list.values.length} ${list.kind}s from ${list.source}${list.skipped ? ` (${list.skipped} ${list.skipped === 1 ? "row has" : "rows have"} no usable ${list.kind}, skipped)` : ""}, e.g. ${list.values.slice(0, 3).join(", ")}`);
-    // A person confirms what every play will exclude: at the terminal, or with --yes.
+    // A person confirms what every play will exclude, at the terminal.
     let ok = p.bool("yes");
     if (!ok && process.stdin.isTTY) {
       const { ttyAsker } = await import("./tty.ts");
@@ -897,7 +906,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       }
     }
     if (!ok) {
-      console.error(process.stdin.isTTY ? "Not saved." : "gw: Not saved: confirm with --yes.");
+      console.error(process.stdin.isTTY ? "Not saved." : `gw: Not saved: a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression ${cid} ${p.positional[1]} --csv ${p.str("csv")}`);
       return 1;
     }
     const saved = saveSuppressionList(f, cid, list);

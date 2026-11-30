@@ -48,9 +48,19 @@ gw client login acme --workspace <the client's workspace id>
 gw client status acme      # shows "workspace <id> (<name>)"
 ```
 
+`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal.
+
 ### "workspace check failed" / `workspace_mismatch` (exit 78)
 
 The client's Clay login now resolves to a different workspace than the one pinned in `client.yaml`. Every non-read call checks this. Sign the client in again with `gw client login <id>` (each client has its own login in `clients/<id>/.clay`), or re-pin with `gw client pin <id>` if the new workspace is right.
+
+### `workspace_check_unavailable` (exit 82)
+
+Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
+
+### A stage is `blocked` with "Clay unavailable"
+
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw next` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_unpinned`
 
