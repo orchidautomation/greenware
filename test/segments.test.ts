@@ -296,7 +296,7 @@ test("a create whose answer was lost but whose audience exists is adopted, never
   expect(creates()).toBe(1);
 });
 
-test("a transient workspace check refuses the create (exit 78, nothing sent); the claim is released and the next approval saves (GREE-16 #6)", () => {
+test("a transient workspace check refuses the create (exit 82, nothing sent); the claim is released and the next approval saves (GREE-16 #6)", () => {
   const base = `${records(3)}
     "audiences list") echo '{"data":[]}';;
     "audiences create") echo '{"id":"audseg_1","name":"${contract.name}","entityType":"companies","filter":${JSON.stringify(contract.filter)}}';;`;
@@ -306,7 +306,7 @@ test("a transient workspace check refuses the create (exit 78, nothing sent); th
   fake(`"whoami ") if [[ -f ${t.f.root}/flaky ]]; then echo '{"error":{"code":"rate_limited","message":"Too many requests"}}' >&2; exit 4; fi; echo '{"workspace":{"id":"ws_demo"}}';;
     ${base}`);
   writeFileSync(join(t.f.root, "flaky"), "");
-  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed \(exit 78\)/);
+  expect(() => saveSegment(t.f, ref)).toThrow(/creation failed \(exit 82\)/);
   expect(existsSync(join(t.f.root, ".greenware", "segment-saves")) ? readdirSync(join(t.f.root, ".greenware", "segment-saves")) : []).toEqual([]);
   rmSync(join(t.f.root, "flaky"));
   expect(saveSegment(t.f, ref)).toBe("audseg_1");

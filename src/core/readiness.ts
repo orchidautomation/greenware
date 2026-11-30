@@ -4,7 +4,7 @@ import { clayx } from "../clay/clayx.ts";
 import { currentDecisions } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
-import { workspaceMismatch } from "./onboard.ts";
+import { workspaceDoubt } from "./onboard.ts";
 import { loadStandards } from "./standards.ts";
 
 /**
@@ -69,7 +69,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
 
   add({ key: "domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
   // A pinned workspace whose name doesn't look like the client's waits for a person to confirm it at login.
-  const doubt = c.clayWorkspaceId && c.clayWorkspaceName !== undefined && !c.clayWorkspaceConfirmed ? workspaceMismatch(c, c.clayWorkspaceName) : null;
+  const doubt = workspaceDoubt(c);
   const pinnedAs = c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}${c.clayWorkspaceName ? ` (${c.clayWorkspaceName})` : ""}` : "not pinned";
   add({
     key: "login",

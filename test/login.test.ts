@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clientLogin } from "../src/cli/client-setup.ts";
+import { clientLogin, researchClient } from "../src/cli/client-setup.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
 import { workspaceMismatch } from "../src/core/onboard.ts";
+import { createPlay } from "../src/core/play.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -72,8 +73,11 @@ test("a personal workspace is pinned only after a person confirms it, and the co
   await expect(clientLogin(t.f, "initech", { log: (l) => lines.push(l), ask: no.ask })).rejects.toThrow("Not pinned");
   expect(lines.join("\n")).toContain("looks like a personal workspace");
   expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
-  // Not at a terminal: refused with the flag that confirms it.
-  await expect(clientLogin(t.f, "initech", { log: () => {} })).rejects.toThrow("gw client login initech --yes");
+  // Not at a terminal: refused, and the error hands the user the command to run, never an agent's --yes.
+  const refused = await clientLogin(t.f, "initech", { log: () => {} }).catch((e: Error) => e.message);
+  expect(refused).toContain("ask the user to run this in their own terminal");
+  expect(refused).toContain("\n  gw client login initech");
+  expect(refused).not.toContain("gw client login initech --yes");
   const yes = answers(["y"]);
   await clientLogin(t.f, "initech", { log: () => {}, ask: yes.ask });
   expect(loadClient(t.f, "initech")).toMatchObject({ clayWorkspaceId: "ws_me", clayWorkspaceConfirmed: true });
@@ -83,10 +87,35 @@ test("a personal workspace is pinned only after a person confirms it, and the co
   expect(clientReadiness(t.f, "initech").items.find((i) => i.key === "login")!.state).toBe("done");
 });
 
-test("a workspace pinned without confirmation that doesn't look like the client's keeps status pending until login confirms it", async () => {
+test("gw client pin and the first research run apply login's name check: a mismatched workspace is never pinned", async () => {
   signedIn({ ws_other: "Globex Corporation" });
   const { pinWorkspace } = await import("../src/core/onboard.ts");
-  pinWorkspace(t.f, "initech"); // e.g. `gw client pin` or research, which never ask
+  const refusal = /Not pinned: ws_other \(Globex Corporation\) may not be Initech's workspace \("Globex Corporation" shares no name with Initech \(initech.com\)\)[\s\S]*\n  gw client login initech$/;
+  expect(() => pinWorkspace(t.f, "initech")).toThrow(refusal);
+  await expect(researchClient(t.f, "initech", { domain: "initech.com", log: () => {}, progress: () => {} })).rejects.toThrow(refusal);
+  expect(loadClient(t.f, "initech")).toMatchObject({ clayWorkspaceId: null });
+  expect(loadClient(t.f, "initech").clayWorkspaceConfirmed).toBeFalsy();
+  // A person's confirmation at login is what lets it pin; pin and research then work.
+  await clientLogin(t.f, "initech", { log: () => {}, yes: true });
+  expect(loadClient(t.f, "initech")).toMatchObject({ clayWorkspaceId: "ws_other", clayWorkspaceConfirmed: true });
+  expect(pinWorkspace(t.f, "initech").workspace.id).toBe("ws_other");
+});
+
+test("a play is never created in a workspace that may not be the client's and nobody confirmed", async () => {
+  signedIn({ ws_other: "Globex Corporation" });
+  const { saveClient } = await import("../src/core/factory.ts");
+  // A pin written before the check existed (or by hand): named, mismatched, never confirmed.
+  saveClient(t.f, { ...loadClient(t.f, "initech"), clayWorkspaceId: "ws_other", clayWorkspaceName: "Globex Corporation" });
+  expect(() => createPlay(t.f, "initech", "lookalikes")).toThrow(/may not be Initech's.*nobody has confirmed it[\s\S]*\n  gw client login initech$/);
+  expect(existsSync(join(t.f.root, "plays", "initech"))).toBe(false);
+  await clientLogin(t.f, "initech", { log: () => {}, yes: true });
+  expect(createPlay(t.f, "initech", "lookalikes", { id: "p1" }).stage).toBe("decompose");
+});
+
+test("a workspace pinned without confirmation that doesn't look like the client's keeps status pending until login confirms it", async () => {
+  signedIn({ ws_other: "Globex Corporation" });
+  const { saveClient } = await import("../src/core/factory.ts");
+  saveClient(t.f, { ...loadClient(t.f, "initech"), clayWorkspaceId: "ws_other", clayWorkspaceName: "Globex Corporation" });
   const item = clientReadiness(t.f, "initech").items.find((i) => i.key === "login")!;
   expect(item).toMatchObject({ state: "pending", next: "gw client login initech" });
   expect(item.detail).toContain('"Globex Corporation" shares no name with Initech (initech.com)');

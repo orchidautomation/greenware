@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { ProposedStandards } from "../core/standards.ts";
-import { confirmWorkspace, loginWorkspaces, onboardClient, pinWorkspace, type SignedInWorkspace, workspaceMismatch } from "../core/onboard.ts";
+import { loginWorkspaces, onboardClient, pinWorkspace, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
 
@@ -91,14 +91,11 @@ export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOpti
     if (!ok && opts.ask) ok = /^y(es)?$/i.test(((await opts.ask(`Pin it to ${id} anyway? [y/N] › `)) ?? "").trim());
     if (!ok) {
       throw new FactoryError(
-        opts.ask
-          ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.`
-          : `Not pinned: ${label(active)} may not be ${c.name}'s workspace (${doubt}). If it is, run gw client login ${id}${several ? ` --workspace ${active.id}` : ""} --yes.`,
+        opts.ask ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.` : workspaceRefusal(c, active, doubt, several),
       );
     }
   }
-  const { workspace } = pinWorkspace(f, id);
-  if (doubt) confirmWorkspace(f, id);
+  const { workspace } = pinWorkspace(f, id, { confirmed: true });
   log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${doubt ? ", confirmed as theirs" : ""}`);
   return workspace;
 }

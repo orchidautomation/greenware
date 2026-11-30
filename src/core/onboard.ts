@@ -133,17 +133,31 @@ export function loginWorkspaces(f: Factory, clientId: string): { active: SignedI
  * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace). The
  * workspace's name is kept in client.yaml so status and the ownership check can show it.
  */
-export function pinWorkspace(f: Factory, clientId: string): { client: ClientConfig; workspace: { id: string; name?: string } } {
+export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
   const client = loadClient(f, clientId);
-  const { active } = loginWorkspaces(f, clientId);
+  const { active, all } = loginWorkspaces(f, clientId);
   const id = active.id;
   const name = active.name ?? undefined;
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
-  const changed = !client.clayWorkspaceId || (name !== undefined && client.clayWorkspaceName !== name);
-  const pinned = changed ? saveClient(f, { ...client, clayWorkspaceId: id, ...(name !== undefined ? { clayWorkspaceName: name } : {}) }) : client;
+  const doubt = workspaceMismatch(client, active.name);
+  if (doubt && !client.clayWorkspaceConfirmed && !opts.confirmed) throw new FactoryError(workspaceRefusal(client, active, doubt, all.length > 1));
+  const confirm = doubt !== null && !client.clayWorkspaceConfirmed;
+  const changed = !client.clayWorkspaceId || (name !== undefined && client.clayWorkspaceName !== name) || confirm;
+  const pinned = changed
+    ? saveClient(f, { ...client, clayWorkspaceId: id, ...(name !== undefined ? { clayWorkspaceName: name } : {}), ...(confirm ? { clayWorkspaceConfirmed: true } : {}) })
+    : client;
   return { client: pinned, workspace: { id, name } };
+}
+
+/**
+ * Why a play can't use this workspace yet, and the one command that fixes it. Only a person at a terminal
+ * can confirm it: the command is `gw client login`, which asks, and never takes `--yes` for an agent.
+ */
+export function workspaceRefusal(client: ClientConfig, workspace: { id: string; name: string | null }, doubt: string, several: boolean): string {
+  const label = `${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}`;
+  return `Not pinned: ${label} may not be ${client.name}'s workspace (${doubt}). Every play for ${client.id} would read and build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client.id}${several ? ` --workspace ${workspace.id}` : ""}`;
 }
 
 /** Words that say nothing about whose workspace it is. */
@@ -170,11 +184,10 @@ export function workspaceMismatch(client: ClientConfig, workspaceName: string | 
   return `"${workspaceName}" shares no name with ${client.name}${client.domain ? ` (${client.domain})` : ""}`;
 }
 
-/** A person confirmed the pinned workspace is the client's, despite its name (asked once, kept in client.yaml). */
-export function confirmWorkspace(f: Factory, clientId: string): ClientConfig {
-  const client = loadClient(f, clientId);
-  if (!client.clayWorkspaceId) throw new FactoryError(`${clientId} has no Clay workspace pinned yet. Run gw client login ${clientId}.`);
-  return saveClient(f, { ...client, clayWorkspaceConfirmed: true });
+/** Why the client's pinned workspace may not be its own and nobody has confirmed it (null: fine, confirmed, or not yet named). Readiness and createPlay share it. */
+export function workspaceDoubt(client: ClientConfig): string | null {
+  if (!client.clayWorkspaceId || client.clayWorkspaceName === undefined || client.clayWorkspaceConfirmed) return null;
+  return workspaceMismatch(client, client.clayWorkspaceName);
 }
 
 interface WorkflowSummary {
@@ -409,8 +422,6 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   client = pinned;
   const workspacePinned = pinnedBefore ? null : workspace.id;
   log(`  workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${workspacePinned ? ", pinned to the client" : ""}`);
-  const doubt = client.clayWorkspaceConfirmed ? null : workspaceMismatch(client, workspace.name);
-  if (doubt) log(`  ! this may not be ${client.name}'s workspace (${doubt}); check it with gw client login ${clientId}`);
 
   const stamp = nowIso().replace(/[:.]/g, "-");
   const workDir = join(f.root, "onboarding", clientId, stamp);

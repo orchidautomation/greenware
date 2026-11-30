@@ -30,7 +30,7 @@ function audiencesFail(code: string, exit: number) {
   const err = JSON.stringify({ error: { code, message: `Clay said ${code}` } });
   // The rest of the workspace reads fine: one house function, so research's shortlist has something to place.
   const fns = JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id: "function:t_suppress", name: "suppression_check", entityType: "company" }] });
-  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "functions list") echo '${fns}';;\n  audiences*) echo '${err}' >&2; exit ${exit};;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "whoami"*) echo '{"workspace":{"id":"ws_demo","name":"Acme Inc"}}';;\n  "functions list") echo '${fns}';;\n  audiences*) echo '${err}' >&2; exit ${exit};;`);
 }
 
 test("a Clay plan without Audiences is a fact, not a failure: refresh writes audiencesAvailable false and status stays ready-able", async () => {
