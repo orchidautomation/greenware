@@ -12,7 +12,8 @@
 #   3. Claude Code (if installed): adds the release as the `greenware` plugin marketplace and installs
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
 #   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
-#      (prefix+i idea, prefix+a questions, prefix+y gates, prefix+m board) if your config has none.
+#      (prefix+i idea, prefix+u questions, prefix+y gates, prefix+m board) if your config has none,
+#      leaving out any key your config already binds (Herdr would disable the second binding).
 #   5. The pinned Clay CLI, command reference and official skill files (no Node, no sudo).
 #   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers `gw start` if needed.
 #
@@ -146,16 +147,24 @@ else
   else
     mkdir -p "$(dirname "$cfg")"
     [ -f "$cfg" ] && cp "$cfg" "$cfg.bak-greenware"
+    # Same keys as GREENWARE_KEYS in src/herdr/keys.ts. A key the config already binds is left out:
+    # Herdr keeps the first binding of a key and disables the rest.
+    added=""; skipped=""
     {
       printf '\n# Greenware (added by its installer)\n'
-      for k in "i idea new idea" "a inbox answer questions" "y gates review gates" "m board board"; do
+      for k in "i idea new idea" "u inbox answer questions" "y gates review gates" "m board board"; do
         set -- $k
         key="$1"; action="$2"; shift 2
+        if [ -f "$cfg" ] && grep -v '^[[:space:]]*#' "$cfg" | grep -q "\"prefix+$key\""; then
+          skipped="$skipped prefix+$key($action)"; continue
+        fi
+        added="$added · prefix+$key $action"
         printf '[[keys.command]]\nkey = "prefix+%s"\ntype = "plugin_action"\ncommand = "greenware.%s"\ndescription = "Greenware: %s"\n\n' "$key" "$action" "$*"
       done
     } >> "$cfg"
     herdr server reload-config >/dev/null 2>&1 || true
-    say "✓ Herdr keys: prefix+i idea · prefix+a questions · prefix+y gates · prefix+m board ($cfg)"
+    if [ -n "$added" ]; then say "✓ Herdr keys:${added# ·} ($cfg)"; fi
+    if [ -n "$skipped" ]; then note "Left out keys your Herdr config already binds:$skipped. Bind those greenware actions to free keys in $cfg."; fi
   fi
 fi
 

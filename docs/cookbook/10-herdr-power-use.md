@@ -35,7 +35,7 @@ The viewer is the play's driver. Close it and the play stops advancing. `gw herd
 | Key | Action | Opens |
 |---|---|---|
 | `prefix+i` | Greenware: new idea | A popup to type the raw ask and pick the client |
-| `prefix+a` | Greenware: answer questions | The inbox popup: every open question across plays, default one key away |
+| `prefix+u` | Greenware: answer questions | The inbox popup: every open question across plays, default one key away |
 | `prefix+y` | Greenware: review gates | The gates popup: what's waiting at A and B, with the plan or verification summary |
 | `prefix+m` | Greenware: board | The board in a tab, refreshing every 2 seconds |
 
@@ -64,7 +64,7 @@ Each stage reads a snapshot of its context from `.greenware/context/` inside the
 
 1. Herdr starts, and every active play's tab comes back.
 2. The Agents sidebar shows three plays **blocked**: two with questions, one at Gate A.
-3. `prefix+a`: answer the questions in the inbox, accepting defaults where they're right. Those plays start running at once.
+3. `prefix+u`: answer the questions in the inbox, accepting defaults where they're right. Those plays start running at once.
 4. `prefix+y`: open Gate A. Read the cost and the contract, and approve with a ruling the planner asked for.
 5. `prefix+i`: drop in the ask from your 9:30 call. A new tab opens, and its Decompose pane starts.
 6. While Build runs on one play, switch to its stage pane and tell it which existing function to reuse.

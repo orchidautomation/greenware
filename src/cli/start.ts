@@ -191,7 +191,7 @@ function finish(log: Log, next?: string): number {
   log("  gw questions <play>        answer what a play needs from you (or the maestro asks you, in Herdr)");
   log("  gw approve <play> --gate A approve a plan; Gate B approves publishing");
   log("  gw idea <client> \"<ask>\"   start another play");
-  log(dim("  In Herdr: prefix+m board · prefix+a questions · prefix+y gates · prefix+i new idea"));
+  log(dim("  In Herdr: prefix+m board · prefix+u questions · prefix+y gates · prefix+i new idea"));
   log(dim("  Or skip the commands: open Claude Code and ask \"what's waiting on me?\""));
   return 0;
 }

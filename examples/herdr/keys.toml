@@ -6,8 +6,9 @@ type = "plugin_action"
 command = "greenware.idea"
 description = "Greenware: new idea"
 
+# prefix+a is the herdr-projects popup, so the inbox sits on u.
 [[keys.command]]
-key = "prefix+a"
+key = "prefix+u"
 type = "plugin_action"
 command = "greenware.inbox"
 description = "Greenware: answer questions"
