@@ -7,7 +7,7 @@ import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
@@ -172,3 +172,24 @@ test("a live client that was never onboarded is named at gw idea and at Gate A (
   // A twin factory has no workspace to onboard, so it never warns.
   expect(gw("idea", "acme", "twin ask", "--id", "p-twin", "--no-run").out).not.toContain("not onboarded");
 });
+
+test("Gate A sets each answer the person typed beside the spec line that cites it, and flags one that states something else", async () => {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Lookalikes off closed-won, routed to AEs by territory", { id: "answers" });
+  await advance(t.f, ref, { runner: scripted });
+  answerQuestion(t.f, ref, "Q1", "US + UK, 100-500 employees");
+  answerQuestion(t.f, ref, "Q4", "Route by territory: AMER to Dana, EMEA to Sam");
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+  // The recorded spec cites Q1 (so validation passes) but states the default the person overrode.
+  const summary = showJson(t.f, loadPlay(t.f, ref)).gate!.summary.join("\n");
+  expect(summary).toContain("Your answers, and how spec.md says it applies them:");
+  expect(summary).toContain("Q1 you: US + UK, 100-500 employees");
+  expect(summary).toMatch(/spec\.md: Q1, hard filters: US \+ Canada, 50-1000 employees.*doesn't repeat your answer/);
+  expect(summary).toContain("Q4 you: Route by territory: AMER to Dana, EMEA to Sam");
+  expect(summary).toMatch(/spec\.md: Q4, the person's answer: Route by territory: AMER to Dana, EMEA to Sam\n/);
+  expect(summary).not.toMatch(/Q4, the person's answer[^\n]*doesn't repeat/);
+  // Every view renders the same lines.
+  expect(gw("show", "acme/answers").out).toContain("doesn't repeat your answer: check it applies it");
+}, 30_000);
