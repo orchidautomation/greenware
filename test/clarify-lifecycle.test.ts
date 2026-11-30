@@ -221,3 +221,36 @@ test("gw answer: --standing needs a typed answer; default words are accepted by 
   expect(gw("answer", refText, "Q2", "skip", "--no-run").out).toContain("Recorded Q2 (its default)");
   expect(gw("questions", refText).out).toContain("(standing)");
 });
+
+test("--defaults after Clarify says it only works while Clarify waits, and points at a command that does work", async () => {
+  t = tempFactory({ gold: true });
+  const lookalikes = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", IDEA, { id: "late-01" });
+  await advance(t.f, ref, { runner: lookalikes });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: lookalikes });
+  stopPlay(t.f, ref, { comment: "client call moved; rethinking the filters" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "stopped" });
+  // It used to say "after gw stop … answer, then gw retry --from research", on a play already stopped, where --defaults is refused again.
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow(
+    'acme/late-01 is at gate_a · stopped; the defaults are taken only while Clarify waits for answers, and no question is open. To change an assumed answer: gw answer acme/late-01 Qn "<your answer>" && gw retry acme/late-01 --from research',
+  );
+  // That route works: the assumed Q2 takes the person's words while the play is stopped before Gate A.
+  answerQuestion(t.f, ref, "Q2", "Yes, add direct competitors");
+  expect(question(ref, "Q2")).toMatchObject({ answer: "Yes, add direct competitors", answeredBy: "human" });
+});
+
+test("--defaults on a route without Clarify says it has no questions instead of a recovery that can't run", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "routine";
+  try {
+    const ref = createPlay(t.f, "acme", "normalize domains on demand", { id: "routine-01" });
+    await advance(t.f, ref, { runner: new ScriptedRunner("routine") });
+    stopPlay(t.f, ref, { comment: "client wants to rethink the inputs" });
+    expect(loadPlay(t.f, ref)).toMatchObject({ deliverable: "routine", stage: "gate_a", status: "stopped" });
+    // It used to suggest gw retry --from research, a stage a routine doesn't have.
+    expect(() => acceptAllDefaults(t.f, ref)).toThrow("acme/routine-01 has no questions: a routine play has no Clarify stage.");
+  } finally {
+    delete process.env.GW_SCENARIO;
+  }
+});
