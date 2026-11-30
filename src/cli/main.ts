@@ -270,6 +270,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const l of gateReviewLines(f, play, "A")) say(l.text);
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
+    if (pending.unreadable) say(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`);
     for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => `  ${cutLine(c)}`).join("\n")}`);

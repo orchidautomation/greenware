@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { validateRequirements } from "./requirements.ts";
+import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
@@ -331,6 +331,18 @@ function checkUnknownAssumptions(dir: string, errors: string[]): void {
   });
 }
 
+/** Every answer the person gave is binding, so the spec cites each one by its question id under Assumptions. */
+function checkHumanAnswersCited(dir: string, errors: string[]): void {
+  const spec = join(dir, "spec.md");
+  if (!existsSync(spec) || !existsSync(join(dir, "questions.json"))) return;
+  const q = checkJson(dir, "questions.json", QuestionsFile, []);
+  if (!q) return;
+  const assumptions = section(readFileSync(spec, "utf8"), "## Assumptions");
+  for (const x of q.questions.filter(humanAnswered)) {
+    if (!new RegExp(`\\b${x.id}\\b`).test(assumptions)) errors.push(`spec.md: "## Assumptions" must cite ${x.id}, which the person answered ("${x.answer!.trim().slice(0, 60)}"): write ${x.id} and how the spec applies their answer`);
+  }
+}
+
 /** Acceptance criteria name the contract assertion each maps to, like (A1); every id they cite must exist. */
 function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: string[]): void {
   const spec = join(dir, "spec.md");
@@ -404,6 +416,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       break;
     case "spec": {
       checkHeadings(dir, "spec.md", errors);
+      checkHumanAnswersCited(dir, errors);
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
@@ -434,6 +447,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "plan": {
       checkHeadings(dir, "plan.md", errors);
+      // Plan is told to edit requirements.json; a file it breaks would hide Gate A's blocked requirements. The engine
+      // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
+      if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
       checkFunctionReuse(dir, errors);
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);

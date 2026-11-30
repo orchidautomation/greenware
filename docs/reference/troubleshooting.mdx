@@ -183,7 +183,7 @@ A stage sent back by a rejection or a reading correction must write its files ag
 
 ### "Gate A has decisions only you can make"
 
-The planner wrote `needs-ruling.md` or a requirement is blocked. Approve with your rulings, or reject to replan:
+The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
