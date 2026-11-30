@@ -22,8 +22,8 @@ Without the installer (skills only):
 
 | Skill | Use it for | It runs |
 | --- | --- | --- |
-| `greenware-setup` | "set up Greenware", "get me started", or a first ask while nothing is set up. Tools, an optional demo, the factory (and a private git repo for it), Herdr, the first client and the first play | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client …`, `gw idea`, `gw wait` |
-| `greenware-client` | "onboard globex.com", "re-research acme" | `gw client …`, `gw clay --client <id> …`, `gw doctor` |
+| `greenware-setup` | "set up Greenware", "get me started", or a first ask while nothing is set up. Tools, an optional demo, the factory (and a private git repo for it), Herdr, the first client and the first play | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client add`, `status`, `research`, `standards` and the other non-login subcommands, `gw idea`, `gw wait` |
+| `greenware-client` | "onboard globex.com", "re-research acme" | `gw client add`, `status`, `research`, `standards`, `gold` and the other non-login subcommands, `gw clay --client <id> …`, `gw doctor` |
 | `greenware-guide` | "how do I use gw", "what's next for acme", "what do I do after a call" | read-only `gw status`, `gw client status`, `gw show`, `gw questions` |
 | `greenware` | "what's waiting on me", "status of the lookalikes play", "show the board" (read-only) | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor` |
 | `greenware-idea` | "lookalikes off last 45 days of closed-won routed to AEs" | `gw idea --detach`, `gw wait` |
@@ -31,7 +31,7 @@ Without the installer (skills only):
 | `greenware-gates` | Review a play at Gate A or Gate B, then record your decision. **Only you invoke it** (`/greenware-gates`); Claude never starts it on its own | `gw show`, `gw wait`; `gw approve`, `gw reject`, `gw accept`, `gw reopen` after Claude Code asks you |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did it stop?", "pause that play" | `gw show`, `gw logs`, `gw wait`; `gw retry`, `gw run`, `gw stop` after Claude Code asks you |
 
-`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command or `gw retry`, so Claude Code asks you before each one.
+`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command, `gw retry`, `gw client login` or `gw client suppression`, so Claude Code asks you before each one. If Clay signs in to a workspace that doesn't look like the client's, Claude stops and gives you the `gw client login <id>` command to run in your own terminal and answer yourself: `--yes` is refused without a terminal, so it can't confirm for you.
 
 With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait).
 
