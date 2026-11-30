@@ -160,7 +160,7 @@ const ROUTES = [
 
 for (const route of ROUTES) {
   test(`a ${route.kind} play ends with an engine-written ops.md that names the client (GREE-15 #17, #20)`, () => {
-    t = tempFactory();
+    t = tempFactory({ gold: true });
     writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
     const ref = createPlay(t.f, "acme", route.idea, { id: "native-01" });
     gw(route.kind, "run", "acme/native-01");
