@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
@@ -12,9 +12,9 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { Breakdown, type Outcome, type PlayState, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -122,6 +122,33 @@ function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[]
     const path = join(dir, name);
     return existsSync(path) && statSync(path).mtimeMs === STAMP.getTime() && sha256([readFileSync(path, "utf8")]) === hash;
   }).map(([name]) => name);
+}
+
+function parsedQuestions(text: string | null): QuestionsFile | null {
+  if (text === null) return null;
+  try {
+    return QuestionsFile.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * questions.json holds the person's answers, which bind every later stage, and it sits in the play folder the
+ * agent writes. Only Clarify writes it (its validator keeps the person's earlier answers); a later stage that
+ * changed it gets it back as it was. `before` is the file as the attempt started (null when there was none),
+ * held by this process, so an agent can't forge it. Returns validation errors.
+ */
+function guardPersonAnswers(stage: StageId, dir: string, before: string | null): string[] {
+  if (before === null || stage === "clarify") return [];
+  const path = join(dir, "questions.json");
+  const now = existsSync(path) ? readFileSync(path, "utf8") : null;
+  const was = parsedQuestions(before);
+  const nowParsed = parsedQuestions(now);
+  if (now === before || (was && nowParsed && JSON.stringify(was) === JSON.stringify(nowParsed))) return [];
+  writeFileSync(path, before);
+  const changed = changedPersonAnswers(was, nowParsed);
+  return [`questions.json was changed by this stage${changed.length ? ` (the person's answers ${changed.join(", ")})` : ""} and has been put back. Only Clarify and the person write it: read it, never edit it, and apply the person's answers as given`];
 }
 
 function safeQuestions(f: Factory, play: PlayState) {
@@ -736,6 +763,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.stage === "clarify") restoreFollowUpRound(f, play);
   // Clarify's first round over an existing questions.json is a re-read of the idea: the person's answers carry over.
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
+  const questionsFile = join(ctx.dir, "questions.json");
+  const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
@@ -748,6 +777,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   play = ownedPlay(f, ref, run, key);
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
+  // Before anything else, so a tampered file is put back even when the run itself failed.
+  const answerErrors = guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
   if (!result.ok) {
     play = finishAttempt(f, ref, run, key, "blocked", [result.error ?? "runner failed"], result.sessionId);
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
@@ -756,6 +787,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   let errors: string[];
   try {
     errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
+    if (!errors.length) errors = answerErrors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
     if (!errors.length && play.stage === "plan") {
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
