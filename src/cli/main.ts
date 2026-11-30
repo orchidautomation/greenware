@@ -94,7 +94,8 @@ Usage:
                                     fan-out graph's Verify test runs at floor × N against the credit ceiling
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
                                     back to Plan (workflow A), Spec (segment/function A) or Build (B; --to for workflows).
-                                    --approve (workflow A) covers an in-scope replan only, never a validation retry
+                                    --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and covers
+                                    that replan only, never a prose ruling or a validation retry
   gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings

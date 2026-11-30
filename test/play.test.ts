@@ -98,13 +98,13 @@ test("gw stop takes a play off the board; gw retry puts it back where it was", a
 });
 
 test("gw stop withdraws a standing --approve, so a retried plan isn't approved unseen", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   const runner = new ScriptedRunner("lookalikes");
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Batch 10", approveReplan: true });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Plan limit: cap 25 -> 10", approveReplan: true });
   expect(loadPlay(t.f, ref).autoApprove).toBeDefined();
   stopPlay(t.f, ref, { comment: "rethinking" });
   expect(loadPlay(t.f, ref).autoApprove).toBeUndefined();

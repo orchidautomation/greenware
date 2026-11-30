@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { clayx } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clayx.ts";
 import { loadResources } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -100,7 +100,8 @@ export function applySetup(
       try {
         msg = (JSON.parse(msg.split("\n").at(-1)!) as { error: { message: string } }).error.message;
       } catch {}
-      throw new FactoryError(`Gate A setup failed on \`clay ${args.slice(0, 3).join(" ")}\` (exit ${r.exitCode}): ${msg}. Nothing was approved; fix it and approve again (existing items are reused).`);
+      const failure = isClayUnavailableExit(r.exitCode) ? ClayUnavailableError : FactoryError;
+      throw new failure(`Gate A setup failed on \`clay ${args.slice(0, 3).join(" ")}\` (exit ${r.exitCode}): ${msg}. Nothing was approved; fix it and approve again (existing items are reused).`);
     }
     return r.json;
   };
@@ -279,6 +280,8 @@ export function applySetup(
 
     const setup = SetupRecord.parse({
       appliedAt: nowIso(),
+      mode: f.config.clay,
+      workspaceId: client.clayWorkspaceId ?? null,
       fields,
       audiences,
       existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
@@ -292,7 +295,7 @@ export function applySetup(
     if (!created.length) throw e;
     const why = e instanceof Error ? e.message : String(e);
     appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
-    throw new FactoryError(`${why} Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.`);
+    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why} Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.`);
   }
   return { fieldBudgetWaiver: waiver, tableConsent };
 }

@@ -181,7 +181,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
             needsHuman: true,
             reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${fanOutNote}`,
             review,
-            alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>" --approve`, needsHuman: true, reason: "replan with the rulings; a retry or out-of-scope change needs another review" }],
+            alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>"`, needsHuman: true, reason: "replan with the rulings, then review the replan at Gate A" }],
           };
         }
         return {
@@ -226,7 +226,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
             ...fix,
-            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"${play.deliverable === "workflow" ? " --approve" : ""}`, needsHuman: true, reason: "revise the contract with their ruling" },
+            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"`, needsHuman: true, reason: "revise the contract with their ruling" },
             { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" },
           ],
         };

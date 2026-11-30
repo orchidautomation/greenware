@@ -60,7 +60,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const r = nextStep(t!.f, loadPlay(t!.f, a));
   expect(r).toMatchObject({ action: "rule", command: `gw approve acme/${a.id} --gate A --comment "<the user's rulings>"`, needsHuman: true });
   expect(r.review).toContain("needs-ruling.md");
-  expect(r.alternatives![0]!.command).toContain("--approve");
+  expect(r.alternatives![0]!.command).toBe(`gw reject acme/${a.id} --gate A --comment "<the user's rulings>"`);
 
   const b = play("gate_b", "gate", "Gate B");
   const nb = nextStep(t!.f, b);
@@ -72,7 +72,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
 test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-workflow, re-approve Gate A, else fix and retry", () => {
   const v = play("verify", "manual", "A3 needs a person");
   expect(nextStep(t!.f, v)).toMatchObject({ action: "accept_or_reopen", command: `gw accept acme/${v.id} --comment "<their words>"`, needsHuman: true });
-  expect(nextStep(t!.f, v).alternatives!.map((x) => x.command)).toEqual([`gw reopen acme/${v.id} --gate A --comment "<their ruling>" --approve`, `gw retry acme/${v.id}`]);
+  expect(nextStep(t!.f, v).alternatives!.map((x) => x.command)).toEqual([`gw reopen acme/${v.id} --gate A --comment "<their ruling>"`, `gw retry acme/${v.id}`]);
 
   const d = play("decompose", "manual", "This reads as a one off search, not a workflow. Rephrase the idea or run it outside the factory.");
   expect(nextStep(t!.f, d)).toMatchObject({ action: "reword", command: `gw idea acme "<new ask>"`, needsHuman: true });
