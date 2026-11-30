@@ -17,7 +17,7 @@ for (const key of ["find-similar-companies", "find-people"]) gw("workflows", "ac
 const suppressCode = readFileSync(".greenware/context/client/suppression/customers.py", "utf8");
 
 const wf = gw("workflows", "create", "--name", "Closed-won lookalikes (CSV)").id as string;
-const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "csv" }));
+const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "csv_upload" }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
 const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
 const sup = node("suppress", {

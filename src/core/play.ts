@@ -190,7 +190,7 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
       `Client ${client} has no Clay workspace pinned, so a play would stop at Build. Run gw client login ${client} (checklist: gw client status ${client})`,
     );
   }
-  const doubt = workspaceDoubt(f, c);
+  const doubt = workspaceDoubt(c);
   if (doubt) {
     throw new FactoryError(
       `Client ${client}'s pinned Clay workspace ${c.clayWorkspaceId} (${c.clayWorkspaceName}) may not be ${c.name}'s (${doubt}), and nobody has confirmed it. Every stage after Gate A would build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client}`,

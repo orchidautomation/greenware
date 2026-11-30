@@ -41,7 +41,7 @@ test("two plays keep distinct field and audience IDs and discover one another's 
   const f2 = call(p2, createField("companies", name, "number")).id;
   const a1 = call(p1, createAudience("people", name)).id;
   const a2 = call(p2, createAudience("companies", name)).id;
-  expect([f1, a1]).toEqual(["audf_twin_new", "audseg_twin_new"]);
+  expect([f1, a1]).toEqual(["audf_twin_new", "audseg_twin1"]);
   expect(new Set([f1, f2, a1, a2]).size).toBe(4);
   const owned = loadResources(t.f, client);
   expect(owned.map(r => [r.id, r.play])).toEqual([[f1, "acme/first"], [f2, "acme/second"], [a1, "acme/first"], [a2, "acme/second"]]);
@@ -52,10 +52,10 @@ test("two plays keep distinct field and audience IDs and discover one another's 
     expect(audiences.filter(r => (r as { name: string }).name === name)).toEqual([expect.objectContaining({ id: a, entityType: entity })]);
     if (entity === "companies") {
       expect(fs).toContainEqual(expect.objectContaining({ id: "audf_customer" }));
-      expect(audiences).toContainEqual(expect.objectContaining({ id: "seg_closed_won_45d" }));
+      expect(audiences).toContainEqual(expect.objectContaining({ id: "audseg_closedwon45d" }));
     } else {
       expect(fs).not.toContainEqual(expect.objectContaining({ id: "audf_customer" }));
-      expect(audiences).not.toContainEqual(expect.objectContaining({ id: "seg_closed_won_45d" }));
+      expect(audiences).not.toContainEqual(expect.objectContaining({ id: "audseg_closedwon45d" }));
     }
   }
 });
@@ -80,7 +80,7 @@ test("cleanup changes only the targeted resource, with observable readbacks and 
   expect(result("audiences", "archive", a)).toMatchObject({ ok: true });
   expect(run("audiences", "get", a)?.exitCode).toBe(6);
   expect(result("audiences", "list", ...entity).data).not.toContainEqual(expect.objectContaining({ id: a }));
-  expect(result("audiences", "get", "seg_closed_won_45d")).toMatchObject({ name: "Closed-won last 45d" });
+  expect(result("audiences", "get", "audseg_closedwon45d")).toMatchObject({ name: "Closed-won last 45d" });
   expect(result(...fields, "delete", f, ...entity)).toMatchObject({ ok: true });
   expect(result(...fieldRead).data).toEqual([]);
   expect(result(...fields, "delete", f, ...entity)).toMatchObject({ ok: true });
@@ -97,7 +97,7 @@ test("no-audiences leaves its recording in charge even with populated twin state
 });
 
 test("only an unpublished workflow has a modeled empty live trigger list, and the read changes no state", () => {
-  const wf = result("workflows", "create").id;
+  const wf = result("workflows", "create", "--name", "Test workflow").id;
   const trigger = result("workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}');
   const list = ["workflows", "triggers", "list", "--workflow-id", wf, "--scope", "live"];
   const state = join(t.f.root, ".greenware", "twin", "state.json");
