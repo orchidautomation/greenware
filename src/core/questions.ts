@@ -168,9 +168,17 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
-    if (answerWindow(play) !== "clarify") refuseOutsideWindow(play, "the defaults are taken");
     const q = loadQuestions(f, ref);
-    if (!q) throw new FactoryError("This play has no questions.");
+    // A segment, function, routine or search play has no Clarify stage, so it never has questions to default.
+    if (!q) throw new FactoryError(play.deliverable === "workflow" ? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`);
+    // Only Clarify asks open questions, so defaults are taken only while it waits. The shared refusal's "gw stop,
+    // answer, then retry" route changes one assumed answer; it never reopens questions for --defaults.
+    if (answerWindow(play) !== "clarify") {
+      const change = changeAssumed(play);
+      throw new FactoryError(
+        `${refString(play)} is at ${play.stage} · ${play.status}; the defaults are taken only while Clarify waits for answers, and ${openQuestions(q).length ? "it isn't waiting" : "no question is open"}.${change ? ` To change an assumed answer: ${change}` : ""}`,
+      );
+    }
     for (const x of openQuestions(q)) {
       x.status = "assumed";
       x.answer = x.default;
