@@ -125,12 +125,13 @@ export class Herdr {
     return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id };
   }
 
-  workspaceExists(id: string): boolean {
+  /** The workspace's label, or null when this session has no workspace with that id. */
+  workspaceLabel(id: string): string | null {
     try {
-      this.call(["workspace", "get", id]);
-      return true;
+      const r = this.call(["workspace", "get", id]) as { workspace?: { label?: string } };
+      return r.workspace?.label ?? null;
     } catch (e) {
-      if (e instanceof HerdrError) return false;
+      if (e instanceof HerdrError) return null;
       throw e;
     }
   }

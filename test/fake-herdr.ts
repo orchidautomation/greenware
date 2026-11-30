@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // A stand-in for the herdr CLI. Appends each call to $FAKE_HERDR_LOG and answers with canned JSON.
 // $FAKE_HERDR_SCRIPT (optional JSON) tunes behaviour: {"busyStarts": n, "promptStatus": [..], "startNotReady": bool, "onPrompt": "<shell>",
-//   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running)}
+//   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running),
+//   "workspaces": {"<id>": "<label>"} (the session's other workspaces; with it, an unknown id is not found)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -22,8 +23,16 @@ const pane = (id: string) => ({ pane_id: id, tab_id: "w1:t1", workspace_id: "w1"
 const [a, b] = args;
 
 if (a === "status" && b === "server") console.log("status: running");
-else if (a === "workspace" && b === "create") out({ workspace: { workspace_id: `w${next()}` }, root_pane: pane(`w1:p${next()}`) });
-else if (a === "workspace" && b === "get") out({ workspace: { workspace_id: args[2] } });
+else if (a === "workspace" && b === "create") {
+  const id = `w${next()}`;
+  state.labels = { ...(state.labels ?? {}), [id]: args[args.indexOf("--label") + 1] };
+  out({ workspace: { workspace_id: id, label: state.labels[id] }, root_pane: pane(`w1:p${next()}`) });
+} else if (a === "workspace" && b === "get") {
+  // Workspaces this fake created keep their label; "workspaces" in the script are ones someone else owns.
+  const label = state.labels?.[args[2]!] ?? script.workspaces?.[args[2]!];
+  if (script.workspaces && label === undefined) err("workspace_not_found");
+  else out({ workspace: { workspace_id: args[2], label: label ?? `gw:${args[2]}` } });
+}
 else if (a === "tab" && b === "create") out({ tab: { tab_id: `w1:t${next()}` }, root_pane: pane(`w1:p${next()}`) });
 else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
 else if (a === "pane" && b === "read") console.log(script.paneText ?? "$ ");
