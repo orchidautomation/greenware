@@ -1220,8 +1220,8 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
   else if (kind !== "function") addPendingResource(o.factory, o.client, base);
 }
 
-/** A create that ran out of time may still have finished in Clay: leave a pending entry to read back later. */
-function recordTimedOutCreate(o: ClayCallOptions, args: string[], classified: Classified): void {
+/** A create that failed ambiguously (exit 1, 5 or 81) may still have finished in Clay: leave a pending entry to read back later. */
+function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: Classified): void {
   const kind = createdKind(classified.path);
   if (!kind || kind === "function") return;
   const flags = argParts(args, classified.path.length).flags;
@@ -1372,7 +1372,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     if (result.exitCode === 0) {
       if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids);
       recordResource(o, args, classified, json);
-    } else if (raw.exitCode === EXIT_TIMEOUT) recordTimedOutCreate(o, args, classified);
+    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified);
   }
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };

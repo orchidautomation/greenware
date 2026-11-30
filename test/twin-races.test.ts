@@ -56,7 +56,7 @@ test("two gw approve calls at once run Gate A setup once (GREE-13 #1)", async ()
 });
 
 // GREE-15 #8: resources.json is read, modified and written with no lock.
-test.todo("M9: concurrent addResource calls from several plays keep every entry (GREE-15 #8)", async () => {
+test("M9: concurrent addResource calls from several plays keep every entry (GREE-15 #8)", async () => {
   t = tempFactory();
   const startAt = Date.now() + 1500;
   const plays = ["a", "b", "c", "d"];
@@ -67,7 +67,7 @@ test.todo("M9: concurrent addResource calls from several plays keep every entry 
 });
 
 // GREE-13 #16: Clay committed the create but answered exit 1, so the retry reuses the field and never records it.
-test.todo("M9: a field Clay committed before failing is registered when Gate A retries (GREE-13 #16)", async () => {
+test("M9: a field Clay committed before failing is registered when Gate A retries (GREE-13 #16)", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGateA("lookalikes-01");
   injectFault(t.f.root, { command: "audiences fields create", kind: "error", commit: true });
@@ -81,7 +81,7 @@ test.todo("M9: a field Clay committed before failing is registered when Gate A r
 });
 
 // GREE-16 #7: a create that times out (exit 81) may have committed; the retry makes a second one nobody tracks.
-test.todo("M9: a create that timed out is adopted on retry, so the play owns every workflow Clay holds (GREE-16 #7)", () => {
+test("M9: a create that timed out is adopted on retry, so the play owns every workflow Clay holds (GREE-16 #7)", () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "Orphan probe");
   const call = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "build", mode: "twin" });

@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { clayx } from "../clay/clayx.ts";
-import { loadResources } from "../clay/resources.ts";
+import { clayx, reconcilePending } from "../clay/clayx.ts";
+import { loadResources, pendingResource } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
@@ -160,6 +160,14 @@ export function applySetup(
       if (!isDeepStrictEqual(result?.filter, a.filter)) throw mismatch(a, "the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or");
       saved.set(entityType + ":" + a.name, match.id);
     }
+  }
+
+  for (const fld of prereqs.fields) {
+    const pending = pendingResource(f, client, "field", fld.name, refString(ref));
+    if (!pending || pending.entityType !== fld.entityType) continue;
+    const read = reconcilePending(o, pending);
+    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
+    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
   }
 
   for (const entityType of ["people", "companies"] as const) {
