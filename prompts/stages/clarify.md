@@ -8,7 +8,7 @@ Produce the smallest set of questions that blocks a good plan, and answer everyt
    - **Ask every P0** you couldn't answer from client context or Clay, however many there are. Never assume a P0: the validator rejects a P0 written as `assumed`.
    - Ask at most **{{maxQuestions}}** P1/P2 questions. Assume the rest with their defaults: `source: "auto"`, `status: "assumed"`, `answer` set to the default, `answeredBy: "default"`. The person sees every assumed answer at Gate A and can change it there.
 4. Every question needs a recommended `default` the human can accept with one keystroke, and a one-line `why`.
-5. This is round **{{clarifyRound}}** of at most **{{maxClarifyRounds}}**; set `"round": {{clarifyRound}}`. In a follow-up round (2 or later), `questions.json` already holds the earlier rounds with the person's answers. Keep every earlier question exactly as it is, and add a question (with a new id) only where an answer leaves a P0 or P1 unresolved or contradicts what you found. Zero new questions is the usual follow-up.
+5. This is round **{{clarifyRound}}** of at most **{{maxClarifyRounds}}**; set `"round": {{clarifyRound}}`. In a follow-up round (2 or later), `questions.json` already holds the earlier rounds with the person's answers. Keep every earlier question exactly as it is (its answer, `standing` flag and `history` included), and add a question (with a new id) only where an answer leaves a P0 or P1 unresolved or contradicts what you found. Zero new questions is the usual follow-up.
 6. Write `questions.json`:
 ```json
 {

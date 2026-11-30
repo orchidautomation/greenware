@@ -4,6 +4,8 @@ import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
+import { nowIso } from "./fsutil.ts";
+import { withPlayLease } from "./lease.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -27,21 +29,36 @@ export function assumedLine(x: Question): string {
   return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
 }
 
+/** The words that take a question's default, like `-`: a person who types "default" or "skip" means it. */
+export function takesDefault(text: string): boolean {
+  return ["-", "default", "skip"].includes(text.trim().toLowerCase());
+}
+
 /**
- * Where the person may replace an answer they didn't type: while Clarify waits on them, or once the play is
- * stopped before Gate A is approved (then `gw retry --from research` re-runs Research, Spec and Plan on it).
+ * Where answers may be given or replaced, whoever wrote the answer there: while Clarify waits on the person or
+ * is stopped (`clarify`), or once the play is stopped before Gate A is approved (`later`; then
+ * `gw retry --from research` re-runs Research, Spec and Plan on the new answers). Null anywhere else: a play
+ * that is running, at a gate or past it doesn't read questions.json again.
  */
-function canReplaceAnswers(play: PlayState): boolean {
-  if (play.stage === "clarify") return play.status === "waiting_human";
-  return play.status === "stopped" && ["research", "spec", "plan", "gate_a"].includes(play.stage);
+function answerWindow(play: PlayState): "clarify" | "later" | null {
+  if (play.stage === "clarify") return play.status === "waiting_human" || play.status === "stopped" ? "clarify" : null;
+  return play.status === "stopped" && ["research", "spec", "plan", "gate_a"].includes(play.stage) ? "later" : null;
+}
+
+function refuseOutsideWindow(play: PlayState, what: string): never {
+  const ref = refString(play);
+  throw new FactoryError(
+    `${ref} is at ${play.stage} · ${play.status}; ${what} while Clarify waits for answers, or after gw stop and before Gate A is approved (gw stop ${ref} --comment "…", answer, then gw retry ${ref} --from research).`,
+  );
 }
 
 /** How the person changes an assumed answer where the play is now, or null once it no longer can. */
 export function changeAssumed(play: PlayState, id = "Qn"): string | null {
   const ref = refString(play);
   const answer = `gw answer ${ref} ${id} "<your answer>"`;
-  if (play.stage === "clarify" && canReplaceAnswers(play)) return answer;
-  if (canReplaceAnswers(play)) return `${answer} && gw retry ${ref} --from research`;
+  const window = answerWindow(play);
+  if (window === "clarify") return play.status === "stopped" ? `${answer} && gw retry ${ref}` : answer;
+  if (window === "later") return `${answer} && gw retry ${ref} --from research`;
   if (play.stage === "gate_a" && play.status === "gate") return `gw stop ${ref} --comment "change ${id}" && ${answer} && gw retry ${ref} --from research`;
   return null;
 }
@@ -90,7 +107,8 @@ export function renderQuestionsMd(q: QuestionsFile): string {
   for (const x of q.questions) {
     const state = x.status === "open" ? "OPEN" : x.status === "answered" ? `answered by ${x.answeredBy ?? "?"}` : "assumed default";
     lines.push(`## ${x.id} · ${x.priority} · ${state}`, "", x.question, "", `- Why it matters: ${x.why}`, `- Default: ${x.default}`);
-    if (x.answer) lines.push(`- Answer: ${x.answer}`);
+    if (x.answer) lines.push(`- Answer: ${x.answer}${x.standing ? " (standing: holds for every later play of this client)" : ""}`);
+    for (const h of x.history ?? []) lines.push(`- Earlier answer (${h.answeredBy}, replaced ${h.replacedAt.slice(0, 10)}): ${h.answer}`);
     lines.push("");
   }
   return lines.join("\n");
@@ -102,58 +120,73 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
 }
 
 /**
- * Record a human answer (or accept the default with `answer = null`). Where canReplaceAnswers allows, the
- * person may also replace an answer they didn't write (an assumed default or the agent's own answer).
- * When no open questions remain, the play becomes ready to continue.
+ * Record a person's answer, or take the question's default (`answer` null, `-`, "default" or "skip").
+ * Answers can be given and changed while Clarify waits for them or is stopped, and after `gw stop` before
+ * Gate A is approved (see answerWindow); a replaced answer stays in the question's history. Marking an answer
+ * `standing` says it holds for every later play of the client: Gate B records it as precedent. Runs under the
+ * play's lease, so it can't race a stage that rewrites questions.json. When no open questions remain, a
+ * waiting play becomes ready to continue.
  */
-export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null): QuestionsFile {
-  assertNotRetired(loadPlay(f, ref), "take answers");
-  const q = loadQuestions(f, ref);
-  if (!q) throw new FactoryError("This play has no questions.");
-  const item = q.questions.find((x) => x.id === id);
-  if (!item) throw new FactoryError(`No question ${id}`);
-  if (item.status !== "open") {
+export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean } = {}): QuestionsFile {
+  return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
-    if (answer === null || item.answeredBy === "human" || !canReplaceAnswers(play)) {
+    assertNotRetired(play, "take answers");
+    const q = loadQuestions(f, ref);
+    if (!q) throw new FactoryError("This play has no questions.");
+    const item = q.questions.find((x) => x.id === id);
+    if (!item) throw new FactoryError(`No question ${id}`);
+    const window = answerWindow(play);
+    if (!window) {
+      if (item.status === "open") refuseOutsideWindow(play, "questions are answered");
       const hint = item.answeredBy === "human" ? null : changeAssumed(play, id);
       throw new FactoryError(`${id} is already ${item.status}${hint ? `; change it with ${hint}` : ""}`);
     }
-  }
-  if (answer === null) {
-    item.status = "assumed";
-    item.answer = item.default;
-    item.answeredBy = "default";
-  } else {
-    if (!answer.trim()) throw new FactoryError("Answer is empty");
-    item.status = "answered";
-    item.answer = answer.trim();
-    item.answeredBy = "human";
-  }
-  save(f, ref, q);
-  appendEvent(f, ref, "question.answered", { id, by: item.answeredBy }, "clarify");
-  resumeIfAnswered(f, ref, q);
-  return q;
+    const typed = answer !== null && !takesDefault(answer) ? answer.trim() : null;
+    if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
+    if (opts.standing && !typed) throw new FactoryError("A standing answer is the person's own words; the default can't be marked standing.");
+    if (item.status !== "open") {
+      item.history = [...(item.history ?? []), { status: item.status, answer: item.answer ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
+    }
+    item.standing = opts.standing || undefined;
+    if (typed === null) {
+      item.status = "assumed";
+      item.answer = item.default;
+      item.answeredBy = "default";
+    } else {
+      item.status = "answered";
+      item.answer = typed;
+      item.answeredBy = "human";
+    }
+    save(f, ref, q);
+    appendEvent(f, ref, "question.answered", { id, by: item.answeredBy, standing: item.standing, replaced: item.history?.at(-1)?.answer }, "clarify");
+    resumeIfAnswered(f, ref, q);
+    return q;
+  });
 }
 
 export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
-  assertNotRetired(loadPlay(f, ref), "take answers");
-  const q = loadQuestions(f, ref);
-  if (!q) throw new FactoryError("This play has no questions.");
-  for (const x of openQuestions(q)) {
-    x.status = "assumed";
-    x.answer = x.default;
-    x.answeredBy = "default";
-    appendEvent(f, ref, "question.answered", { id: x.id, by: "default" }, "clarify");
-  }
-  save(f, ref, q);
-  resumeIfAnswered(f, ref, q);
-  return q;
+  return withPlayLease(f, ref, () => {
+    const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
+    if (answerWindow(play) !== "clarify") refuseOutsideWindow(play, "the defaults are taken");
+    const q = loadQuestions(f, ref);
+    if (!q) throw new FactoryError("This play has no questions.");
+    for (const x of openQuestions(q)) {
+      x.status = "assumed";
+      x.answer = x.default;
+      x.answeredBy = "default";
+      appendEvent(f, ref, "question.answered", { id: x.id, by: "default" }, "clarify");
+    }
+    save(f, ref, q);
+    resumeIfAnswered(f, ref, q);
+    return q;
+  });
 }
 
 function resumeIfAnswered(f: Factory, ref: PlayRef, q: QuestionsFile): void {
   if (openQuestions(q).length > 0) return;
   const state = loadPlay(f, ref);
-  if (state.status === "waiting_human") setStatus(f, state, "ready", "All questions answered");
+  if (state.stage === "clarify" && state.status === "waiting_human") setStatus(f, state, "ready", "All questions answered");
 }
 
 /** Re-render questions.md after an agent writes questions.json. */
@@ -169,30 +202,32 @@ export const READING_QUESTION = "Is this reading of your idea right (what it doe
  * human P0 question, so Research, Spec and Plan treat it as binding like every other answer in questions.json.
  */
 export function correctReading(f: Factory, ref: PlayRef, correction: string): QuestionsFile {
-  const play = loadPlay(f, ref);
-  assertNotRetired(play, "take answers");
-  if (play.stage !== "clarify" || play.status !== "waiting_human") {
-    throw new FactoryError(
-      `${ref.client}/${ref.id} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers. Later, reject at Gate A with the correction.`,
-    );
-  }
-  if (!correction.trim()) throw new FactoryError("The correction is empty");
-  const q = loadQuestions(f, ref);
-  if (!q) throw new FactoryError("This play has no questions.");
-  const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
-  q.questions.push({
-    id: `Q${next}`,
-    question: READING_QUESTION,
-    why: "Decompose's reading of the idea decides what Research looks for and what the plan builds.",
-    default: "Yes, as written in breakdown.md",
-    source: "human",
-    priority: "P0",
-    status: "answered",
-    answer: correction.trim(),
-    answeredBy: "human",
+  return withPlayLease(f, ref, () => {
+    const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
+    if (answerWindow(play) !== "clarify") {
+      throw new FactoryError(
+        `${ref.client}/${ref.id} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers. Later, reject at Gate A with the correction.`,
+      );
+    }
+    if (!correction.trim()) throw new FactoryError("The correction is empty");
+    const q = loadQuestions(f, ref);
+    if (!q) throw new FactoryError("This play has no questions.");
+    const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
+    q.questions.push({
+      id: `Q${next}`,
+      question: READING_QUESTION,
+      why: "Decompose's reading of the idea decides what Research looks for and what the plan builds.",
+      default: "Yes, as written in breakdown.md",
+      source: "human",
+      priority: "P0",
+      status: "answered",
+      answer: correction.trim(),
+      answeredBy: "human",
+    });
+    save(f, ref, q);
+    appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
+    resumeIfAnswered(f, ref, q);
+    return q;
   });
-  save(f, ref, q);
-  appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
-  resumeIfAnswered(f, ref, q);
-  return q;
 }

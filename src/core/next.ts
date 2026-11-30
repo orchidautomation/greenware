@@ -10,7 +10,7 @@ import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
-import { assumedAnswers, loadQuestions } from "./questions.ts";
+import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -134,6 +134,10 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           needsHuman: true,
           reason: `the plan needs suppression lists${names.length ? ` (${names.join(", ")})` : ""}; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude (the prompt, not --yes; an agent never confirms); saving the last one moves the play to Gate A`,
         };
+      }
+      const asked = play.stage === "clarify" ? loadQuestions(f, play) : null;
+      if (asked && !openQuestions(asked).length) {
+        return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: "every question is answered; Clarify follows up on them or Research starts; stages take minutes, so detach and wait" };
       }
       return {
         action: "answer",
@@ -273,8 +277,11 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
       };
     }
-    case "stopped":
-      return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)}); resume only with their OK` };
+    case "stopped": {
+      const open = play.stage === "clarify" ? openQuestions(loadQuestions(f, play)).length : 0;
+      const questions = play.stage !== "clarify" || !loadQuestions(f, play) ? "" : open ? `; ${open} Clarify question${open === 1 ? " is" : "s are"} still open (gw questions ${ref}), and retry goes back to waiting on them` : "; every Clarify question is answered, so retry continues the play";
+      return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)})${questions}; resume only with their OK` };
+    }
     case "retired":
       return { action: "none", command: null, needsHuman: false, reason: `retired: its Clay resources were cleaned up and nothing resumes it. Start a new play (gw idea ${play.client} "<idea>"); gw retire ${ref} --confirm finishes any cleanup still pending` };
     case "done":
