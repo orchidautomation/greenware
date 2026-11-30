@@ -158,6 +158,6 @@ gw board                                       # or gw status
 
 ## Verification
 
-**Verified on the twin.** In an isolated factory (`GREENWARE_STATE_DIR` and `GW_HOME` pointed at temp folders, `gw init <tmp> --clay twin --runner scripted`, `gw client add acme --workspace-id ws_demo`), this sequence ran in order: `gw idea` → `gw questions` → `gw answer … Q1` → `gw answer … --defaults` (stopped at Gate A) → `gw show` → `gw approve --gate A` (stopped at Gate B, 1 assertion unverified) → `gw approve --gate B` (done) → `gw status`. The reading, questions, graph, cost text, contract and Verify summary above are the twin's output.
+**Verified on the twin.** In an isolated factory (`GREENWARE_STATE_DIR` and `GW_HOME` pointed at temp folders, `GW_TWIN_WORKSPACE=seeded`, `gw init <tmp> --clay twin --runner scripted`, `gw client add acme --workspace-id ws_demo`), this sequence ran in order: `gw idea` → `gw questions` → `gw answer … Q1` → `gw answer … --defaults` (stopped at Gate A) → `gw show` → `gw approve --gate A` (stopped at Gate B, 1 assertion unverified) → `gw approve --gate B` (done) → `gw status`. The reading, questions, graph, cost text, contract and Verify summary above are the twin's output.
 
 **Not run:** `gw clay audiences create` and `gw client gold --audience` (they need live Audiences), a real backtest (no holdout on the twin), and real stage agents.

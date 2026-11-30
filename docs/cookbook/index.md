@@ -50,8 +50,9 @@ No Clay account, no model calls, no credits:
 ```bash
 export GREENWARE_STATE_DIR=$(mktemp -d)   # keeps your real ~/.greenware untouched
 export GW_HOME=$(mktemp -d)               # a throwaway factory
+export GW_TWIN_WORKSPACE=seeded           # start the twin workspace with the audience the sample plays reuse
 gw init "$GW_HOME" --clay twin --runner scripted
 gw client add acme --workspace-id ws_demo
 ```
 
-`GW_HOME` pins every later `gw` call to that factory, and `GREENWARE_STATE_DIR` keeps `gw init` from replacing the factory your real `gw` remembers. Unset both to go back to your own factory.
+`GW_HOME` pins every later `gw` call to that factory, and `GREENWARE_STATE_DIR` keeps `gw init` from replacing the factory your real `gw` remembers. `GW_TWIN_WORKSPACE=seeded` starts the twin workspace with the saved closed-won audience the sample plays reuse; without it the workspace is empty and their Gate A is refused. Unset all three to go back to your own factory.

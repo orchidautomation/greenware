@@ -45,11 +45,18 @@ function walkthrough(doc: string, heading: string): string[][] {
 
 test("docs/install.mdx's step-by-step twin walkthrough runs as written, through both gates", () => {
   root = mkdtempSync(join(tmpdir(), "gw-walk-"));
-  const env = { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  // A new user's shell, not the test preload's: the preload seeds every twin workspace, which hid a walkthrough
+  // that Gate A refuses on the empty workspace a user actually gets. Only what the doc exports is set.
+  const env: Record<string, string | undefined> = { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  delete env.GW_TWIN_WORKSPACE;
   const steps = walkthrough("docs/install.mdx", "## Step by step in twin mode");
   expect(steps.length).toBeGreaterThan(8);
   for (const [bin, ...args] of steps) {
     if (bin === "cd") continue;
+    if (bin === "export") {
+      for (const a of args) env[a.slice(0, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
+      continue;
+    }
     expect(bin).toBe("gw");
     const argv = args[0] === "init" ? ["init", root, ...args.slice(2)] : args;
     const r = Bun.spawnSync(["bun", MAIN, ...argv], { env, cwd: root });

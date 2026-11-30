@@ -84,6 +84,7 @@ Demo: a full play on a simulated Clay workspace (no account, no cost).
 The same play, one command at a time, on a factory of your own. Twin mode needs no Clay account and makes no model calls.
 
 ```bash
+export GW_TWIN_WORKSPACE=seeded           # the sample play reuses a saved audience; a new twin workspace starts empty
 gw init ~/twin-factory --runner scripted --clay twin
 cd ~/twin-factory
 gw client add acme --domain acme.com --workspace-id ws_demo
@@ -96,7 +97,7 @@ gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no hol
 gw status                                    # the board
 ```
 
-The twin factory has no holdout data, so Gate A refuses a bare approval until you waive the missing holdout with a reason, and Gate B then asks for `--accept-unverified` with a reason, because that holdout never passed (`gw demo` does the same). With a real client, import the holdout with `gw client gold` instead.
+`GW_TWIN_WORKSPACE=seeded` gives the twin workspace the saved closed-won audience and the Active Customer field the sample play reuses, as `gw demo` does. Without it the twin starts empty, like a fresh Clay workspace, and Gate A refuses the plan because it reuses an audience the workspace doesn't have. The twin factory has no holdout data, so Gate A refuses a bare approval until you waive the missing holdout with a reason, and Gate B then asks for `--accept-unverified` with a reason, because that holdout never passed (`gw demo` does the same). With a real client, import the holdout with `gw client gold` instead.
 
 `gw status` at the end:
 

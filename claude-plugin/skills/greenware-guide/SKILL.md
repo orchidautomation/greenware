@@ -10,7 +10,7 @@ Greenware turns a raw GTM ask into a verified, documented Clay Workflow. Agents 
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match. Refer to a play as `<client>/<play>`.
 
-Try without a Clay account or credits: `gw demo`, or a twin factory (`gw init <dir> --runner scripted --clay twin`, with `GW_HOME=<dir>`). Parse state with `--json` (`gw status --json`, `gw show <ref> --json`). Queue without running with `--no-run`, then `gw run <ref> --detach`.
+Try without a Clay account or credits: `gw demo`, or a twin factory (`gw init <dir> --runner scripted --clay twin`, with `GW_HOME=<dir>` and `GW_TWIN_WORKSPACE=seeded`, without which the sample play's Gate A is refused on the empty twin workspace). Parse state with `--json` (`gw status --json`, `gw show <ref> --json`). Queue without running with `--no-run`, then `gw run <ref> --detach`.
 
 ## 0. Is gw current, and is the factory set up?
 When you start Greenware work in a session, run `gw version --check --json` once. If `updateAvailable` is true, tell the user in one line ("Greenware <latest> is out; you have <version>. Want me to update?") and, if they say yes, run `gw upgrade`. `gw upgrade` refuses while any play is running (it names them): wait for them or stop them first, and never update under a running play. Don't repeat it in the same session, and don't block on it: an `error` (offline) means skip it. The plugin's session-start hook may already have told you; then don't check again.
