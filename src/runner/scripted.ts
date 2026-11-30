@@ -51,6 +51,15 @@ export class ScriptedRunner implements Runner {
       const play = `${ctx.play.client}/${ctx.play.id}`;
       if (contract.play !== play) writeFileSync(contractFile, JSON.stringify({ ...contract, play }, null, 2) + "\n");
     }
+    // A recorded handoff names the workflow and client it was recorded for; an agent writes the ones it documents.
+    const readme = join(ctx.dir, "deliverables", "README.md");
+    if (ctx.stage === "document" && existsSync(readme)) {
+      const published = JSON.parse(readFileSync(join(ctx.dir, "published.json"), "utf8")) as { workflowId?: string };
+      const ops = existsSync(join(ctx.dir, "ops.md")) ? readFileSync(join(ctx.dir, "ops.md"), "utf8") : "";
+      const live = [...new Set(ops.split("## Still live; unpublish in Clay")[1]?.match(/\bwf_[A-Za-z0-9]+/g) ?? [])];
+      const text = readFileSync(readme, "utf8").replaceAll("<workflow>", published.workflowId ?? "<workflow>").replaceAll("<client>", ctx.play.client);
+      writeFileSync(readme, text.replace("<still-live>", live.length ? ` Still live, so a person unpublishes in Clay: ${live.join(", ")}.` : ""));
+    }
     ctx.onEvent?.("agent.result", { ok: true, scripted: true });
     return { ok: true, sessionId: `scripted-${ctx.stage}-${ctx.attempt}` };
   }

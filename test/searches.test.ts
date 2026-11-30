@@ -46,13 +46,13 @@ test("the run stops at the approved cap, and a finished or interrupted run is ne
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
   const results = JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"));
   expect(results).toMatchObject({ count: 2, maxResults: 2, stoppedBecause: "max_results" });
-  expect(pages().map((e) => e.args.at(-1))).toEqual(["2"]);
+  expect(pages().map((e) => e.args.at(-1))).toEqual(["1", "1"]);
 
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
   expect(runSearch(t.f, ref)).toBeNull();
   rmSync(join(dir, "published.json"));
   expect(runSearch(t.f, ref)).toContain("already started without finishing");
-  expect(pages()).toHaveLength(1);
+  expect(pages()).toHaveLength(2);
 });
 
 test("the factory cap and the query's entity type are enforced on the contract", () => {
@@ -96,12 +96,28 @@ test("an unknown preview is shown as unknown, and the run stops before the resul
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
   const results = JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"));
-  expect(results).toMatchObject({ count: 2, stoppedBecause: "quota_guard", periodQuota: { remaining: 16 } });
+  expect(results).toMatchObject({ count: 1, stoppedBecause: "quota_guard", periodQuota: { remaining: 16 } });
   const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
-  expect(calls.match(/^searches query-mode run search_live1 --limit 50$/gm)).toHaveLength(1);
-  expect(calls).not.toContain("--limit 48");
+  expect(calls.match(/^searches query-mode run search_live1 --limit 1$/gm)).toHaveLength(1);
+  expect(calls).not.toContain("--limit 49");
+  expect(calls).not.toContain("--limit 50");
   expect(calls).not.toMatch(/^(audiences|workflows|routines) /m);
   expect(existsSync(join(dir, "published.json"))).toBe(true);
+});
+
+test("a workspace already under the quota floor loses one probe record, not the first page (GREE-15 #15)", async () => {
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+    "searches preview") echo '{"error":{"code":"auth_forbidden","message":"no preview scope"}}' >&2; exit 3;;
+    "searches query-mode")
+      if [[ "$3" == create ]]; then echo '{"searchId":"search_live1","sourceType":"companies"}'
+      else echo '{"data":[{"clay_company_id":1,"name":"Co 1"}],"hasMore":true,"sourceType":"companies","periodQuota":{"limit":1000,"used":950,"remaining":50,"resetsAt":"2026-12-01T00:00:00Z"}}'; fi;;`);
+  await advance(t.f, ref, { runner: runner() });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"))).toMatchObject({ count: 1, stoppedBecause: "quota_guard" });
+  const runs = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("searches query-mode run"));
+  expect(runs).toEqual(["searches query-mode run search_live1 --limit 1"]);
 });
 
 /** A live fake: `create` and `page` are bash snippets; the first one to run on each call may check files under the factory root. */

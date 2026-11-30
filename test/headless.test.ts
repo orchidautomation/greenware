@@ -157,16 +157,13 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
 // ---------------------------------------------------------------------------------------------------------
 // The agent runs in its own process group: stopping a run kills it and everything it started.
 
-/**
- * A `claude -p` stand-in that never finishes: it starts a child (`sleep`) and waits, recording both pids.
- * `ignoreTerm`: it (and its child) ignore SIGTERM, so only the SIGKILL that follows the grace period ends it.
- */
-function hangingClaude(root: string, opts: { ignoreTerm?: boolean } = {}): string {
+/** A `claude -p` stand-in that never finishes: it starts a child (`sleep`) and waits, recording both pids. */
+function hangingClaude(root: string): string {
   const bin = join(root, "hanging-claude");
   writeFileSync(
     bin,
     `#!/usr/bin/env bash
-${opts.ignoreTerm ? "trap '' TERM\n" : ""}echo '{"type":"system","subtype":"init","session_id":"sess-hang"}'
+echo '{"type":"system","subtype":"init","session_id":"sess-hang"}'
 sleep 300 &
 echo $! > "${root}/grandchild.pid"
 echo $$ > "${root}/claude.pid"
@@ -216,11 +213,9 @@ test("SIGTERM to gw (a Bash tool timeout) takes the agent's group with it; gw re
   expect(p.attempts[0]!.outcome).toBe("interrupted");
 });
 
-// The agent ignores SIGTERM, so the driver (which gw stop signals first) is gone by the time the group is SIGKILLed.
-// With a SIGTERM-able agent, the driver can instead see its agent die first and record the attempt as blocked.
 test("gw stop --force ends a live run on this host: its gw process, its agent's group, then stops the play", async () => {
   t = tempFactory();
-  const bin = hangingClaude(t.f.root, { ignoreTerm: true });
+  const bin = hangingClaude(t.f.root);
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
   const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
   await until(() => existsSync(join(t.f.root, "claude.pid")));
@@ -233,6 +228,27 @@ test("gw stop --force ends a live run on this host: its gw process, its agent's 
   expect(play.attempts[0]!.errors[0]).toContain("stopped by sam (--force)");
   await proc.exited;
   expect(groupAlive(leader)).toBe(false);
+});
+
+test("gw stop --force records the attempt as interrupted even when the driver sees its agent die first", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`, { survivesSigterm: true });
+  await until(() => existsSync(join(t.f.root, "claude.pid")));
+  const leader = pidFile(t.f.root, "claude.pid");
+  await until(() => loadPlay(t.f, ref).attempts[0]?.childPid === leader);
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam" });
+  await proc.exited;
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "stopped" });
+  expect(play.status).toBe("stopped");
+  expect(play.attempts).toHaveLength(1);
+  expect(play.attempts[0]!.outcome).toBe("interrupted");
+  expect(play.attempts[0]!.errors).toEqual(["stopped by sam (--force)"]);
+  const stage = readEvents(t.f, ref).filter((e) => e.type === "stage.ended");
+  expect(stage.at(-1)!.data).toMatchObject({ outcome: "interrupted" });
+  expect(groupAlive(leader)).toBe(false);
+  expect(resetForRetry(t.f, ref).status).toBe("ready");
 });
 
 test("agents.stageTimeoutMs kills a stage agent that runs too long and blocks the stage", async () => {

@@ -63,25 +63,25 @@ const ROUTES: Record<Deliverable, StageDef[]> = {
   segment: [
     base("decompose"),
     { ...base("spec"), title: "Segment contract and count", prompt: "segment-spec.md", clay: ["read"], outputs: ["spec.md", "segment.json"] },
-    { ...base("gate_a"), clay: ["read", "segment"] },
+    { ...base("gate_a"), clay: ["read", "segment"], outputs: ["segment-saved.json", "ops.md"] },
   ],
   function: [
     base("decompose"),
     { ...base("spec"), prompt: "function-spec.md", clay: ["read"] },
     ...FUNCTION_BUILD,
-    { ...base("publish"), title: "Publish as function", outputs: ["published.json"] },
+    { ...base("publish"), title: "Publish as function", outputs: ["published.json", "ops.md"] },
   ],
   routine: [
     base("decompose"),
     { ...base("spec"), title: "Routine contract", prompt: "routine-spec.md", clay: ["read"], outputs: ["spec.md", "contract.json", "routine.json"] },
     ...FUNCTION_BUILD,
-    { ...base("publish"), title: "Publish function and register routine", outputs: ["published.json"] },
+    { ...base("publish"), title: "Publish function and register routine", outputs: ["published.json", "ops.md"] },
   ],
   one_off_search: [
     base("decompose"),
     { ...base("spec"), title: "Search contract and size", prompt: "search-spec.md", clay: ["read", "sizing"], outputs: ["spec.md", "search.json"] },
     { ...base("gate_a"), clay: [] },
-    { ...base("publish"), title: "Run search", clay: ["read", "sizing", "spend"], outputs: ["published.json", "deliverables/results.json"] },
+    { ...base("publish"), title: "Run search", clay: ["read", "sizing", "spend"], outputs: ["published.json", "ops.md", "deliverables/results.json"] },
   ],
 };
 

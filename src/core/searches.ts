@@ -6,6 +6,7 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
+import { writeNativeOps } from "./handoff.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type FactoryConfig, SearchContract, SearchSize } from "./schemas.ts";
@@ -19,6 +20,8 @@ import { type FactoryConfig, SearchContract, SearchSize } from "./schemas.ts";
 /** Clay's search skill: ask before a pull leaves less than this share of the period's results quota. */
 const QUOTA_FLOOR = 0.15;
 const PAGE_MAX = 500;
+/** Clay reports the quota only on a page, so the first page is one record: the guard then sees the quota before any real pull. */
+const PROBE_LIMIT = 1;
 
 function readContract(dir: string) {
   const path = join(dir, "search.json");
@@ -113,7 +116,8 @@ function csvCell(v: unknown): string {
 
 /**
  * After Gate A (a system stage): page the approved query once, up to its approved cap, stopping before the
- * period's results quota falls under 15%. Clay's iterator is forward-only and every page counts against
+ * period's results quota falls under 15%. Clay reports that quota only on a page, so the first page is a one-record
+ * probe and the guard applies from the second page on, to everything past the probe. Clay's iterator is forward-only and every page counts against
  * the quota, so a run that paged is never repeated automatically. The journal is released when Clay definitely
  * refused the create and kept when the answer is ambiguous; a new Gate A approval supersedes a journal that holds
  * no handle (or a handle whose first page was refused).
@@ -155,10 +159,11 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   }
   const records: Record<string, unknown>[] = [];
   let quota: z.infer<typeof Quota> | undefined;
+  let pages = 0;
   let stoppedBecause = "max_results";
   let failure: string | null = null;
   while (records.length < cap) {
-    const limit = Math.min(PAGE_MAX, cap - records.length);
+    const limit = Math.min(pages ? PAGE_MAX : PROBE_LIMIT, cap - records.length);
     if (quota && quota.remaining - limit < QUOTA_FLOOR * quota.limit) {
       stoppedBecause = "quota_guard";
       break;
@@ -175,6 +180,7 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
       break;
     }
     records.push(...page.data.data.slice(0, limit));
+    pages++;
     quota = page.data.periodQuota ?? quota;
     if (!page.data.hasMore || !page.data.data.length) {
       stoppedBecause = page.data.exhaustionReason ?? "no_more_results";
@@ -193,5 +199,6 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
     deliverable: "one_off_search", results: "deliverables/results.json", count: records.length, stoppedBecause, searchId,
     approvedBy: approval.by, approvedAt: approval.at, ranAt,
   });
+  writeNativeOps(f, play);
   return null;
 }

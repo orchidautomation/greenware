@@ -19,6 +19,7 @@ import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, GOLIVE_FILE, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { planEstimate } from "./credits.ts";
+import { writeNativeOps } from "./handoff.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -519,19 +520,54 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
+  if (buildsFunction(play.deliverable)) {
+    const drift = draftDrift(f, play, "publish", snap);
+    if (drift.length) return { ok: false, error: `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve` };
+    const published = publishFunction(f, play, snap);
+    const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
+    if (result.ok) writeNativeOps(f, play);
+    return result;
+  }
+  const readWorkflow = (): { publishedSnapshotId: string | null; url: string | null } | string => {
+    const r = clay(f, play, "publish", ["workflows", "get", snap.workflowId]);
+    const wf = z.object({ id: z.literal(snap.workflowId), publishedSnapshotId: z.string().min(1).nullable(), url: z.string().nullish() }).safeParse(r.json);
+    return r.exitCode === 0 && wf.success ? { publishedSnapshotId: wf.data.publishedSnapshotId, url: wf.data.url ?? null } : `cannot read ${snap.workflowId} to see whether it is published (workflows get exit ${r.exitCode})`;
+  };
+  const dir = playDir(f, play);
+  const approval = loadApproval(f, play, "B");
+  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean) => {
+    writeJson(join(dir, "published.json"), {
+      workflowId: snap.workflowId,
+      publishedSnapshotId: confirmed.publishedSnapshotId,
+      version,
+      url: confirmed.url,
+      publishedAt: nowIso(),
+      approvedBy: approval?.by ?? null,
+      sequencesLaunched: false,
+      ...(recovered ? { recoveredAfterInterruption: true } : {}),
+    });
+    const publishedLine = recovered
+      ? `Published from snapshot ${snap.snapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
+      : `Published version: ${version?.number ?? "?"} from snapshot ${snap.snapshotId}`;
+    writeAtomic(
+      join(dir, "ops.md"),
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
+    );
+    return { ok: true, versionNumber: version?.number ?? null } as const;
+  };
+  // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.
+  const before = readWorkflow();
+  if (typeof before === "string") return { ok: false, error: before };
+  if (before.publishedSnapshotId === snap.snapshotId) return record(before, null, true);
   const drift = draftDrift(f, play, "publish", snap);
   if (drift.length) return { ok: false, error: `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve` };
-  if (buildsFunction(play.deliverable)) {
-    const published = publishFunction(f, play, snap);
-    return published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
-  }
   const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
   const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
   if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
     return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` };
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
-  let out = r.json as { workflow?: { publishedSnapshotId?: string; url?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
+  let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
   // Workspaces that require approval for publishing answer with an approval request. Gate B is the
   // person's consent to publish this exact draft, so approve it (clayx checks action, workflow and Gate B).
   const pending = approvalRequestId(r.stderr);
@@ -540,27 +576,15 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
-    if (!out?.workflow?.publishedSnapshotId) {
-      const wf = clay(f, play, "publish", ["workflows", "get", snap.workflowId]).json as { publishedSnapshotId?: string | null; url?: string } | undefined;
-      if (!wf?.publishedSnapshotId) return { ok: false, error: `approved ${pending}, but ${snap.workflowId} still shows no published version` };
-      out = { ...out, workflow: { publishedSnapshotId: wf.publishedSnapshotId, url: wf.url } };
-    }
   } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
-  out = out ?? {};
-  const dir = playDir(f, play);
-  const approval = loadApproval(f, play, "B");
-  writeJson(join(dir, "published.json"), {
-    workflowId: snap.workflowId,
-    publishedSnapshotId: out.workflow?.publishedSnapshotId ?? snap.snapshotId,
-    version: out.publishedVersion ?? null,
-    url: out.workflow?.url ?? null,
-    publishedAt: nowIso(),
-    approvedBy: approval?.by ?? null,
-    sequencesLaunched: false,
-  });
-  writeAtomic(
-    join(dir, "ops.md"),
-    `# Operations\n\n- Workflow: ${snap.workflowId}${out.workflow?.url ? ` (${out.workflow.url})` : ""}\n- Published version: ${out.publishedVersion?.number ?? "?"} from snapshot ${snap.snapshotId}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay workflows runs list ${snap.workflowId}\`\n- \`gw clay workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
-  );
-  return { ok: true, versionNumber: out.publishedVersion?.number ?? null };
+  // Clay's answer is a claim; only a read of the workflow shows what is live.
+  const after = readWorkflow();
+  const retry = "gw retry reads the workflow before publishing again, so it never publishes twice";
+  if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${retry}.` };
+  if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${retry}.` };
+  const claimed = out?.workflow?.publishedSnapshotId;
+  if (after.publishedSnapshotId !== snap.snapshotId || (claimed && claimed !== after.publishedSnapshotId)) {
+    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not the snapshot ${snap.snapshotId} Gate B approved. Nothing was recorded; inspect the workflow in Clay.` };
+  }
+  return record(after, out?.publishedVersion ?? null, false);
 }

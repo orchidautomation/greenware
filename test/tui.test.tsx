@@ -135,8 +135,8 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   s.mockInput.pressKey("a");
   await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
-  s.mockInput.pressKey("escape");
-  await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm › escape"));
+  s.mockInput.pressKey("ESCAPE");
+  await untilRendered(s, () => !s.captureCharFrame().includes("Type approve to confirm"));
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   expect(kicked).toEqual([]);
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");

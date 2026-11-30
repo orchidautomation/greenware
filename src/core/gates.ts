@@ -17,6 +17,7 @@ import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs, loadSetup } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
+import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { draftDrift } from "./freeze.ts";
@@ -401,6 +402,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       precedentNote = ` · precedent not recorded: ${why}`;
     }
   }
+  if (state.deliverable === "segment" && d.gate === "A" && d.decision === "approved") writeNativeOps(f, state);
   if (d.gate === "A" && d.decision === "approved" && d.comment?.trim() && !d.byRuling) {
     // feedback/ is human authority that later stages obey, so it holds only the person's words; the planner's
     // own text stays in needs-ruling.md and requirements.json, named here for context. Every Gate A comment is
