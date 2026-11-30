@@ -565,6 +565,12 @@ test("free text and repeated flags are kept whole", () => {
   const stage = gw("retry", ref, "--from", "plann");
   expect(stage.code).toBe(2);
   expect(stage.err).toContain("--from must be a stage: decompose, clarify, research, spec, plan, build, verify, audit, document");
+  // A gate or system stage is not one of those: it used to pass the CLI and fail later as a refusal (exit 1).
+  for (const s of ["gate_a", "publish"]) {
+    const gate = gw("retry", ref, "--from", s, "--json");
+    expect(gate.code).toBe(2);
+    expect(JSON.parse(gate.out).error.code).toBe("usage");
+  }
 }, 60_000);
 
 test("integer flags are validated: --limit ten leaves the gold holdout untouched, logs -n abc fails", () => {
