@@ -31,8 +31,8 @@ async function toGateA(opts: Parameters<typeof tempFactory>[0] = {}) {
 
 test("Gate A shows each cut's live count beside the count Plan expected (13 #10)", async () => {
   const ref = await toGateA({ gold: true });
-  expect(loadPlay(t!.f, ref).statusMessage).toContain("live counts: source seg_closed_won_45d: 3 records (plan expected ~40 seeds)");
-  expect(loadCutCounts(playDir(t!.f, ref))).toEqual([expect.objectContaining({ name: "seg_closed_won_45d", origin: "existing", role: "source", dsl: 3, expected: "~40 seeds" })]);
+  expect(loadPlay(t!.f, ref).statusMessage).toContain("live counts: source audseg_closedwon45d: 3 records (plan expected ~40 seeds)");
+  expect(loadCutCounts(playDir(t!.f, ref))).toEqual([expect.objectContaining({ name: "audseg_closedwon45d", origin: "existing", role: "source", dsl: 3, expected: "~40 seeds" })]);
 });
 
 const CUT = {
@@ -41,7 +41,7 @@ const CUT = {
   filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["opportunity", "field", "is_won"], key: "is_won", operator: "True", entityType: "CUSTOM" }] },
 };
 
-function fakeClay(counts: { cut: number; existing: number }, get = "echo '{\"id\":\"seg_closed_won_45d\",\"entityType\":\"companies\"}'"): { env: () => () => void; log: string } {
+function fakeClay(counts: { cut: number; existing: number }, get = "echo '{\"id\":\"audseg_closedwon45d\",\"entityType\":\"companies\"}'"): { env: () => () => void; log: string } {
   const bin = join(t!.f.root, "fake-clay-counts");
   const log = join(t!.f.root, "clay-calls.txt");
   writeFileSync(bin, `#!/usr/bin/env bash
@@ -50,11 +50,11 @@ printf "%s\\n" "$*" >> "${log}"
 case "$1 $2 $3" in
   "whoami  ") echo '{"workspace":{"id":"ws_demo"}}';;
   "audiences list --entity-type") echo '{"data":[]}';;
-  "audiences get seg_closed_won_45d") ${get};;
+  "audiences get audseg_closedwon45d") ${get};;
   "audiences create --entity-type") echo '{"id":"audseg_new"}';;
   "audiences records search-ids") echo '{"data":[103]}';;
   "audiences records search-count")
-    if [[ "$*" == *seg_closed_won_45d* ]]; then echo '{"count":${counts.existing}}'; else echo '{"count":${counts.cut}}'; fi;;
+    if [[ "$*" == *audseg_closedwon45d* ]]; then echo '{"count":${counts.existing}}'; else echo '{"count":${counts.cut}}'; fi;;
   *) exit 9;;
 esac
 `);
@@ -96,7 +96,7 @@ test("a source cut with records needs no ruling, and an existing audience Clay c
   const missing = fakeClay({ cut: 1, existing: 40 }, "echo '{\"error\":{\"code\":\"not_found\",\"message\":\"No audience\"}}' >&2; exit 6");
   const restore = missing.env();
   try {
-    expect(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" })).toThrow(/reuses seg_closed_won_45d, which Clay doesn't have in this workspace/);
+    expect(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" })).toThrow(/reuses audseg_closedwon45d, which Clay doesn't have in this workspace/);
     expect(readFileSync(missing.log, "utf8")).not.toMatch(/audiences (?:fields )?create/);
   } finally {
     restore();
