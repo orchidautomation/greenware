@@ -7,9 +7,19 @@
 PATH="$PATH:$HOME/.bun/bin"
 # The plugin loads in place from the install (~/.greenware/app/claude-plugin), so prefer that copy's gw.
 main="${CLAUDE_PLUGIN_ROOT:-.}/../src/cli/main.ts"
+out=""
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$main" ] && command -v bun >/dev/null 2>&1; then
-  bun "$main" version --check --hook 2>/dev/null
-elif command -v gw >/dev/null 2>&1; then
-  gw version --check --hook 2>/dev/null
+  out="$(bun "$main" version --check --hook 2>/dev/null)"
+else
+  # Only Greenware's own gw: the installer's launcher sets GREENWARE_BIN, and a linked checkout is src/cli/main.ts.
+  # Another tool named gw (the Gradle wrapper helper, say) would otherwise run in every session's folder.
+  gw="$(command -v gw 2>/dev/null)"
+  if [ -n "$gw" ] && [ -f "$gw" ] && grep -qs -e GREENWARE_BIN -e Greenware "$gw"; then
+    out="$("$gw" version --check --hook 2>/dev/null)"
+  fi
 fi
+# Claude reads a hook's stdout as session context: pass on hook JSON and nothing else.
+case "$out" in
+  "{"*) printf '%s\n' "$out" ;;
+esac
 exit 0
