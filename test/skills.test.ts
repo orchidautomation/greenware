@@ -140,4 +140,6 @@ test("the skills route a play waiting on a suppression list to the user's termin
     expect(body, skill).toContain("gw client gold <id> <name> --csv <file>");
     expect(body, skill).toContain("gw client suppression <id> <name> --csv <file>");
   }
+  // gw export reads the play's [GREENWARE] result node; a workflow that writes to Audiences has none.
+  expect(readFileSync(join(SKILLS, "greenware-unblock", "SKILL.md"), "utf8")).toContain("only when they go to a `[GREENWARE] result` node");
 });
