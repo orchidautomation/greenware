@@ -2,10 +2,13 @@
  * The twin walkthroughs in the docs are the first thing a new user types. Run the commands as written, in a
  * throwaway factory, so a docs change that Gate A would refuse (a bare approval with no holdout data) fails here.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 let root = "";

@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { commandHelp, commandNames, suggestCommand } from "../src/cli/help.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const source = readFileSync(MAIN, "utf8");

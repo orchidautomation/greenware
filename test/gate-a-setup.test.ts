@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -15,6 +15,10 @@ import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 const children: Array<{ kill: () => void }> = [];
@@ -53,7 +57,7 @@ function foreignLease(ref: PlayRef) {
 }
 
 /** A stateful fake clay: fields and audiences persist, so a second approval sees what the first created. */
-function fakeWorkspace(opts: { sleepOn?: string; sleepMs?: number } = {}) {
+function fakeWorkspace(opts: { holdOn?: string } = {}) {
   const bin = join(t.f.root, "fake-clay");
   writeFileSync(bin, `#!/usr/bin/env bun
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -65,8 +69,11 @@ const read = (n) => existsSync(dir + "/" + n) ? JSON.parse(readFileSync(dir + "/
 const fields = read("fields.json"), audiences = read("audiences.json");
 appendFileSync(dir + "/calls.jsonl", JSON.stringify(args) + "\\n");
 const key = args.slice(0, 3).join(" ");
-const sleepOn = ${JSON.stringify(opts.sleepOn ?? "")};
-if (sleepOn && key.startsWith(sleepOn)) await Bun.sleep(${opts.sleepMs ?? 0});
+const holdOn = ${JSON.stringify(opts.holdOn ?? "")};
+if (holdOn && key.startsWith(holdOn)) {
+  const giveUp = Date.now() + 30_000;
+  while (!existsSync(dir + "/release") && Date.now() < giveUp) await Bun.sleep(20);
+}
 const entityType = flag("entity-type");
 let result = {};
 if (key === "audiences fields list") result = { data: fields.filter((f) => f.entityType === entityType) };
@@ -133,7 +140,7 @@ test("GREE-13 #1: the lease is held for the whole decision, released after it, a
 test("GREE-13 #1: two approvals at once create the prerequisites once and the loser gets PlayBusyError", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("race");
-  const calls = fakeWorkspace({ sleepOn: "audiences fields list", sleepMs: 1500 });
+  const calls = fakeWorkspace({ holdOn: "audiences fields list" });
   const code = `
     const { loadFactory } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/factory.ts"))});
     const { decideGate } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/gates.ts"))});
@@ -144,10 +151,14 @@ test("GREE-13 #1: two approvals at once create the prerequisites once and the lo
       console.log("approved");
     } catch (e) {
       console.log("failed " + e.constructor.name);
+      (await import("node:fs")).writeFileSync(process.env.GW_HOME + "/loser", "");
     }
   `;
   const run = () => Bun.spawn(["bun", "-e", code], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY_BIN: process.env.GW_CLAY_BIN! }, stdout: "pipe", stderr: "inherit" });
   const [a, b] = [run(), run()];
+  // The winner holds the play lease inside its Clay call until the loser has been refused.
+  await until(() => existsSync(join(t.f.root, "loser")));
+  writeFileSync(join(t.f.root, "release"), "");
   const out = (await Promise.all([new Response(a.stdout).text(), new Response(b.stdout).text()])).map((s) => s.trim().split("\n").at(-1)).sort();
   expect(out).toEqual(["approved", "failed PlayBusyError"]);
   const names = calls().filter((c) => c[1] === "fields" && c[2] === "create").map((c) => c[c.indexOf("--name") + 1]);

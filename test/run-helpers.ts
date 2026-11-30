@@ -23,7 +23,7 @@ await advance(f, { client: "acme", id }, { runner, maxSteps: 1 });
   return Bun.spawn([process.execPath, driver, root, id, mode], { env: { ...process.env, GW_HOME: root }, stdout: "pipe", stderr: "pipe" });
 }
 
-export async function until(cond: () => boolean, ms = 10_000): Promise<void> {
+export async function until(cond: () => boolean, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error("timed out waiting");

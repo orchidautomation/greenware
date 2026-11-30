@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -9,6 +9,8 @@ import { App } from "../src/tui/App.tsx";
 import { detailLines, graphAscii, loadBoard } from "../src/tui/model.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
+setDefaultTimeout(30_000);
+
 let t: TempFactory;
 let setup: Awaited<ReturnType<typeof testRender>> | undefined;
 afterEach(() => {
@@ -18,6 +20,17 @@ afterEach(() => {
 });
 
 const runner = new ScriptedRunner("lookalikes");
+
+/** Render until `cond` holds (a key press is handled on a later tick), instead of sleeping and hoping it has. */
+async function untilRendered(s: Awaited<ReturnType<typeof testRender>>, cond: () => boolean): Promise<string> {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    await s.renderOnce();
+    if (cond()) return s.captureCharFrame();
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(20);
+  }
+}
 
 async function render(kicked: string[] = []) {
   setup = await testRender(
@@ -57,17 +70,13 @@ test("the board renders plays × stages, and approving a gate with `a` advances 
   expect(frame).toContain("⛨ 1 gates");
   expect(frame).toContain("DE CL RE SP PL A");
   s.mockInput.pressKey("a");
-  await Bun.sleep(80);
-  await s.renderOnce();
   // One key never approves: the confirm step shows what is being approved and waits for the word.
+  await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   expect(loadPlay(t.f, p).stage).toBe("gate_a");
-  expect(s.captureCharFrame()).toContain("Type approve to confirm");
   await s.mockInput.typeText("approve");
   await s.renderOnce();
   s.mockInput.pressEnter();
-  await Bun.sleep(80);
-  await s.renderOnce();
-  frame = s.captureCharFrame();
+  frame = await untilRendered(s, () => loadPlay(t.f, p).stage === "build" && s.captureCharFrame().includes("Approved Gate A"));
   expect(loadPlay(t.f, p).stage).toBe("build");
   expect(kicked).toEqual(["acme/lookalikes-01"]);
   expect(frame).toContain("Approved Gate A");
@@ -83,11 +92,9 @@ test("the inbox answers questions inline: d accepts the default", async () => {
   await s.renderOnce();
   expect(s.captureCharFrame()).toContain("Inbox (2)");
   s.mockInput.pressKey("d");
-  await Bun.sleep(80);
-  await s.renderOnce();
+  await untilRendered(s, () => kicked.length === 1);
   s.mockInput.pressKey("d");
-  await Bun.sleep(80);
-  await s.renderOnce();
+  await untilRendered(s, () => kicked.length === 2);
   expect(loadPlay(t.f, p).status).toBe("ready");
   expect(kicked.length).toBe(2);
 });
@@ -119,22 +126,17 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   const kicked: string[] = [];
   const s = await render(kicked);
   s.mockInput.pressKey("a");
-  await Bun.sleep(60);
-  await s.renderOnce();
-  const frame = s.captureCharFrame();
-  expect(frame).toContain("Type approve to confirm");
+  const frame = await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   expect(frame).toContain("Verification (verification.json)");
   expect(frame).toContain("passed");
   await s.mockInput.typeText("yes");
   s.mockInput.pressEnter();
-  await Bun.sleep(60);
-  await s.renderOnce();
+  await untilRendered(s, () => s.captureCharFrame().includes("Not approved"));
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   s.mockInput.pressKey("a");
-  await Bun.sleep(60);
+  await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   s.mockInput.pressKey("escape");
-  await Bun.sleep(60);
-  await s.renderOnce();
+  await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm › escape"));
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   expect(kicked).toEqual([]);
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");

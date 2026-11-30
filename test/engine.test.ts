@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, resetForRetry, RunSupersededError, stopPlay } from "../src/core/engine.ts";
@@ -10,6 +10,9 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { spawnDriver, until } from "./run-helpers.ts";
+
+// Several tests here run real gw driver processes; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -226,15 +229,21 @@ describe("run ownership", () => {
     t = tempFactory();
     const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
     let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
     const runner: Runner = {
       name: "slow",
       async runStage(ctx) {
         calls++;
-        await Bun.sleep(150);
+        await held; // the stage runs until the second advance has been refused
         return new ScriptedRunner("lookalikes").runStage(ctx);
       },
     };
-    const results = await Promise.allSettled([advance(t.f, ref, { runner }), advance(t.f, ref, { runner })]);
+    const first = advance(t.f, ref, { runner });
+    const second = advance(t.f, ref, { runner });
+    await second.catch(() => {});
+    release();
+    const results = await Promise.allSettled([first, second]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rejected = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
     expect(rejected).toHaveLength(1);
