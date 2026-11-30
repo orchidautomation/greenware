@@ -7,7 +7,10 @@ import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
-import { gateCreditWarning, planEstimate } from "../core/checks.ts";
+import { gateCreditWarning } from "../core/checks.ts";
+import { creditEstimate, creditsShort } from "../core/credits.ts";
+import { readinessWarning } from "../core/readiness.ts";
+import { gateReviewLines } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -84,9 +87,11 @@ Usage:
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
+                                    --max-fanout <N> (workflow A): the most items one input fans out to; prices a
+                                    fan-out graph's Verify test runs at floor × N against the credit ceiling
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
                                     back to Plan (workflow A), Spec (segment/function A) or Build (B; --to for workflows).
                                     --approve (workflow A) covers an in-scope replan only, never a validation retry
@@ -249,6 +254,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`gate A approved: ${isGateApproved(f, ref, "A")}`);
+    for (const l of gateReviewLines(f, play, "A")) say(l.text);
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
     for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
@@ -258,17 +264,15 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
   if (play.stage === "gate_b") {
     say(`gate B approved: ${isGateApproved(f, ref, "B")}`);
-    for (const x of play.accepted ?? []) say(`accepted by a person: ${x}`);
-    for (const x of play.fixed ?? []) say(`fixed on a person's ruling: ${x}`);
+    for (const l of gateReviewLines(f, play, "B")) say(l.text);
   }
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
     say(`last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
     for (const e of last.errors) say(`  error: ${e}`);
   }
-  const draftEstimate = play.spend.estimatedCredits === null ? null : Math.round(play.spend.estimatedCredits * 10) / 10;
-  const planned = planEstimate(f, play)?.perRun;
-  const estimate = draftEstimate !== null ? `~${draftEstimate}/run estimated` : planned !== undefined ? `~${planned}/run planned` : "~?/run estimated";
+  const priced = creditEstimate(f, play);
+  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
   say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}`);
   for (const l of nextLines(f, play, nextStep(f, play, run))) say(l);
   return 0;
@@ -452,7 +456,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const t0 = nowIso();
       const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0 }, { ...go, herdrOpen: true, lines: [`Created ${refString(play)}`] });
+      const notOnboarded = readinessWarning(f, client);
+      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines: [`Created ${refString(play)}`, ...(notOnboarded ? [notOnboarded] : [])] });
     }
     case "run": {
       const detach = p.bool("detach");
@@ -632,6 +637,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
         ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
         allowTables: cmd === "approve" ? p.list("allow-table") : [],
+        maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
       });
       return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
     }
