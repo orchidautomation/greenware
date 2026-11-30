@@ -792,6 +792,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
   const run = startRun(f, ref, opts.signal);
   try {
     let play = recoverIfRunning(f, loadPlay(f, ref), inspected);
+    if (play.status === "waiting_human" && clarifyAnswered(f, play)) play = setStatus(f, play, "ready", "All questions answered");
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
       // A standing --approve that Clay's unavailability left unapplied.
       applyAutoApprove(f, play);
@@ -868,11 +869,19 @@ function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
   if (readLease(f, play)?.runId === runId) breakLease(f, play);
 }
 
+/** Clarify has asked its questions and none is open any more. */
+function clarifyAnswered(f: Factory, play: PlayState): boolean {
+  const q = loadQuestions(f, play);
+  return play.stage === "clarify" && q !== null && openQuestions(q).length === 0;
+}
+
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
 function resumeStopped(f: Factory, play: PlayState): PlayState {
   const stop = readEvents(f, play)
     .filter((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped)
     .at(-1)?.data.stopped as { from?: PlayState["status"]; message?: string | null } | undefined;
   const from = stop?.from && stop.from !== "running" && stop.from !== "stopped" ? stop.from : "ready";
+  // Whether Clarify still waits on the person is in questions.json, which they may have answered while it was stopped.
+  if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");
   return setStatus(f, play, from, stop?.message ?? `Resumed ${stageDef(play.stage).title}`);
 }

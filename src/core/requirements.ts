@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { clientDir, type Factory } from "./factory.ts";
+import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { loadQuestions } from "./questions.ts";
 
 /**
  * The requirements graph (requirements.json, written by Research): every decision in the breakdown broken
@@ -151,19 +152,60 @@ export function currentAnswers(f: Factory, clientId: string): Answer[] {
   return readAnswers(f, clientId).answers;
 }
 
+/** The key a standing answer is recorded under: stable across plays, so a later play's answer to the same question replaces it. */
+export function standingKey(question: string): string {
+  return `standing.${question.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "")}`;
+}
+
 /**
- * When a person approves Gate A, the play's verified and client-answered requirements become precedent:
- * appended to clients/<id>/answers.jsonl and rendered to answers.md for every later stage of every play.
+ * When a person approves Gate B, what this play established becomes precedent for the client's later plays,
+ * appended to clients/<id>/answers.jsonl and rendered to answers.md for every later stage of every play:
+ * - requirements Verify and Gate B stood behind (`verified`, whoever answered them); guesses, inferences and
+ *   anything the play only assumed stay with the play;
+ * - answers the person marked standing (`gw answer … --standing`), in their own words.
+ * An unchanged entry isn't appended again. `gw client precedent` lists and forgets entries.
  */
 export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; skipped: string[] } {
-  const file = loadRequirements(playDir(f, ref));
-  if (!file) return { recorded: 0, skipped: [] };
   const play = loadPlay(f, ref);
-  const keep = file.requirements.filter((r) => r.answer.trim() && (r.status === "verified" || r.source === "client"));
-  for (const r of keep) {
-    appendJsonl(answersPath(f, play.client), { key: r.key, answer: r.answer, source: r.source, evidence: r.evidence, play: refString(play), at: nowIso() } satisfies Answer);
+  const file = loadRequirements(playDir(f, ref));
+  const entries: Array<Omit<Answer, "play" | "at">> = (file?.requirements ?? [])
+    .filter((r) => r.status === "verified" && r.answer.trim())
+    .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
+  for (const x of loadQuestions(f, ref)?.questions ?? []) {
+    if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
+      entries.push({ key: standingKey(x.question), answer: x.answer, source: "standing", evidence: `${refString(play)} ${x.id}: ${x.question}` });
+    }
   }
-  return { recorded: keep.length, skipped: renderAnswers(f, play.client) };
+  const inForce = new Map(readAnswers(f, play.client).answers.map((a) => [a.key, a]));
+  let recorded = 0;
+  for (const e of entries) {
+    const cur = inForce.get(e.key);
+    if (cur && cur.answer === e.answer) continue;
+    appendJsonl(answersPath(f, play.client), { ...e, play: refString(play), at: nowIso() } satisfies Answer);
+    recorded++;
+  }
+  return { recorded, skipped: renderAnswers(f, play.client) };
+}
+
+/** Remove every line of answers.jsonl for `key` (lines nobody can read stay where they are) and re-render answers.md. Returns how many were removed. */
+export function forgetPrecedent(f: Factory, clientId: string, key: string): number {
+  const p = answersPath(f, clientId);
+  const lines = existsSync(p) ? readFileSync(p, "utf8").split("\n") : [];
+  const keep = lines.filter((l) => {
+    try {
+      return !l.trim() || AnswerLine.parse(JSON.parse(l)).key !== key;
+    } catch {
+      return true;
+    }
+  });
+  const removed = lines.filter((l) => l.trim()).length - keep.filter((l) => l.trim()).length;
+  if (!removed) {
+    const known = readAnswers(f, clientId).answers.map((a) => a.key);
+    throw new FactoryError(`${clientId} has no precedent ${key}${known.length ? `; its entries: ${known.join(", ")}` : "; it has none"}`);
+  }
+  writeAtomic(p, keep.filter((l) => l.trim()).map((l) => `${l}\n`).join(""));
+  renderAnswers(f, clientId);
+  return removed;
 }
 
 /** Rewrite answers.md from answers.jsonl; returns the unreadable lines it skipped. */
@@ -172,7 +214,7 @@ export function renderAnswers(f: Factory, clientId: string): string[] {
   const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})`).join("\n") : "- none yet";
   writeAtomic(
     join(clientDir(f, clientId), "answers.md"),
-    `# Precedent: answered requirements\n\nRequirements earlier plays resolved (verified, or answered by the client), by key. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
+    `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
   );
   return skipped;
 }

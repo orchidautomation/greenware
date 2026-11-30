@@ -241,6 +241,13 @@ test("GREE-13 #12: currency is not a prerequisite data type, so Plan refuses it 
   expect(readFileSync(join(PACKAGE_ROOT, "prompts", "stages", "plan.md"), "utf8")).not.toContain("currency");
 });
 
+/** Approve Gate A, let Build and Verify run, and stand at Gate B. */
+async function toGateB(ref: PlayRef): Promise<void> {
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
+}
+
 test("GREE-12 #6: an unreadable answers.jsonl line is skipped and named, and never blocks an approval", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("answers");
@@ -248,19 +255,21 @@ test("GREE-12 #6: an unreadable answers.jsonl line is skipped and named, and nev
   const good = { key: "icp.band", answer: "100-500", source: "client", evidence: "", play: "acme/earlier", at: "2026-11-01T00:00:00.000Z" };
   writeFileSync(file, `${JSON.stringify(good)}\n{not json\n`);
   expect(readAnswers(t.f, "acme")).toEqual({ answers: [good], skipped: [`${file}:2`] });
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready" });
+  await toGateB(ref);
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
   expect(loadPlay(t.f, ref).statusMessage).toContain(`${file}:2`);
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("icp.band");
-});
+}, 30_000);
 
-test("GREE-12 #6: a precedent failure after setup is reported but doesn't strand the approved play", async () => {
+test("GREE-12 #6: a precedent failure at Gate B is reported but doesn't strand the approved play", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("precedent");
+  await toGateB(ref);
   mkdirSync(join(clientDir(t.f, "acme"), "answers.md"));
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("precedent not recorded");
   expect(JSON.stringify(readEvents(t.f, ref))).toContain("precedentFailed");
-  expect(isGateApproved(t.f, ref, "A")).toBe(true);
-});
+  expect(isGateApproved(t.f, ref, "B")).toBe(true);
+}, 30_000);

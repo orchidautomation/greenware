@@ -342,7 +342,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   expect(gw("questions", ref).out).toContain("answer:  the client's own MCP launch");
   const stopped = gw("stop", ref, "--comment", "practice run");
   expect(stopped.out).toContain("stopped · Stopped by");
-  expect(stopped.out).toContain(`next: a person stopped it (practice run); resume only with their OK → gw retry ${ref}`);
+  expect(stopped.out).toContain(`next: a person stopped it (practice run); 2 Clarify questions are still open (gw questions ${ref}), and retry goes back to waiting on them; resume only with their OK → gw retry ${ref}`);
   expect(gw("retry", ref).out).toContain("Clarify · waiting_human");
 });
 

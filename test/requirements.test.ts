@@ -50,7 +50,7 @@ const withBlocked: Runner = {
   },
 };
 
-test("Gate A names blocked requirements, renders the graph, and approval records precedent", async () => {
+test("Gate A names blocked requirements and renders the graph; precedent waits for Gate B and only verified rows count", async () => {
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   await advance(t.f, ref, { runner: withBlocked });
@@ -63,11 +63,15 @@ test("Gate A names blocked requirements, renders the graph, and approval records
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/1 blocked requirement \(consent\.eu\)/);
   expect(loadPlay(t.f, ref).status).toBe("gate");
   decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only, as recommended" });
+  expect(loadPlay(t.f, ref).stage).toBe("build");
+  expect(currentAnswers(t.f, "acme")).toEqual([]); // an approved plan is not yet verified
+  await advance(t.f, ref, { runner: withBlocked });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
   const answers = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(answers).toEqual(["crm.customer.flag", "seeds.closed_won"]); // verified only; the guess and the blocked item aren't precedent
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("`seeds.closed_won`");
-  expect(loadPlay(t.f, ref).stage).toBe("build");
-});
+}, 30_000);
 
 test("plan ## Audiences: a source is required, ids must exist, net-new needs a reason", () => {
   t = tempFactory();
