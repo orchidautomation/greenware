@@ -25,6 +25,20 @@ export function assumedAnswers(q: QuestionsFile | null): Question[] {
   return (q?.questions ?? []).filter((x) => x.status === "assumed" || x.answeredBy === "agent");
 }
 
+/**
+ * The person's own answers in `before` that `after` no longer holds exactly (answer, status, author, standing).
+ * Only the person changes them, through gw answer or a gate; an agent that rewrites one has overruled them.
+ */
+export function changedPersonAnswers(before: QuestionsFile | null, after: QuestionsFile | null): string[] {
+  return (before?.questions ?? [])
+    .filter((b) => b.answeredBy === "human" && b.status === "answered")
+    .flatMap((b) => {
+      const now = after?.questions.find((x) => x.id === b.id);
+      const same = now && now.status === b.status && now.answer === b.answer && now.answeredBy === b.answeredBy && Boolean(now.standing) === Boolean(b.standing);
+      return same ? [] : [`${b.id} ("${b.answer}")`];
+    });
+}
+
 export function assumedLine(x: Question): string {
   return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
 }

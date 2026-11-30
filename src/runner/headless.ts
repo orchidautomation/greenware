@@ -28,6 +28,9 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     ...engineOwned.map((p) => `Edit(${abs(p)})`),
     // Claude Code reads its config and memory from the session's folder: an agent that wrote them would steer later stages.
     ...[".claude/**", "CLAUDE.md", "CLAUDE.local.md"].map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
+    // The person's answers: Clarify writes the questions, every later stage only reads them.
+    `Edit(${abs(`${ctx.dir}/questions-round-*.json`)})`,
+    ...(ctx.stage === "clarify" ? [] : [`Edit(${abs(`${ctx.dir}/questions.json`)})`]),
     `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];
