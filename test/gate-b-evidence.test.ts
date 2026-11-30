@@ -173,7 +173,7 @@ describe("accepted and fixed entries belong to a snapshot (GREE-14 #6, GREE-17 #
     const ref = await toGateA({ gold: true });
     const runner = rewriting(scripted, { verify: failing(["A1"]) });
     await advance(t.f, ref, { runner, maxSteps: 30 });
-    acceptFindings(t.f, ref, { comment: "Fine as it is", by: "sam" });
+    acceptFindings(t.f, ref, { comment: "No holdout data yet; the rest of the contract passes", by: "sam" });
     let play = await advance(t.f, ref, { runner, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     const first = snapshotOf(t.f, play)!.snapshotId;

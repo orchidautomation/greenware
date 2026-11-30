@@ -30,7 +30,7 @@ An agency's risk isn't a bad workflow. It's a good workflow built in the wrong c
     orbitly/lookalikes-01/
 ```
 
-What's shared: the tool itself (stage prompts, the 16 blueprints, the practitioner knowledge, the Clay twin), and `factory.yaml`. What's per client: everything under `clients/<id>/`, and every play. Precedent is per client too: what a play verified, and the answers the person marked standing, become precedent for that client's next plays when Gate B is approved, not another client's (`gw client precedent <client>` lists and forgets it).
+What's shared: the tool itself (stage prompts, the 16 blueprints, the practitioner knowledge, the Clay twin), and `factory.yaml`. What's per client: everything under `clients/<id>/`, and every play. Precedent is per client too: what a play verified about the client itself (not a choice only that play made), and the answers the person marked standing, become precedent for that client's next plays when Gate B is approved, not another client's (`gw client precedent <client>` lists and forgets it).
 
 ## Onboarding a client
 

@@ -34,3 +34,6 @@ Research breaks each decision into requirements under these keys, so an answer f
 - `budget.play` / `budget.credits`: caps per run and per month → standard + decision → count **data + action** credits (05 §1).
 - `schedule.cadence`: how often, how many per run → Gate A → batch × schedule × worst-case cost must fit the caps.
 - `send.channel` / `budget.per_send`: what gets sent, and the cost per send → the client → physical sends need addresses and customs.
+
+## Which keys become client precedent
+Gate B records a verified requirement as the client's precedent only when its key is a fact about the client: `crm.customer.*`, `crm.opp.type`, `crm.renewal.date`, `account.tier`, `reach.company.exclude`, `reach.person.exclude`, `icp.company.default`, `persona.default`, `geo.region.*`, `geo.field_precedence`, `identity.person_linkedin`, `consent.*`, `alerts.slack.connection`. Everything else (`seeds.*`, `audience.source.*`, `holdout.*`, `persona.<play>`, `routing.*`, `schedule.cadence`, `budget.*`, `send.*`, `outreach.handoff`, `enrollment.sequencer`, a key you add) stays with the play, so reuse the closest client-level key when the fact really holds for the client.

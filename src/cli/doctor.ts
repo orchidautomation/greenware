@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
+import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
@@ -112,6 +113,22 @@ export function sharedStatusFilterChecks(f: Factory): Check[] {
   return checks;
 }
 
+/** Clients whose precedent still holds play-scoped entries from before Gate B limited it to client-level facts. A warning: the person decides which to keep. */
+export function playScopedPrecedentChecks(f: Factory): Check[] {
+  const checks: Check[] = [];
+  for (const id of listClients(f)) {
+    const legacy = readAnswers(f, id).answers.filter(isPlayScopedEntry);
+    if (!legacy.length) continue;
+    checks.push({
+      name: `precedent ${id}`,
+      ok: null,
+      detail: `${legacy.length} play-scoped ${legacy.length === 1 ? "entry" : "entries"} recorded for one play, not client defaults (${legacy.map((a) => a.key).join(", ")})`,
+      fix: `gw client precedent ${id}, then --forget <key> for each one that isn't a client default`,
+    });
+  }
+  return checks;
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -163,6 +180,7 @@ export function runDoctor(): Check[] {
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
   checks.push(...sharedStatusFilterChecks(f));
+  checks.push(...playScopedPrecedentChecks(f));
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
   for (const id of clients) {

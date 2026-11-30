@@ -77,7 +77,7 @@ gw doctor [--fix]
 
 Checks Bun, Claude Code, the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo) and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
 
-It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
+It also warns, per client, about play-scoped entries still in the client's precedent (recorded before Gate B limited precedent to client-level facts) and names the keys to `--forget`. It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
 
 ### gw init
 
@@ -252,7 +252,7 @@ The decisions in force.
 gw client precedent <id> [--forget <key>]... [--json]
 ```
 
-Lists what earlier plays established for the client (`clients/<id>/answers.md`, from `answers.jsonl`): one line per key with its answer, source and play. Gate B approval records a play's verified requirements and the answers you marked `--standing`; nothing else becomes precedent. `--forget <key>` removes every recorded line for that key and re-renders `answers.md`; it is refused for a key that isn't recorded. `--json`: `{client, precedent:[{key, answer, source, evidence, play, at}], skipped}`.
+Lists what earlier plays established for the client (`clients/<id>/answers.md`, from `answers.jsonl`): one line per key with its answer, source and play. Gate B approval records a play's verified requirements whose key is a client-level fact (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent and connection facts: `crm.customer.*`, `reach.*.exclude`, `icp.company.default`, `persona.default`, `geo.region.*`, `geo.field_precedence`, `identity.person_linkedin`, `consent.*`, `alerts.slack.connection`, `crm.opp.type`, `crm.renewal.date`, `account.tier`) and the answers you marked `--standing`; nothing else becomes precedent. A verified key that describes one play (`seeds.*`, `audience.source.*`, `holdout.*`, `routing.*`, `schedule.cadence`, a new key) stays with the play. Entries recorded before this rule are kept: they are marked `[play-scoped]` here (`"playScoped": true` in `--json`) and in `answers.md`, so a later play treats them as a lead to check, and `gw client precedent <id> --forget <key>` removes one that isn't a client default. `--forget <key>` removes every recorded line for that key and re-renders `answers.md`; it is refused for a key that isn't recorded. `--json`: `{client, precedent:[{key, answer, source, evidence, play, at}], skipped}`.
 
 ### gw client gold
 
@@ -358,7 +358,7 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
 ```
 
-Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a `--waive-gold` reason needs words, not one either. Any non-empty Gate A comment is written to `feedback/gate-A-rulings-*.md`, which is how a function or routine plan's open decisions reach Build.
+Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a `--waive-gold`, `--accept-unverified` or `--accept-failed` reason needs words, not one either (see "Reasons need words" below). Any non-empty Gate A comment is written to `feedback/gate-A-rulings-*.md`, which is how a function or routine plan's open decisions reach Build.
 
 The normal budget is `maxNewFieldsPerPlay` (default five) new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. The five shared ledger fields do not count, and neither does reusing an existing field; the play's own `[GREENWARE] <play-id>: Status` field does. A reused field must have the data type the plan declares: Plan and Gate A refuse a clash. Gate A also refuses a held, review or output audience that filters on a shared ledger field, because another play's write overwrites it; filter on the play's own status field. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
 
@@ -371,6 +371,10 @@ Gate B for a workflow also checks the client's other published workflows. Any th
 If a workflow's `prereqs.json` declares `"existingTables":["source:t_abc123","destination:t_def456"]`, review both uses with the person and pass `--allow-table source:t_abc123 --allow-table destination:t_def456` only for the uses they approved (`gw show` and `next.command` name each use but never pre-fill the flag; `next.command` carries a quoted placeholder per use). Gate A confirms the IDs in the pinned workspace. A source permits Build and Verify to read rows. A destination is a manual CSV import into an existing regular table, **not** permission to write records, change settings or create tables. Missing or extra uses are refused; a replan requires fresh consent.
 
 A fan-out graph (a `repeat`, `map` or `fork` node) is priced by Clay only as a per-item floor, so Verify's test runs on it are refused (`budget_unverifiable`) unless the person states a ceiling on the fan-out. `--max-fanout <N>` (Gate A, a workflow, a whole number of at least 1; a person at the terminal, never a stage) records "one input fans out to at most N" in the signed approval. Every test run of that graph is then priced at the floor × N against the credit ceiling and refused if that could cross what is left. Gate A shows the floor, and after approval floor × N next to the ceiling, so the person sees both. A replan or reopen needs it again.
+
+#### Reasons need words
+
+Every flag that records a person's justification goes through one check: a bare acknowledgement (`ok`, `yes`, `fine`, `looks good`, `n/a`, a stray character) is refused with exit 1 and nothing is recorded; say what you decide, or why. It covers the Gate A ruling, `--waive-gold`, `--accept-unverified`, `--accept-failed`, the `--comment` of `gw reject`, `gw reopen`, `gw accept` (with or without `--fix`) and `gw stop`. It does not cover `gw answer` (a "yes" can be the answer to a yes/no question), `gw client decide --note` (an optional note on a decision value), or `--waive-field-budget` and `--ack-live` (a token and a workflow id, not text).
 
 ### gw reject
 
@@ -416,7 +420,7 @@ Re-runs a `blocked` or `manual` play, resumes a stopped one where it was, or rec
 gw stop <client>/<play> --comment "why" [--force] [--json]
 ```
 
-Takes a play off the active board. `gw retry` resumes it. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
+The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
 
 ### gw wait
 

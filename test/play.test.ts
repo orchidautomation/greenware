@@ -101,9 +101,9 @@ test("gw stop takes a play off the board; gw retry puts it back where it was", a
   // A live run (this process holds its lease) is refused; the same play left running by nobody is stopped.
   const lease = acquireLease(t.f, ref, "r-live");
   setStatus(t.f, loadPlay(t.f, ref), "running", "Research (attempt 1)");
-  expect(() => stopPlay(t.f, ref, { comment: "x" })).toThrow(/is being run by pid/);
+  expect(() => stopPlay(t.f, ref, { comment: "pausing it" })).toThrow(/is being run by pid/);
   if (!("busy" in lease)) lease.release();
-  expect(stopPlay(t.f, ref, { comment: "x" }).status).toBe("stopped");
+  expect(stopPlay(t.f, ref, { comment: "pausing it" }).status).toBe("stopped");
 });
 
 test("gw stop withdraws a standing --approve, so a retried plan isn't approved unseen", async () => {

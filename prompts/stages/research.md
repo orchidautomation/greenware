@@ -15,7 +15,7 @@ Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/cust
    1. `standards.md` (source `standard`)
    2. `decisions.md` (`decision`)
    3. **this play's human answers** in `questions.json`: every question with `answeredBy: "human"`, including a correction of Decompose's reading (`client`). A person's answer for this play outranks everything below it, so it is never replaced by precedent, the workspace, CLAUDE.md or the onboarding brief.
-   4. `answers.md`, the precedent from earlier plays (`precedent`; cite the play, and re-check a field still exists)
+   4. `answers.md`, the precedent from earlier plays (`precedent`; cite the play, and re-check a field still exists). An entry marked `[play-scoped]` was recorded for one play and is not a client default: treat it as a lead to re-verify for this play, never as an answer
    5. the workspace: `workspace.json`, `functions.md` and a `gw clay` read (`workspace`)
    6. the client's onboarding brief or factory knowledge (`research`)
    7. otherwise `none`
