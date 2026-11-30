@@ -11,7 +11,7 @@ import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -70,7 +70,7 @@ test("a Verify rejection captures dataset row IDs and refuses stale runs and mis
   const required = rows.at(-1)!;
   expect(old.runs.some((r: { rowId: string }) => r.rowId === required)).toBe(false);
   expect(() => decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "fix", to: "publish" })).toThrow("--to");
-  decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: `Rerun ${required} end to end`, to: "verify" });
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Rerun the added row end to end", to: "verify", rows: [required] });
   const stale: Runner = { name: "rescore", runStage: async () => ({ ok: true }) };
   let p = await runCurrentStage(t.f, ref, { runner: stale });
   expect(p.attempts.at(-1)?.testDataRows?.map((row) => row.id)).toEqual(rows);
@@ -126,7 +126,7 @@ test("Clay's run start time, row association and approved assertion path determi
   writeFileSync(file, JSON.stringify(report));
   expect(await verifyRunEvidence(t.f, play)).toContainEqual(expect.stringContaining("No matching test run"));
   const wf = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")).workflowId;
-  decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Retest row:wfts_x", to: "verify" });
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Retest the late receipt", to: "verify" });
   const before = process.env.GW_CLAY_BIN;
   try {
     t.f.config.clay = "live";
@@ -180,7 +180,7 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   expanded.fields.splice(-1, 1, { name: "[GREENWARE] New field", entityType: "companies", purpose: "out of scope", dataType: "text" });
   writeFileSync(prereqs, JSON.stringify(expanded));
   writeFileSync(plan, original.replace("cap 25 per seed", "cap 10 per seed"));
-  const idle: Runner = { name: "plan", runStage: async () => ({ ok: true }) };
+  const idle: Runner = { name: "plan", runStage: async (ctx) => (rewriteOutputs(ctx.dir, ["plan.md", "workflow.mmd", "prereqs.json"]), { ok: true }) };
   const held = await advance(t.f, ref, { runner: idle });
   expect(held).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(held.statusMessage).toContain("your --approve did not apply: Outside the ruling's scope: prereqs.json");

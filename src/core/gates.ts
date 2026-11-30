@@ -8,7 +8,9 @@ import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
-import { reportHash } from "./verify-evidence.ts";
+import { reportHash, verifyRows } from "./verify-evidence.ts";
+import { assertionsWithoutPathNode } from "./upgrade.ts";
+import { addReadingQuestion, applyRulingAnswers, clearRounds } from "./questions.ts";
 import { blockedRequirements, recordPrecedent, type Requirement } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
@@ -115,7 +117,10 @@ export interface GateDecision {
   /** Gate A rejections only: authorize the replan within the ruling's recorded artifact scope. */
   approveReplan?: boolean;
   waiveFieldBudget?: string;
+  /** A rejection's destination: Gate A takes decompose, research, spec or plan (workflow; native routes decompose or spec), Gate B plan, build or verify. */
   to?: string;
+  /** Gate B workflow rejection only: test-data row ids Verify must re-run (checked against the draft's test dataset). */
+  rows?: string[];
   waiveGold?: string;
   acceptUnverified?: string;
   /** Gate B approval only: the reason to publish with assertions that failed and were accepted. */
@@ -191,11 +196,20 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
   return `Gate B: ${[share, waived].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
 }
 
-function feedbackCheckpoint(state: PlayState, approval: Approval) {
-  const comment = approval.comment ?? "";
-  const named = [...(comment.match(/\bwfts_[A-Za-z0-9_-]+\b/g) ?? []), ...Array.from(comment.matchAll(/\brow:([A-Za-z0-9_-]+)/g), (m) => m[1]!)];
-  const outstanding = state.verifiedReportHash ? [] : state.gateFeedback?.rowIds ?? [];
-  return { at: approval.at, rowIds: [...new Set([...outstanding, ...named])], buildPending: true };
+/**
+ * What Build and Verify must act on after a ruling. Test rows are required only when the person names them with
+ * `--rows` (checked against the dataset then); a row id in a comment is just words. Rows still outstanding from an
+ * earlier rejection carry forward until Verify passes, unless `carry` is false (a reopen starts over).
+ */
+function feedbackCheckpoint(state: PlayState, approval: Approval, rows: string[] = [], carry = true) {
+  const outstanding = carry && !state.verifiedReportHash ? state.gateFeedback?.rowIds ?? [] : [];
+  return { at: approval.at, rowIds: [...new Set([...outstanding, ...rows])], buildPending: true, gate: approval.gate };
+}
+
+/** Agent stages before Gate A that a rejection there may go back to (Clarify is reached through Decompose). */
+function gateAStages(kind: Deliverable): StageId[] {
+  const order = pipelineFor(kind).map((s) => s.id);
+  return order.slice(0, order.indexOf("gate_a")).filter((id) => id !== "clarify");
 }
 
 /**
@@ -221,7 +235,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw new FactoryError("--approve on a decision applies to a Gate A rejection only: your ruling approves the replan. Gate B always needs your explicit approval.");
   }
   const evidenceOptions = d.waiveGold !== undefined || d.acceptUnverified !== undefined || d.acceptFailed !== undefined;
-  if (state.deliverable !== "workflow" && (d.approveReplan || d.to !== undefined || d.waiveFieldBudget !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
+  if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
     throw new FactoryError("Native deliverables need an explicit approval or rejection of the reviewed contract or tested draft, without workflow gate options.");
   }
   if (d.waiveFieldBudget !== undefined && (d.gate !== "A" || d.decision !== "approved")) {
@@ -235,8 +249,22 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (!Number.isInteger(d.maxFanout) || d.maxFanout < 1) throw new FactoryError("--max-fanout needs a whole number of at least 1: the most items one input fans out to, as the person states it.");
     if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--max-fanout is the person's number: it requires a person at the terminal, outside a play stage.");
   }
-  if (d.to !== undefined && (d.gate !== "B" || d.decision !== "rejected" || !["plan", "build", "verify"].includes(d.to))) {
-    throw new FactoryError("--to plan|build|verify applies only to a Gate B rejection");
+  if (d.to !== undefined) {
+    const stages: string[] = d.gate === "A" ? gateAStages(state.deliverable) : state.deliverable === "workflow" ? ["plan", "build", "verify"] : [];
+    if (d.decision !== "rejected" || !stages.includes(d.to)) {
+      throw new FactoryError(
+        d.gate === "A" && d.decision === "rejected"
+          ? `--to ${stages.join("|")} sends a Gate A rejection of a ${state.deliverable.replace(/_/g, " ")} back to that stage; ${d.to} isn't one of them`
+          : `--to applies only to a rejection: Gate A takes ${gateAStages(state.deliverable).join("|")}, Gate B (workflows) plan|build|verify`,
+      );
+    }
+  }
+  if (d.approveReplan && d.to !== undefined && d.to !== "plan") {
+    throw new FactoryError("--approve covers a Plan limit replan only, which goes to Plan: drop --to, or drop --approve and approve the replan at the gate.");
+  }
+  if (d.rows !== undefined) {
+    if (d.gate !== "B" || d.decision !== "rejected" || d.to === "plan") throw new FactoryError("--rows names test rows Verify must re-run: it applies to a Gate B rejection to build or verify.");
+    if (!d.rows.length || d.rows.some((r) => !r.trim())) throw new FactoryError("--rows needs test-data row ids, comma-separated (gw clay workflows test-data list <workflow-id>).");
   }
   if (d.to === "verify" && state.goLive === "done") throw new FactoryError("This is the go-live draft. Reject to Build to restore test mode before running rows.");
   if (d.waiveGold !== undefined && (d.gate !== "A" || d.decision !== "approved" || !d.waiveGold.trim())) throw new FactoryError('--waive-gold "<reason>" applies only to approval at Gate A');
@@ -244,6 +272,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.acceptFailed !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptFailed.trim())) throw new FactoryError('--accept-failed "<reason>" applies only to approval at Gate B');
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
+  }
+  let rows: string[] = [];
+  if (d.rows) {
+    // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
+    const dataset = verifyRows(f, state);
+    rows = [...new Set(d.rows.map((r) => r.trim()))];
+    const unknown = rows.filter((r) => !dataset.has(r));
+    if (unknown.length) throw new FactoryError(`--rows names ${unknown.join(", ")}, which the draft's test dataset doesn't hold (it holds ${[...dataset.keys()].join(", ") || "no rows"}). Name rows from gw clay workflows test-data list, or describe the rows to add in --comment.`);
   }
   if (d.approveReplan) assertAutoApprovable(f, ref, d.comment!);
   const expected = d.approveReplan ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment!) : undefined;
@@ -317,7 +353,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     maxFanout: d.maxFanout,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
@@ -349,16 +385,31 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "rejected") {
     const feedback = join(playDir(f, ref), "feedback", `gate-${d.gate}-${Date.now()}.md`);
     writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n`);
-    const back = state.deliverable !== "workflow" ? revisionStage(state.deliverable, d.gate) : d.gate === "A" || d.to === "plan" ? "plan" : d.to === "verify" ? "verify" : "build";
+    const back = (d.to as StageId | undefined) ?? (state.deliverable !== "workflow" ? revisionStage(state.deliverable, d.gate) : d.gate === "A" ? "plan" : "build");
     // The planner's old questions are answered by this feedback; a replan that still needs one writes it again.
-    if (back === "plan") {
+    if (d.gate === "A" || back === "plan") {
       rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
       if (d.gate === "B") rmSync(approvalPath(f, ref, "A"), { force: true });
     }
+    // Back at Research or earlier, an answer the person gives as "Qn: ..." replaces the assumed one it changes.
+    if (d.gate === "A" && ["decompose", "research", "spec"].includes(back)) applyRulingAnswers(f, ref, d.comment!, approval.by);
+    // Back at Decompose, Clarify starts over with a fresh round budget, as `gw retry --from decompose` does.
+    if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = expected ? { gate: d.gate, by: approval.by, at: approval.at, comment: d.comment!.trim(), expected } : undefined;
     const loops = state.buildLoops + (d.gate === "B" ? 1 : 0);
     const exhausted = d.gate === "B" && loops >= f.config.maxBuildLoops;
-    const moved = savePlay(f, { ...state, stage: back, autoApprove, goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, gateFeedback: feedbackCheckpoint(state, approval), buildLoops: loops });
+    const moved = savePlay(f, {
+      ...state,
+      stage: back,
+      autoApprove,
+      goLive: undefined,
+      testedDraft: undefined,
+      verifiedReportHash: undefined,
+      gateFeedback: feedbackCheckpoint(state, approval, rows),
+      buildLoops: loops,
+      // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
+      ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
+    });
     setStatus(f, moved, exhausted ? "manual" : "ready", `Rejected at Gate ${d.gate}: back to ${stageDef(back, state.deliverable).title} with feedback${exhausted ? ` · ${loops} build loops used; retry to start a fresh loop budget` : ""}`);
     return approval;
   }
@@ -403,7 +454,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
       `${ref.client}/${ref.id} is waiting at Gate ${d.gate}, so there is nothing to reopen. Rule on it there: gw approve ${ref.client}/${ref.id} --gate ${d.gate} --comment "<rulings>", or gw reject ${ref.client}/${ref.id} --gate ${d.gate} --comment "<rulings>"${d.gate === "A" ? " [--approve]" : ""}`,
     );
   }
-  if (state.status !== "blocked" && state.status !== "manual") {
+  // A v0.9.0 contract (no pathNode) is stopped before any spend, but a play already at Gate B or ready to run can still be sent back to Spec.
+  const legacy = d.gate === "A" && assertionsWithoutPathNode(f, state);
+  if (state.status !== "blocked" && state.status !== "manual" && !(legacy && (state.status === "gate" || state.status === "ready"))) {
     throw new FactoryError(`${ref.client}/${ref.id} is ${state.status}; reopen a gate only on a blocked or manual play (or reject it while it waits at the gate)`);
   }
   if (!order.includes(gateStage) || order.indexOf(state.stage) <= order.indexOf(gateStage)) {
@@ -428,12 +481,46 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, voided as unknown as Record<string, unknown>));
   writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
-  const back = revisionStage(state.deliverable, d.gate);
+  const back: StageId = legacy ? "spec" : revisionStage(state.deliverable, d.gate);
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
   const autoApprove = expected ? { gate: d.gate, by: voided.by, at: voided.at, comment: d.comment.trim(), expected } : undefined;
-  savePlay(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, gateFeedback: feedbackCheckpoint(state, voided), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined });
-  setStatus(f, loadPlay(f, ref), "ready", `Gate ${d.gate} reopened from ${state.stage}: replanning with feedback`);
+  savePlay(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined });
+  setStatus(f, loadPlay(f, ref), "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : "replanning"} with feedback`);
+}
+
+/**
+ * The person corrects Decompose's reading of the idea (`gw answer <play> reading "…"`). The reading decides the
+ * deliverable, the blueprint and the destinations, so Decompose runs again with the correction and everything
+ * after it follows from the new reading. It works while Clarify waits on answers, or at Gate A (a rejection back
+ * to Decompose, on every route); once Gate A is approved, `gw reopen` is the way back.
+ */
+export function correctReading(f: Factory, ref: PlayRef, correction: string): void {
+  withPlayLease(f, ref, () => {
+    const play = loadPlay(f, ref);
+    assertNotRetired(play, "take answers");
+    const atClarify = play.stage === "clarify" && play.status === "waiting_human";
+    const atGateA = play.stage === "gate_a" && play.status === "gate";
+    if (!atClarify && !atGateA) {
+      throw new FactoryError(
+        `${refString(ref)} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers or while the play waits at Gate A. After that, gw reopen ${refString(ref)} --gate A --comment "<correction>".`,
+      );
+    }
+    if (!correction.trim()) throw new FactoryError("The correction is empty");
+    const text = correction.trim();
+    // Binding like every answer in questions.json: Research, Spec and Plan obey it.
+    addReadingQuestion(f, ref, text);
+    if (atGateA) {
+      decideGateLocked(f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: `Reading correction: ${text}` });
+      return;
+    }
+    const dir = playDir(f, ref);
+    writeAtomic(join(dir, "feedback", `gate-reading-${Date.now()}.md`), `# Correction of Decompose's reading\n\nThe person says the idea was read wrong. Decide the deliverable kind, the blueprint, the trigger and the destinations from this, not from the earlier reading.\n\n${text}\n`);
+    clearRounds(dir);
+    appendEvent(f, ref, "note", { readingCorrected: text }, "clarify");
+    const moved = savePlay(f, { ...play, stage: "decompose", clarifyRounds: 0, attempts: play.attempts.filter((a) => a.outcome !== "needs_clarification") });
+    setStatus(f, moved, "ready", "Re-reading your idea with your correction");
+  });
 }
 
 /**

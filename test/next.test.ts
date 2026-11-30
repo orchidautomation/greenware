@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nextStep, renderNext } from "../src/core/next.ts";
+import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -62,8 +63,13 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   expect(r.review).toContain("needs-ruling.md");
   expect(r.alternatives![0]!.command).toBe(`gw reject acme/${a.id} --gate A --comment "<the user's rulings>"`);
 
+  const unverified = play("gate_b", "gate", "Gate B");
+  expect(nextStep(t!.f, unverified)).toMatchObject({ action: "reject_gate", command: `gw reject acme/${unverified.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   const b = play("gate_b", "gate", "Gate B");
-  const nb = nextStep(t!.f, b);
+  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", evidence: "x" }] }));
+  writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
+  const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
+  const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B`, needsHuman: true });
   expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
   expect(nb.reason).toContain("every unverified assertion");
