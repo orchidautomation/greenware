@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseCommand, SPECS, SUBCOMMANDS, UsageError } from "../src/cli/args.ts";
 
 const SKILLS = join(import.meta.dir, "..", "claude-plugin", "skills");
 
@@ -28,4 +29,78 @@ test("the client skills keep the safe client subcommands and tell Claude to hand
     expect(body).toContain("Never run `gw client login --yes`");
     expect(body).toContain("in your own terminal");
   }
+});
+
+// Every `gw …` a skill (or its docs) tells Claude to run must parse against the CLI's flag spec, so a renamed
+// command or flag can't leave a skill telling Claude to run something gw refuses.
+const DOCS = [join(import.meta.dir, "..", "docs", "cookbook", "11-claude-code-skills.md"), join(import.meta.dir, "..", "docs", "guides", "claude-code.mdx")];
+
+function gwReferences(text: string): string[] {
+  const refs = new Set<string>();
+  for (const m of text.matchAll(/`(gw [^`]+)`/g)) refs.add(m[1]!);
+  for (const m of text.matchAll(/Bash\((gw [^)]+)\)/g)) refs.add(m[1]!.replace(/ \*$/, ""));
+  return [...refs];
+}
+
+/** Shell-like words; quoted text is one word, a `<placeholder>` becomes a plain value, `A|B` its first choice. */
+function words(ref: string): string[] {
+  return [...ref.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
+    .map((m) => m[1] ?? m[2] ?? m[3]!)
+    .slice(1)
+    .map((w) => (/^<[^>]*>$/.test(w) ? "x" : w.replace(/<[^>]*>/g, "x")))
+    .map((w) => (!w.startsWith("-") && w.includes("|") ? w.split("|")[0]! : w));
+}
+
+/** Why gw would refuse `ref`, or null when it parses. Prose fragments that end on a flag's name (`gw retry --from`) are fine. */
+function refusal(ref: string): string | null {
+  const [cmd, ...rest] = words(ref);
+  if (!cmd || cmd === "clay" || cmd === "help") return null; // gw clay passes its arguments to Clay
+  if (SUBCOMMANDS.includes(cmd) && (rest.length === 0 || rest[0] === "*")) return null; // the group itself: `gw client`, `gw client *`
+  if (!SPECS[cmd] && !SUBCOMMANDS.includes(cmd)) return `no such command gw ${cmd}`;
+  try {
+    parseCommand(cmd, rest, (sub) => new UsageError(`no such subcommand gw ${cmd} ${sub}`));
+    return null;
+  } catch (e) {
+    const message = (e as Error).message;
+    return / needs a value /.test(message) && rest.at(-1)?.startsWith("--") ? null : message;
+  }
+}
+
+test("every gw command a skill or the skills docs names parses against the CLI's flag spec", () => {
+  const files = [...readdirSync(SKILLS).map((s) => join(SKILLS, s, "SKILL.md")), ...DOCS];
+  const bad: string[] = [];
+  let seen = 0;
+  for (const file of files) {
+    for (const ref of gwReferences(readFileSync(file, "utf8"))) {
+      seen++;
+      const why = refusal(ref);
+      if (why) bad.push(`${file}: \`${ref}\`: ${why}`);
+    }
+  }
+  expect(seen).toBeGreaterThan(100);
+  expect(bad).toEqual([]);
+});
+
+test("the reference check catches a wrong command, subcommand, flag or argument", () => {
+  expect(refusal("gw wait <client>/<play> --timout 60")).toContain("unknown flag --timout");
+  expect(refusal("gw aprove acme/x --gate A")).toContain("no such command");
+  expect(refusal("gw client login-again acme")).toContain("no such subcommand");
+  expect(refusal("gw stop <client>/<play> extra words")).toContain("unexpected argument");
+  expect(refusal("gw approve <client>/<play> --gate A|B --detach")).toBeNull();
+  expect(refusal("gw retry --from")).toBeNull();
+});
+
+test("skills point at greenware-gates as a command the user types: Claude can't invoke it", () => {
+  const gates = readFileSync(join(SKILLS, "greenware-gates", "SKILL.md"), "utf8");
+  expect(gates).toContain("disable-model-invocation: true");
+  for (const skill of readdirSync(SKILLS).filter((s) => s !== "greenware-gates")) {
+    const body = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8");
+    for (const line of body.split("\n").filter((l) => l.includes("greenware-gates"))) {
+      expect(line, `${skill}: ${line}`).toContain("/greenware-gates");
+    }
+  }
+});
+
+test("the skills docs don't claim a client wildcard the skills don't pre-approve", () => {
+  for (const doc of DOCS) expect(readFileSync(doc, "utf8"), doc).not.toContain("`gw client *`");
 });

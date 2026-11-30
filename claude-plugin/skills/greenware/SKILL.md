@@ -14,7 +14,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
 2. For any play the user asks about, run `gw show <client>/<play>`. For recent activity, run `gw logs <client>/<play> -n 30`.
 3. Summarize in plain language, starting with what needs the user:
    - questions waiting (`waiting_human`): offer the `greenware-inbox` skill
-   - plays at a gate (`gate`): offer the `greenware-gates` skill (the human decides; never approve on your own)
+   - plays at a gate (`gate`): tell the user to type `/greenware-gates` (only they can start it; the human decides, so never approve on your own)
    - `manual`, `blocked` or `stopped` plays, and `ready` plays nothing is running: quote the status message and the `next` step from `gw show <client>/<play>`, then offer the greenware-unblock skill to get it moving. Never run `gw retry` or `gw run` yourself without the user's OK.
    - `running` plays: say which stage is running and since when (from `gw show`). If `gw show` reports the run as interrupted (the process that ran it is gone), say so and offer the greenware-unblock skill: `gw retry <client>/<play>` recovers it.
 4. Once per session (skip it if the session-start hook already said so), run `gw version --check --json`. If `updateAvailable` is true, add one line at the end: "Greenware <latest> is available (you have <version>): `gw upgrade`." Offer to run it; never block on it.
