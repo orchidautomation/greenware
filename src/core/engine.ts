@@ -881,6 +881,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   const by = d.by ?? process.env.USER ?? "human";
   const inspected = inspectRun(f, before);
   let reason: string | undefined;
+  let forced: ReturnType<typeof openAttempt>;
   if (inspected.state === "live") {
     const lease = inspected.lease!;
     if (!d.force) throw new PlayBusyError(ref, lease, `stop it when the stage finishes, or force it: gw stop ${refString(ref)} --force --comment "<why>"`);
@@ -889,11 +890,22 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     }
     forceEnd(f, before, lease.pid);
     reason = `stopped by ${by} (--force)`;
+    forced = openAttempt(before);
   }
   const lease = takeLease(f, ref, newRunId());
   try {
     let play = loadPlay(f, ref);
     if (play.status === "running") play = closeInterrupted(f, play, reason ?? staleReason(play, inspected), true);
+    else if (forced) {
+      // The driver may have seen its agent die first and closed the attempt itself (blocked, flawed …): this stop ended it, unless the stage had already succeeded.
+      const i = play.attempts.findIndex((a) => a.stage === forced!.stage && a.attempt === forced!.attempt && a.runId === forced!.runId);
+      if (i >= 0 && play.attempts[i]!.outcome !== "interrupted" && play.attempts[i]!.outcome !== "success") {
+        const attempts = [...play.attempts];
+        attempts[i] = { ...attempts[i]!, outcome: "interrupted", errors: [reason!] };
+        appendEvent(f, play, "stage.ended", { outcome: "interrupted", errors: [reason!] }, play.stage);
+        play = setStatus(f, { ...play, attempts, attention: undefined }, "ready", `Interrupted: ${reason}; gw run resumes`);
+      }
+    }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
     appendEvent(f, ref, "note", { stopped: { by, comment: d.comment.trim(), from: play.status, message: play.statusMessage ?? null } }, play.stage);
     // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
