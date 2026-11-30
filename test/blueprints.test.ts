@@ -1,9 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay } from "../src/core/play.ts";
+import { FactoryConfig } from "../src/core/schemas.ts";
+import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
+import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // The shipped blueprint folders (ORCHID-255): one per catalog card in knowledge/synthesis/03-workflow-blueprints.md.
@@ -116,7 +120,7 @@ test("the classifier names each card's folder, and each blueprint carries its ke
   const rows = classifier();
   expect(rows.map((r) => r.card)).toEqual(Object.keys(CARD_IDS));
   for (const row of rows) {
-    expect(row.id, row.card).toBe(CARD_IDS[row.card]);
+    expect(row.id, row.card).toBe(CARD_IDS[row.card] ?? `(no id for ${row.card})`);
     const md = blueprint(row.id);
     const matches = line(md, "Matches ideas like").toLowerCase();
     for (const k of row.keywords) expect(matches, `${row.id} matches "${k}"`).toContain(k.toLowerCase());
@@ -137,6 +141,23 @@ test("the Decompose prompt offers every classifier id as a blueprint Decompose m
   const offered = /blueprint folder ids: ([^;]+);/.exec(prompt)?.[1] ?? "";
   const ids = offered.split(",").map((s) => s.trim());
   for (const row of classifier()) expect(ids, row.card).toContain(row.id);
+});
+
+test("Decompose validation accepts every classifier id and still refuses a near miss", () => {
+  const d = mkdtempSync(join(tmpdir(), "gw-bp-"));
+  try {
+    cpSync(join(SCRIPTED_DIR, "lookalikes", "decompose"), d, { recursive: true });
+    const config = FactoryConfig.parse({ schema: "greenware.factory/v1" });
+    const breakdown = JSON.parse(readFileSync(join(d, "breakdown.json"), "utf8"));
+    const withBlueprint = (id: string) => {
+      writeFileSync(join(d, "breakdown.json"), JSON.stringify({ ...breakdown, blueprint: id }));
+      return validateStage("decompose", d, config);
+    };
+    for (const row of classifier()) expect(withBlueprint(row.id), row.id).toEqual([]);
+    expect(withBlueprint("tam")[0]).toContain('blueprint "tam" has no folder under blueprints/');
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test("no shipped blueprint carries a client's ids (audiences, workflows, tables, workspaces)", () => {
