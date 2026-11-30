@@ -1,0 +1,24 @@
+src/cli/main.ts
+  s_2c04877753cf6b::t_d5c95863579bd3 22
+  s_2c04877753cf6b::t_87152bfba3100f 245-263,673,689
+test/rejections.test.ts
+  s_2c04877753cf6b::t_003579b0954831 328-354
+src/core/questions.ts
+  s_2c04877753cf6b::t_f1ef245cb2e75a 226-228,237-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "586fb7b41f3f00af9864a9c1ef4ccefaf60c7d5b",
+  "prompts": {},
+  "sessions": {
+    "s_2c04877753cf6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e5165b4-1dc7-4cd5-b6dd-6e2f323c6879",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
