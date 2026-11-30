@@ -1,0 +1,27 @@
+src/runner/headless.ts
+  s_a357dbcc89eb47::t_9cd491f0a794ef 28-30
+src/core/engine.ts
+  s_a357dbcc89eb47::t_9cd491f0a794ef 17,769,779
+  s_a357dbcc89eb47::t_f20ba84aee1803 127-129,131-132,770
+  s_a357dbcc89eb47::t_fec0f4de595a4c 1,15,116-126,130,133-142,755-756
+src/core/questions.ts
+  s_a357dbcc89eb47::t_fec0f4de595a4c 28-41
+test/answers-binding.test.ts
+  s_a357dbcc89eb47::t_f20ba84aee1803 196-214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "f56595d106f4c5660f9845344b395f45e6fc0905",
+  "prompts": {},
+  "sessions": {
+    "s_a357dbcc89eb47": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9da334d-6761-4480-ba28-bb23f26ae27c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
