@@ -111,6 +111,14 @@ function recordCommand(f: Factory, ref: PlayRef, stage: "publish" | "human"): st
   return stage === "publish" ? `gw reopen ${play} --gate B --comment "record the draft freeze"` : `gw reject ${play} --gate B --to build --comment "record the draft freeze"`;
 }
 
+/** How a drifted Gate A cut is named, so callers can tell a person's restore from a draft change that needs Build. */
+export const CUT_DRIFT = "no longer matches the cut Gate A approved";
+
+/** True when every drift is a changed Gate A cut: no stage may restore those, so the remedy is a person's, then a retry. */
+export function onlyCutDrift(drift: string[]): boolean {
+  return drift.length > 0 && drift.every((d) => d.includes(CUT_DRIFT));
+}
+
 /** The saved cuts Gate A approved, re-read from Clay: any filter that no longer matches setup.json. */
 export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" | "human"): string[] {
   const setup = loadSetup(f, ref);
@@ -126,7 +134,9 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
     const live = read(["audiences", "get", id]);
     if (live.exitCode !== 0) errors.push(`cannot read audience ${key} (${id}) to compare its filter (exit ${live.exitCode})`);
     else if (canonical((live.json as { filter?: unknown } | undefined)?.filter ?? null) !== canonical(approved)) {
-      errors.push(`the filter of ${key} (${id}) no longer matches the cut Gate A approved`);
+      // Build and Verify may not change a Gate A cut (clayx refuses --filter on it), so the remedy is a person's.
+      const filter = `'${canonical(approved).replace(/'/g, "'\\''")}'`;
+      errors.push(`the filter of ${key} (${id}) ${CUT_DRIFT}; no stage may change it, so a person restores it with \`gw clay --client ${ref.client} audiences update ${id} --filter ${filter}\`, or reopens Gate A (\`gw reopen ${refString(ref)} --gate A\`) to approve a new cut`);
     }
   }
   return errors;

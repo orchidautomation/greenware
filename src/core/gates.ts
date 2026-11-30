@@ -21,7 +21,7 @@ import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { draftDrift } from "./freeze.ts";
+import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 
@@ -358,7 +358,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const drift = draftDrift(f, ref, "human");
-    if (drift.length) throw new FactoryError(`Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it.`);
+    if (drift.length) {
+      throw new FactoryError(onlyCutDrift(drift)
+        ? `Gate B: ${drift.join("; ")}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`
+        : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
+    }
   }
   const approval = Approval.parse({
     gate: d.gate,
