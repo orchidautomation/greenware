@@ -113,7 +113,7 @@ Reject with what to change and the play goes back to Plan:
 gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 lookalikes per seed; drop the competitor branch"
 ```
 
-Add `--approve` only to authorize an unchanged plan or an exact primitive limit change. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play before setup.
+Add `--approve` only to authorize an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`). A prose ruling can't be approved unseen, because it asks for a change: `--approve` is refused up front, and also when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play at Gate A, and the gate's status says why. If Clay is unavailable while the approval is applied, it stays standing and `gw run` tries it again.
 
 ```bash
 gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -186,10 +186,10 @@ The named findings go to Build as fixes with your ruling, and the rest are accep
 When a later stage shows the approved plan or contract was wrong, reopen the gate from a `blocked` or `manual` play. The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
 
 ```bash
-gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days" --approve
+gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days"
 ```
 
-`--approve` (Gate A only) is limited to the exact scope described above. A holdout-file change needs a fresh review.
+`--approve` (Gate A only) takes the same `Plan limit:` line and has the same limits as above, and only while Gate A's approval still covers the current artifacts. A holdout-file change needs a fresh review.
 
 ### Retry
 

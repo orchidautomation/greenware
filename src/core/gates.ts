@@ -7,11 +7,12 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
-import { expectedReplan, replanScopeIssue } from "./replan.ts";
+import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { blockedRequirements, recordPrecedent, type Requirement } from "./requirements.ts";
+import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs, loadSetup } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
@@ -20,7 +21,7 @@ import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
-  A: ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json?", "golive.md?"],
+  A: ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json?", "golive.md?", "requirements.json?"],
   B: ["verification.md", "verification.json", "audit.md", "snapshot.json"],
 };
 
@@ -55,9 +56,8 @@ export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = 
     if (file === "contract.json") return [`${file}\n${contractDefinitions(text)}`];
     return [`${file}\n${text}`];
   });
-  if (deliverable !== "workflow") {
-    parts.unshift(refString(ref), deliverable, gate, f.config.clay, loadClient(f, ref.client).clayWorkspaceId ?? "", canonical(loadStandards(f, ref.client)));
-  }
+  // An approval is bound to the Clay mode, the pinned workspace and the client's standards it was made under.
+  parts.unshift(refString(ref), deliverable, gate, f.config.clay, loadClient(f, ref.client).clayWorkspaceId ?? "", canonical(loadStandards(f, ref.client)));
   return sha256(parts);
 }
 
@@ -87,6 +87,11 @@ export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Appr
   try {
     const a = loadApproval(f, ref, gate);
     if (!a || a.gate !== gate || a.decision !== "approved" || a.artifactHash !== gateHash(f, ref, gate)) return null;
+    if (gate === "A" && loadPlay(f, ref).deliverable === "workflow") {
+      // The ids in setup.json were created in one mode and workspace; an approval made under another doesn't cover them.
+      const setup = loadSetup(f, ref);
+      if (!setup || setup.mode !== f.config.clay || (setup.workspaceId ?? null) !== (loadClient(f, ref.client).clayWorkspaceId ?? null)) return null;
+    }
     if (!a.tableConsent && gate === "A" && loadPlay(f, ref).deliverable === "workflow" && loadPrereqs(playDir(f, ref))?.existingTables.length) return null;
     if (a.tableConsent && (a.tableConsent.play !== refString(ref) || a.tableConsent.mode !== f.config.clay || a.tableConsent.workspaceId !== loadClient(f, ref.client).clayWorkspaceId)) return null;
     return a;
@@ -197,6 +202,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
   }
+  if (d.approveReplan) assertAutoApprovable(f, ref, d.comment!);
   const expected = d.approveReplan ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment!) : undefined;
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
   const pending = d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] };
@@ -214,11 +220,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
-  if (d.gate === "A" && d.decision === "approved" && buildsFunction(state.deliverable)) {
+  if (d.gate === "A" && d.decision === "approved" && (buildsFunction(state.deliverable) || state.deliverable === "workflow")) {
+    // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
     const dir = playDir(f, ref);
-    if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError("Client standards changed. Reject Gate A and revise the spec.");
-    const errors = validateStage("spec", dir, f.config, refString(ref), state.deliverable);
-    if (errors.length) throw new FactoryError("Cannot approve the function contract: " + errors.join("; "));
+    const workflow = state.deliverable === "workflow";
+    if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError(`Client standards changed. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
+    const errors = (workflow ? (["spec", "plan"] as const) : (["spec"] as const)).flatMap((stage) => validateStage(stage, dir, f.config, refString(ref), state.deliverable, true));
+    if (errors.length) throw new FactoryError(`Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "));
   }
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
@@ -347,7 +355,13 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
     throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} (stage ${state.stage})`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
-  const expected = d.approve && isGateApproved(f, ref, "A") ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment) : undefined;
+  if (d.approve) {
+    if (!isGateApproved(f, ref, "A")) {
+      throw new FactoryError("--approve can't apply: Gate A's approval no longer covers the current artifacts, so there is nothing for your ruling to authorize. Reopen without --approve and approve the replan at the gate.");
+    }
+    assertAutoApprovable(f, ref, d.comment);
+  }
+  const expected = d.approve ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment) : undefined;
   const voided = Approval.parse({
     gate: d.gate,
     decision: "rejected",
@@ -368,28 +382,59 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
 }
 
 /**
+ * Why a standing --approve can never apply to this play, or null. A standing approval authorizes a Plan limit change
+ * and nothing else: it can't waive gold data, a field budget or existing-table consent, or answer a pending ruling.
+ * `answersRulings`: the ruling being given replaces needs-ruling.md, so that file isn't a blocker yet.
+ */
+function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): string | null {
+  const pending = pendingRulings(f, ref);
+  const open = { needsRuling: answersRulings ? null : pending.needsRuling, blocked: pending.blocked };
+  if (hasPendingRulings(open)) return `Gate A still has decisions only you can make: ${describePending(open)}`;
+  const gaps = missingGold(f, ref);
+  if (gaps.length) return `gold data is missing (${gaps.join("; ")}), which only an explicit approval with --waive-gold can waive`;
+  const prereqs = loadPrereqs(playDir(f, ref));
+  if (prereqs?.fieldBudgetRequest) return "prereqs.json asks for a field budget waiver, which needs your explicit approval";
+  if (prereqs?.existingTables.length) return "prereqs.json uses existing tables, which need your explicit --allow-table consent";
+  return null;
+}
+
+/** Refuse a --approve that can't apply, now, instead of consuming it silently at Gate A. */
+function assertAutoApprovable(f: Factory, ref: PlayRef, ruling: string): void {
+  const why = hasPlanLimit(ruling)
+    ? autoApproveBlocker(f, ref, true)
+    : "only a ruling with a line like `Plan limit: cap 25 -> 10` can be approved unseen; a prose ruling asks for a change, so you need to review the replan";
+  if (why) throw new FactoryError(`--approve can't apply: ${why}. Rule without --approve and approve the replan at the gate.`);
+}
+
+/**
  * At Gate A, apply a pending `gw reopen --approve`: approve on the person's behalf (attributed to them,
- * citing their ruling) only if the scoped approval and all normal approval conditions still hold.
+ * citing their ruling) only if the scoped approval and all normal approval conditions still hold. A standing
+ * approval is consumed only with its reason in the gate status; Clay being unavailable leaves it standing, and
+ * `gw run` tries it again.
  */
 export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   const play = loadPlay(f, ref);
   const auto = play.autoApprove;
   if (!auto || auto.gate !== "A" || play.stage !== "gate_a" || play.status !== "gate") return false;
-  savePlay(f, { ...play, autoApprove: undefined });
-  if (hasPendingRulings(pendingRulings(f, ref)) || missingGold(f, ref).length) return false;
-  const prereqs = loadPrereqs(playDir(f, ref));
-  if (prereqs?.fieldBudgetRequest || prereqs?.existingTables.length) return false;
-  const issue = replanScopeIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected);
-  if (issue) {
-    setStatus(f, loadPlay(f, ref), "gate", `Gate A needs your review: ${issue}`);
+  const decline = (why: string) => {
+    const current = loadPlay(f, ref);
+    setStatus(f, savePlay(f, { ...current, autoApprove: undefined }), "gate", `${current.statusMessage ?? "Gate A: review the plan"} · your --approve did not apply: ${why}`);
     return false;
-  }
+  };
+  const blocker = autoApproveBlocker(f, ref, false);
+  if (blocker) return decline(blocker);
+  const issue = replanIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected, auto.comment);
+  if (issue) return decline(issue);
   try {
     decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}` });
   } catch (e) {
-    if (!(e instanceof FieldBudgetError)) throw e;
-    setStatus(f, loadPlay(f, ref), "gate", e.message);
-    return false;
+    if (e instanceof ClayUnavailableError) {
+      const current = loadPlay(f, ref);
+      setStatus(f, current, "gate", `${current.statusMessage ?? "Gate A: review the plan"} · Clay was unavailable while applying your --approve (${e.message}); it is still standing, and gw run ${refString(ref)} tries it again`);
+      return false;
+    }
+    if (e instanceof FactoryError) return decline(e.message);
+    throw e;
   }
   return true;
 }

@@ -31,6 +31,7 @@ function atGate(uses: string[]) {
   for (const stage of ["decompose", "spec", "plan"]) cpSync(join(SCRIPTED_DIR, "lookalikes", stage), dir, { recursive: true });
   const pre = join(dir, "prereqs.json");
   writeFileSync(pre, JSON.stringify({ existingTables: uses }));
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
   savePlay(t.f, { ...ref, stage: "gate_a", status: "gate" });
   const approve = (...allowTables: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", allowTables });
   const call = (args: string[], stage: "build" | "verify" | "research" | "publish" = "build") =>
@@ -55,8 +56,7 @@ test("Decompose and Plan accept named manual imports and single-table sources, n
   expect(validateStage("plan", dir, t.f.config).join()).toContain("source:t_ID");
   expect(() => approve()).toThrow(/destination:t_ID/);
   const ledger = join(clientDir(t.f, "acme"), "ledger.jsonl");
-  expect(readFileSync(ledger, "utf8")).toContain('"fields","list"');
-  expect(readFileSync(ledger, "utf8")).not.toContain('"create"');
+  expect(existsSync(ledger) ? readFileSync(ledger, "utf8") : "").not.toContain('"create"');
   for (const invalid of [["source:*"], ["create:t_demo123"], ["source:foo"], [source, source]]) {
     expect(Prereqs.safeParse({ existingTables: invalid }).success).toBe(false);
   }

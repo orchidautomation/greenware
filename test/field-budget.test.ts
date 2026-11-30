@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
 import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
@@ -23,8 +23,12 @@ const shared = ["Play", "Play Status", "Play At", "Play Mode", "Play Receipt"].m
 const status = shared[1]!;
 const both = [...shared, { ...status, entityType: "people" }];
 const request = "Both entity types need a release segment.";
-const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value));
 const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
+/** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
+const write = (path: string, value: unknown) => {
+  writeFileSync(path, JSON.stringify(value));
+  if (path.endsWith("prereqs.json")) dropOutputAudience(dirname(path));
+};
 
 async function atGate(id: string) {
   const ref = createPlay(t.f, "acme", "lookalikes", { id });
@@ -134,7 +138,7 @@ test("Gate A requires a fresh explicit waiver before any creation; filters resol
   }));
   const pre = { fields: both, fieldBudgetRequest: request, audiences };
   write(join(dir, "prereqs.json"), { fields: both, audiences });
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/6\/5.*Reject and replan/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/field budget 6\/5/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
   write(join(dir, "prereqs.json"), pre);
   savePlay(t.f, { ...loadPlay(t.f, ref), autoApprove: { gate: "A", by: "pat", at: "then", comment: "handle the replan" } });
@@ -203,11 +207,14 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   dropOutputAudience(dir);
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
   const calls = fakeWorkspace();
-  const expected = expectedReplan(dir, GATE_ARTIFACTS.A, "handle the replan");
-  savePlay(t.f, { ...loadPlay(t.f, ref), autoApprove: { gate: "A", by: "pat", at: "then", comment: "handle the replan", expected } });
+  const ruling = "Plan limit: cap 25 -> 10";
+  const expected = expectedReplan(dir, GATE_ARTIFACTS.A, ruling);
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace("cap 25 per seed", "cap 10 per seed"));
+  savePlay(t.f, { ...loadPlay(t.f, ref), autoApprove: { gate: "A", by: "pat", at: "then", comment: ruling, expected } });
   expect(applyAutoApprove(t.f, ref)).toBe(false);
   expect(loadPlay(t.f, ref).statusMessage).toContain("Field budget 6/5");
   expect(calls().some((a) => a.includes("create"))).toBe(false);
+  write(join(dir, "prereqs.json"), { fields: both, fieldBudgetRequest: request });
   write(join(t.f.root, "fields.json"), [{ id: "changed", name: status.name, entityType: "companies", dataType: "number" }]);
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/expected a single text field/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
@@ -227,7 +234,7 @@ test("a second play reuses the first play's five ledger ids, and a replan cannot
   expect(loadSetup(t.f, two)?.fields).toEqual(loadSetup(t.f, one)?.fields);
   expect(new Set(Object.values(loadSetup(t.f, two)!.fields)).size).toBe(5);
   setStatus(t.f, loadPlay(t.f, one), "manual", "replan");
-  reopenGate(t.f, one, { gate: "A", comment: "Switch the held segment to people.", approve: true });
+  reopenGate(t.f, one, { gate: "A", comment: "Switch the held segment to people.\nPlan limit: cap 25 -> 10", approve: true });
   const dir = playDir(t.f, one);
   const rerun = { name: "replan", async runStage() {
     write(join(dir, "prereqs.json"), { fields: [{ ...status, entityType: "people" }], fieldBudgetRequest: request });

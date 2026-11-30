@@ -39,6 +39,10 @@ export const EXIT_WORKSPACE_UNAVAILABLE = 82;
 /** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. Exit 3 (auth) is left out on purpose: it needs a person to sign in again, and a segment count that fails on it is still scored as a failed count. */
 const UNAVAILABLE_EXITS = new Set([4, 5, EXIT_WORKSPACE, EXIT_TIMEOUT, EXIT_WORKSPACE_UNAVAILABLE]);
 
+export function isClayUnavailableExit(exitCode: number): boolean {
+  return UNAVAILABLE_EXITS.has(exitCode);
+}
+
 /** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, timeout, workspace check). The stage is blocked, not flawed. */
 export class ClayUnavailableError extends FactoryError {
   constructor(message: string) {
