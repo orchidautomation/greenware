@@ -4,7 +4,7 @@ import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writ
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
-import { Breakdown, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
+import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
   client: string;
@@ -248,6 +248,9 @@ export function listPlays(f: Factory, client?: string): PlayState[] {
 
 /** How Decompose read the idea, in the person's terms: what the workflow does, what starts it, where results go. */
 export interface Reading {
+  /** What Decompose decided to make: a workflow, segment, function, routine or one-off search. */
+  kind: Deliverable;
+  blueprint: string | null;
   job: string;
   trigger: string;
   destinations: string[];
@@ -258,12 +261,12 @@ export function loadReading(f: Factory, ref: PlayRef): Reading | null {
   if (!existsSync(p)) return null;
   try {
     const b = readJson(p, Breakdown);
-    return { job: b.job, trigger: b.trigger, destinations: b.destinations };
+    return { kind: b.requestType, blueprint: b.blueprint, job: b.job, trigger: b.trigger, destinations: b.destinations };
   } catch {
     return null; // an invalid breakdown is reported by Decompose's validation
   }
 }
 
 export function readingLines(r: Reading): string[] {
-  return [`does:     ${r.job}`, `starts:   ${r.trigger}`, `results:  ${r.destinations.join("; ")}`];
+  return [`makes:    ${r.kind.replace(/_/g, "-")}${r.blueprint ? ` (blueprint ${r.blueprint})` : " (no blueprint)"}`, `does:     ${r.job}`, `starts:   ${r.trigger}`, `results:  ${r.destinations.join("; ")}`];
 }

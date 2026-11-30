@@ -342,7 +342,7 @@ gw answer <client>/<play> --defaults          # every open question takes its de
 gw answer <client>/<play> reading "<what it should be>"
 ```
 
-Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea, while Clarify waits on you. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, stop the play, answer, then re-run from Research: `gw stop <client>/<play> --comment "change <Qn>"`, `gw answer <client>/<play> <Qn> "<answer>"`, `gw retry <client>/<play> --from research`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
+Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
 ### gw approve
 
@@ -367,14 +367,16 @@ A fan-out graph (a `repeat`, `map` or `fork` node) is priced by Clay only as a p
 ### gw reject
 
 ```bash
-gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach]
+gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
 ```
 
-Gate B defaults to Build. Use `--to plan` if the contract or design must change (Gate A must approve again), or `--to verify` to exercise new rows on a test-mode draft. Name Clay test row IDs such as `wfts_21` in your comment, or use `row:<id>` for another ID format. Verify must cite fresh runs covering every named row. After go-live edits, send the play to Build to restore a safe test draft first. Every B rejection spends one build loop; reaching the limit stops at the requested stage without running it.
+Gate A defaults to Plan. `--to decompose|research|spec|plan` sends it back to that stage, and every stage from there runs again on your feedback: `decompose` when the reading of the idea is wrong (the deliverable and destination are recomputed, and Clarify asks again with your answers kept), `research` when a fact or an answer changed (lines like `Q4: <answer>` in the comment replace the assumed answers they name), `spec` when the spec or contract must change. A segment, function, routine or search goes back to Spec by default, or to `decompose`. A stage that leaves its file as it found it has redone nothing and fails with `<file> was not rewritten`; the run retries once with that error.
+
+Gate B defaults to Build. Use `--to plan` if the contract or design must change (Gate A must approve again), or `--to verify` to exercise new rows on a test-mode draft or to re-test with no draft change. `--rows wfts_21,wfts_22` names Clay test rows Verify must re-run: each must be in the draft's test dataset when you reject (`gw clay workflows test-data list <workflow-id>`), and Verify must cite fresh runs covering all of them. A row id typed in the comment is only words and requires nothing; describe rows to add or remove there. `gw retry --clear-rows` or `gw reopen` drops rows that can no longer be run. After go-live edits, send the play to Build to restore a safe test draft first. Every B rejection spends one build loop; reaching the limit stops at the requested stage without running it.
 
 At Gate A, `--approve` lets the person pre-authorize a first-pass replan of one numeric limit. Put one line such as `Plan limit: cap 25 -> 10` in the comment. It must match exactly one numbered primitive under `## Primitives` in `plan.md` (`cap`, `max`, or `batch size`), and the plan's `Estimate:` line may be re-priced with it. A prose ruling is refused: it asks for a change, so a replan that left the artifacts unchanged ignored it. `--approve` is also refused up front when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other edit, newly proposed field, audience or assertion, new ruling, or validation retry returns to the person before setup, with the reason in the gate status. If Clay is unavailable while it is applied, the standing approval stays and `gw run` tries it again. Reject without `--approve` for a broader replan.
 
-Segment and function plays go back to Spec from Gate A and to Build from Gate B. `--to` and `--approve` apply only to workflows, so a native deliverable always needs a fresh review.
+Segment and function plays go back to Spec from Gate A and to Build from Gate B. `--to decompose|spec` works at their Gate A; `--approve`, `--rows` and Gate B's `--to` apply only to workflows, so a native deliverable always needs a fresh review.
 
 ### gw accept
 
@@ -395,10 +397,10 @@ Voids a passed gate from a `blocked` or `manual` play: back to the same revision
 ### gw retry
 
 ```bash
-gw retry <client>/<play> [--from <stage>] [--detach] [--json]
+gw retry <client>/<play> [--from <stage>] [--clear-rows] [--detach] [--json]
 ```
 
-Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process.
+Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
 
 ### gw stop
 
@@ -515,42 +517,3 @@ gw action acme/watch-01 --confirm --acknowledge-unowned td_clients_own -- signal
 ```
 
 A person runs **one** command in the play's pinned workspace. The first `--` separates Greenware's confirmation from Clay's arguments. Use `gw clay … --help` to inspect the Clay syntax first. Every call records the local OS username, play, verb, argument digest and result, without copying the payload into the ledger. Neither ordinary `gw clay` nor a stage session can supply this confirmation.
-
-Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; and update/delete fields. Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**, so Greenware pauses it right after creating it; if the pause fails, the command exits 2 and names the schedule to pause in Clay. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
-
-Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources. What an action creates (signals, schedules, alerts) is recorded in `resources.json` for the play, and the ledger records every target ID.
-
-Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an audience or field another play reuses (named in the refusal), including an `existing` audience that play's Gate A recorded. They get the same checks as `gw retire`: they stop while one of the play's workflows is published or has live triggers, or can't be verified. Every action takes the play's run lease and refuses while the play is running. Managed field names cannot be changed this way. Deleting a field also needs `audiences fields segments` (a read you can run yourself with `gw clay`) to come back empty: Clay drops a deleted field's clauses from saved audience filters, so Greenware refuses while any audience uses it, or when the read fails. Prefer hiding it.
-
-### gw retire
-
-```bash
-gw retire acme/watch-01
-gw retire acme/watch-01 --confirm
-```
-
-Preview the exact IDs first. Stop an unfinished play with `gw stop`. If an owned workflow is published, unpublish it in Clay and preview again: Clay CLI has no unpublish verb. Greenware never substitutes workflow deletion or assumes a paused trigger is an unpublished workflow.
-
-Confirmation archives the play's audiences and **hides**, rather than deletes, its private fields. It uses the client's `resources.json` ownership, keeps the five shared ledger fields and skips IDs used by other plays' signed setup records, including the `existing` audiences those plays' plans reuse. New ownership entries also record Clay mode and workspace; older entries rely on the client registry, so check their IDs in the preview. No matching by name or prefix establishes ownership.
-
-Local play history, workflow drafts, field values and underlying audience records stay intact. Hiding a field declutters the UI; it does not remove a field definition from the workspace. Signals, schedules and alerts created through `gw action` are listed in the preview but left in place; check them in Clay. Routines and functions aren't registered yet, so inspect those yourself. A partial failure stops the batch; completed actions are in the ledger. Once you've checked the result in Clay, archive and hide can be safely repeated. Start a new play if you need to build with those resources again.
-
-## Herdr
-
-With `runner: herdr`, every client is a workspace, every play a tab and every stage a live Claude Code pane. See [Herdr](/guides/herdr).
-
-| Command | What it does |
-| --- | --- |
-| `gw herdr setup` | Check Herdr, link the Greenware plugin, install the Factory view, set `runner: herdr`, offer to trust the factory folder |
-| `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
-| `gw herdr inbox` | The questions popup |
-| `gw herdr gates` | The gates popup |
-| `gw herdr idea` | The new-idea popup |
-| `gw herdr client` | The onboard-a-client popup |
-| `gw herdr doctor` | What Greenware sees in Herdr: binary, session, server, socket, plugin, each play's tab |
-
-`gw herdr view` and `gw herdr open-pane` are hooks the plugin itself calls.
-
-## Environment
-
-`GW_HOME` (factory root), `GW_RUNNER`, `GW_CLAY=twin`, `GW_SCENARIO`, `GW_CLIENT` (the client `gw clay` runs for), `GW_DEBUG=1` (stack traces for internal errors). The full list is in [Configuration](/reference/configuration#environment-variables).

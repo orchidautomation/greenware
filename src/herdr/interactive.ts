@@ -7,13 +7,13 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
-import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { correctReading, decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
 import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
+import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). */
@@ -70,7 +70,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         if (fix === null) return 0;
         if (fix.trim()) {
           correctReading(f, play, fix.trim());
-          console.log(dim("Recorded: Research, Spec and Plan will work from your correction."));
+          console.log(dim("Recorded: Decompose reads the idea again with your correction, then Clarify asks what is still open."));
+          continue;
         }
       }
       for (const q of openQuestions(loadQuestions(f, play))) {

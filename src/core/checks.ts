@@ -139,7 +139,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || (e.class === "build" && e.args.includes(wf) && (changedDraft || e.changedRows))));
-    if (!changed) return ["No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back."];
+    // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
+    if (!changed && !(feedback.gate === "B" && build.retestOnly)) {
+      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
+    }
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);

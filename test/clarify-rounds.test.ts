@@ -49,8 +49,8 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(view).toContain("Assumed answers (defaults and the agent's own answers)");
   expect(view).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
   expect(view).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
-  expect(view).toContain('change one: gw stop acme/many-01 --comment "change Qn" && gw answer acme/many-01 Qn "<your answer>" && gw retry acme/many-01 --from research');
-  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw stop acme/many-01 --comment "change Q9" && gw answer acme/many-01 Q9 "<your answer>" && gw retry acme/many-01 --from research');
+  expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
+  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw reject acme/many-01 --gate A --to research --comment "Q9: <your answer>"');
 });
 
 test("the gates popup shows the assumed answers at Gate A", async () => {
@@ -68,7 +68,7 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   const out = printed.join("\n");
   expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
   expect(out).toContain("  Q4 [P0] What is the monthly credit ceiling for this play? assumed: 300 credits a month (default)");
-  expect(out).toContain('change one: gw stop acme/many-01 --comment "change Qn" && gw answer');
+  expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });
 

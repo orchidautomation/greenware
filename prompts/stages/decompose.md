@@ -2,7 +2,7 @@
 
 Turn the raw idea into a structured breakdown and match it to a blueprint. Do not ask questions here (Clarify does that); list unknowns instead.
 
-1. Read `idea.md` and the client's `CLAUDE.md`.
+1. Read `idea.md` and the client's `CLAUDE.md`. If `feedback/` holds a correction of your reading (`gate-reading-*.md`, or a Gate A rejection that starts "Reading correction:" or says the reading, deliverable or destination is wrong), you are re-reading the idea: the person's words override your earlier classification, blueprint, trigger and destinations. Rewrite both `breakdown.md` and `breakdown.json` from scratch; never leave either as it was.
 2. Read the classifier table and blueprint list in `03-workflow-blueprints.md`, then the matching `blueprint.md` in `{{blueprintsDir}}` if one exists.
 3. **Classify the requested deliverable first.** A repeatable triggered process is a `workflow`; a reusable callable node group is a `function`; a saved filter over existing audience records is a `segment`. Classify by the result asked for, not the primitives a workflow may use. A `one_off_search` is a list wanted once ("find me 20 Series B fintechs"); a `routine` is logic people or services run on demand over items they supply ("something I can run on a list of domains"). Segments, functions, routines and one-off searches get shorter gated paths. Don't substitute a workflow for any of them.
 4. Write `breakdown.md` with these sections:

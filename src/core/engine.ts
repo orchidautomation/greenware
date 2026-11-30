@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
@@ -8,10 +8,11 @@ import { prepareStageContext } from "./context.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
-import { nowIso, readJson, writeJson } from "./fsutil.ts";
+import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
+import { assertionsWithoutPathNode, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
 import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
 import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
@@ -77,6 +78,44 @@ function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undef
   rmSync(path, { force: true });
   if (!marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
   return { startedAt: marker.data.startedAt };
+}
+
+/**
+ * Stages whose artifacts a person's correction rewrites (a rejection or reading correction sends the play back to
+ * one): a rerun that leaves an output as it found it has redone nothing, and the validators alone would pass the old file.
+ */
+const REWRITE_STAGES: StageId[] = ["decompose", "research", "spec", "plan"];
+const STAMP = new Date(1000);
+
+/**
+ * At the start of an attempt, remember each existing output of the stage and backdate its mtime, so that any later
+ * write, even of identical bytes, is visible. Returns the files' content hashes.
+ */
+function stampOutputs(dir: string, names: string[]): Map<string, string> {
+  const stamped = new Map<string, string>();
+  for (const name of names) {
+    const path = join(dir, name);
+    if (!existsSync(path) || !statSync(path).isFile()) continue;
+    stamped.set(name, sha256([readFileSync(path, "utf8")]));
+    utimesSync(path, STAMP, STAMP);
+  }
+  return stamped;
+}
+
+/** The stamped outputs the attempt did not write. A missing file is left to the validators. */
+function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[] {
+  return [...stamped].filter(([name, hash]) => {
+    const path = join(dir, name);
+    return existsSync(path) && statSync(path).mtimeMs === STAMP.getTime() && sha256([readFileSync(path, "utf8")]) === hash;
+  }).map(([name]) => name);
+}
+
+function safeQuestions(f: Factory, play: PlayState) {
+  try {
+    return loadQuestions(f, play);
+  } catch {
+    return null;
+  }
 }
 
 /** The current stage's last attempt that ran to an outcome (an interrupted one says nothing about the stage). */
@@ -551,8 +590,16 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
   }
 }
 
+/** A v0.9.0 contract can't pass Verify: stop the play before it spends anything, naming the Spec rerun. Null when the play is fine. */
+function holdLegacyContract(f: Factory, play: PlayState): PlayState | null {
+  const ids = assertionsWithoutPathNode(f, play);
+  return ids ? setStatus(f, play, "blocked", legacyContractMessage(f, play, ids)) : null;
+}
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = loadPlay(f, ref);
+  const held = holdLegacyContract(f, play);
+  if (held) return held;
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
@@ -586,6 +633,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);
   appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
 
+  // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
+  const mustRewrite = def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
+  const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
   const settings = agentSettings(f, stageAgent(play.stage));
   const ctx: StageContext = {
@@ -643,6 +693,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
   }
   if (play.stage === "clarify") restoreFollowUpRound(f, play);
+  // Clarify's first round over an existing questions.json is a re-read of the idea: the person's answers carry over.
+  const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
   if (result.interrupted || run.signal.aborted) {
@@ -662,7 +714,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   let errors: string[];
   try {
-    errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
+    if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
@@ -696,6 +749,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: ${errors[0]}`);
   }
 
+  // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
+  if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId);
   return afterSuccess(f, play);
@@ -707,18 +762,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
  * A play left `running` by a process that is gone is recovered first (its attempt closed as interrupted);
  * a live run throws PlayBusyError naming its pid, host and start time.
  */
-export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId): PlayState {
+export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { clearRows?: boolean } = {}): PlayState {
   const before = loadPlay(f, ref);
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
-    return resetHeld(f, ref, from, inspected);
+    return resetHeld(f, ref, from, inspected, opts);
   } finally {
     lease.release();
   }
 }
 
-function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection): PlayState {
+function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean } = {}): PlayState {
   let play = loadPlay(f, ref);
   const recovered = play.status === "running";
   play = recoverIfRunning(f, play, inspected);
@@ -728,7 +783,18 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.`);
   }
+  // Rows a person required with `--rows` stay required across retries; `--clear-rows` drops them (one was deleted, or the person changed their mind).
+  if (opts.clearRows) {
+    if (!play.gateFeedback?.rowIds.length) throw new FactoryError(`${refString(play)} has no required test rows to clear.`);
+    play = savePlay(f, { ...play, gateFeedback: { ...play.gateFeedback, rowIds: [] } });
+    appendEvent(f, ref, "note", { rowsCleared: true }, play.stage);
+  }
   let stage = play.stage;
+  if (from === "verify" && stuckOnRetest(f, play)) {
+    // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
+    const moved = savePlay(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: play.attempts.filter((a) => a.stage !== "verify" || a.outcome === "success"), buildLoops: 0 });
+    return setStatus(f, moved, "ready", "Retrying Verify: Build had nothing to change");
+  }
   if (from) {
     const route = pipelineFor(play.deliverable);
     const order = route.map((p) => p.id);
@@ -780,6 +846,8 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
       applyAutoApprove(f, play);
       play = loadPlay(f, ref);
     }
+    const held = play.status === "ready" || play.status === "gate" ? holdLegacyContract(f, play) : null;
+    if (held) return held;
     for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
       const resumed = resumeAnsweredClarify(f, play);
@@ -849,6 +917,11 @@ function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
   }
   if (ownerPid === process.pid) heldLease(f, play)?.release();
   if (readLease(f, play)?.runId === runId) breakLease(f, play);
+}
+
+/** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
+function stuckOnRetest(f: Factory, play: PlayState): boolean {
+  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && snapshotOf(f, play) !== null;
 }
 
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
