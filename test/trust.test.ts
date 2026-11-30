@@ -86,7 +86,7 @@ test("setup's offer writes nothing on no, trusts on yes, and doesn't ask again o
   expect(asked).toHaveLength(2);
 });
 
-test("gw doctor: an untrusted factory is a failure when stages run in Herdr panes, a note when headless", () => {
+test("gw doctor: an untrusted factory is a failure when stages run in Herdr panes, a note otherwise", () => {
   t = tempFactory();
   claudeConfig({ projects: {} });
   t.f.config.runner = "herdr";
@@ -96,6 +96,11 @@ test("gw doctor: an untrusted factory is a failure when stages run in Herdr pane
   claudeConfig({ projects: {} });
   t.f.config.runner = "headless";
   t.f.config.herdr.maestro = false;
+  expect(factoryTrustCheck(t.f).ok).toBeNull();
+  // `herdr.maestro` defaults on; a headless or scripted factory must not fail doctor because of it.
+  t.f.config.herdr.maestro = true;
+  expect(factoryTrustCheck(t.f).ok).toBeNull();
+  t.f.config.runner = "scripted";
   expect(factoryTrustCheck(t.f).ok).toBeNull();
 });
 

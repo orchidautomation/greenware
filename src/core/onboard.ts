@@ -141,7 +141,7 @@ export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: b
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
-  const doubt = workspaceMismatch(f, client, active.name);
+  const doubt = workspaceMismatch(client, active.name);
   if (doubt && !client.clayWorkspaceConfirmed && !opts.confirmed) throw new FactoryError(workspaceRefusal(client, active, doubt, all.length > 1));
   const confirm = doubt !== null && !client.clayWorkspaceConfirmed;
   const changed = !client.clayWorkspaceId || (name !== undefined && client.clayWorkspaceName !== name) || confirm;
@@ -173,10 +173,9 @@ function words(s: string): string[] {
 /**
  * Why a Clay workspace may not belong to the client, or null when its name looks like the client's. Signing
  * in with a personal account pins the operator's own workspace otherwise, and every play then targets it.
- * The twin's fixture workspace always passes.
+ * The twin is checked like live: it names its workspace after the client, or after GW_TWIN_WORKSPACE_NAME.
  */
-export function workspaceMismatch(f: Factory, client: ClientConfig, workspaceName: string | null | undefined): string | null {
-  if (f.config.clay === "twin") return null;
+export function workspaceMismatch(client: ClientConfig, workspaceName: string | null | undefined): string | null {
   if (!workspaceName) return "Clay didn't say what this workspace is called";
   if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
   const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -186,9 +185,9 @@ export function workspaceMismatch(f: Factory, client: ClientConfig, workspaceNam
 }
 
 /** Why the client's pinned workspace may not be its own and nobody has confirmed it (null: fine, confirmed, or not yet named). Readiness and createPlay share it. */
-export function workspaceDoubt(f: Factory, client: ClientConfig): string | null {
+export function workspaceDoubt(client: ClientConfig): string | null {
   if (!client.clayWorkspaceId || client.clayWorkspaceName === undefined || client.clayWorkspaceConfirmed) return null;
-  return workspaceMismatch(f, client, client.clayWorkspaceName);
+  return workspaceMismatch(client, client.clayWorkspaceName);
 }
 
 interface WorkflowSummary {

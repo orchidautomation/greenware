@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { FactoryError } from "./fsutil.ts";
 import type { Assertion, Verification } from "./schemas.ts";
 
+/** The test-row origins that are real records in live Clay (clay workflows test-data list --help); "manual" and "ai" rows are typed or generated. */
+export const REAL_ORIGINS = ["search", "csv", "record", "run"];
+
 export const DEFAULT_MAX_UNVERIFIED_SHARE = 0.3;
 export const DEFAULT_MIN_REAL_ROWS = 3;
 

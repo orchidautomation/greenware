@@ -10,6 +10,7 @@ import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { expectedReplan, replanScopeIssue } from "./replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { blockedRequirements, recordPrecedent, type Requirement } from "./requirements.ts";
+import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
@@ -161,8 +162,16 @@ function feedbackCheckpoint(state: PlayState, approval: Approval) {
   return { at: approval.at, rowIds: [...new Set([...outstanding, ...named])], buildPending: true };
 }
 
-/** Record a human decision at a gate and move the play accordingly. */
+/**
+ * Record a human decision at a gate and move the play accordingly. Takes the play lease and reads the state
+ * under it, so two decisions at once can't both write (the second gets PlayBusyError, or finds the gate already
+ * decided), and a slow approval can't overwrite a rejection.
+ */
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
+  return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
+}
+
+function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
@@ -259,7 +268,18 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id) }, gateStage);
   // What this play verified or heard from the client becomes precedent for the client's next plays.
-  if (state.deliverable === "workflow" && d.gate === "A" && d.decision === "approved") recordPrecedent(f, ref);
+  // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
+  let precedentNote = "";
+  if (state.deliverable === "workflow" && d.gate === "A" && d.decision === "approved") {
+    try {
+      const { skipped } = recordPrecedent(f, ref);
+      if (skipped.length) precedentNote = ` · skipped unreadable precedent lines: ${skipped.join(", ")}`;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      appendEvent(f, ref, "note", { precedentFailed: why }, gateStage);
+      precedentNote = ` · precedent not recorded: ${why}`;
+    }
+  }
   if (d.decision === "approved" && hasPendingRulings(pending)) {
     // feedback/ is human authority that later stages obey, so it holds only the person's words; the planner's
     // own text stays in needs-ruling.md and requirements.json, named here for context.
@@ -300,7 +320,7 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
-    setStatus(f, moved, "ready", `Gate ${d.gate} approved`);
+    setStatus(f, moved, "ready", `Gate ${d.gate} approved${precedentNote}`);
   }
   return approval;
 }
@@ -316,6 +336,10 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 export const NEEDS_RULING = "needs-ruling.md";
 
 export function reopenGate(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
+  withPlayLease(f, ref, () => reopenGateLocked(f, ref, d));
+}
+
+function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
   if (state.deliverable !== "workflow" && d.approve) throw new FactoryError("Native deliverables need an explicit approval of the revised contract.");

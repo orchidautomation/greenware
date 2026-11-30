@@ -31,7 +31,7 @@ for (const r of runs) {
 }
 const goldFile = ".greenware/context/client/gold/closed_won.csv";
 const domains = new Set(existsSync(goldFile) ? parseCsv(readFileSync(goldFile, "utf8")).slice(1).map(([domain]) => domain) : []);
-const goldRows = dataset.filter((r) => rowIds.includes(r.id) && domains.has(r.data.domain)).map((r) => r.id);
+const goldRows = dataset.filter((r) => rowIds.includes(r.id) && domains.has(r.inputs.domain)).map((r) => r.id);
 const hasGold = goldRows.length >= 3;
 const contract = JSON.parse(readFileSync("contract.json", "utf8"));
 const path = (id: string) => graph.summary.nodes.find((n) => n.name === contract.assertions.find((a) => a.id === id).pathNode)?.id;

@@ -314,6 +314,10 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
   expect(show.status).toBe("ready");
   expect(show.lastAttempt).toMatchObject({ stage: "decompose", outcome: "interrupted", errors: ["gw received SIGTERM"] });
   expect(show.run.state).toBe("idle");
+  // A SIGTERM-interrupted run is "interrupted" for `gw wait` too: exit 3, like a run that was killed outright.
+  const waited = gw("wait", ref, "--timeout", "60", "--json");
+  expect(waited.code).toBe(3);
+  expect(json(waited.out)).toMatchObject({ command: "wait", idle: true, interrupted: true, to: { status: "ready" } });
   // `gw retry` resumes it, as the message says.
   const retry = gw("retry", ref);
   expect(retry.code).toBe(0);

@@ -1,5 +1,5 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { BLUEPRINTS_DIR, KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
@@ -18,6 +18,9 @@ export interface StageContextDirs {
 
 /** Client files a stage may never read: holdouts (Verify only), Clay credentials, the spend ledger. */
 const CLIENT_EXCLUDE = new Set(["gold", ".clay", "ledger.jsonl"]);
+
+/** Onboarding proposals (CLAUDE.proposed.md, standards.proposed.json, …) wait for a person's review, so no stage may read them as client context. */
+const PROPOSED = /\.proposed\./;
 
 /** The top-level entry of the client folder that holds its Clay login, when the login lives inside it. */
 function loginEntry(f: Factory, clientId: string, src: string): string | null {
@@ -58,7 +61,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     // Holdouts are copied for the Verify stage only: the builder never sees them.
     if (CLIENT_EXCLUDE.has(name) && !(name === "gold" && opts.includeGold)) continue;
     if (login && name === login) continue;
-    cpSync(join(src, name), join(dirs.client, name), { recursive: true });
+    cpSync(join(src, name), join(dirs.client, name), { recursive: true, filter: (path) => !PROPOSED.test(basename(path)) });
   }
   writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });

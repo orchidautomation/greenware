@@ -227,16 +227,16 @@ test("Gate A records the existing audiences a plan reuses, and the play that cre
   acceptAllDefaults(f, reuser);
   await advance(f, reuser, { runner });
   decideGate(f, reuser, { gate: "A", decision: "approved" });
-  expect(loadSetup(f, reuser)!.existingAudiences).toEqual(["seg_closed_won_45d"]);
+  expect(loadSetup(f, reuser)!.existingAudiences).toEqual(["audseg_closedwon45d"]);
 
-  addResource(f, client, { kind: "audience", id: "seg_closed_won_45d", name: "[GREENWARE] closed-won", stage: "gate_a", play: refString(creator), createdAt: "2026-01-01" });
+  addResource(f, client, { kind: "audience", id: "audseg_closedwon45d", name: "[GREENWARE] closed-won", stage: "gate_a", play: refString(creator), createdAt: "2026-01-01" });
   setStatus(f, creator, "stopped", "done");
   t.f.config.clay = "live";
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") echo '{"ok":true}';;`);
   const preview = retirePlay(f, creator, false).join("\n");
-  expect(preview).toContain("Keep audience seg_closed_won_45d");
+  expect(preview).toContain("Keep audience audseg_closedwon45d");
   expect(preview).toContain("used by another play (acme/lookalikes-01)");
-  const archive = runPersonAction(f, creator, ["audiences", "archive", "seg_closed_won_45d"], true);
+  const archive = runPersonAction(f, creator, ["audiences", "archive", "audseg_closedwon45d"], true);
   expect(archive.exitCode).toBe(77);
   expect(archive.stderr).toContain("used by another play");
   expect(mutations()).toEqual([]);

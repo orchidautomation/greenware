@@ -81,8 +81,8 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
   expect(gw("answer", ref, "--defaults").out).toContain("Gate A · gate");
   const dir = join(root, "plays", "acme", "p-01");
   const pre = join(dir, "prereqs.json");
-  const a = { entityType: "companies", name: "[GREENWARE] Won cut", description: "One won deal", query: "count from companies where opportunities.exists(is_won = true)" };
-  const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "is_won", dataPath: ["opportunity", "field", "is_won"], operator: "True", entityType: "CUSTOM" }] };
+  const a = { entityType: "companies", name: "[GREENWARE] Won cut", description: "One won deal", query: 'count from companies where country = "United States"' };
+  const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "country", dataPath: ["account_entity_field_values", "field", "country"], operator: "Equal", value: "United States", entityType: "ACCOUNT" }] };
   for (const invalid of [a, { ...a, filter, query: undefined }]) {
     writeFileSync(pre, JSON.stringify({ audiences: [invalid] }));
     const blocked = gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts");
@@ -92,7 +92,7 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
   }
   writeFileSync(pre, JSON.stringify({ audiences: [{ ...a, filter }] }));
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("Gate B · gate");
-  expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(3);
+  expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(2);
 }, 60_000);
 
 test("gw test-data fixes a manual Verify stop as a person, bills the run and confirms deletes", () => {
