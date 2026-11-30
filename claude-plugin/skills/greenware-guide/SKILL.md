@@ -33,7 +33,7 @@ Repeat `gw client status <id>` until it says **ready for plays**. Never edit CLA
 
 Answer questions with `gw questions <client>/<play>` and `gw answer <client>/<play> Q1 "…"` (or the greenware-inbox skill). After each answer gw prints what's still open. `--defaults` accepts every default, but only when the user asks for it.
 
-## 3. Gate A: the plan (the user decides; use greenware-gates)
+## 3. Gate A: the plan (the user decides; they type `/greenware-gates`, which Claude can't start on its own)
 The user reviews the spec, the pass/fail contract, the plan, the audience plan, the function reuse, the requirements graph (`requirements.mmd`) and the cost. Approving makes the engine create the prerequisite fields and audiences and record the verified client-level answers (not a play's seeds or cuts) as precedent. **Blocked requirements always need a ruling.**
 
 ## 4. Build → Verify → Audit (no human unless something needs one)

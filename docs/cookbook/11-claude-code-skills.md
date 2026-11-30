@@ -18,14 +18,14 @@ The skills call `gw`, so install the CLI too.
 
 ## The skills, and what each runs without asking
 
-`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. The same goes for `gw client login` and `gw client suppression`: neither is pre-approved, and their person-only `--yes` is refused without a terminal. A status question doesn't approve anything: the status skill's steps never run a gate command.
+`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. The same goes for `gw client login`, `gw client pin` and `gw client suppression`: none is pre-approved, and the person-only `--yes` of login and suppression is refused without a terminal. A status question doesn't approve anything: the status skill's steps never run a gate command.
 
 | Skill | Say | Runs without asking |
 |---|---|---|
-| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client *`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus git and `gh repo create` for a private factory repo |
-| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | `gw client *`, `gw clay *`, `gw doctor`, Read, Edit |
-| `greenware-guide` | "how do I use gw?", "what's next for acme?", "how do I get this live?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, Read |
-| `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor` (read-only) |
+| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
+| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold`, `gw clay *`, `gw doctor`, Read, Edit |
+| `greenware-guide` | "how do I use gw?", "what's next for acme?", "how do I get this live?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, Read |
+| `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
 | `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
 | `greenware-inbox` | "answer the questions", "what does it need from me?" | `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
