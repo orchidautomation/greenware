@@ -139,11 +139,19 @@ const BUILD: string[][] = [
   ["workflows", "groups", "remove-nodes"],
   ["workflows", "groups", "delete"],
   ["workflows", "graph", "format"],
-  ["workflows", "test-data", "add"],
   ["workflows", "test-data", "delete"],
   ["workflows", "snapshots", "restore"],
   ["workflows", "views"],
 ];
+
+/**
+ * Adds real rows to a draft's test dataset. It is the only draft change Verify may make, so it has a class of
+ * its own: Verify holds no `build` class and can't edit nodes, triggers or workflow settings after Gate A.
+ */
+const TESTDATA: string[][] = [["workflows", "test-data", "add"]];
+
+/** The `workflows update` flags Build may use. The budget and failure handling are recorded in the signed snapshot and compared at Gate B and Publish; no other stage holds the build class. */
+const STAGE_UPDATE_FLAGS = new Set(["--name", "--description", "--budget-id", "--on-node-failure", "--clear-on-node-failure"]);
 
 const READ_VERBS = new Set([
   "list",
@@ -298,6 +306,12 @@ export function classify(args: string[]): Classified {
   if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
     return { cls: "gated", path, reason: "publishes a function" };
   }
+  if (path.join(" ") === "workflows update") {
+    const other = args.slice(path.length).filter((a) => a.startsWith("-")).map((a) => a.split("=")[0]!).find((flag) => !STAGE_UPDATE_FLAGS.has(flag));
+    if (other) return { cls: "gated", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
+  }
+  m = match(TESTDATA);
+  if (m) return { cls: "testdata", path, reason: `clay ${m.join(" ")} adds test rows to the draft's dataset` };
   m = match(BUILD);
   if (m) return { cls: "build", path, reason: `clay ${m.join(" ")} edits a draft` };
   m = match(SEGMENT);

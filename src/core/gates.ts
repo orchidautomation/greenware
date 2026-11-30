@@ -19,6 +19,7 @@ import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
+import { draftDrift } from "./freeze.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 
@@ -336,6 +337,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
+  }
+  if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
+    const drift = draftDrift(f, ref, "human");
+    if (drift.length) throw new FactoryError(`Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it.`);
   }
   const approval = Approval.parse({
     gate: d.gate,

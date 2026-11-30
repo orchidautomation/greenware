@@ -3,7 +3,8 @@ import type { Deliverable, StageId } from "./schemas.ts";
 /** Clay command classes enforced by clayx (see src/clay/classes.ts). */
 /** segment: create/update a [GREENWARE] saved audience (free; no records change). */
 /** schema: add a [GREENWARE] Audiences field (people, or the engine applying an approved Gate A setup). */
-export type ClayClass = "read" | "segment" | "sizing" | "schema" | "build" | "spend" | "gated" | "never";
+/** testdata: add test rows to the play's own draft dataset (the one draft change Verify may make; it never edits the graph). */
+export type ClayClass = "read" | "segment" | "sizing" | "schema" | "build" | "testdata" | "spend" | "gated" | "never";
 
 export interface StageDef {
   id: StageId;
@@ -31,8 +32,8 @@ export const PIPELINE: StageDef[] = [
   { id: "spec", title: "Spec + Contract", prompt: "spec.md", tier: "strong", clay: ["read"], outputs: ["spec.md", "contract.json"], implemented: true },
   { id: "plan", title: "Plan", prompt: "plan.md", tier: "strong", clay: ["read", "sizing"], outputs: ["plan.md", "workflow.mmd", "prereqs.json"], implemented: true },
   { id: "gate_a", title: "Gate A", tier: "strong", clay: ["read", "segment", "schema"], outputs: [], gate: "A", implemented: true },
-  { id: "build", title: "Build", prompt: "build.md", tier: "mid", clay: ["read", "segment", "build"], outputs: ["build.json", "build.md"], implemented: true },
-  { id: "verify", title: "Verify", prompt: "verify.md", tier: "mid", clay: ["read", "segment", "sizing", "build", "spend"], outputs: ["verification.json", "verification.md"], implemented: true },
+  { id: "build", title: "Build", prompt: "build.md", tier: "mid", clay: ["read", "segment", "build", "testdata"], outputs: ["build.json", "build.md"], implemented: true },
+  { id: "verify", title: "Verify", prompt: "verify.md", tier: "mid", clay: ["read", "segment", "sizing", "testdata", "spend"], outputs: ["verification.json", "verification.md"], implemented: true },
   { id: "audit", title: "Audit", prompt: "audit.md", tier: "mid", clay: ["read"], outputs: ["audit.json", "audit.md"], implemented: true },
   { id: "gate_b", title: "Gate B", tier: "strong", clay: [], outputs: [], gate: "B", implemented: true },
   { id: "publish", title: "Publish", tier: "mid", clay: ["read", "gated"], outputs: ["published.json", "ops.md"], implemented: true, system: true },
@@ -54,7 +55,7 @@ const base = (id: StageId) => PIPELINE.find((s) => s.id === id)!;
 const FUNCTION_BUILD = [
   { ...base("gate_a"), clay: [] },
   { ...base("build"), prompt: "function-build.md", clay: ["read", "build"] },
-  { ...base("verify"), prompt: "function-verify.md", clay: ["read", "build", "spend"] },
+  { ...base("verify"), prompt: "function-verify.md", clay: ["read", "testdata", "spend"] },
   base("gate_b"),
 ] satisfies StageDef[];
 const ROUTES: Record<Deliverable, StageDef[]> = {

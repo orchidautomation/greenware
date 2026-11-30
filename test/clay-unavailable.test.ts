@@ -183,10 +183,13 @@ test("an unreadable cited run is a transport failure of the evidence check, not 
   expect(await verifyRunEvidence(t.f, play)).toEqual([]);
 
   t.f.config.clay = "live";
+  const snapshot = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).snapshotId;
+  const listed = JSON.stringify({ data: JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8")).runs.map((r: { runId: string }) => ({ runId: r.runId, workflowSnapshot: { id: snapshot } })) });
   const fake = (runs: string) => fakeClayBin(t.f.root, `
   "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
+  "workflows snapshots") echo '{"data":[{"id":"${snapshot}"}]}';;
   "workflows test-data") echo '${rows}';;
-  "workflows runs") ${runs};;`);
+  "workflows runs") if [[ "$3" == list ]]; then echo '${listed}'; else ${runs}; fi;;`);
   process.env.GW_CLAY_BIN = fake(network);
   await expect(verifyRunEvidence(t.f, play)).rejects.toBeInstanceOf(ClayUnavailableError);
   process.env.GW_CLAY_BIN = fake("echo '{\"error\":{\"code\":\"not_found\",\"message\":\"no such run\"}}' >&2; exit 6");

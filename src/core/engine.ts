@@ -44,6 +44,7 @@ import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { GOLIVE_FILE } from "./freeze.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -352,7 +353,8 @@ function gateBMessage(f: Factory, play: PlayState): string {
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
+  const goLive = play.goLive === "done" && play.testedDraft ? ` (go-live pass applied golive.md; the tested draft was ${play.testedDraft.snapshotId})` : "";
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 /** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
@@ -461,7 +463,7 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): PlaySt
 }
 
 /** The plan's go-live edits, if it declared any (golive.md, written at Plan and approved at Gate A). */
-export const GOLIVE = "golive.md";
+export const GOLIVE = GOLIVE_FILE;
 
 /**
  * Audit passed (or a person accepted its findings). If the plan declared go-live edits that haven't been
@@ -476,7 +478,7 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
     );
     const snap = snapshotOf(f, play);
     if (!snap) return setStatus(f, play, "blocked", "Cannot apply go-live edits without the tested snapshot");
-    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso() } });
+    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso(), draftNodes: snap.draftNodes, triggerSettings: snap.triggerSettings, workflowSettings: snap.workflowSettings } });
     return setStatus(f, back, "ready", "Go-live pass: applying golive.md before Gate B");
   }
   return moveOn(f, play);

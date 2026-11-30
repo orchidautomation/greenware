@@ -37,6 +37,20 @@ export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
   return rows;
 }
 
+/** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
+function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
+  const ids = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = readClay(f, play, ["workflows", "runs", "list", workflowId, "--snapshot-id", snapshotId, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]) as
+      { data?: { runId?: string; workflowSnapshot?: { id?: string } }[]; cursor?: string } | undefined;
+    if (!Array.isArray(page?.data)) throw new FactoryError(`Cannot read the runs on snapshot ${snapshotId}`);
+    for (const r of page.data) if (r.runId && r.workflowSnapshot?.id === snapshotId) ids.add(r.runId);
+    cursor = page.cursor && page.cursor !== cursor ? page.cursor : undefined;
+  } while (cursor);
+  return ids;
+}
+
 export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<string[]> {
   const v = readJson(join(playDir(f, play), "verification.json"), Verification);
   const snap = snapshotOf(f, play);
@@ -60,6 +74,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const nodeNames = new Map<string, string>();
   const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
   for (const [id, origin] of verifyRows(f, play)) dataset.set(id, origin);
+  const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
+  if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
+  const onTested = runsOnSnapshot(f, play, tested.workflowId, tested.snapshotId);
   const cited = new Map<string, string>();
   for (const { runId, rowId } of v.runs) {
     if (receipts.get(runId) === rowId) cited.set(runId, rowId);
@@ -76,9 +93,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     const result = results[i]!.json as
-      { runId?: string; workflow?: { id?: string }; snapshotId?: string; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
+      { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
     const started = Date.parse(result?.startedAt ?? "");
-    if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || (result.snapshotId && result.snapshotId !== tested.snapshotId) || !Number.isFinite(started) || started < latest || (play.goLive === "applying" && started > Date.parse(play.testedDraft!.verifiedAt))) {
+    if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || !onTested.has(runId) || !Number.isFinite(started) || started < latest || (play.goLive === "applying" && started > Date.parse(play.testedDraft!.verifiedAt))) {
       errors.push(`${runId} is stale, from another draft, or has no verifiable start time`);
       continue;
     }

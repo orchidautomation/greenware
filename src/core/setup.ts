@@ -247,6 +247,7 @@ export function applySetup(
   const fields: Record<string, string> = {};
   const audiences: Record<string, string> = {};
   const audienceCounts: Record<string, number | null> = {};
+  const audienceFilters: Record<string, unknown> = {};
   const audienceKey = (a: Prereqs["audiences"][number]) =>
     prereqs.audiences.some((other) => other.entityType !== a.entityType && other.name === a.name) ? fieldKey(a.entityType, a.name) : a.name;
   try {
@@ -288,6 +289,9 @@ export function applySetup(
     for (const a of prereqs.audiences) {
       const id = audiences[audienceKey(a)];
       if (!id) continue;
+      const savedAudience = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
+      if (!savedAudience?.filter || typeof savedAudience.filter !== "object") throw new FactoryError(`Clay returned no filter for audience ${id} (${a.name}); Gate A is not approved.`);
+      audienceFilters[audienceKey(a)] = savedAudience.filter;
       const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
       const n = (r.json as { count?: unknown } | undefined)?.count;
       audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
@@ -299,6 +303,7 @@ export function applySetup(
       workspaceId: client.clayWorkspaceId ?? null,
       fields,
       audiences,
+      audienceFilters,
       existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
       audienceCounts,
       records,
