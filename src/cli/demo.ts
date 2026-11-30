@@ -19,6 +19,7 @@ const IDEA = "lookalikes off last 45 days of closed-won, routed to AEs";
  */
 export async function runDemo(log: Log = console.log): Promise<{ dir: string; play: PlayState }> {
   const root = join(stateDir(), "demo");
+  process.env.GW_TWIN_WORKSPACE ??= "seeded";
   if (existsSync(root)) rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
   const f = initFactory(root, { runner: "scripted", clay: "twin" });

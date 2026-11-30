@@ -131,7 +131,7 @@ describe("clayx", () => {
       const client = loadClient(t.f, "acme");
       const r = clayx(create("[GREENWARE] Closed-won companies, last 12 months"), { factory: t.f, client, stage: "human", mode: "twin" });
       expect(r.exitCode).toBe(0);
-      expect(factoryAudiences(t.f, client)).toMatchObject([{ id: "audseg_twin_new", entityType: "companies", stage: "human", play: null }]);
+      expect(factoryAudiences(t.f, client)).toMatchObject([{ id: "audseg_twin1", entityType: "companies", stage: "human", play: null }]);
     });
 
     test("an audience without the [GREENWARE] prefix is refused before Clay is called", () => {
@@ -150,10 +150,10 @@ describe("clayx", () => {
       const client = loadClient(t.f, "acme");
       const o = { factory: t.f, client, stage: "build" as const, mode: "twin" as const };
       // Someone else's audience in the workspace.
-      expect(clayx(["audiences", "update", "seg_closed_won_45d", "--description", "x"], o).exitCode).toBe(EXIT_DENIED);
+      expect(clayx(["audiences", "update", "audseg_closedwon45d", "--description", "x"], o).exitCode).toBe(EXIT_DENIED);
       expect(clayx(create("[GREENWARE] Seeds"), o).exitCode).toBe(0);
-      expect(clayx(["audiences", "update", "audseg_twin_new", "--description", "updated"], o).exitCode).toBe(0);
-      expect(clayx(["audiences", "update", "audseg_twin_new", "--name", "Seeds"], o).exitCode).toBe(EXIT_DENIED);
+      expect(clayx(["audiences", "update", "audseg_twin1", "--description", "updated"], o).exitCode).toBe(0);
+      expect(clayx(["audiences", "update", "audseg_twin1", "--name", "Seeds"], o).exitCode).toBe(EXIT_DENIED);
     });
 
     test("a stage may only update its own play's audiences; a person may update any factory audience", () => {
@@ -162,7 +162,7 @@ describe("clayx", () => {
       const p1 = createPlay(t.f, "acme", "play one", { id: "p1" });
       const p2 = createPlay(t.f, "acme", "play two", { id: "p2" });
       expect(clayx(create("[GREENWARE] p1: suppression"), { factory: t.f, client, stage: "build", play: p1, mode: "twin" }).exitCode).toBe(0);
-      const upd = ["audiences", "update", "audseg_twin_new", "--filter", "{}"];
+      const upd = ["audiences", "update", "audseg_twin1", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [] })];
       const other = clayx(upd, { factory: t.f, client, stage: "build", play: p2, mode: "twin" });
       expect(other.exitCode).toBe(EXIT_DENIED);
       expect(other.stderr).toContain("belongs to acme/p1");
@@ -211,7 +211,7 @@ describe("clayx", () => {
 
   test("a human at the terminal cannot build", () => {
     t = tempFactory();
-    const r = clayx(["workflows", "create"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
+    const r = clayx(["workflows", "create", "--name", "Test workflow"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
     expect(r.exitCode).toBe(EXIT_DENIED);
   });
 
@@ -225,7 +225,7 @@ describe("clayx", () => {
 
   test("non-read commands require a pinned workspace", () => {
     t = tempFactory({ workspaceId: null });
-    const r = clayx(["workflows", "create"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" });
+    const r = clayx(["workflows", "create", "--name", "Test workflow"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" });
     expect(r.exitCode).toBe(EXIT_WORKSPACE);
     expect(r.stderr).toContain("workspace_unpinned");
   });
@@ -243,7 +243,7 @@ describe("clayx", () => {
     t = tempFactory();
     const client = loadClient(t.f, "acme");
     const play = createPlay(t.f, "acme", "lookalikes");
-    const wf = (clayx(["workflows", "create"], { factory: t.f, client, stage: "build", play, mode: "twin" }).json as { id: string }).id;
+    const wf = (clayx(["workflows", "create", "--name", "Test workflow"], { factory: t.f, client, stage: "build", play, mode: "twin" }).json as { id: string }).id;
     for (const [stage, args] of [
       ["research", ["claygents", "list"]],
       ["research", ["budgets", "list"]],
@@ -292,7 +292,7 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
     const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n");
     expect(calls().filter((c) => c === "whoami").length).toBe(1);
     // A segment write re-checks the login even right after a passed check.
-    clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] X", "--filter", "{}"], o);
+    clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] X", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [] })], o);
     expect(calls().filter((c) => c === "whoami").length).toBe(2);
   });
 
@@ -307,7 +307,7 @@ echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","ok":true}'
     const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n");
     expect(calls().filter((c) => c === "whoami").length).toBe(1);
     // A write in a new process still checks.
-    expect(run(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] X", "--filter", "{}"]).exitCode).toBe(0);
+    expect(run(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] X", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [] })]).exitCode).toBe(0);
     expect(calls().filter((c) => c === "whoami").length).toBe(2);
     void client;
   });
@@ -510,7 +510,7 @@ describe("help is inert", () => {
       const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
       expect(calls).toContain("workflows create --help");
       // Control: the same answer to the real command is metered.
-      expect(clayx(["workflows", "create"], o).exitCode).toBe(0);
+      expect(clayx(["workflows", "create", "--name", "Test workflow"], o).exitCode).toBe(0);
       expect(clayx(["workflows", "runs", "get", "run_1"], o).exitCode).toBe(0);
       expect(loadPlay(t.f, play).spend.actualCredits).toBe(50);
     } finally {
@@ -591,7 +591,7 @@ describe("denials are actionable", () => {
     expect(path).toMatchObject({ code: "path_outside_play", details: { retryable: true } });
     t.cleanup();
     t = tempFactory({ workspaceId: null });
-    const unpinned = errorOf(clayx(["workflows", "create"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" }));
+    const unpinned = errorOf(clayx(["workflows", "create", "--name", "Test workflow"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin" }));
     expect(unpinned).toMatchObject({ code: "workspace_unpinned", details: { retryable: false } });
     expect(unpinned.details!.hint).toContain("gw client login acme");
     expect(unpinned.details!.hint).toContain("gw client pin acme");

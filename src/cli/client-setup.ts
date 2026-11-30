@@ -84,7 +84,7 @@ export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOpti
   const c = loadClient(f, id);
   const several = (await chooseWorkspace(f, c, opts, log)) > 1;
   const { active } = loginWorkspaces(f, id);
-  const doubt = c.clayWorkspaceConfirmed ? null : workspaceMismatch(f, c, active.name);
+  const doubt = c.clayWorkspaceConfirmed ? null : workspaceMismatch(c, active.name);
   if (doubt) {
     log(`! ${label(active)} may not be ${c.name}'s workspace: ${doubt}. Every play for ${id} would read and build there.`);
     let ok = opts.yes === true;

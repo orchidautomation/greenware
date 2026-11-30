@@ -273,7 +273,7 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const simulated = new ClayTwin(o.factory.root).exec(args, process.cwd(), scenario);
+    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, process.cwd(), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
