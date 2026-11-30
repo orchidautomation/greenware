@@ -80,6 +80,11 @@ const READ_EXPLICIT: string[][] = [
   ["sequences", "options"],
   ["sequences", "context", "resolve"],
   ["sequences", "steps", "spam-check"],
+  ["workflows", "views", "list"],
+  ["workflows", "views", "get"],
+  ["audiences", "fields", "segments"],
+  ["app-accounts", "resources"],
+  ["ad-syncs", "get-by-source"],
 ];
 
 /** Costs credits or executes steps for real (a test run performs outside writes too). */
@@ -93,7 +98,7 @@ const SPEND: string[][] = [
   ["workflows", "test-data", "seed"],
   ["workflows", "nodes", "test"],
   ["workflows", "code", "test"],
-  ["workflows", "triggers", "csv"],
+  ["workflows", "triggers", "csv", "run"],
   ["workflows", "actions", "test"],
   ["routines", "runs", "start"],
   ["searches", "query-mode", "run"],
@@ -127,6 +132,8 @@ const BUILD: string[][] = [
   ["workflows", "triggers", "create"],
   ["workflows", "triggers", "update"],
   ["workflows", "triggers", "delete"],
+  ["workflows", "triggers", "csv", "upload"], // links a file to the trigger; it starts no run
+  ["workflows", "triggers", "csv", "remove"],
   ["workflows", "groups", "create"],
   ["workflows", "groups", "add-nodes"],
   ["workflows", "groups", "remove-nodes"],

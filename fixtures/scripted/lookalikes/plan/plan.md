@@ -6,7 +6,7 @@
 ## Audiences
 | Role | Audience | Origin | Expected count |
 |---|---|---|---|
-| source | `seg_closed_won_45d` (Closed-won last 45d) | existing | ~40 seeds |
+| source | `audseg_closedwon45d` (Closed-won last 45d) | existing | ~40 seeds |
 | output | [GREENWARE] {{ledgerPlay}}: qualified | new | 0 → grows |
 
 ## Function reuse

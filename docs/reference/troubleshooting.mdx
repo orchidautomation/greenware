@@ -146,7 +146,11 @@ The process that ran it was killed (a closed terminal, a timed-out Claude Code B
 
 ### "busy" (exit 4)
 
-Another live process is running that play: Herdr, a detached run, a cron job or another terminal. Don't start a second one. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
+Another live process is running that play, or deciding on it: Herdr, a detached run, a cron job, or another terminal approving, rejecting, reopening or accepting at the same moment. Don't start a second one. A decision that got this error changed nothing: check `gw show`, then repeat it if it still applies. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
+
+### Gate A failed partway through its setup
+
+The error names what Clay already holds (for example `field companies:[GREENWARE] Fit Score (audf_…)`). Nothing was approved. Fix the cause and approve again: fields and audiences that exist under the same name are reused, and an audience whose saved filter differs from the reviewed one is refused before anything else is created. Gate A checks everything that only reads (tables, records, data types, field budget, existing audiences) before its first create, so a typo in `prereqs.json` leaves nothing behind.
 
 ### A play is in `manual` at Verify or Audit
 

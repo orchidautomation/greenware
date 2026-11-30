@@ -140,15 +140,15 @@ test("a client pinned to a workspace its login isn't signed in to is refused bef
   expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_ini");
 });
 
-test("the ownership check: shared names pass, personal and unrelated names don't, the twin always passes", () => {
+test("the ownership check: shared names pass, personal and unrelated names don't, and the twin's workspace is named after the client", () => {
   t = tempFactory();
   const c = { ...loadClient(t.f, "acme"), name: "Acme", domain: "acmecorp.com" };
   t.f.config.clay = "live";
-  expect(workspaceMismatch(t.f, c, "Acme Inc")).toBeNull();
-  expect(workspaceMismatch(t.f, c, "AcmeCorp GTM")).toBeNull();
-  expect(workspaceMismatch(t.f, c, "Acme personal")).toContain("personal");
-  expect(workspaceMismatch(t.f, c, "Orchid Automation")).toContain("shares no name");
-  expect(workspaceMismatch(t.f, c, null)).toContain("didn't say");
-  t.f.config.clay = "twin";
-  expect(workspaceMismatch(t.f, c, "Demo Workspace (twin)")).toBeNull();
+  expect(workspaceMismatch(c, "Acme Inc")).toBeNull();
+  expect(workspaceMismatch(c, "AcmeCorp GTM")).toBeNull();
+  expect(workspaceMismatch(c, "Acme personal")).toContain("personal");
+  expect(workspaceMismatch(c, "Orchid Automation")).toContain("shares no name");
+  expect(workspaceMismatch(c, null)).toContain("didn't say");
+  expect(workspaceMismatch(c, "Acme (twin)")).toBeNull();
+  expect(workspaceMismatch(c, "Demo Workspace (twin)")).toContain("shares no name");
 });

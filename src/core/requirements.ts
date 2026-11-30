@@ -127,36 +127,52 @@ function answersPath(f: Factory, clientId: string): string {
   return join(clientDir(f, clientId), "answers.jsonl");
 }
 
-/** Answers in force for each key (the latest). */
-export function currentAnswers(f: Factory, clientId: string): Answer[] {
+const AnswerLine = z.object({ key: z.string().min(1), answer: z.string(), source: z.string(), evidence: z.string(), play: z.string(), at: z.string() });
+
+/** Answers in force for each key (the latest), and the lines of answers.jsonl that couldn't be read (named by line). */
+export function readAnswers(f: Factory, clientId: string): { answers: Answer[]; skipped: string[] } {
   const p = answersPath(f, clientId);
-  if (!existsSync(p)) return [];
+  if (!existsSync(p)) return { answers: [], skipped: [] };
   const latest = new Map<string, Answer>();
-  for (const l of readFileSync(p, "utf8").split("\n")) if (l.trim()) latest.set((JSON.parse(l) as Answer).key, JSON.parse(l) as Answer);
-  return [...latest.values()].sort((a, b) => a.key.localeCompare(b.key));
+  const skipped: string[] = [];
+  for (const [i, l] of readFileSync(p, "utf8").split("\n").entries()) {
+    if (!l.trim()) continue;
+    try {
+      const a = AnswerLine.parse(JSON.parse(l));
+      latest.set(a.key, a);
+    } catch {
+      skipped.push(`${p}:${i + 1}`);
+    }
+  }
+  return { answers: [...latest.values()].sort((a, b) => a.key.localeCompare(b.key)), skipped };
+}
+
+export function currentAnswers(f: Factory, clientId: string): Answer[] {
+  return readAnswers(f, clientId).answers;
 }
 
 /**
  * When a person approves Gate A, the play's verified and client-answered requirements become precedent:
  * appended to clients/<id>/answers.jsonl and rendered to answers.md for every later stage of every play.
  */
-export function recordPrecedent(f: Factory, ref: PlayRef): number {
+export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; skipped: string[] } {
   const file = loadRequirements(playDir(f, ref));
-  if (!file) return 0;
+  if (!file) return { recorded: 0, skipped: [] };
   const play = loadPlay(f, ref);
   const keep = file.requirements.filter((r) => r.answer.trim() && (r.status === "verified" || r.source === "client"));
   for (const r of keep) {
     appendJsonl(answersPath(f, play.client), { key: r.key, answer: r.answer, source: r.source, evidence: r.evidence, play: refString(play), at: nowIso() } satisfies Answer);
   }
-  renderAnswers(f, play.client);
-  return keep.length;
+  return { recorded: keep.length, skipped: renderAnswers(f, play.client) };
 }
 
-export function renderAnswers(f: Factory, clientId: string): void {
-  const all = currentAnswers(f, clientId);
+/** Rewrite answers.md from answers.jsonl; returns the unreadable lines it skipped. */
+export function renderAnswers(f: Factory, clientId: string): string[] {
+  const { answers: all, skipped } = readAnswers(f, clientId);
   const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})`).join("\n") : "- none yet";
   writeAtomic(
     join(clientDir(f, clientId), "answers.md"),
-    `# Precedent: answered requirements\n\nRequirements earlier plays resolved (verified, or answered by the client), by key. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n`,
+    `# Precedent: answered requirements\n\nRequirements earlier plays resolved (verified, or answered by the client), by key. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
   );
+  return skipped;
 }

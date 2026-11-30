@@ -97,7 +97,7 @@ Each stage's output is checked by deterministic code (`src/core/validate.ts`), n
 
 Two points where only a person decides.
 
-- **Gate A** approves the spec, the pass/fail contract, the plan (graph, cost, function reuse) and the prerequisites. On approval, the engine (never an agent) creates the fields and audiences `prereqs.json` asks for and records their ids in a signed `setup.json`.
+- **Gate A** approves the spec, the pass/fail contract, the plan (graph, cost, function reuse) and the prerequisites. On approval, the engine (never an agent) first runs every read-only check (existing tables, named records, field data types and budget, and the filter of any audience that already exists under the same name), then creates the fields and audiences `prereqs.json` asks for and records their ids in a signed `setup.json`.
 - **Gate B** approves publishing one exact snapshot of the built workflow: the one Verify tested and Audit reviewed.
 
 Gate A warns if the plan is missing a per-run or monthly credit estimate. Gate B warns if Clay couldn't price the exact draft snapshot, so you know which cost checks you can't rely on. Neither warning treats an unknown estimate as zero or approves anything for you.

@@ -85,7 +85,7 @@ describe("Verify holds no draft-editing class (GREE-16 #3, #9, #10; GREE-14 #9)"
       expect(r.exitCode).toBe(EXIT_DENIED);
       expect(errorCode(r.stderr)).toBe("stage_permission_denied");
     }
-    expect(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"domain":"extra.example"}]'], opts(ref, "verify")).exitCode).toBe(0);
+    expect(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"extra.example"}}]'], opts(ref, "verify")).exitCode).toBe(0);
     expect(clayx(["workflows", "update", wf, "--name", "renamed"], opts(ref, "build")).exitCode).toBe(0);
     for (const flag of [["--budget-id", "b_roomy"], ["--on-node-failure", "continue_empty"]]) {
       const r = clayx(["workflows", "update", wf, ...flag], opts(ref, "build"));
