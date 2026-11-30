@@ -1,0 +1,1812 @@
+{
+ "version": "1.23.0",
+ "commands": {
+  "workflows list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<string>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<expr>"
+    }
+   ]
+  },
+  "workflows create": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--budget-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    }
+   ]
+  },
+  "workflows get": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows update": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<description>"
+    },
+    {
+     "flag": "--type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--budget-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--on-node-failure",
+     "arg": "required",
+     "placeholder": "<mode>"
+    },
+    {
+     "flag": "--clear-on-node-failure",
+     "arg": null
+    }
+   ]
+  },
+  "workflows publish": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--no-launch-sequences",
+     "arg": null
+    }
+   ]
+  },
+  "workflows diagram": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows estimate-credits": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--node",
+     "arg": "required",
+     "placeholder": "<nodeId>"
+    },
+    {
+     "flag": "--trigger-node",
+     "arg": "required",
+     "placeholder": "<nodeId>"
+    },
+    {
+     "flag": "--published",
+     "arg": null
+    },
+    {
+     "flag": "--snapshot-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    }
+   ]
+  },
+  "workflows triggers create": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--input",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows triggers list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--workflow-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--segment-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--scope",
+     "arg": "required",
+     "placeholder": "<scope>"
+    }
+   ]
+  },
+  "workflows triggers update": {
+   "arguments": [
+    {
+     "name": "triggerId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--input",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    },
+    {
+     "flag": "--resume-paused-runs",
+     "arg": null
+    }
+   ]
+  },
+  "workflows nodes create": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--input",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows nodes insert": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--input",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows nodes get": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows nodes update": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--input",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows nodes delete": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows nodes test": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--source-run",
+     "arg": "required",
+     "placeholder": "<runId>"
+    },
+    {
+     "flag": "--inputs",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows graph get": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--mode",
+     "arg": "required",
+     "placeholder": "<mode>"
+    }
+   ]
+  },
+  "workflows graph validate": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows groups create": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--node-ids",
+     "arg": "required",
+     "placeholder": "<id,id,...>"
+    },
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    }
+   ]
+  },
+  "workflows groups publish-as-function": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeGroupId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<description>"
+    }
+   ]
+  },
+  "workflows snapshots list": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows snapshots restore": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "snapshotId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows test-data seed": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--trigger",
+     "arg": "required",
+     "placeholder": "<triggerId>"
+    }
+   ]
+  },
+  "workflows test-data list": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--trigger",
+     "arg": "required",
+     "placeholder": "<triggerId>"
+    }
+   ]
+  },
+  "workflows test-data add": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--trigger",
+     "arg": "required",
+     "placeholder": "<triggerId>"
+    },
+    {
+     "flag": "--rows",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    },
+    {
+     "flag": "--count",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
+  },
+  "workflows test-data delete": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--trigger",
+     "arg": "required",
+     "placeholder": "<triggerId>"
+    },
+    {
+     "flag": "--rows",
+     "arg": "required",
+     "placeholder": "<ids>"
+    }
+   ]
+  },
+  "workflows test-data run": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--trigger",
+     "arg": "required",
+     "placeholder": "<triggerId>"
+    },
+    {
+     "flag": "--rows",
+     "arg": "required",
+     "placeholder": "<ids>"
+    },
+    {
+     "flag": "--all",
+     "arg": null
+    }
+   ]
+  },
+  "workflows runs get": {
+   "arguments": [
+    {
+     "name": "runId",
+     "required": true
+    },
+    {
+     "name": "legacyRunId",
+     "required": false
+    }
+   ],
+   "options": [
+    {
+     "flag": "--nodes",
+     "arg": null
+    },
+    {
+     "flag": "--verbose",
+     "arg": null
+    },
+    {
+     "flag": "--node-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--wait",
+     "arg": "optional",
+     "placeholder": "[seconds]"
+    }
+   ]
+  },
+  "workflows runs list": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--status",
+     "arg": "required",
+     "placeholder": "<status>"
+    },
+    {
+     "flag": "--created-after",
+     "arg": "required",
+     "placeholder": "<datetime>"
+    },
+    {
+     "flag": "--snapshot-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--search",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--audience-segment",
+     "arg": "required",
+     "placeholder": "<segmentId>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<token>"
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
+  },
+  "workflows actions list": {
+   "arguments": [],
+   "options": []
+  },
+  "workflows actions search": {
+   "arguments": [
+    {
+     "name": "query",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<number>"
+    }
+   ]
+  },
+  "workflows actions schema": {
+   "arguments": [
+    {
+     "name": "packageId",
+     "required": true
+    },
+    {
+     "name": "actionKey",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--include-options",
+     "arg": null
+    },
+    {
+     "flag": "--resolve-dynamic",
+     "arg": null
+    },
+    {
+     "flag": "--account",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--inputs",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "approvals get": {
+   "arguments": [
+    {
+     "name": "requestId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "approvals approve": {
+   "arguments": [
+    {
+     "name": "requestId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--always-allow",
+     "arg": null
+    }
+   ]
+  },
+  "audiences list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<cursor>"
+    }
+   ]
+  },
+  "audiences get": {
+   "arguments": [
+    {
+     "name": "audienceId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "audiences create": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<json>"
+    }
+   ]
+  },
+  "audiences update": {
+   "arguments": [
+    {
+     "name": "audienceId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<json>"
+    }
+   ]
+  },
+  "audiences archive": {
+   "arguments": [
+    {
+     "name": "audienceId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "audiences fields list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<expr>"
+    },
+    {
+     "flag": "--include-system",
+     "arg": null
+    },
+    {
+     "flag": "--include-fill-rates",
+     "arg": null
+    }
+   ]
+  },
+  "audiences fields create": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--data-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--field-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    }
+   ]
+  },
+  "audiences fields update": {
+   "arguments": [
+    {
+     "name": "fieldId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--data-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--hidden",
+     "arg": "required",
+     "placeholder": "<boolean>"
+    },
+    {
+     "flag": "--order",
+     "arg": "required",
+     "placeholder": "<key>"
+    }
+   ]
+  },
+  "audiences fields delete": {
+   "arguments": [
+    {
+     "name": "fieldId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    }
+   ]
+  },
+  "audiences records search-count": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    },
+    {
+     "flag": "--audience-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<json>"
+    },
+    {
+     "flag": "--archived",
+     "arg": null
+    }
+   ]
+  },
+  "audiences records search-ids": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    },
+    {
+     "flag": "--audience-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<json>"
+    },
+    {
+     "flag": "--archived",
+     "arg": null
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<cursor>"
+    }
+   ]
+  },
+  "audiences records get": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--ids",
+     "arg": "required",
+     "placeholder": "<ids>"
+    }
+   ]
+  },
+  "functions list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<token>"
+    },
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<expr>"
+    }
+   ]
+  },
+  "functions get": {
+   "arguments": [
+    {
+     "name": "functionId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "app-accounts list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--filter",
+     "arg": "required",
+     "placeholder": "<expr>"
+    }
+   ]
+  },
+  "routines get": {
+   "arguments": [
+    {
+     "name": "routineId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "routines create": {
+   "arguments": [
+    {
+     "name": "type",
+     "required": true
+    },
+    {
+     "name": "objectId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    },
+    {
+     "flag": "--description",
+     "arg": "required",
+     "placeholder": "<description>"
+    },
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    }
+   ]
+  },
+  "searches preview create": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--method",
+     "arg": "required",
+     "placeholder": "<method>"
+    },
+    {
+     "flag": "--provider",
+     "arg": "required",
+     "placeholder": "<provider>"
+    },
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    },
+    {
+     "flag": "--inputs",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    },
+    {
+     "flag": "--workflow-id",
+     "arg": "required",
+     "placeholder": "<workflowId>"
+    },
+    {
+     "flag": "--workflow-input-bindings",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "searches query-mode create": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    }
+   ]
+  },
+  "searches query-mode run": {
+   "arguments": [
+    {
+     "name": "searchId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
+  }
+ },
+ "probes": [
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1",
+    "nd_1",
+    "--bogus"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "unknown option '--bogus'"
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "missing required argument 'nodeId'"
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1",
+    "nd_1",
+    "extra",
+    "--inputs",
+    "{}"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "too many arguments for 'test'. Expected 2 arguments but got 3."
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1",
+    "nd_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "one of --source-run or --inputs is required"
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1",
+    "nd_1",
+    "--inputs",
+    "notjson"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--inputs: could not read notjson (ENOENT: no such file or directory, open 'notjson')"
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "test",
+    "wf_1",
+    "nd_1",
+    "--inputs",
+    "[1]"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--inputs: must be a JSON object"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "run"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "missing required argument 'workflowId'"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "run",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "Pass exactly one of --rows or --all"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "run",
+    "wf_1",
+    "--rows"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <ids>' argument missing"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "run",
+    "wf_1",
+    "--rows",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <ids>' argument '' is invalid. --rows requires at least one id"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "run",
+    "wf_1",
+    "--all",
+    "--rows",
+    "a"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "Pass exactly one of --rows or --all"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "Pass exactly one of --rows or --count"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--rows",
+    "[]",
+    "--count",
+    "2"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <json|file|->' argument '[]' is invalid. --rows: must hold at least one row"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--rows",
+    "notjson"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <json|file|->' argument 'notjson' is invalid. --rows: could not read notjson (ENOENT: no such file or directory, open 'notjson')"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--rows",
+    "{}"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <json|file|->' argument '{}' is invalid. --rows: must be a JSON array of rows"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--rows",
+    "[]"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <json|file|->' argument '[]' is invalid. --rows: must hold at least one row"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--rows",
+    "[{\"x\":1}]"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <json|file|->' argument '[{\"x\":1}]' is invalid. --rows: row 0: \"inputs\" must be a JSON object keyed by input name"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--count",
+    "0"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--count <n>' argument '0' is invalid. --count must be a positive integer"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--count",
+    "51"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--count <n>' argument '51' is invalid. --count must be less than or equal to 50"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "add",
+    "wf_1",
+    "--count",
+    "abc"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--count <n>' argument 'abc' is invalid. --count must be a positive integer"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "delete",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--rows <ids>' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "test-data",
+    "delete",
+    "wf_1",
+    "--rows",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--rows <ids>' argument '' is invalid. --rows requires at least one id"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--entity-type is required without --query"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count",
+    "--entity-type",
+    "bogus"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--entity-type must be one of: people, companies, deals."
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count",
+    "--query",
+    "x",
+    "--entity-type",
+    "people"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--query and --entity-type are mutually exclusive; the query determines the entity"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count",
+    "--query",
+    "x",
+    "--filter",
+    "{}"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--query, --audience-id, and --filter are mutually exclusive"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count",
+    "--audience-id",
+    "a",
+    "--filter",
+    "{}"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--audience-id and --filter are mutually exclusive"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-count",
+    "--entity-type",
+    "people",
+    "--filter",
+    "notjson"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--filter: could not read notjson (ENOENT: no such file or directory, open 'notjson')"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-ids",
+    "--entity-type",
+    "people",
+    "--limit",
+    "0"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--limit <n>' argument '0' is invalid. --limit must be a positive integer"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-ids",
+    "--entity-type",
+    "people",
+    "--limit",
+    "10001"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--limit <n>' argument '10001' is invalid. --limit must be less than or equal to 10000"
+  },
+  {
+   "argv": [
+    "audiences",
+    "records",
+    "search-ids",
+    "--entity-type",
+    "people",
+    "--limit",
+    "abc"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--limit <n>' argument 'abc' is invalid. --limit must be a positive integer"
+  },
+  {
+   "argv": [
+    "audiences",
+    "list"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--entity-type <type>' not specified"
+  },
+  {
+   "argv": [
+    "audiences",
+    "list",
+    "--entity-type",
+    "deals"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--entity-type must be one of: people, companies."
+  },
+  {
+   "argv": [
+    "audiences",
+    "create",
+    "--entity-type",
+    "people"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--name <name>' not specified"
+  },
+  {
+   "argv": [
+    "audiences",
+    "create",
+    "--name",
+    "x"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--entity-type <type>' not specified"
+  },
+  {
+   "argv": [
+    "audiences",
+    "update",
+    "aud_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "at least one of --name, --description, or --filter is required"
+  },
+  {
+   "argv": [
+    "audiences",
+    "fields",
+    "list"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--entity-type <type>' not specified"
+  },
+  {
+   "argv": [
+    "audiences",
+    "fields",
+    "create",
+    "--name",
+    "x"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--entity-type <type>' not specified"
+  },
+  {
+   "argv": [
+    "audiences",
+    "fields",
+    "create",
+    "--entity-type",
+    "people",
+    "--name",
+    "x",
+    "--data-type",
+    "bogus"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--data-type must be one of: text, number, email, url, date, boolean."
+  },
+  {
+   "argv": [
+    "audiences",
+    "fields",
+    "update",
+    "f_1",
+    "--entity-type",
+    "people"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "at least one of --name, --description, --data-type, --hidden, or --order is required"
+  },
+  {
+   "argv": [
+    "audiences",
+    "fields",
+    "delete",
+    "f_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--entity-type <type>' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "create"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--name <name>' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "create",
+    "--name",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--name <name>' argument '' is invalid. --name must not be empty"
+  },
+  {
+   "argv": [
+    "workflows",
+    "update",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "either --budget-id, or at least one of --name, --description, --type, --on-node-failure, or --clear-on-node-failure, is required"
+  },
+  {
+   "argv": [
+    "workflows",
+    "update",
+    "wf_1",
+    "--on-node-failure",
+    "continue_empty",
+    "--clear-on-node-failure"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "pass at most one of --on-node-failure or --clear-on-node-failure"
+  },
+  {
+   "argv": [
+    "workflows",
+    "update",
+    "wf_1",
+    "--budget-id",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--budget-id <id>' argument '' is invalid. --budget-id must not be empty"
+  },
+  {
+   "argv": [
+    "workflows",
+    "update",
+    "wf_1",
+    "--budget-id",
+    "b1",
+    "--name",
+    "x"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--budget-id cannot be used with --name, --description, --type, --on-node-failure, or --clear-on-node-failure"
+  },
+  {
+   "argv": [
+    "workflows",
+    "triggers",
+    "update",
+    "trg_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--input <json|file|->' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "triggers",
+    "update",
+    "trg_1",
+    "--input",
+    "notjson"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--input <json|file|->' argument 'notjson' is invalid. --input: could not read notjson (ENOENT: no such file or directory, open 'notjson')"
+  },
+  {
+   "argv": [
+    "workflows",
+    "triggers",
+    "create",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--input <json|file|->' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "nodes",
+    "create",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "required option '--input <json|file|->' not specified"
+  },
+  {
+   "argv": [
+    "workflows",
+    "estimate-credits",
+    "wf_1",
+    "--node",
+    "a",
+    "--trigger-node",
+    "b"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--node and --trigger-node cannot be combined"
+  },
+  {
+   "argv": [
+    "workflows",
+    "estimate-credits",
+    "wf_1",
+    "--published",
+    "--snapshot-id",
+    "s"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "--published and --snapshot-id cannot be combined"
+  },
+  {
+   "argv": [
+    "workflows",
+    "groups",
+    "create",
+    "wf_1",
+    "--node-ids",
+    "a"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--node-ids <id,id,...>' argument 'a' is invalid. --node-ids requires at least 2 ids"
+  },
+  {
+   "argv": [
+    "workflows",
+    "graph",
+    "get",
+    "wf_1",
+    "--mode",
+    "bogus"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--mode <mode>' argument 'bogus' is invalid. Allowed choices are summary, full."
+  },
+  {
+   "argv": [
+    "workflows",
+    "runs",
+    "get"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "missing required argument 'runId'"
+  },
+  {
+   "argv": [
+    "workflows",
+    "runs",
+    "get",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "command-argument value '' is invalid for argument 'runId'. runId must not be empty"
+  },
+  {
+   "argv": [
+    "workflows",
+    "runs",
+    "list",
+    "wf_1",
+    "--limit",
+    "0"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--limit <n>' argument '0' is invalid. --limit must be a positive integer"
+  },
+  {
+   "argv": [
+    "workflows",
+    "runs",
+    "list",
+    "wf_1",
+    "--status",
+    "bogus"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--status <status>' argument 'bogus' is invalid. --status must be one of: pending, running, paused, waiting, completed, failed, cancelled"
+  },
+  {
+   "argv": [
+    "workflows",
+    "publish",
+    "wf_1",
+    "--name",
+    ""
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "option '--name <name>' argument '' is invalid. --name must not be empty"
+  },
+  {
+   "argv": [
+    "workflows",
+    "snapshots",
+    "restore",
+    "wf_1"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "missing required argument 'snapshotId'"
+  },
+  {
+   "argv": [
+    "approvals",
+    "get"
+   ],
+   "exit": 2,
+   "code": "validation_error",
+   "message": "missing required argument 'requestId'"
+  }
+ ]
+}
