@@ -1,0 +1,23 @@
+src/runner/headless.ts
+  s_a357dbcc89eb47::t_d51fce4a2b9f2b 31-33
+src/core/engine.ts
+  s_a357dbcc89eb47::t_d51fce4a2b9f2b 740-742
+test/security.test.ts
+  s_a357dbcc89eb47::t_6891a2616a3b5c 2,230-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "87bed9a373859cdf1a00823b679136b19888bdb4",
+  "prompts": {},
+  "sessions": {
+    "s_a357dbcc89eb47": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9da334d-6761-4480-ba28-bb23f26ae27c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
