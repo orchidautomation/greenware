@@ -115,7 +115,7 @@ When the planner needs a ruling (it writes `needs-ruling.md`, or a requirement i
   "id": "A2",
   "statement": "Temporal backtest: >= 60% of last-45-day closed-won rank in top 20% when seeded from 46-135 days ago",
   "kind": "holdout",
-  "evidence": "verification over gold/closed_won.csv",
+  "evidence": "verification over gold/closed_won.jsonl",
   "tool": "gw clay workflows test-data run",
   "threshold": "recall@20% >= 0.60",
   "status": "pending"
@@ -129,9 +129,9 @@ Anything Verify couldn't verify is shown to you at Gate B.
 
 ## Standards, decisions and holdouts
 
-- **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs an assertion tagged `std:<key>` that runs each standard's golden records. `gw client standard`, `gw client standards`.
+- **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs a deterministic or holdout assertion whose statement starts with `std:<key>` and names each of that standard's golden records. "n/a" counts only at the start of the row's implementation cell, with a reason. A one-off search has no contract, so its Standards row quotes the part of the query that applies the standard. `gw client standard`, `gw client standards`.
 - **Decisions** are settled choices (`outreach.sequencer = instantly`). The latest per key wins and every stage reads `decisions.md`. `gw client decide`.
-- **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. `gw client gold`.
+- **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. Spec sees a gold index (`gold-index.json`: names, entity types and record counts, never rows), and a `gold/<name>.csv` reference is met by the `.jsonl` that `gw client gold` wrote. `gw client gold`.
 
 ## clayx
 
@@ -148,6 +148,13 @@ See the [security model](/reference/security).
 ## Twin
 
 A stateful digital twin of the Clay Workflows CLI, with a catalog of real-shaped action schemas. It reproduces the traps real builds hit: edge lists replaced wholesale on update, `graph validate` exiting 0 when invalid, unmapped required inputs, missing default routes. With `clay: twin` (or `GW_CLAY=twin`) the whole pipeline runs with no Clay account and no credits. Twin clients need no Clay login; `gw client add <id> --workspace-id ws_demo` is enough.
+
+The twin also fails the way live Clay does, so retries, timeouts and races can be rehearsed:
+
+- **Injected failures.** `.greenware/twin/config.json` in the factory holds rules that make a command fail. A rule names the command (`workflows create`), optionally text its arguments must contain, how many matching calls to let through (`skip`) and fail (`times`), and a `kind`: `error` (your `exitCode`, `code` and `message`), `timeout` (exit 81), `approval_required` (Clay holds the call; `approvals approve` then performs it), `failed_rows` (`workflows test-data run` exits 0 but starts no run for some rows) or `delay`. `commit: true` performs the write and then reports the failure; a timeout commits by default, because a real timeout may have reached Clay. Counters live in the file, so a rule fires once across several `gw` processes. The test helpers `injectFault`, `clearFaults` and `setRunTicks` in `src/clay/twin-faults.ts` write it.
+- **A clock.** With `runTicks` in the config file, or `GW_TWIN_RUN_TICKS=<n>`, a new workflow run is `pending`, then `running`, and shows its outcome and credits after `n` later reads of `runs get` or `runs list` (`--wait` runs the clock to the end). The default is 0: runs finish at once.
+- **Concurrent processes.** Every twin call runs under a lock file next to `state.json`, so several `gw` processes can share one twin without losing writes. A lock left by a dead process is taken over.
+- **Signals, schedules and alerts.** `signals`, `schedules` and `workflows alerts` keep state: a new signal is Paused, pause and resume are idempotent, a second delete is `not_found`, an alert rule's revision moves with its condition, and a signal can only watch audiences that exist. The signal Clay recorded for the demo workspace can be listed and read, not changed.
 
 ## Runners
 

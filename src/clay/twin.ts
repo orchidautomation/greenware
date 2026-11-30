@@ -5,6 +5,9 @@ import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
+import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinLockPath } from "./twin-faults.ts";
+import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
+import { sleepSync, withTwinLock } from "./twin-store.ts";
 import { invalidOption, type ParsedArgs, parseClayArgs } from "./twin-args.ts";
 import { assertFilter, type EntityType, InvalidScope, matchFilter, RECORDS, runQuery, UnmodelledScope } from "./twin-records.ts";
 
@@ -34,7 +37,7 @@ const Trigger = z.object({
   settings: z.record(z.string(), z.unknown()).default({}), status: z.string().default("draft"),
   testRows: z.array(Row).default([]), seeded: z.boolean().default(false), drawn: z.number().default(0),
 });
-const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number() });
+const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), queuedAt: z.number().optional(), readyAt: z.number().optional(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number() });
 const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number() });
 const Workflow = z.object({
   id: z.string(),
@@ -61,6 +64,8 @@ const State = z.object({
   routines: z.record(z.string(), z.object({ id: z.string(), type: z.literal("workflow"), name: z.string(), description: z.string().nullable() })).default({}),
   searches: z.record(z.string(), z.object({ sourceType: z.enum(["people", "companies"]), returned: z.number() })).default({}),
   searchResultsUsed: z.number().default(0),
+  clock: z.number().default(0),
+  lifecycles: Lifecycles.default(emptyLifecycles()),
 });
 
 /** Net-new records the twin's Clay Search returns, in a fixed order. */
@@ -324,8 +329,9 @@ function estimate(wf: Wf) {
 
 export class ClayTwin {
   private readonly path: string;
-  constructor(factoryRoot: string, private readonly options: { workspaceName?: string } = {}) {
-    this.path = join(factoryRoot, ".greenware", "twin", "state.json");
+  private rowFailures: FaultRule["rows"];
+  constructor(private readonly root: string, private readonly options: { workspaceName?: string } = {}) {
+    this.path = join(root, ".greenware", "twin", "state.json");
   }
 
   /** A new twin state starts empty unless GW_TWIN_WORKSPACE=seeded; a saved state keeps the workspace it began with. */
@@ -547,12 +553,96 @@ export class ClayTwin {
    * check), or GW_TWIN_WORKSPACE_NAME to play a workspace that belongs to someone else.
    */
   exec(args: string[], cwd: string, scenario = process.env.GW_SCENARIO): TwinResult | null {
-    const result = this.dispatch(args, cwd, scenario);
+    // The whole call runs under the store lock, so concurrent gw processes see one call at a time.
+    const result = withTwinLock(twinLockPath(this.root), () => this.guarded(args, cwd, scenario));
     const name = process.env.GW_TWIN_WORKSPACE_NAME ?? this.options.workspaceName;
     if (!result || result.exitCode !== 0 || !result.stdout || !name) return result;
     const json = JSON.parse(result.stdout) as { workspace?: unknown };
     if (!json.workspace) return result;
     return { ...result, stdout: `${JSON.stringify({ ...json, workspace: { ...WS, name } })}\n` };
+  }
+
+  /** Injected faults (twin-faults.ts) and held approval requests wrap a call. */
+  private guarded(args: string[], cwd: string, scenario: string | undefined): TwinResult | null {
+    if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
+    const path = commandPath(args);
+    const key = path.join(" ");
+    const config = loadTwinConfig(this.root);
+    const requestId = key.startsWith("approvals ") ? positionals(args, path.length)[0] : undefined;
+    const held = requestId ? config.requests[requestId] : undefined;
+    if (requestId && held) {
+      if (key === "approvals get") {
+        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1] } : {} };
+        return ok({ id: requestId, action: held.action, input, decision: held.decision, result: held.result ?? null });
+      }
+      if (key === "approvals approve") {
+        if (held.decision) return fail(2, "validation_error", "Approval request " + requestId + " is already " + held.decision);
+        const done = this.dispatch(held.args, held.cwd, scenario);
+        if (!done || done.exitCode !== 0) return done ?? fail(80, "twin_unsupported", "The held command is not modelled");
+        held.decision = "approved";
+        held.result = { status: 200, body: JSON.parse(done.stdout) };
+        saveTwinConfig(this.root, config);
+        return ok({ id: requestId, decision: "approved", result: held.result });
+      }
+    }
+    const rule = nextFault(this.root, config, key, args);
+    if (!rule) return this.dispatch(args, cwd, scenario);
+    if (rule.kind === "delay") {
+      sleepSync(rule.delayMs ?? 250);
+      return this.dispatch(args, cwd, scenario);
+    }
+    if (rule.kind === "failed_rows") {
+      this.rowFailures = rule.rows ?? 1;
+      try {
+        return this.dispatch(args, cwd, scenario);
+      } finally {
+        this.rowFailures = undefined;
+      }
+    }
+    const error = (exitCode: number, code: string, message: string, details?: object): TwinResult => ({ exitCode, stdout: "", stderr: JSON.stringify({ error: { code, message, ...(details ? { details } : {}) } }) + "\n" });
+    if (rule.kind === "approval_required") {
+      const id = "aar_twinfault" + ++config.seq;
+      config.requests[id] = { args, cwd, action: path.join("."), workflowId: positionals(args, path.length)[0], decision: null };
+      saveTwinConfig(this.root, config);
+      return error(1, "approval_required", "Approval required for this action.", { actionApprovalRequestId: id });
+    }
+    if (rule.commit ?? rule.kind === "timeout") this.dispatch(args, cwd, scenario);
+    const failure = faultError(rule, key);
+    return error(failure.exitCode, failure.code, failure.message, rule.kind === "timeout" ? { retryable: false } : undefined);
+  }
+
+  private lifecycle(key: string, args: string[], pathLength: number, cwd: string): TwinResult {
+    const s = this.load();
+    const seeds = s.workspace === "seeded" ? readJson(join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_list.json"), z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
+    return twinLifecycle(key, {
+      life: s.lifecycles, args, pathLength, positionals: positionals(args, pathLength), flag: (name) => flag(args, name),
+      readInput: (raw) => (raw === undefined ? undefined : readInput(raw, cwd)),
+      ok, fail,
+      seedSignals: readJson(join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "signals_list.json"), z.object({ stdout: z.object({ data: z.array(z.looseObject({ id: z.string() })) }) })).stdout.data,
+      workflowExists: (id) => !!id && Object.hasOwn(s.workflows, id),
+      audienceExists: (id) => [...seeds, ...s.audiences].some((a) => a && a.id === id),
+      now: () => new Date().toISOString(),
+      save: () => this.save(s),
+    });
+  }
+
+  /** When a run created now finishes, in clock ticks (each runs get or runs list read is one tick). */
+  private timing(s: State): { queuedAt?: number; readyAt?: number } {
+    const ticks = runTicks(loadTwinConfig(this.root));
+    return ticks ? { queuedAt: s.clock, readyAt: s.clock + ticks } : {};
+  }
+
+  /** What a read of the run shows at the current clock: pending, then running, then its recorded outcome. */
+  private runView(s: State, run: z.infer<typeof Run>) {
+    if (run.readyAt === undefined || s.clock >= run.readyAt) return { settled: true, status: run.status, error: run.error, data: run.dataCreditsUsed, action: run.actionCreditsUsed };
+    return { settled: false, status: s.clock <= (run.queuedAt ?? 0) ? "pending" : "running", error: undefined, data: 0, action: 0 };
+  }
+
+  /** One reading of the clock: advances it while any run is unfinished, or up to until (--wait). */
+  private tick(s: State, until?: number) {
+    if (!Object.values(s.runs).some((r) => r.readyAt !== undefined && r.readyAt > s.clock)) return;
+    s.clock = until === undefined ? s.clock + 1 : Math.max(s.clock, until);
+    this.save(s);
   }
 
   private dispatch(args: string[], cwd: string, scenario: string | undefined): TwinResult | null {
@@ -564,6 +654,7 @@ export class ClayTwin {
     const parsed = parseClayArgs(key, args);
     if (parsed && "error" in parsed) return fail(2, "validation_error", parsed.error);
     if (Object.hasOwn(resourceCommands, key)) return this.resource(key, args.slice(path.length), cwd, resourceCommands[key]!);
+    if (LIFECYCLE_COMMANDS.has(key)) return this.lifecycle(key, args, path.length, cwd);
     const cat = twinCatalog();
     const pos0 = parsed?.positionals ?? positionals(args, path.length);
     switch (key) {
@@ -615,6 +706,18 @@ export class ClayTwin {
         s.routines[id] = { id, type: "workflow", name, description: flag(args, "description") ?? null };
         this.save(s);
         return ok(s.routines[id]);
+      }
+      case "routines update": {
+        const s = this.load();
+        const routine = s.routines[pos0[0] ?? ""];
+        if (!routine) return fail(6, "not_found", "No routine with id " + pos0[0]);
+        const name = flag(args, "name");
+        const description = flag(args, "description");
+        if (name === undefined && description === undefined) return fail(2, "validation_error", "Pass --name or --description");
+        if (name !== undefined && (name.length < 6 || name.length > 100)) return fail(2, "validation_error", "--name must be 6-100 characters");
+        Object.assign(routine, { name: name ?? routine.name, description: description ?? routine.description });
+        this.save(s);
+        return ok(routine);
       }
       case "searches preview create": {
         const entity = flag(args, "entity-type");
@@ -999,9 +1102,10 @@ export class ClayTwin {
         const snap = w.snapshots[0]?.id ?? "snap_none";
         const data: { row: { id: string }; run: { id: string } }[] = [];
         const failedRows: { id: string }[] = [];
+        const unstarted = Array.isArray(this.rowFailures) ? wanted.filter((id) => (this.rowFailures as string[]).includes(id)) : wanted.slice(0, this.rowFailures ?? 0);
         for (const id of wanted) {
           const row = trigger.testRows.find((r) => r.id === id);
-          if (!row) {
+          if (!row || unstarted.includes(id)) {
             failedRows.push({ id });
             continue;
           }
@@ -1016,6 +1120,7 @@ export class ClayTwin {
             error: errors[0]?.message ?? (broken ? "no default route connected" : undefined),
             dataCreditsUsed: broken ? 0 : est.data,
             actionCreditsUsed: broken ? 0 : est.action,
+            ...this.timing(s),
           };
           s.runs[run.id] = run;
           row.lastRun = { id: run.id };
@@ -1031,22 +1136,26 @@ export class ClayTwin {
         const run = s.runs[runId];
         if (!run) return fail(6, "not_found", `No run ${runId}`);
         const w = s.workflows[run.workflowId]!;
-        const failed = run.status === "failed";
+        if (args.includes("--wait")) this.tick(s, run.readyAt);
+        const view = this.runView(s, run);
+        const status = view.status;
+        if (!args.includes("--wait")) this.tick(s);
+        const failed = status === "failed";
         const detail = args.includes("--nodes") || args.includes("--verbose");
         const only = flag(args, "node-id");
         const nodes = w.nodes
           .filter((n) => (only ? n.id === only : detail || ["map", "reduce", "waterfall"].includes(n.nodeType)))
-          .map((n) => ({ stepId: `wfrs_${run.id}_${n.id}`, nodeId: n.id, nodeName: n.name, nodeType: n.nodeType, status: run.status === "completed" ? "completed" : "skipped", startedAt: run.startedAt ?? null, completedAt: run.startedAt ?? null }));
+          .map((n) => ({ stepId: `wfrs_${run.id}_${n.id}`, nodeId: n.id, nodeName: n.name, nodeType: n.nodeType, status: status === "completed" ? "completed" : view.settled ? "skipped" : "pending", startedAt: run.startedAt ?? null, completedAt: run.startedAt ?? null }));
         return ok({
           runId: run.id,
           workflow: { id: w.id, name: w.name },
-          status: run.status,
+          status,
           startedAt: run.startedAt,
           duration: "4s",
-          ...(failed ? { error: run.error } : {}),
-          dataCreditsUsed: run.dataCreditsUsed,
-          actionCreditsUsed: run.actionCreditsUsed,
-          progress: { completed: run.status === "completed" ? w.nodes.length : 0, active: 0, waiting: 0, failed: failed ? 1 : 0, pending: 0, paused: 0, total: w.nodes.length, percentage: run.status === "completed" ? 100 : 0 },
+          ...(failed ? { error: view.error } : {}),
+          dataCreditsUsed: view.data,
+          actionCreditsUsed: view.action,
+          progress: { completed: status === "completed" ? w.nodes.length : 0, active: 0, waiting: 0, failed: failed ? 1 : 0, pending: view.settled ? 0 : w.nodes.length, paused: 0, total: w.nodes.length, percentage: status === "completed" ? 100 : 0 },
           totalEntrySteps: 1,
           nodes,
         });
@@ -1061,13 +1170,15 @@ export class ClayTwin {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         const snapshotId = flag(args, "snapshot-id");
-        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(r.status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
+        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
         const from = Number(flag(args, "cursor") ?? 0);
         const page = runs.slice(from, from + Number(limit ?? 50));
-        return ok({
-          data: page.map((r) => ({ runId: r.id, workflow: { id: w.id, name: w.name }, status: r.status, createdAt: r.startedAt, updatedAt: r.startedAt, workflowSnapshot: { id: r.snapshotId } })),
+        const body = {
+          data: page.map((r) => ({ runId: r.id, workflow: { id: w.id, name: w.name }, status: this.runView(s, r).status, createdAt: r.startedAt, updatedAt: r.startedAt, workflowSnapshot: { id: r.snapshotId } })),
           ...(from + page.length < runs.length ? { cursor: String(from + page.length) } : {}),
-        });
+        };
+        this.tick(s);
+        return ok(body);
       }
       case "workflows nodes test": {
         const sourceRun = flag(args, "source-run");
@@ -1091,7 +1202,7 @@ export class ClayTwin {
         const runId = this.id(s, "wfr");
         const now = new Date().toISOString();
         const snapshotId = w.snapshots[0]?.id ?? "snap_none";
-        s.runs[runId] = { id: runId, workflowId: w.id, rowId: "partial", snapshotId, startedAt: now, status: "completed", dataCreditsUsed: est.data, actionCreditsUsed: est.action };
+        s.runs[runId] = { id: runId, workflowId: w.id, rowId: "partial", snapshotId, startedAt: now, status: "completed", dataCreditsUsed: est.data, actionCreditsUsed: est.action, ...this.timing(s) };
         return done(ok({ runId, workflow: { id: w.id, name: w.name }, status: "completed", createdAt: now, updatedAt: now, workflowSnapshot: { id: snapshotId } }));
       }
       // GW_TWIN_PUBLISH_APPROVAL=1 models a workspace that requires approval to publish: publish answers

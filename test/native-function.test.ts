@@ -70,7 +70,7 @@ test("Verify turns malformed build.json and agent-reported passes without a real
       snapshotId: json(ref, "snapshot.json").snapshotId, realRecordsTested: 3,
       verdicts: ["A1", "A2", "A3"].map((id) => ({ id, status: "passed", evidence: "I tested it" })),
     }));
-    writeFileSync(file(ref, "verification.md"), "## Summary\n## Assertions\n## Real records tested\n## Cost observed\n## Fix list\n");
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
     return { ok: true };
   } };
   const p = await advance(t.f, ref, { runner: fake });
@@ -175,7 +175,7 @@ test("held bounded tests require the exact approved rows, completed member steps
     writeFileSync(file(ref, "verification.json"), JSON.stringify({
       snapshotId: snap.snapshotId, realRecordsTested: 1, verdicts: ["A1", "A2", "A3"].map((id) => ({ id, status: "unverified", evidence: "No output observation" })),
     }));
-    writeFileSync(file(ref, "verification.md"), "## Summary\n## Assertions\n## Real records tested\n## Cost observed\n## Fix list\n");
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
     return { ok: true };
   } };
   respond({ "workflows test-data run": { code: 1, err: { error: { code: "approval_required", details: { actionApprovalRequestId: id } } } } });

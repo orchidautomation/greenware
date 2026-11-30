@@ -77,6 +77,8 @@ gw doctor [--fix]
 
 Checks Bun, Claude Code, the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo) and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
 
+It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
+
 ### gw init
 
 ```bash
@@ -350,7 +352,7 @@ gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
 
-The normal budget is five new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. Existing compatible fields are reused. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
+The normal budget is `maxNewFieldsPerPlay` (default five) new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. The five shared ledger fields do not count, and neither does reusing an existing field; the play's own `[GREENWARE] <play-id>: Status` field does. A reused field must have the data type the plan declares: Plan and Gate A refuse a clash. Gate A also refuses a held, review or output audience that filters on a shared ledger field, because another play's write overwrites it; filter on the play's own status field. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
 
 Gate A takes the play's run lease for the whole decision. `gw approve`, `gw reject`, `gw reopen` and `gw accept` exit 4 (`play_busy`) while another process runs the play or decides on it, and change nothing. Before it creates anything, Gate A checks existing tables, named records, field data types and the budget, and compares any audience that already exists under the same name with the reviewed filter, so a refusal leaves Clay as it was. If a create fails partway, the error lists the Clay ids already created; the next approval reuses them. Prerequisite fields take the data types text, number, date, boolean, url or email.
 

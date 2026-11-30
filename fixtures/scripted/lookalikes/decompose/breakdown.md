@@ -24,10 +24,10 @@ Per seed: up to 25 candidates scored, qualified ones with up to 3 contacts and a
 - Rep task to the seed's AE (approve/deny)
 
 ## Unknowns
-- Which CRM field marks the owning AE for routing
-- Hard ICP filters (geo, headcount band)
-- Whether the competitor variant is wanted
-- Whether customer names may appear in copy
+- U1: Which CRM field marks the owning AE for routing
+- U2: Hard ICP filters (geo, headcount band)
+- U3: Whether the competitor variant is wanted
+- U4: Whether customer names may appear in copy
 
 ## Blueprint match
 `lookalikes` (high): recurring, seeded from closed-won, routed to AEs for approval. Closest alternative: account scoring (B06), which ranks existing accounts rather than finding net-new ones.

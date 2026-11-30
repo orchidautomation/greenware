@@ -24,7 +24,7 @@
 7. Conditional (rules): fit ≥ 70. Default route → Write to Audiences rejected.
 8. Tool (clay_action): find contacts by persona, max 3. [to verify]
 9. Code: review card.
-10. Use the shared company ledger: `[GREENWARE] Play Status={{ledgerPlay}}:held:pending_ae_review` and the run receipt. Keep the review card and AE assignment on the task, not in record fields. Tests write run outputs only. The twin fixture models mode, run id and processed-at as supplied run inputs; a live build must verify their bindings.
+10. Use the company ledger: this play's own `[GREENWARE] {{ledgerPlay}}: Status=held:pending_ae_review` (the review audience filters on it), the shared `[GREENWARE] Play Status` receipt and the run receipt. Keep the review card and AE assignment on the task, not in record fields. Tests write run outputs only. The twin fixture models mode, run id and processed-at as supplied run inputs; a live build must verify their bindings.
 11. Rep task to seed AE.
 
 ## Graph

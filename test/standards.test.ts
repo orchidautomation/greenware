@@ -41,7 +41,7 @@ test("a plan must map every standard, and applied standards with golden records 
   const ok = planDir([std("customer.definition", true), std("geo.default")], "## Standards\n| Standard | Node | Why |\n|---|---|---|\n| `customer.definition` | 14 | resolver + flags |\n| `geo.default` | n/a | no geography in this play |", "std:customer.definition: 101 excluded");
   expect(validateStage("plan", ok, t.f.config)).toEqual([]);
 
-  const missing = planDir([std("customer.definition", true), std("geo.default")], "## Standards\n| Standard | Node | Why |\n|---|---|---|\n| `customer.definition` | 14 | x |", "std:customer.definition");
+  const missing = planDir([std("customer.definition", true), std("geo.default")], "## Standards\n| Standard | Node | Why |\n|---|---|---|\n| `customer.definition` | 14 | x |", "std:customer.definition: 101 excluded");
   expect(validateStage("plan", missing, t.f.config)).toEqual(['plan.md "## Standards" leaves out `geo.default`: map it to a node, or write "n/a" and why']);
 
   const noAssertion = planDir([std("customer.definition", true)], "## Standards\n| `customer.definition` | 14 | x |");

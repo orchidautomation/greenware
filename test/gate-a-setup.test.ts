@@ -177,8 +177,8 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
   t = tempFactory({ gold: true });
   const ref = await atGate("partial");
   const calls = fakeWorkspace();
-  const extra = Array.from({ length: 2 }, (_, i) => ({ entityType: "companies", name: `[GREENWARE] Exception ${i + 1}`, dataType: "text", purpose: "Reviewed routing key" }));
-  writePrereqs(ref, { ...readPrereqs(ref), fields: [...readPrereqs(ref).fields, ...extra], fieldBudgetRequest: "Six reviewed routing keys" });
+  const extra = Array.from({ length: 5 }, (_, i) => ({ entityType: "companies", name: `[GREENWARE] Exception ${i + 1}`, dataType: "text", purpose: "Reviewed routing key" }));
+  writePrereqs(ref, { ...readPrereqs(ref), fields: [...readPrereqs(ref).fields, ...extra], fieldBudgetRequest: "Five reviewed routing keys" });
   let token = "";
   try {
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
@@ -196,7 +196,7 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
     message = (e as Error).message;
   }
   expect(message).toContain("audience service unavailable");
-  for (let i = 0; i < 7; i++) expect(message).toContain(`audf_${i}`);
+  for (let i = 0; i < 11; i++) expect(message).toContain(`audf_${i}`);
   expect(JSON.stringify(readEvents(t.f, ref))).toContain("setupPartial");
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
   expect(loadSetup(t.f, ref)).toBeNull();
@@ -204,9 +204,9 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
   rmSync(join(t.f.root, "fail-audience-create"));
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldBudget: token });
   expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver).toMatchObject({ limit: 5, token });
-  expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver?.playFields).toHaveLength(7);
-  expect(calls().filter((c) => c[1] === "fields" && c[2] === "create")).toHaveLength(7);
-  expect(Object.keys(loadSetup(t.f, ref)!.fields)).toHaveLength(7);
+  expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver?.playFields).toHaveLength(6);
+  expect(calls().filter((c) => c[1] === "fields" && c[2] === "create")).toHaveLength(11);
+  expect(Object.keys(loadSetup(t.f, ref)!.fields)).toHaveLength(11);
 });
 
 test("GREE-13 #5: an audience that exists under the same name is reused only when its filter is the reviewed one", async () => {
