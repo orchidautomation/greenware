@@ -7,6 +7,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { Herdr, herdrBin } from "../src/herdr/cli.ts";
+import { ensurePlayTab } from "../src/herdr/layout.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
@@ -437,4 +438,20 @@ test("tests never reach the live Herdr: no Herdr env leaks in, and the default b
   expect(process.env.HERDR_SESSION).toBeUndefined();
   expect(herdrBin()).not.toBe("herdr");
   expect(new Herdr().available()).toBe(false);
+});
+
+test("a recorded client workspace id that now names someone else's workspace (another session, a restart) is not reused", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  // Recorded from another Herdr session; in this one, w3 is the user's own workspace.
+  writeFileSync(join(t.f.root, ".greenware", "herdr.json"), JSON.stringify({ clients: { acme: { workspaceId: "w3" } } }));
+  const { herdr, calls } = fake({ workspaces: { w3: "my notes" } });
+  const p = ensurePlayTab(t.f, herdr, play);
+  expect(p.herdr.workspaceId).not.toBe("w3");
+  const c = calls();
+  expect(c.find((x) => x[0] === "workspace" && x[1] === "create")).toContain("gw:acme");
+  expect(c.filter((x) => x[0] === "tab" && x[1] === "create").every((x) => !x.includes("w3"))).toBe(true);
+  // …while our own recorded workspace is reused.
+  expect(ensurePlayTab(t.f, herdr, play).herdr.workspaceId).toBe(p.herdr.workspaceId);
+  expect(calls().filter((x) => x[0] === "workspace" && x[1] === "create").length).toBe(1);
 });

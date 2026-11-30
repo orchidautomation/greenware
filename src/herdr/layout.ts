@@ -30,9 +30,13 @@ export function herdrFor(f: Factory): Herdr {
 export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): string {
   const path = mapPath(f);
   const map = existsSync(path) ? readJson(path, HerdrMap) : HerdrMap.parse({});
+  const label = `gw:${client}`;
   const known = map.clients[client]?.workspaceId;
-  if (known && h.workspaceExists(known)) return known;
-  const ws = h.workspaceCreate({ label: `gw:${client}`, cwd: f.root });
+  // Herdr ids are per session ("w1" exists in every one) and a factory is opened from more than one session
+  // (the startup hook runs in each). A recorded id is ours only while it still carries our label; otherwise
+  // it is someone else's workspace, and play tabs must not open there.
+  if (known && h.workspaceLabel(known) === label) return known;
+  const ws = h.workspaceCreate({ label, cwd: f.root });
   // The workspace's first tab is a client overview; plays get their own tabs.
   h.paneRun(ws.rootPaneId, `${shq(join(ensureShim(f), "gw"))} status ${shq(client)} --watch`);
   map.clients[client] = { workspaceId: ws.workspaceId };
