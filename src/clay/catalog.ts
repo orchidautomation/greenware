@@ -3,9 +3,19 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 
+/**
+ * A version without semver build metadata: `1.23.0+da85d35baf93` is release 1.23.0 (build metadata never makes a
+ * different version). Only a trailing `+<dot-separated [0-9A-Za-z-] identifiers>` goes; a prerelease, another
+ * release or anything else is left as it is, so it still fails the exact match.
+ */
+export function withoutBuildMetadata(version: string): string {
+  return version.replace(/\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, "");
+}
+
+/** The Clay CLI's version, as compared with the reviewed catalog's (build metadata dropped); null when it reports none. */
 export function readClayVersion(bin: string): string | null {
   const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
-  return r.status === 0 ? (r.stdout || r.stderr).trim() || null : null;
+  return r.status === 0 ? withoutBuildMetadata((r.stdout || r.stderr).trim()) || null : null;
 }
 
 export async function generateClayCatalog(bin: string) {

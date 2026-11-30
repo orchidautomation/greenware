@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
-import { readClayVersion } from "../clay/catalog.ts";
+import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 
@@ -46,7 +46,7 @@ export function installClayCli(log: (line: string) => void = () => {}, bun = pro
   const r = spawnSync(bun, ["add", "--exact", pin], { cwd: dir, encoding: "utf8", timeout: 300_000 });
   if (r.status !== 0) throw new Error(`bun add ${pin} failed: ${(r.stderr || r.stdout || "").trim().split("\n").pop() || r.error?.message || r.status}`);
   const probe = spawnSync(bun, ["--bun", entry, "--version"], { encoding: "utf8", timeout: 20_000 });
-  if (probe.status !== 0 || probe.stdout.trim() !== CLAY_VERSION) throw new Error(`Installed ${pin} did not report version ${CLAY_VERSION}`);
+  if (probe.status !== 0 || withoutBuildMetadata(probe.stdout.trim()) !== CLAY_VERSION) throw new Error(`Installed ${pin} did not report version ${CLAY_VERSION}`);
   writeAtomic(launcher, `#!/bin/sh\nexec ${shellQuote(bun)} --bun ${shellQuote(entry)} "$@"\n`);
   chmodSync(launcher, 0o755);
   return launcher;
