@@ -1,0 +1,28 @@
+claude-plugin/skills/greenware-client/SKILL.md
+  s_d8e4e1e973f065::t_348cffbc3abbe3 3
+claude-plugin/skills/greenware-idea/SKILL.md
+  s_d8e4e1e973f065::t_348cffbc3abbe3 3
+test/skills.test.ts
+  s_d8e4e1e973f065::t_c9deccd63eac09 4
+  s_d8e4e1e973f065::t_cd437859cbbc3c 33-57,59-102
+  s_d8e4e1e973f065::t_c24e6d559972b6 58
+  s_d8e4e1e973f065::t_85280c126421d8 103-106,128
+  s_d8e4e1e973f065::t_6d2868e9ad13bf 107
+  s_d8e4e1e973f065::t_348cffbc3abbe3 108-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "284db90c993e700363cdeece1fcde0221690b128",
+  "prompts": {},
+  "sessions": {
+    "s_d8e4e1e973f065": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "05adea6a-be64-454a-93a9-e6964901405c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
