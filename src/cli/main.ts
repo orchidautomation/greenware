@@ -900,15 +900,17 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "precedent") {
-    const { forgetPrecedent, readAnswers, renderAnswers } = await import("../core/requirements.ts");
+    const { forgetPrecedent, isPlayScopedEntry, readAnswers } = await import("../core/requirements.ts");
     for (const key of p.list("forget")) console.log(`Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
     const { answers, skipped } = readAnswers(f, cid);
     if (io.json) {
-      io.emit({ client: cid, precedent: answers, skipped });
+      io.emit({ client: cid, precedent: answers.map((a) => ({ ...a, playScoped: isPlayScopedEntry(a) })), skipped });
       return 0;
     }
-    if (!answers.length) console.log(`No precedent yet. It is recorded when a play's Gate B is approved: its verified requirements, and the answers marked standing (gw answer <play> <Qn> "…" --standing).`);
-    for (const a of answers) console.log(`${a.key}\t${a.answer}\t(${a.source}; ${a.play}, ${a.at.slice(0, 10)})`);
+    if (!answers.length) console.log(`No precedent yet. It is recorded when a play's Gate B is approved: its verified client-level requirements, and the answers marked standing (gw answer <play> <Qn> "…" --standing).`);
+    for (const a of answers) console.log(`${a.key}\t${a.answer}\t(${a.source}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? "  [play-scoped]" : ""}`);
+    const legacy = answers.filter(isPlayScopedEntry);
+    if (legacy.length) console.log(`\n${legacy.length} play-scoped ${legacy.length === 1 ? "entry was" : "entries were"} recorded before precedent was limited to client-level facts: ${legacy.map((a) => a.key).join(", ")}. Greenware keeps them and marks them in answers.md; remove one that isn't a client default with --forget <key>.`);
     for (const l of skipped) console.log(`skipped unreadable line ${l}`);
     if (answers.length) console.log(`Forget one: gw client precedent ${cid} --forget <key>`);
     return 0;

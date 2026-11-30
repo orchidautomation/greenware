@@ -40,6 +40,7 @@ import { applyVerification, auditBlockers, auditFixLine, fixableFindings, gateCr
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { requireSubstance } from "./reasons.ts";
 import { signRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
@@ -540,6 +541,7 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     );
   }
   const by = d.by ?? process.env.USER ?? "human";
+  requireSubstance(d.comment, d.fix ? "Your ruling" : "Accepting findings");
   const comment = d.comment.trim();
   const fixed = stopped.filter((x) => ids.includes(x.id));
   const accepted = stopped.filter((x) => !ids.includes(x.id));
@@ -917,6 +919,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   assertNotRetired(before, "be stopped");
   if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
+  requireSubstance(d.comment, "A stop comment");
   const by = d.by ?? process.env.USER ?? "human";
   const inspected = inspectRun(f, before);
   let reason: string | undefined;

@@ -11,6 +11,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, applyRulingAnswers, clearRounds } from "./questions.ts";
+import { requireSubstance } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
@@ -155,21 +156,6 @@ export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
 
 export function hasPendingRulings(r: PendingRulings): boolean {
   return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.unreadable) || Boolean(r.emptyCuts?.length);
-}
-
-const ACKNOWLEDGEMENTS = new Set([
-  "ok", "okay", "k", "kk", "yes", "y", "yep", "yeah", "yup", "sure", "fine", "good", "great", "right", "correct", "approve", "approved", "agree", "agreed", "accept", "accepted",
-  "lgtm", "ack", "acknowledged", "noted", "proceed", "go", "ahead", "ship", "it", "looks", "sounds", "all", "as", "is", "done", "na", "none", "nothing", "skip", "waive", "waived", "please", "pls", "thanks", "thx",
-]);
-
-/** True for text that says nothing a stage could act on: "ok", "yes", "fine", "looks good", "n/a", a stray character. A ruling or waiver must be more. */
-export function isBareAcknowledgement(text: string): boolean {
-  const words = text.toLowerCase().replace(/n\/a/g, "na").split(/[^a-z0-9]+/).filter(Boolean);
-  return words.join("").length < 3 || words.every((w) => ACKNOWLEDGEMENTS.has(w));
-}
-
-function requireSubstance(text: string, what: string): void {
-  if (isBareAcknowledgement(text)) throw new FactoryError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
 }
 
 function describePending(r: PendingRulings): string {
@@ -318,7 +304,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     );
   }
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.byRuling) requireSubstance(d.comment!, "A ruling");
+  if (d.decision === "rejected") requireSubstance(d.comment!, "A rejection comment");
   if (d.waiveGold !== undefined) requireSubstance(d.waiveGold, "--waive-gold");
+  if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
+  if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
   if (d.gate === "A" && d.decision === "approved") {
     const left = keysLeftBlockedWithoutRuling(f, ref, d.comment ?? "");
     if (left.length) {
@@ -503,6 +492,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
     throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} (stage ${state.stage})`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
+  requireSubstance(d.comment, "A reopen comment");
   if (d.approve) {
     if (!isGateApproved(f, ref, "A")) {
       throw new FactoryError("--approve can't apply: Gate A's approval no longer covers the current artifacts, so there is nothing for your ruling to authorize. Reopen without --approve and approve the replan at the gate.");

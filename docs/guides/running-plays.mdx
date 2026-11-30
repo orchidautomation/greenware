@@ -65,7 +65,7 @@ gw answer acme/lookalikes-01 Q3 "Closed Won, any amount" --standing   # holds fo
 
 An answer can be changed while Clarify waits for you: answer the question again, and the old answer stays in `questions.json` (and `questions.md`) as history. Answers are taken only while Clarify waits on you, or after `gw stop` and before Gate A is approved; a play that another process is running refuses them (exit 4) rather than losing them. You can stop a play, answer its questions while it's stopped (to check with the client first), and `gw retry` it: it goes back to waiting if questions are still open and runs on if every one is answered.
 
-`--standing` marks an answer in your own words as one that holds beyond this play. Gate B records it, and what Verify stood behind, as client precedent (`gw client precedent <client>`); an answer you don't mark stays with the play.
+`--standing` marks an answer in your own words as one that holds beyond this play. Gate B records it, and what Verify stood behind about the client itself (not a seed audience or another choice this play made), as client precedent (`gw client precedent <client>`); an answer you don't mark stays with the play.
 
 The reading names what the agent decided to make (a workflow, a saved segment, a function, a routine or a one-off search, and its blueprint), what starts it and where results go. If it misread the idea, correct the reading while Clarify waits on you, or at Gate A:
 

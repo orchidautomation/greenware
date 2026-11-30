@@ -69,8 +69,8 @@ test("Gate A names blocked requirements and renders the graph; precedent waits f
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
   const answers = currentAnswers(t.f, "acme").map((a) => a.key);
-  expect(answers).toEqual(["crm.customer.flag", "seeds.closed_won"]); // verified only; the guess and the blocked item aren't precedent
-  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("`seeds.closed_won`");
+  expect(answers).toEqual(["crm.customer.flag"]); // verified and a fact about the client: the guess, the blocked item and the play's seed audience aren't precedent
+  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");
 }, 30_000);
 
 test("plan ## Audiences: a source is required, ids must exist, net-new needs a reason", () => {

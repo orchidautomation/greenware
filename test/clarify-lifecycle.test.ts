@@ -163,7 +163,8 @@ test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified ro
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).toContain(standingKey(question(ref, "Q1").question));
-  expect(keys).toContain("seeds.closed_won");
+  expect(keys).toContain("crm.customer.flag");
+  expect(keys).not.toContain("seeds.closed_won");
   const standing = currentAnswers(t.f, "acme").find((a) => a.source === "standing")!;
   expect(standing).toMatchObject({ answer: "US + Canada only, for every play", play: "acme/many-01" });
   expect(currentAnswers(t.f, "acme").some((a) => a.answer.includes("this play only"))).toBe(false);
@@ -180,7 +181,7 @@ test("GREE-12 #9: guesses and inferred rows are never precedent, even when the c
   recordPrecedent(t.f, ref);
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).not.toContain("routing.approver");
-  expect(keys).toContain("seeds.closed_won");
+  expect(keys).toContain("crm.customer.flag");
 });
 
 test("GREE-12 #9: gw client precedent lists entries and --forget removes one for good", async () => {
@@ -194,15 +195,15 @@ test("GREE-12 #9: gw client precedent lists entries and --forget removes one for
   };
   const listed = gw("client", "precedent", "acme");
   expect(listed.code).toBe(0);
-  expect(listed.out).toContain("seeds.closed_won");
-  expect(JSON.parse(gw("client", "precedent", "acme", "--json").out).precedent.map((a: { key: string }) => a.key)).toContain("seeds.closed_won");
-  const forgot = gw("client", "precedent", "acme", "--forget", "seeds.closed_won");
+  expect(listed.out).toContain("crm.customer.flag");
+  expect(JSON.parse(gw("client", "precedent", "acme", "--json").out).precedent.map((a: { key: string }) => a.key)).toContain("crm.customer.flag");
+  const forgot = gw("client", "precedent", "acme", "--forget", "crm.customer.flag");
   expect(forgot.code).toBe(0);
-  expect(forgot.out).toContain("Forgot seeds.closed_won");
+  expect(forgot.out).toContain("Forgot crm.customer.flag");
   expect(forgot.out).not.toContain("\tAudience");
-  expect(currentAnswers(t.f, "acme").map((a) => a.key)).not.toContain("seeds.closed_won");
-  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");
-  expect(gw("client", "precedent", "acme", "--forget", "seeds.closed_won").err).toContain("has no precedent seeds.closed_won");
+  expect(currentAnswers(t.f, "acme").map((a) => a.key)).not.toContain("crm.customer.flag");
+  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("crm.customer.flag");
+  expect(gw("client", "precedent", "acme", "--forget", "crm.customer.flag").err).toContain("has no precedent crm.customer.flag");
   expect(() => forgetPrecedent(t.f, "acme", "nope")).toThrow("has no precedent nope");
 });
 

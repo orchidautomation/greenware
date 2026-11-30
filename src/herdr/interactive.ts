@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawnSync } from "node:child_process";
-import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
+import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
@@ -113,6 +113,15 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
     for (const play of plays) {
       const gate = stageDef(play.stage).gate!;
       const dir = playDir(f, play);
+      // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
+      const decide = (d: Parameters<typeof decideGate>[2]) => {
+        try {
+          decideGate(f, play, d);
+        } catch (e) {
+          if (!(e instanceof FactoryError)) throw e;
+          console.log(e.message);
+        }
+      };
       const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
       console.log(`\n${bold(`Gate ${gate} · ${refString(play)}`)}  ${dim(play.idea)}`);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
@@ -189,9 +198,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
+          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
+        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();
@@ -199,7 +208,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         else {
           const auto = gate === "A" && ((await r.question("approve a first-pass replan within this exact ruling? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
           const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
-          decideGate(f, play, { gate, decision: "rejected", comment, approveReplan: auto, to });
+          decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
         }
       }
     }
