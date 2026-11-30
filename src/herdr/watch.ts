@@ -12,7 +12,7 @@ import type { AgentStatus, Herdr } from "./cli.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { pendingRulings } from "../core/gates.ts";
 import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
-import { stoppedOn } from "../core/checks.ts";
+import { noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
 
@@ -94,7 +94,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
   lines.push(`${tone}${glyph} ${stageDef(play.stage).title} · ${play.status}${c.reset}${play.statusMessage ? `  ${play.statusMessage}` : ""}`);
   if (play.attention) lines.push(`${c.yellow}! ${play.attention}${c.reset}`);
-  lines.push(`${c.dim}blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}${c.reset}`, "");
+  lines.push(`${c.dim}blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}/${f.config.maxBuildLoops}${c.reset}`, "");
 
   const open = openQuestions(loadQuestions(f, play));
   if (open.length) {
@@ -118,7 +118,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   if (stopped.length) {
     lines.push(`${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`);
     for (const x of stopped) lines.push(`  ${c.cyan}${x.id}${c.reset} ${fit(x.text, (process.stdout.columns ?? 120) - x.id.length - 4)}`);
-    lines.push(`  ${c.dim}accept: gw accept ${refString(play)} --comment "<ruling>"   ·   have Build fix them: gw accept ${refString(play)} --fix all|<ids> --comment "<ruling>"${c.reset}`, "");
+    const fix = noBuildLoopLeft(f, play) ? "" : `   ·   have Build fix them: gw accept ${refString(play)} --fix all|<ids> --comment "<ruling>"`;
+    lines.push(`  ${c.dim}accept: gw accept ${refString(play)} --comment "<ruling>"${fix}${c.reset}`, "");
   }
   if (play.status === "gate") {
     const g = stageDef(play.stage).gate;

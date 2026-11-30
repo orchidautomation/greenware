@@ -392,7 +392,7 @@ Segment and function plays go back to Spec from Gate A and to Build from Gate B.
 gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach]
 ```
 
-Rules on what Verify or Audit stopped on (a play in `manual` at either stage). Without `--fix`, accepts the findings and continues. With `--fix all`, or `--fix` and a comma-separated list of ids (`A3` at Verify, the assertion id; `F1,F2` at Audit, the finding's place in `audit.json`; `gw show` lists them), those findings go back to Build as fixes with your comment as the ruling, and the rest are accepted. A `--fix` round counts against `maxBuildLoops`: with no build loop left, or an id the stage didn't stop on, it is refused and nothing is recorded. Either way the ruling is recorded in your name and tied to the snapshot it was made on. Gate B shows the rulings about its own snapshot: which findings were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed; rulings about earlier drafts are counted, not shown. Failures the builder can fix still go back to Build with your ruling.
+Rules on what Verify or Audit stopped on (a play in `manual` at either stage). Without `--fix`, accepts the findings and continues. With `--fix all`, or `--fix` and a comma-separated list of ids (`A3` at Verify, the assertion id; `F1,F2` at Audit, the finding's place in `audit.json`; `gw show` lists them), those findings go back to Build as fixes with your comment as the ruling, and the rest are accepted. A `--fix` round counts against `maxBuildLoops`: with no build loop left, or an id the stage didn't stop on, it is refused and nothing is recorded. So is a plain accept while failures Build could fix remain and no loop is left; the error names `gw retry <play> --from build`. A finding accepted on an earlier snapshot and raised again with the same id and words carries its ruling to the new snapshot. Either way the ruling is recorded in your name and tied to the snapshot it was made on. Gate B shows the rulings about its own snapshot: which findings were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed; rulings about earlier drafts are counted, not shown. Failures the builder can fix still go back to Build with your ruling.
 
 ### gw reopen
 
@@ -405,10 +405,10 @@ Voids a passed gate from a `blocked` or `manual` play: back to the same revision
 ### gw retry
 
 ```bash
-gw retry <client>/<play> [--from <stage>] [--clear-rows] [--detach] [--json]
+gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--detach] [--json]
 ```
 
-Re-runs a `blocked` or `manual` play with fresh budgets, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
+Re-runs a `blocked` or `manual` play, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. A plain retry keeps the build loop count (`maxBuildLoops` counts fix rounds), so retrying after a crash can't hand out a second budget: `--from <stage>` or `--fresh-budget` starts a fresh one, and the result prints `build loops N/max`. A `manual` Verify or Audit that stopped on a needs-a-human finding with no ruling refuses a plain retry and names `gw accept` and `gw accept --fix`; `--from` re-runs it on purpose. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
 
 ### gw stop
 

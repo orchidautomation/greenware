@@ -6,7 +6,7 @@ clay: live
 maxClarifyRounds: 1          # no follow-up round after you type answers; Research starts with them
 maxQuestionsPerRound: 3      # at most 3 open P1/P2 questions; Clarify assumes the rest (shown at Gate A). P0s are always asked
 maxStageAttempts: 2          # an invalid artifact gets one retry with the errors, then stops for you
-maxBuildLoops: 2             # Build → Verify/Audit → Build loops before the play stops for you
+maxBuildLoops: 2             # fix rounds (Build → Verify/Audit → Build) before the play stops for you
 maxCreditsPerPlay: 150       # hard ceiling on Clay credits a play may spend before Gate B (test runs)
 models:
   strong: sonnet             # decompose, clarify, spec, plan (and client research)

@@ -156,7 +156,7 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
         { text: "Credits", tone: "heading" },
         { text: `Estimated per run: ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "unknown (priced at Build)"}` },
         { text: `Spent in tests:    ${play.spend.actualCredits}  (${play.spend.countedRuns.length} metered runs)` },
-        { text: `Build loops:       ${play.buildLoops}` },
+        { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const snap = read(dir, "snapshot.json");
       if (snap) {

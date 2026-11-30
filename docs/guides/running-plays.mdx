@@ -142,7 +142,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
-A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) times. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
+A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
 
 ## Gate B
 
@@ -196,7 +196,7 @@ gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score
 gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3; F2's batch size is fine as it is"
 ```
 
-The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry.
+The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. A plain `gw accept` is refused too when failures Build could fix remain and no loop is left (it would only send them back to a Build that can't run, and record a ruling for nothing): `gw show` then leads with `gw retry <play> --from build`, which starts a fresh budget. A finding you accepted stays accepted when a later Verify or Audit raises it again with the same id and the same words: the ruling carries to the new snapshot, and the play isn't stopped on it twice. Reword the finding, and you are asked again. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry.
 
 ### Reopen a passed gate
 
@@ -211,11 +211,14 @@ gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m,
 ### Retry
 
 ```bash
-gw retry acme/lookalikes-01                 # re-run a blocked or manual play with fresh budgets
-gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stage (after Gate A: build)
+gw retry acme/lookalikes-01                 # re-run a blocked or manual play (the build loop count carries on)
+gw retry acme/lookalikes-01 --fresh-budget  # the same, with a fresh maxBuildLoops budget
+gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stage (after Gate A: build); fresh loop budget
 ```
 
 `--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes" after a Gate B rejection that only asks for new test runs? `gw retry <play> --from verify` runs the tested draft again; next time reject with `--to verify`. A stopped play resumes exactly where it was.
+
+A plain retry keeps the build loop count: a crash or a Clay error in the middle of the loops doesn't hand out a second budget. Only `--from <stage>` and `--fresh-budget` start a fresh one (`gw show` prints `build loops N/max`). A play that Verify or Audit stopped on for your ruling (a needs-a-human finding with no ruling yet) refuses a plain retry, since re-running the stage would drop the stop without anyone deciding it: rule with `gw accept` or `gw accept --fix`, or re-run on purpose with `--from`.
 
 ### Stop
 

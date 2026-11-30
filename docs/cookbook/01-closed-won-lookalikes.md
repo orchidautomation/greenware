@@ -152,7 +152,7 @@ gw board                                       # or gw status
 | What you see | What it means | What to do |
 |---|---|---|
 | Customers in the output | `customer.definition` misses acquired brands, or the resolver matched a stale account (field lesson 11) | A golden record for the brand it missed; suppress on every account sharing the domain or LinkedIn |
-| A2 fails at 30–40% | The similarity basis is wrong for this client (size and industry rarely suffice) | A failed assertion sends the play back to Build with a fix list, up to `maxBuildLoops` (3) times. A design problem won't be fixed in Build, so the play stops for you (`manual`). Then replan: `gw reopen acme/lookalikes-01 --gate A --comment "similarity on tech stack + business model"` |
+| A2 fails at 30–40% | The similarity basis is wrong for this client (size and industry rarely suffice) | A failed assertion sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. A design problem won't be fixed in Build, so the play stops for you (`manual`). Then replan: `gw reopen acme/lookalikes-01 --gate A --comment "similarity on tech stack + business model"` |
 | The plan asks for the approval re-entry as a second workflow | The workspace doesn't allow two triggers on one workflow | Agree to it at Gate A, or ask for one trigger now and the re-entry as a follow-up play (field lesson 5) |
 | `needs-ruling.md` at Gate A | The planner hit a decision that's yours | `gw approve … --gate A --comment "<rulings>"` (see [Reopening a gate](07-reopen-gates-with-rulings.md)) |
 

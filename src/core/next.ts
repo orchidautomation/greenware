@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { snapshotOf, stoppedOn } from "./checks.ts";
+import { fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
@@ -260,7 +260,26 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     case "blocked": {
       if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
         const ids = stoppedOn(f, play).map((x) => x.id);
-        const fix: Next[] = ids.length
+        const fixable = (() => {
+          try {
+            return fixableFindings(f, play);
+          } catch {
+            return [];
+          }
+        })();
+        const reopen: Next = { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"`, needsHuman: true, reason: "revise the contract with their ruling" };
+        if (noBuildLoopLeft(f, play) && fixable.length) {
+          // Every build loop is spent and Build could still fix these: accepting them is refused, and a fresh budget is the user's call.
+          return {
+            action: "retry",
+            command: `gw retry ${ref} --from build`,
+            needsHuman: true,
+            reason: `${title} used all ${f.config.maxBuildLoops} build loops and still fails (${cut(fixable.join("; "), 200)}); accepting can't wave those through. The user decides whether to give Build a fresh loop budget${ids.length ? `; the needs-a-human findings (${ids.join(", ")}) get ruled on if Verify stops on them again` : ""}`,
+            review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
+            alternatives: [reopen],
+          };
+        }
+        const fix: Next[] = ids.length && !noBuildLoopLeft(f, play)
           ? [
               {
                 action: "fix_findings",
@@ -278,8 +297,9 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
             ...fix,
-            { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"`, needsHuman: true, reason: "revise the contract with their ruling" },
-            { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" },
+            reopen,
+            // A plain retry at a stop that waits for a ruling is refused: it would re-roll the stage and drop the stop.
+            ...(ids.length ? [] : [{ action: "retry" as const, command: `gw retry ${ref}`, needsHuman: false, reason: "after a fix" }]),
           ],
         };
       }
@@ -325,6 +345,10 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           reason: `${cut(msg, 200)}. Nothing in the output was judged wrong; retry once Clay answers (only the checks run again, the stage agent does not)`,
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
+      }
+      // A Gate B rejection with no build loop left stops here: only a fresh budget (--from) lets Build go on.
+      if (play.status === "manual" && /no build loop left/.test(msg)) {
+        return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
       }
       return {
         action: "retry",
