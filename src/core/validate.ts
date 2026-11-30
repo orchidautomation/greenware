@@ -310,7 +310,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         for (const b of before?.questions ?? []) {
           if (b.source !== "human" || b.status === "open") continue;
           const now = q.questions.find((x) => x.id === b.id);
-          if (now?.status !== b.status || now.answer !== b.answer || now.answeredBy !== b.answeredBy) {
+          if (now?.status !== b.status || now.answer !== b.answer || now.answeredBy !== b.answeredBy || Boolean(now.standing) !== Boolean(b.standing)) {
             errors.push(`questions.json: ${b.id} was ${b.status} by ${b.answeredBy ?? "?"} in round ${before!.round} ("${b.answer}"); keep it exactly as it was`);
           }
         }

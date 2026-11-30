@@ -14,7 +14,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions } from "../core/questions.ts";
+import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema, STAGES } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -64,6 +64,9 @@ Usage:
   gw client decide <id> <key> "<value>" [--note "..."]
                                     record a client decision (latest per key wins; agents read decisions.md)
   gw client decisions <id>          the decisions in force
+  gw client precedent <id> [--forget <key>]... [--json]
+                                    what earlier plays established for the client (answers.md): verified requirements
+                                    and answers marked --standing, recorded when a play's Gate B is approved; --forget removes one
   gw client gold <id> <name> --audience <audience-id> | --csv <file> [--limit <n>] [--keep-contact]
                                     export a saved audience (or, without Audiences, a CRM CSV) into clients/<id>/gold/<name>.jsonl
   gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
@@ -79,7 +82,9 @@ Usage:
                                     every play's full state; --watch redraws every 2s (terminal only)
   gw show <client>/<play> [--json]  state, artifacts, questions, gate, the run, the last errors, the next step
   gw questions <client>/<play> [--json]
-  gw answer <client>/<play> <Qn> "<answer>" | --defaults [--no-run | --detach] [--json]
+  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults [--no-run | --detach] [--json]
+                                    "-", "default" or "skip" take the question's default; an answer can be changed while Clarify
+                                    waits (the old one stays in questions.json); --standing: holds for every later play of the client
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you)
@@ -563,7 +568,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
         io.print(`    why:     ${x.why}`);
         io.print(`    default: ${x.default}`);
-        if (x.answer) io.print(`    answer:  ${x.answer}`);
+        if (x.answer) io.print(`    answer:  ${x.answer}${x.standing ? "  (standing)" : ""}`);
+        for (const h of x.history ?? []) io.print(`    replaced: ${h.answer} (${h.answeredBy})`);
       }
       for (const l of nextLines(f, play, nextStep(f, play))) io.print(l);
       return 0;
@@ -576,6 +582,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       let recorded: string[] = [];
       let said: string;
       if (p.bool("defaults")) {
+        if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
         if (p.positional.length > 1) {
           throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
         }
@@ -588,9 +595,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       } else {
         const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
         const text = p.text();
-        answerQuestion(f, ref, id, text === "-" ? null : need(text || undefined, "answer text (or - for the default)"));
+        const byDefault = takesDefault(text);
+        if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
+        answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
         recorded = [id];
-        said = `Recorded ${id}${text === "-" ? " (its default)" : ""}.`;
+        said = `Recorded ${id}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: Gate B records it as client precedent)" : ""}.`;
       }
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       const line = `${said} ${open.length ? `Still open: ${open.join(", ")}` : "All questions answered."}`;
@@ -861,6 +870,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const all = currentDecisions(f, cid);
     if (!all.length) console.log("No decisions yet. Record one: gw client decide <id> <key> \"<value>\"");
     for (const d of all) console.log(`${d.key}\t${d.value}${d.note ? `\t(${d.note})` : ""}\t${d.by} ${d.at.slice(0, 10)}`);
+    return 0;
+  }
+  if (sub === "precedent") {
+    const { forgetPrecedent, readAnswers, renderAnswers } = await import("../core/requirements.ts");
+    for (const key of p.list("forget")) console.log(`Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
+    const { answers, skipped } = readAnswers(f, cid);
+    if (io.json) {
+      io.emit({ client: cid, precedent: answers, skipped });
+      return 0;
+    }
+    if (!answers.length) console.log(`No precedent yet. It is recorded when a play's Gate B is approved: its verified requirements, and the answers marked standing (gw answer <play> <Qn> "…" --standing).`);
+    for (const a of answers) console.log(`${a.key}\t${a.answer}\t(${a.source}; ${a.play}, ${a.at.slice(0, 10)})`);
+    for (const l of skipped) console.log(`skipped unreadable line ${l}`);
+    if (answers.length) console.log(`Forget one: gw client precedent ${cid} --forget <key>`);
     return 0;
   }
   if (sub === "functions") {

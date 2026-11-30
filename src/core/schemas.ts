@@ -166,6 +166,10 @@ export const Question = z.object({
   status: z.enum(["open", "answered", "assumed"]),
   answer: z.string().optional(),
   answeredBy: z.enum(["agent", "human", "default"]).optional(),
+  /** The person said this answer holds for every later play of the client: Gate B records it as precedent. */
+  standing: z.boolean().optional(),
+  /** Answers this one replaced, oldest first. */
+  history: z.array(z.object({ status: z.enum(["answered", "assumed"]), answer: z.string(), answeredBy: z.enum(["agent", "human", "default"]), standing: z.boolean().optional(), replacedAt: z.string() })).optional(),
 });
 export type Question = z.infer<typeof Question>;
 

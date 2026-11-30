@@ -1,0 +1,219 @@
+/**
+ * The Clarify answer lifecycle (GREE-12 #7, #9, #15, #16 and GREE-17 #14, workstream S2): what a stopped play
+ * waits on comes from questions.json, answers take the play's lease and only land where Clarify (or a stopped
+ * play before Gate A) reads them, a person can change an answer while Clarify waits, "default" and "skip" mean
+ * the default, and client-wide precedent is only what Verify stood behind plus answers marked standing.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { clientDir } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { hostName, leasePath, PlayBusyError } from "../src/core/lease.ts";
+import { nextStep } from "../src/core/next.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from "../src/core/questions.ts";
+import { currentAnswers, forgetPrecedent, recordPrecedent, standingKey } from "../src/core/requirements.ts";
+import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+const children: Array<{ kill: () => void }> = [];
+afterEach(() => {
+  for (const c of children.splice(0)) c.kill();
+  t?.cleanup();
+});
+
+const runner = new ScriptedRunner("many-p0s");
+const IDEA = "lookalikes off last 45 days of closed-won, routed to AEs";
+const clarifyRuns = (ref: PlayRef) => loadPlay(t.f, ref).attempts.filter((a) => a.stage === "clarify").length;
+const question = (ref: PlayRef, id: string) => loadQuestions(t.f, ref)!.questions.find((x) => x.id === id)!;
+
+async function waiting(opts: { gold?: boolean } = {}) {
+  t = tempFactory(opts);
+  const ref = createPlay(t.f, "acme", IDEA, { id: "many-01" });
+  const play = await advance(t.f, ref, { runner });
+  expect({ stage: play.stage, status: play.status }).toEqual({ stage: "clarify", status: "waiting_human" });
+  return ref;
+}
+
+function foreignLease(ref: PlayRef) {
+  const child = Bun.spawn(["sleep", "120"]);
+  children.push(child);
+  const now = new Date().toISOString();
+  mkdirSync(join(t.f.root, ".greenware", "locks"), { recursive: true });
+  writeFileSync(leasePath(t.f, ref), JSON.stringify({ pid: child.pid, host: hostName(), runId: "run-other", startedAt: now, heartbeatAt: now }));
+}
+
+test("GREE-12 #7 / GREE-17 #14: a Clarify play stopped, answered and retried is ready, not waiting on questions that don't exist", async () => {
+  const ref = await waiting();
+  stopPlay(t.f, ref, { comment: "checking with the client" });
+  expect(nextStep(t.f, loadPlay(t.f, ref)).reason).toContain("8 Clarify questions are still open");
+  acceptAllDefaults(t.f, ref);
+  expect(loadPlay(t.f, ref).status).toBe("stopped");
+  expect(nextStep(t.f, loadPlay(t.f, ref)).reason).toContain("every Clarify question is answered");
+
+  const resumed = resetForRetry(t.f, ref);
+  expect({ status: resumed.status, message: resumed.statusMessage }).toEqual({ status: "ready", message: "All questions answered" });
+  expect(nextStep(t.f, resumed)).toMatchObject({ action: "run", needsHuman: false });
+  const play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_a");
+});
+
+test("GREE-12 #7: a stopped Clarify play with questions still open goes back to waiting on them", async () => {
+  const ref = await waiting();
+  stopPlay(t.f, ref, { comment: "later" });
+  answerQuestion(t.f, ref, "Q1", "US only");
+  const resumed = resetForRetry(t.f, ref);
+  expect(resumed.status).toBe("waiting_human");
+  expect(nextStep(t.f, resumed)).toMatchObject({ action: "answer" });
+});
+
+test("GREE-12 #7: a waiting play whose questions are all answered is released by advance and reported as runnable", async () => {
+  const ref = await waiting();
+  for (const x of openQuestions(loadQuestions(t.f, ref))) answerQuestion(t.f, ref, x.id, "-");
+  setStatus(t.f, loadPlay(t.f, ref), "waiting_human", "2 questions waiting for you");
+  expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ action: "run", needsHuman: false });
+  const play = await advance(t.f, ref, { runner });
+  expect(play.stage).not.toBe("clarify");
+});
+
+test("GREE-12 #7: --defaults away from Clarify is refused, and doesn't release a play waiting on a list", async () => {
+  const ref = await waiting();
+  const play = loadPlay(t.f, ref);
+  setStatus(t.f, savePlay(t.f, { ...play, stage: "plan" }), "waiting_human", "Plan needs the customers list");
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow(/is at plan · waiting_human/);
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow(/is at plan · waiting_human/);
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "waiting_human" });
+  expect(question(ref, "Q1").status).toBe("open");
+});
+
+test("GREE-12 #15: an answer while another process runs the play is refused, not recorded and lost", async () => {
+  const ref = await waiting();
+  foreignLease(ref);
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only, 100-500 employees")).toThrow(PlayBusyError);
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow(PlayBusyError);
+  expect(question(ref, "Q1").status).toBe("open");
+  expect(readEvents(t.f, ref).filter((e) => e.type === "question.answered")).toHaveLength(0);
+});
+
+test("GREE-12 #15: a running Clarify attempt's questions can't be answered either", async () => {
+  const ref = await waiting();
+  setStatus(t.f, loadPlay(t.f, ref), "running", "Clarify");
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow(/is at clarify · running/);
+  expect(question(ref, "Q1").status).toBe("open");
+});
+
+test("GREE-12 #16: a person can change an answer while Clarify waits, and the old one stays in the history", async () => {
+  const ref = await waiting();
+  answerQuestion(t.f, ref, "Q1", "US onyl");
+  answerQuestion(t.f, ref, "Q1", "US only");
+  expect(question(ref, "Q1")).toMatchObject({ status: "answered", answer: "US only", answeredBy: "human" });
+  expect(question(ref, "Q1").history).toMatchObject([{ answer: "US onyl", answeredBy: "human", status: "answered" }]);
+  expect(readFileSync(join(playDir(t.f, ref), "questions.md"), "utf8")).toContain("Earlier answer (human");
+  answerQuestion(t.f, ref, "Q1", "-");
+  expect(question(ref, "Q1")).toMatchObject({ status: "assumed", answeredBy: "default" });
+  expect(question(ref, "Q1").history).toHaveLength(2);
+  expect(JSON.stringify(readEvents(t.f, ref).filter((e) => e.type === "question.answered").at(-1))).toContain("US only");
+});
+
+test('GREE-12 #16: "default" and "skip" take the default like "-", and cost no follow-up round', async () => {
+  const ref = await waiting();
+  answerQuestion(t.f, ref, "Q1", "default");
+  answerQuestion(t.f, ref, "Q2", "Skip");
+  answerQuestion(t.f, ref, "Q3", "-");
+  expect(question(ref, "Q1")).toMatchObject({ status: "assumed", answeredBy: "default", answer: question(ref, "Q1").default });
+  expect(question(ref, "Q2")).toMatchObject({ status: "assumed", answeredBy: "default" });
+  acceptAllDefaults(t.f, ref);
+  const play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_a");
+  expect(clarifyRuns(ref)).toBe(1);
+  expect(() => answerQuestion(t.f, ref, "Q1", "x", { standing: true })).toThrow(/is already assumed/);
+});
+
+test("a standing answer is the person's own words", async () => {
+  const ref = await waiting();
+  expect(() => answerQuestion(t.f, ref, "Q1", "default", { standing: true })).toThrow(/standing answer is the person's own words/);
+  answerQuestion(t.f, ref, "Q1", "US only, always", { standing: true });
+  expect(question(ref, "Q1")).toMatchObject({ standing: true, answer: "US only, always" });
+  answerQuestion(t.f, ref, "Q1", "US only, this once");
+  expect(question(ref, "Q1").standing).toBeUndefined();
+});
+
+test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified rows and standing answers only", async () => {
+  const ref = await waiting({ gold: true });
+  answerQuestion(t.f, ref, "Q1", "US + Canada only, for every play", { standing: true });
+  answerQuestion(t.f, ref, "Q2", "Last 45 days, this play only");
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  await advance(t.f, ref, { runner }); // Clarify's follow-up round on the typed answers
+  expect(loadPlay(t.f, ref).stage).toBe("clarify");
+  for (const x of openQuestions(loadQuestions(t.f, ref))) answerQuestion(t.f, ref, x.id, "-");
+  let play = await advance(t.f, ref, { runner });
+  expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(currentAnswers(t.f, "acme")).toEqual([]);
+  play = await advance(t.f, ref, { runner });
+  expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_b", status: "gate" });
+  expect(currentAnswers(t.f, "acme")).toEqual([]);
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  const keys = currentAnswers(t.f, "acme").map((a) => a.key);
+  expect(keys).toContain(standingKey(question(ref, "Q1").question));
+  expect(keys).toContain("seeds.closed_won");
+  const standing = currentAnswers(t.f, "acme").find((a) => a.source === "standing")!;
+  expect(standing).toMatchObject({ answer: "US + Canada only, for every play", play: "acme/many-01" });
+  expect(currentAnswers(t.f, "acme").some((a) => a.answer.includes("this play only"))).toBe(false);
+  expect(recordPrecedent(t.f, ref).recorded).toBe(0);
+});
+
+test("GREE-12 #9: guesses and inferred rows are never precedent, even when the client is the source", async () => {
+  const ref = await waiting();
+  const play = loadPlay(t.f, ref);
+  const reqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "research", "requirements.json"), "utf8"));
+  reqs.requirements.push({ key: "routing.approver", decisions: ["D1"], need: "Who approves", status: "guess", answer: "Seed account owner AE", source: "client", evidence: "", recommendation: "yes" });
+  writeFileSync(join(playDir(t.f, ref), "requirements.json"), JSON.stringify(reqs));
+  expect(play.client).toBe("acme");
+  recordPrecedent(t.f, ref);
+  const keys = currentAnswers(t.f, "acme").map((a) => a.key);
+  expect(keys).not.toContain("routing.approver");
+  expect(keys).toContain("seeds.closed_won");
+});
+
+test("GREE-12 #9: gw client precedent lists entries and --forget removes one for good", async () => {
+  const ref = await waiting();
+  writeFileSync(join(playDir(t.f, ref), "requirements.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "research", "requirements.json")));
+  recordPrecedent(t.f, ref);
+  const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
+  const gw = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", main, ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const listed = gw("client", "precedent", "acme");
+  expect(listed.code).toBe(0);
+  expect(listed.out).toContain("seeds.closed_won");
+  expect(JSON.parse(gw("client", "precedent", "acme", "--json").out).precedent.map((a: { key: string }) => a.key)).toContain("seeds.closed_won");
+  const forgot = gw("client", "precedent", "acme", "--forget", "seeds.closed_won");
+  expect(forgot.code).toBe(0);
+  expect(forgot.out).toContain("Forgot seeds.closed_won");
+  expect(forgot.out).not.toContain("\tAudience");
+  expect(currentAnswers(t.f, "acme").map((a) => a.key)).not.toContain("seeds.closed_won");
+  expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");
+  expect(gw("client", "precedent", "acme", "--forget", "seeds.closed_won").err).toContain("has no precedent seeds.closed_won");
+  expect(() => forgetPrecedent(t.f, "acme", "nope")).toThrow("has no precedent nope");
+});
+
+test("gw answer: --standing needs a typed answer; default words are accepted by the CLI", async () => {
+  const ref = await waiting();
+  const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
+  const gw = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", main, ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const refText = `${ref.client}/${ref.id}`;
+  expect(gw("answer", refText, "Q1", "default", "--standing", "--no-run").code).toBe(2);
+  const typed = gw("answer", refText, "Q1", "US only", "--standing", "--no-run");
+  expect(typed.out).toContain("Recorded Q1 (standing");
+  expect(gw("answer", refText, "Q2", "skip", "--no-run").out).toContain("Recorded Q2 (its default)");
+  expect(gw("questions", refText).out).toContain("(standing)");
+});

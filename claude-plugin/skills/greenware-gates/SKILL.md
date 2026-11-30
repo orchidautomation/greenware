@@ -22,7 +22,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - each contract assertion, the cost estimate (per run and per month, data plus action credits), the prerequisites the engine will create, `golive.md` if present, and `needs-ruling.md` if present.
 
    Flag anything vague, unverified or expensive.
-3. **Gate B** (before publishing): read `verification.md`, `audit.md`, `snapshot.json` and `contract.json`. Summarize the verdict for each assertion. Call out every **unverified** or failed one plainly, and say that approving publishes exactly snapshot `<id>` (sequences are not launched).
+3. **Gate B** (before publishing): read `verification.md`, `audit.md`, `snapshot.json` and `contract.json`. Summarize the verdict for each assertion. Call out every **unverified** or failed one plainly, and say that approving publishes exactly snapshot `<id>` (sequences are not launched). Approving Gate B also records the verified requirements, and any answer the user marked standing, as client precedent for later plays (`gw client precedent <client>` lists it).
 4. Ask the user to approve or reject. Then run exactly one of:
    - `gw approve <client>/<play> --gate A|B --detach`
    - `gw approve <client>/<play> --gate A --waive-gold "<reason>" --detach`: when Gate A stops with "needs gold data" because a holdout named in the contract has no file under the client's `gold/`. Ask the user for the reason, in their words, and tell them a waiver leaves that assertion unverified; never invent one. In the twin demo the reason is "Twin demo has no holdouts". Importing the data (`gw client gold`) is the alternative.
