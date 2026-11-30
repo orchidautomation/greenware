@@ -1,0 +1,27 @@
+blueprints/crm-hygiene/blueprint.md
+  s_c6acd1274284c2::t_ca192ed0ac8de6 1-72
+blueprints/abm-ad-sync/blueprint.md
+  s_c6acd1274284c2::t_7e0a7995548967 1-66
+blueprints/tam-build/blueprint.md
+  s_c6acd1274284c2::t_2743623a16399d 1-73
+blueprints/meeting-prep/blueprint.md
+  s_c6acd1274284c2::t_b181e6b19a91a1 1-68
+blueprints/reply-handling/blueprint.md
+  s_c6acd1274284c2::t_ab82ab7411287f 1-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "88b8ae35b1c1851f9fcdca1290f7e3aad5f910f5",
+  "prompts": {},
+  "sessions": {
+    "s_c6acd1274284c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ab3b57a8-9e9c-4408-bc31-cd1977162500",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
