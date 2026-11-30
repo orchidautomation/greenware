@@ -69,8 +69,13 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         const fix = await r.question("right? (enter = yes, or type what's wrong) › ");
         if (fix === null) return 0;
         if (fix.trim()) {
-          correctReading(f, play, fix.trim());
-          console.log(dim("Recorded: Decompose reads the idea again with your correction, then Clarify asks what is still open."));
+          try {
+            correctReading(f, play, fix.trim());
+            console.log(dim("Recorded: Decompose reads the idea again with your correction, then Clarify asks what is still open."));
+          } catch (e) {
+            if (!(e instanceof FactoryError)) throw e;
+            console.log(e.message);
+          }
           continue;
         }
       }
@@ -83,8 +88,21 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
         if (a.toLowerCase() === "s") continue;
-        answerQuestion(f, play, q.id, a ? a : null);
-        answered++;
+        // The popup can sit open while the maestro, gw answer or another popup records answers and the play
+        // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
+        const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
+        if (now && now.status !== "open") {
+          console.log(dim(`${q.id} was answered meanwhile (${now.answer ?? now.status}); left as it is.`));
+          continue;
+        }
+        try {
+          answerQuestion(f, play, q.id, a ? a : null);
+          answered++;
+        } catch (e) {
+          if (!(e instanceof FactoryError)) throw e;
+          console.log(e.message);
+          break; // this play has moved on; its other questions are no longer asked here
+        }
       }
     }
   } finally {
