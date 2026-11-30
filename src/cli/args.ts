@@ -88,6 +88,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   board: { boolean: ["plain"], positionals: [] },
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
   models: { boolean: ["json"], positionals: [] },
+  blueprints: { boolean: ["json"], positionals: [] },
   // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 

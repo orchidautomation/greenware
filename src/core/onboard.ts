@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { clayx, clayxReads } from "../clay/clayx.ts";
 import { runClaude } from "../runner/headless.ts";
-import { BLUEPRINTS_DIR, KNOWLEDGE_DIR, listBlueprints, renderTemplate } from "../runner/prompt.ts";
+import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext, StageRunResult } from "../runner/types.ts";
 import {
@@ -17,6 +17,7 @@ import {
   saveClient,
 } from "./factory.ts";
 import { agentSettings } from "./agents.ts";
+import { snapshotBlueprints } from "./blueprints.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
@@ -434,7 +435,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   // Hermetic context, like a play stage: the agent reads only its own folder.
   mkdirSync(contextDir, { recursive: true });
   cpSync(KNOWLEDGE_DIR, join(contextDir, "knowledge"), { recursive: true });
-  if (existsSync(BLUEPRINTS_DIR)) cpSync(BLUEPRINTS_DIR, join(contextDir, "blueprints"), { recursive: true });
+  const blueprints = snapshotBlueprints(f.root, join(contextDir, "blueprints"));
   const template = isTemplateContext(f, client);
   if (!template) cpSync(join(clientDir(f, clientId), "CLAUDE.md"), join(contextDir, "current-CLAUDE.md"));
 
@@ -447,7 +448,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
     factsDir,
     knowledgeDir: join(contextDir, "knowledge"),
     blueprintsDir: join(contextDir, "blueprints"),
-    blueprints: listBlueprints().join(", ") || "(none)",
+    blueprints: blueprints.map((b) => b.id).join(", ") || "(none)",
     currentContext: template
       ? "None: the client's CLAUDE.md is still the blank template."
       : `\`${join(contextDir, "current-CLAUDE.md")}\`: written or edited by a human. Every fact in it stands unless you have stronger, cited evidence; keep its **(confirm)** marks unless you resolved them.`,

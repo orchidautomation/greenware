@@ -1,7 +1,8 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
-import { BLUEPRINTS_DIR, KNOWLEDGE_DIR } from "../runner/prompt.ts";
+import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
+import { snapshotBlueprints } from "./blueprints.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
@@ -73,6 +74,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
       return entry.isDirectory() || (entry.isFile() && path.endsWith(".md"));
     },
   });
-  if (existsSync(BLUEPRINTS_DIR)) cpSync(BLUEPRINTS_DIR, dirs.blueprints, { recursive: true });
+  // The package's blueprints plus the factory's own (factory wins on an id); blueprints/index.json records which.
+  snapshotBlueprints(f.root, dirs.blueprints);
   return dirs;
 }
