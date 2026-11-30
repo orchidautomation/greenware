@@ -36,7 +36,7 @@ import {
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
-import { loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
+import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { signRecord } from "./integrity.ts";
@@ -257,10 +257,12 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     } catch (e) {
       counts = `live counts unavailable: ${(e as Error).message.slice(0, 120)}`;
     }
-    const { needsRuling: ruling, blocked, emptyCuts: empty = [] } = pendingRulings(f, moved);
+    const { needsRuling: ruling, blocked, unreadable, emptyCuts: empty = [] } = pendingRulings(f, moved);
     const reqs = loadRequirements(dir);
     const summary = reqs ? ` · requirements: ${requirementsSummary(reqs)}` : "";
-    const message = empty.length && !blocked.length && !ruling
+    const message = unreadable
+      ? `Gate A: requirements.json can't be read (${unreadable.slice(0, 120)}), so blocked requirements may be hidden: approve with --comment "<rulings>" naming each, or reject to replan${summary}`
+      : empty.length && !blocked.length && !ruling
       ? `Gate A: ${empty.length} audience cut${empty.length === 1 ? "" : "s"} with no records (${empty.map((c) => c.name).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
       : blocked.length
       ? `Gate A: ${blocked.length} blocked requirement${blocked.length === 1 ? "" : "s"} (${blocked.map((r) => r.key).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
@@ -340,7 +342,10 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
       return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
     }
   }
-  if (play.stage === "research") renderRequirementsFiles(dir);
+  if (play.stage === "research") {
+    renderRequirementsFiles(dir);
+    play = savePlay(f, { ...play, blockedAtResearch: blockedRequirements(dir).map((r) => r.key) });
+  }
   if (play.stage === "build") {
     const snap = snapshotOf(f, play);
     play = savePlay(f, {
@@ -663,6 +668,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   let errors: string[];
   try {
     errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    if (!errors.length && play.stage === "plan") {
+      if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
+      else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
+    }
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();

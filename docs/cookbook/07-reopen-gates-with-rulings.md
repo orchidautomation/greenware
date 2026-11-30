@@ -61,7 +61,7 @@ gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
   "artifactHash": "766c6eeb…", "mac": "1fce9036…" }
 ```
 
-Good rulings are short, numbered to match the questions, and testable: "1: seed AE. 2: threshold 65. 3: no competitor variant."
+Good rulings are short, numbered to match the questions, and testable: "1: seed AE. 2: threshold 65. 3: no competitor variant." A bare "ok", "yes" or "fine" is refused, for a ruling and for a waiver reason alike. Where your answer to a Clarify question contradicts a client standard, the requirement shows as blocked (with the conflict named) and the ruling is yours. A requirement that was blocked and isn't any more needs a ruling that names its key.
 
 ## 2. Fixes at Gate B
 

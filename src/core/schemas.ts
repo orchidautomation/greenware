@@ -80,6 +80,8 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean() }).optional(),
+  /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
+  blockedAtResearch: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
