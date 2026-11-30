@@ -164,7 +164,7 @@ for (const route of ROUTES) {
     writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
     const ref = createPlay(t.f, "acme", route.idea, { id: "native-01" });
     gw(route.kind, "run", "acme/native-01");
-    for (const gate of route.gates) gw(route.kind, "approve", "acme/native-01", "--gate", gate);
+    for (const gate of route.gates) gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Fixture holdout is unverified"] : []));
     expect(loadPlay(t.f, ref).status).toBe("done");
     const dir = playDir(t.f, ref);
     const read = (file: string) => (existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : null);
