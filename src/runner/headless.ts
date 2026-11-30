@@ -25,10 +25,18 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     ...STAGE_DISALLOWED_TOOLS,
     ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),
     ...engineOwned.map((p) => `Edit(${abs(p)})`),
+    // Claude Code reads its config and memory from the session's folder: an agent that wrote them would steer later stages.
+    ...[".claude/**", "CLAUDE.md", "CLAUDE.local.md"].map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
     `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];
 }
+
+/**
+ * Claude Code settings a stage agent loads: the user's own only. Project and local settings come from the session's
+ * working directory, which is the play folder the agent writes, so a stage could otherwise widen a later stage's rules.
+ */
+export const SETTING_SOURCES = ["--setting-sources", "user"];
 
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
@@ -47,6 +55,7 @@ export function claudeArgs(ctx: StageContext): string[] {
     ...(ctx.effort ? ["--effort", ctx.effort] : []),
     "--permission-mode",
     "dontAsk",
+    ...SETTING_SOURCES,
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",
