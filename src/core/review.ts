@@ -7,6 +7,8 @@ import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
+import { loadQuestions } from "./questions.ts";
+import { humanAnswered } from "./requirements.ts";
 import { loadPrereqs } from "./setup.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -72,6 +74,42 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** Where approving lands: the Clay mode and workspace this play runs against, which an approval is bound to. */
+/** Lower case, punctuation as spaces, runs of space collapsed: "US + UK, 100-500" and "us + uk 100 500" compare equal. */
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+]+/gu, " ").trim();
+
+/**
+ * Each answer the person typed, next to the spec.md Assumptions line that cites it. The validator only checks the
+ * spec names the question, so a spec can cite Q1 and still state the default the person overrode; the person checks
+ * the two side by side, and a line that doesn't repeat their answer is flagged. The spec line is the agent's claim,
+ * shown as such.
+ */
+function answerLines(f: Factory, play: PlayState): ReviewLine[] {
+  let answers;
+  try {
+    answers = (loadQuestions(f, play)?.questions ?? []).filter(humanAnswered);
+  } catch {
+    return [];
+  }
+  if (!answers.length) return [];
+  const specPath = join(playDir(f, play), "spec.md");
+  const spec = existsSync(specPath) ? readFileSync(specPath, "utf8").split("\n") : [];
+  const at = spec.findIndex((l) => l.trim() === "## Assumptions");
+  const end = spec.findIndex((l, i) => i > at && /^## /.test(l));
+  const assumptions = at < 0 ? [] : spec.slice(at + 1, end < 0 ? undefined : end);
+  const lines: ReviewLine[] = [{ text: "Your answers, and how spec.md says it applies them:", tone: "heading" }];
+  for (const q of answers) {
+    const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
+    const said = q.answer!.trim();
+    lines.push({ text: `  ${q.id} you: ${cut(said)}` });
+    if (!cites.length) lines.push({ text: "     spec.md: doesn't cite it", tone: "bad" });
+    for (const c of cites) {
+      const repeats = words(c).includes(words(said));
+      lines.push({ text: `     spec.md: ${cut(c)}${repeats ? "" : "  (doesn't repeat your answer: check it applies it)"}`, tone: repeats ? "dim" : "warn" });
+    }
+  }
+  return lines;
+}
+
 export function clayTarget(f: Factory, play: PlayState): string {
   const client = loadClient(f, play.client);
   const where = client.clayWorkspaceId ? `workspace ${client.clayWorkspaceId}${client.clayWorkspaceName ? ` ("${client.clayWorkspaceName}")` : ""}${client.clayWorkspaceConfirmed ? "" : " (not confirmed by a person)"}` : "no workspace pinned";
@@ -83,7 +121,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^fan-out:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
-    return [target, ...cost, ...gateACreates(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return [target, ...cost, ...answerLines(f, play), ...gateACreates(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
   }
   const report = gateBReport(f, play);
   return [target, ...cost, ...gateBLines(report)];
