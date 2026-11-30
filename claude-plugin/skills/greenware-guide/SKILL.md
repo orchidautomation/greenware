@@ -23,7 +23,7 @@ When you start Greenware work in a session, run `gw version --check --json` once
 3. `gw client standards <id> --accept` adopts the proposed standards after the user reviews them. These are always-on rules: what a customer is (including sub-brands), who's off-limits, default personas, ICP, the sequencer, the budget.
 4. Golden records: real companies every play must handle right. `gw client standard <id> customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"`.
 5. Decisions, one line each: `gw client decide <id> outreach.sequencer instantly`, plus `budget.credits`, `slack.connection` and `workflow.read_back`.
-6. Optional holdouts for backtests: save the cut as a `[GREENWARE]` audience, then `gw client gold <id> <name> --audience <id>`.
+6. Optional holdouts for backtests: save the cut as a `[GREENWARE]` audience, then `gw client gold <id> <name> --audience <id>`. On a Clay plan without Audiences (`gw client status` says so), use a CRM CSV: `gw client gold <id> <name> --csv <file>`; suppression lists are saved by the user in their own terminal with `gw client suppression <id> <name> --csv <file>`.
 Repeat `gw client status <id>` until it says **ready for plays**. Never edit CLAUDE.md for the user: engine state lives in workspace.json, resources.json, decisions and standards.
 
 ## 2. After a client call: the raw ask
