@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
+import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
@@ -216,6 +217,18 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const tableNote = tables.length ? `; the plan asks to use ${tables.map((u) => `${u} (${u.startsWith("source:") ? "reads its rows" : "a CSV they import by hand"})`).join(", ")}: ask the user about each exact use, and put only the ones they approve in --allow-table` : "";
         const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
+        // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
+        // the waivers or rulings: lead with the replan instead of a command that can only be refused.
+        const missing = missingAudiences(loadCutCounts(playDir(f, play)));
+        if (missing.length) {
+          return {
+            action: "reject_gate",
+            command: reject.command,
+            needsHuman: true,
+            reason: `plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace, so approving is refused: ask the user which saved audience to use instead and reject with their words so Plan replans (if they restore it in Clay instead, approving re-reads the counts)`,
+            review,
+          };
+        }
         if (hasPendingRulings(pending)) {
           const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {

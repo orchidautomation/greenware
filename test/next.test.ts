@@ -49,6 +49,22 @@ test("missing suppression lists are the user's to supply", () => {
   expect(n.reason).toContain("in their own terminal");
 });
 
+test("Gate A leads with a replan when the plan reuses an audience Clay doesn't have: approving it is refused", () => {
+  const a = play("gate_a", "gate", "Gate A");
+  writeFileSync(join(playDir(t!.f, a), "plan.md"), "# Plan\n");
+  const missing = { name: "audseg_closedwon45d", origin: "existing", entityType: null, role: "source", expected: "~40 seeds", dsl: null, ast: null, error: "clay audiences get audseg_closedwon45d failed (exit 6)", missing: true };
+  writeFileSync(join(playDir(t!.f, a), "audience-counts.json"), JSON.stringify({ at: new Date().toISOString(), cuts: [missing] }));
+  const n = nextStep(t!.f, loadPlay(t!.f, a));
+  expect(n).toMatchObject({ action: "reject_gate", command: `gw reject acme/${a.id} --gate A --comment "<their words>"`, needsHuman: true, review: ["plan.md"] });
+  expect(n.reason).toContain("audseg_closedwon45d");
+  expect(n.reason).toContain("approving is refused");
+  expect(n.alternatives ?? []).toEqual([]);
+
+  // Once the counts find it (the audience was restored, or the replan picked one that exists), approval leads again.
+  writeFileSync(join(playDir(t!.f, a), "audience-counts.json"), JSON.stringify({ at: new Date().toISOString(), cuts: [{ ...missing, entityType: "companies", dsl: 40, error: undefined, missing: undefined }] }));
+  expect(nextStep(t!.f, loadPlay(t!.f, a))).toMatchObject({ action: "approve_gate" });
+});
+
 test("gates are the user's decision: review files, approve or reject; rulings go in --comment", () => {
   const a = play("gate_a", "gate", "Gate A");
   writeFileSync(join(playDir(t!.f, a), "plan.md"), "# Plan\n");
