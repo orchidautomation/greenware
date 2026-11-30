@@ -4,6 +4,7 @@ import { ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
+import { snapshotVersion } from "./blueprints.ts";
 import { prepareStageContext } from "./context.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
@@ -400,7 +401,9 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
   if (play.stage === "decompose") {
     const b = readJson(join(dir, "breakdown.json"), Breakdown);
-    play = savePlay(f, { ...play, blueprint: b.blueprint, deliverable: b.requestType });
+    // The version Decompose matched, from its own snapshot: the snapshot is rebuilt for every stage, so this is the only moment it is known.
+    const version = b.blueprint ? snapshotVersion(join(dir, ".greenware", "context", "blueprints"), b.blueprint) : null;
+    play = savePlay(f, { ...play, blueprint: b.blueprint, blueprintVersion: version ?? undefined, deliverable: b.requestType });
   }
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
