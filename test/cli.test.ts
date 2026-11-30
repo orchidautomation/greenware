@@ -490,6 +490,24 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   expect(missing.err).toContain("Missing --gate");
 }, 60_000);
 
+test("an empty flag value is a usage error that writes nothing (--workspace-id \"\" used to pin workspace \"\")", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+  const blank = gw("client", "add", "acme", "--workspace-id", "");
+  expect(blank.code).toBe(2);
+  expect(oneLine(blank.err)).toBe("gw: --workspace-id needs a value, got an empty one (gw client add)");
+  expect(existsSync(join(root, "clients", "acme"))).toBe(false);
+  expect(gw("client", "add", "acme", "--workspace-id", "ws_demo").code).toBe(0);
+  expect(gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "p-01").code).toBe(0);
+  const ref = "acme/p-01";
+  gw("answer", ref, "--defaults");
+  // An empty waiver reason at Gate A used to say it "applies only to approval at Gate A".
+  const waiver = gw("approve", ref, "--gate", "A", "--waive-gold", "  ", "--no-run", "--json");
+  expect(waiver.code).toBe(2);
+  expect(JSON.parse(waiver.out).error).toEqual({ code: "usage", message: "--waive-gold needs a value, got an empty one (gw approve)" });
+  expect(gw("show", ref).out).toContain("Gate A · gate");
+}, 60_000);
+
 test("gw answer: -- for dash-leading text, -n kept inside free text, --defaults refuses a question id", () => {
   const ref = twinPlay();
   const both = gw("answer", ref, "Q1", "--defaults");
