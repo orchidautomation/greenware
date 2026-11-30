@@ -319,10 +319,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
-  // What this play verified or heard from the client becomes precedent for the client's next plays.
+  // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
+  // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
   let precedentNote = "";
-  if (state.deliverable === "workflow" && d.gate === "A" && d.decision === "approved") {
+  if (state.deliverable === "workflow" && d.gate === "B" && d.decision === "approved") {
     try {
       const { skipped } = recordPrecedent(f, ref);
       if (skipped.length) precedentNote = ` · skipped unreadable precedent lines: ${skipped.join(", ")}`;

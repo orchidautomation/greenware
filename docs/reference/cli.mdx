@@ -246,6 +246,14 @@ gw client decisions <id>
 
 The decisions in force.
 
+### gw client precedent
+
+```bash
+gw client precedent <id> [--forget <key>]... [--json]
+```
+
+Lists what earlier plays established for the client (`clients/<id>/answers.md`, from `answers.jsonl`): one line per key with its answer, source and play. Gate B approval records a play's verified requirements and the answers you marked `--standing`; nothing else becomes precedent. `--forget <key>` removes every recorded line for that key and re-renders `answers.md`; it is refused for a key that isn't recorded. `--json`: `{client, precedent:[{key, answer, source, evidence, play, at}], skipped}`.
+
 ### gw client gold
 
 ```bash
@@ -336,13 +344,13 @@ How the agent read your idea, and every question with its priority, status, defa
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> "<answer>" [--no-run | --detach]
-gw answer <client>/<play> <Qn> -              # take the default
+gw answer <client>/<play> <Qn> "<answer>" [--standing] [--no-run | --detach]
+gw answer <client>/<play> <Qn> -              # take the default ("default" and "skip" do too)
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading "<what it should be>"
 ```
 
-Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
+Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default` and `skip` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
 ### gw approve
 
