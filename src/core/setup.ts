@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { loadResources } from "../clay/resources.ts";
-import { assessFieldBudget, fieldKey } from "./field-budget.ts";
+import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
@@ -115,6 +115,8 @@ export function applySetup(
     idOwners.set(id, key);
   };
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
+  const shared = sharedFilterErrors(prereqs, refString(ref));
+  if (shared.length) throw new FactoryError(`${shared.join(" ")} Reject and replan. No prerequisites were created.`);
   const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
     if (typeof a.filter !== "string") return null;
     const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;

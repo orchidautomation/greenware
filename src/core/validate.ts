@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
-import { planFieldBudget } from "./field-budget.ts";
+import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
@@ -350,9 +350,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       checkFunctionReuse(dir, errors);
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
       if (prereqs?.fields.length) {
         try {
-          const { fresh, total } = planFieldBudget(dir, prereqs.fields, play);
+          const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
+          for (const c of clashes) errors.push(`prereqs.json: field data type clash: ${c}. Reuse it with its existing type, or pick another name.`);
           if (fresh.length && total.length > config.maxNewFieldsPerPlay && !prereqs.fieldBudgetRequest) {
             errors.push(`prereqs.json: field budget ${total.length}/${config.maxNewFieldsPerPlay} (${fresh.length} proposed new: ${fresh.join(", ")}). Reuse fields, or explain the exception in fieldBudgetRequest for a human Gate A waiver.`);
           }
