@@ -44,6 +44,13 @@ export class ScriptedRunner implements Runner {
       const r = Bun.spawnSync([process.execPath, script], { cwd: ctx.dir, env: { ...process.env, ...ctx.env }, stdout: "pipe", stderr: "pipe" });
       if (r.exitCode !== 0) return { ok: false, error: `scripted ${ctx.stage} script failed: ${stderrTail(r.stderr.toString())}` };
     }
+    // A recorded contract names the play it was recorded for; an agent writes the play it is running.
+    const contractFile = join(ctx.dir, "contract.json");
+    if (existsSync(contractFile)) {
+      const contract = JSON.parse(readFileSync(contractFile, "utf8")) as { play?: string };
+      const play = `${ctx.play.client}/${ctx.play.id}`;
+      if (contract.play !== play) writeFileSync(contractFile, JSON.stringify({ ...contract, play }, null, 2) + "\n");
+    }
     ctx.onEvent?.("agent.result", { ok: true, scripted: true });
     return { ok: true, sessionId: `scripted-${ctx.stage}-${ctx.attempt}` };
   }

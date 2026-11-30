@@ -44,6 +44,7 @@ import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { checkSegmentCount } from "./segments.ts";
+import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
@@ -249,10 +250,19 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.`);
     }
     const dir = playDir(f, moved);
-    const { needsRuling: ruling, blocked } = pendingRulings(f, moved);
+    let counts = "";
+    try {
+      const cuts = previewCuts(f, moved);
+      counts = cuts.length ? `live counts: ${cuts.map(cutLine).join("; ")}` : "";
+    } catch (e) {
+      counts = `live counts unavailable: ${(e as Error).message.slice(0, 120)}`;
+    }
+    const { needsRuling: ruling, blocked, emptyCuts: empty = [] } = pendingRulings(f, moved);
     const reqs = loadRequirements(dir);
     const summary = reqs ? ` · requirements: ${requirementsSummary(reqs)}` : "";
-    const message = blocked.length
+    const message = empty.length && !blocked.length && !ruling
+      ? `Gate A: ${empty.length} audience cut${empty.length === 1 ? "" : "s"} with no records (${empty.map((c) => c.name).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
+      : blocked.length
       ? `Gate A: ${blocked.length} blocked requirement${blocked.length === 1 ? "" : "s"} (${blocked.map((r) => r.key).join(", ")}): approve with --comment "<rulings>" or reject${summary}`
       : ruling
         ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
@@ -263,6 +273,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
     const notes = [
       message,
+      counts,
       assumed && `${assumed} assumed answer${assumed === 1 ? "" : "s"} to check (gw show ${refString(moved)})`,
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,

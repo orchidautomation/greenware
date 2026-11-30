@@ -3,7 +3,7 @@
 Produce the smallest set of questions that blocks a good plan, and answer everything else yourself.
 
 1. Read `breakdown.md`, the client `CLAUDE.md`, the matched blueprint's intake questions, and the question bank in `02-practitioner-patterns.md` §4.4 and `04-factory-method.md` (the CLARIFY question bank and its stop rule).
-2. For every unknown, try to answer it yourself first, in this order: client `CLAUDE.md` and client files → Clay (read-only: `gw clay knowledge-hub business-context get`, `gw clay audiences list`, `gw clay audiences fields list --entity-type companies`, `gw clay workflows actions search "<capability>" --limit 10`) → the blueprint's defaults. Record those as `source: "auto"`, `status: "answered"`, `answeredBy: "agent"`, with the answer and where it came from.
+2. Every unknown in `breakdown.json` (U1, U2, … by position) must end up with a question: write its id in the `"unknowns"` list of the question that asks, answers or assumes it. The validator rejects an unknown no question names. For each unknown, try to answer it yourself first, in this order: client `CLAUDE.md` and client files → Clay (read-only: `gw clay knowledge-hub business-context get`, `gw clay audiences list`, `gw clay audiences fields list --entity-type companies`, `gw clay workflows actions search "<capability>" --limit 10`) → the blueprint's defaults. Record those as `source: "auto"`, `status: "answered"`, `answeredBy: "agent"`, with the answer and where it came from.
 3. Ask a human **only** when the answer would change the graph, a contract assertion, a destination, or the budget band. Order them P0 (blocks the plan), P1 (blocks the build), P2 (has a safe default).
    - **Ask every P0** you couldn't answer from client context or Clay, however many there are. Never assume a P0: the validator rejects a P0 written as `assumed`.
    - Ask at most **{{maxQuestions}}** P1/P2 questions. Assume the rest with their defaults: `source: "auto"`, `status: "assumed"`, `answer` set to the default, `answeredBy: "default"`. The person sees every assumed answer at Gate A and can change it there.
@@ -21,7 +21,8 @@ Produce the smallest set of questions that blocks a good plan, and answer everyt
       "default": "Account.OwnerId",
       "source": "human",
       "priority": "P0",
-      "status": "open"
+      "status": "open",
+      "unknowns": ["U1"]
     },
     {
       "id": "Q2",
@@ -42,11 +43,12 @@ Produce the smallest set of questions that blocks a good plan, and answer everyt
       "source": "auto",
       "priority": "P2",
       "status": "assumed",
+      "unknowns": ["U2"],
       "answer": "Use Clay's normalized company name",
       "answeredBy": "default"
     }
   ]
 }
 ```
-A new human question has `"status": "open"` and no answer; only the person answers it. Auto questions must be answered or assumed. Ids are `Q1`, `Q2`, and so on, unique.
+A new human question has `"status": "open"` and no answer; only the person answers it. Auto questions must be answered or assumed. Ids are `Q1`, `Q2`, and so on, unique. `unknowns` is optional on a question that settles no Decompose unknown.
 If nothing truly blocks the plan, write zero open human questions. That's a good outcome.

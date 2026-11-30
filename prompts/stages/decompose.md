@@ -12,7 +12,7 @@ Turn the raw idea into a structured breakdown and match it to a blueprint. Do no
    - `## Decisions`: every judgment or rule the workflow makes (qualify, score, route, dedupe), each marked rule or AI.
    - `## Outputs`: what each run produces.
    - `## Destinations`: where results land (Audiences, CRM, sequencer, Slack, rep task). For an existing Clay table, write exactly `Existing Clay table t_ID (manual import)` using its real ID in both artifacts. This plans an export for a human, not a row write; never invent an ID or create a table. Without Audiences, also name `Run export: deliverables/results.csv`; never leave the destination "unresolved".
-   - `## Unknowns`: what you'd need to know to plan it. Clarify turns these into questions.
+   - `## Unknowns`: what you'd need to know to plan it, one numbered line each (`- U1: …`, `- U2: …`). Every unknown is settled downstream: Clarify gives each a question, and a segment, search, function or routine spec settles it under `## Assumptions`. Write `None.` when there are none.
    - `## Blueprint match`: the blueprint id, confidence, and why. Name the closest alternative and why it lost.
 5. Write `breakdown.json`:
 ```json
@@ -26,4 +26,4 @@ Turn the raw idea into a structured breakdown and match it to a blueprint. Do no
   "unknowns": ["..."]
 }
 ```
-`blueprint` is the blueprint folder id, or `null` if nothing fits (the planner then designs from first principles).
+`blueprint` is exactly one of these blueprint folder ids: {{blueprints}}; or `null` if nothing fits (the planner then designs from first principles). Any other id fails validation. `unknowns` repeats the `## Unknowns` list in the same order: it is cited by position as U1, U2, ….
