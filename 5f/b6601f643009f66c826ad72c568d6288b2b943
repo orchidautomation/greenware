@@ -1,0 +1,22 @@
+test/next.test.ts
+  s_d8e4e1e973f065::t_61c54fafc99f51 52-67
+src/core/next.ts
+  s_d8e4e1e973f065::t_cebe79798f975f 5,220-227,229-231
+  ai_agent 228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5fb6601f643009f66c826ad72c568d6288b2b943",
+  "prompts": {},
+  "sessions": {
+    "s_d8e4e1e973f065": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "05adea6a-be64-454a-93a9-e6964901405c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
