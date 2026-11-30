@@ -70,3 +70,19 @@ test("holdouts from a CRM CSV when the plan has no Audiences: one line per row, 
   expect(existsSync(join(clientDir(t.f, "acme"), "gold", "closed_won.source.json"))).toBe(true);
   expect(() => importGoldCsv(t.f, "acme", "Bad Name", r.path)).toThrow(/lowercase/);
 });
+
+test("messy CRM cells still suppress their customers: several domains in one cell, a trailing dot, any scheme; the handler agrees", () => {
+  t = tempFactory();
+  const file = csv("crm.csv", '\uFEFFAccount Name,Website\r\nGlobex,globex.com.\r\nInitech,"initech.io, initech.com"\r\nUmbrella,ftp://umbrella.com\r\nNo site,\r\nBad,see notes\r\n');
+  const list = readSuppressionCsv("customers", file);
+  expect(list).toMatchObject({ kind: "domain", values: ["globex.com", "initech.com", "initech.io", "umbrella.com"], skipped: 2 });
+  // The person confirming the list sees what it leaves out, not just a count.
+  expect(list.skippedExamples).toEqual(["(empty)", "see notes"]);
+  const emails = readSuppressionCsv("dnc", csv("dnc.csv", "Email\njane@acme.com; Bob@Beta.io\n"));
+  expect(emails.values).toEqual(["bob@beta.io", "jane@acme.com"]);
+  const code = readFileSync(saveSuppressionList(t.f, "acme", list, "sam").code, "utf8");
+  const harness = `${code}\nclass C:\n    def __init__(s, v): s.v = v\n    def get_input(s, k): return s.v\nimport json\nprint(json.dumps([handler(C(v))["suppressed"] for v in ["Globex.com.", "initech.com", "ftp://umbrella.com/x", "hooli.com"]]))\n`;
+  const py = Bun.spawnSync(["python3", "-I", "-c", harness]);
+  expect(py.exitCode).toBe(0);
+  expect(JSON.parse(py.stdout.toString())).toEqual([true, true, true, false]);
+});

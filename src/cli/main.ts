@@ -952,7 +952,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     if (p.bool("yes") && !process.stdin.isTTY) throw new UsageError(yesNeedsTerminal(`gw client suppression ${cid} ${p.positional[1]} --csv <file>`));
     const list = readSuppressionCsv(p.positional[1], need(p.str("csv"), "--csv <file>"), { column: p.str("column") });
-    console.log(`${list.values.length} ${list.kind}s from ${list.source}${list.skipped ? ` (${list.skipped} ${list.skipped === 1 ? "row has" : "rows have"} no usable ${list.kind}, skipped)` : ""}, e.g. ${list.values.slice(0, 3).join(", ")}`);
+    console.log(`${list.values.length} ${list.kind}s from ${list.source}${list.skipped ? ` (${list.skipped} ${list.skipped === 1 ? "row has" : "rows have"} no usable ${list.kind}, skipped: ${(list.skippedExamples ?? []).map((x) => JSON.stringify(x)).join(", ")}${list.skipped > (list.skippedExamples?.length ?? 0) ? ", …" : ""})` : ""}, e.g. ${list.values.slice(0, 3).join(", ")}`);
     // A person confirms what every play will exclude, at the terminal.
     let ok = p.bool("yes");
     if (!ok && process.stdin.isTTY) {
