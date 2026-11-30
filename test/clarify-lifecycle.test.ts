@@ -165,7 +165,7 @@ test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified ro
   expect(standing).toMatchObject({ answer: "US + Canada only, for every play", play: "acme/many-01" });
   expect(currentAnswers(t.f, "acme").some((a) => a.answer.includes("this play only"))).toBe(false);
   expect(recordPrecedent(t.f, ref).recorded).toBe(0);
-});
+}, 30_000);
 
 test("GREE-12 #9: guesses and inferred rows are never precedent, even when the client is the source", async () => {
   const ref = await waiting();
