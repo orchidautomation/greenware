@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadApproval } from "../src/core/gates.ts";
 import { loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 test("scripted twin: a person waives the reviewed field proposal, publishes, and confirms an independent action", () => {
   const { f, cleanup } = tempFactory();

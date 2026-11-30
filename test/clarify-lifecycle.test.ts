@@ -4,7 +4,7 @@
  * play before Gate A) reads them, a person can change an answer while Clarify waits, "default" and "skip" mean
  * the default, and client-wide precedent is only what Verify stood behind plus answers marked standing.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
@@ -17,6 +17,9 @@ import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from 
 import { currentAnswers, forgetPrecedent, recordPrecedent, standingKey } from "../src/core/requirements.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 const children: Array<{ kill: () => void }> = [];

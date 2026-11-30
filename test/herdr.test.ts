@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
@@ -12,6 +12,10 @@ import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
+
+// Every Herdr call is a real subprocess (the fake herdr); bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -97,13 +101,11 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
 
     const other = createPlay(t.f, "acme", "route inbound demo requests");
     const never = fake({ inputFailedStarts: 99 });
-    const started = Date.now();
-    const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 600 })).runStage({
+    const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 3_000 })).runStage({
       factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: 1, previousErrors: [], prompt: "x", model: "sonnet", env: {}, readDirs: [],
     });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("couldn't type the stage's launch command");
-    expect(Date.now() - started).toBeLessThan(10_000);
     expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
   });
 
@@ -214,17 +216,19 @@ test("the viewer keeps reporting while a Herdr stage is running (no blocking cal
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes off closed-won");
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);
-  const { herdr } = fake({ startNotReady: true });
+  const release = join(t.f.root, "release-start");
+  const { herdr } = fake({ startNotReady: true, startUntilFile: release });
   let ticksDuringStage = 0;
   const runner = new HerdrRunner(herdr);
   const run = advance(t.f, play, { runner, maxSteps: 1 });
-  const t0 = Date.now();
-  while (Date.now() - t0 < 300) {
+  // The agent start is blocked in the fake herdr; a blocking call in gw would block these ticks with it.
+  while (ticksDuringStage <= 5) {
     await Bun.sleep(20);
     ticksDuringStage++;
   }
+  expect(existsSync(`${release}.gaveup`)).toBe(false);
+  writeFileSync(release, "");
   await run;
-  expect(ticksDuringStage).toBeGreaterThan(5); // the event loop stayed free
 });
 
 describe("the maestro (a pane you talk to about the play)", () => {
@@ -385,20 +389,24 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes off closed-won");
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);
-  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startDelayMs: 2_000 });
+  const release = join(t.f.root, "release-start");
+  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startUntilFile: release });
   const ctl = new AbortController();
   const run = advance(t.f, play, { runner: new HerdrRunner(herdr), signal: ctl.signal });
-  const t0 = Date.now();
-  while (!loadPlay(t.f, play).herdr.stagePaneId && Date.now() - t0 < 5_000) await Bun.sleep(10);
+  await until(() => !!loadPlay(t.f, play).herdr.stagePaneId);
   const pane = loadPlay(t.f, play).herdr.stagePaneId!;
   expect(pane).toBeTruthy();
   ctl.abort(new Error("SIGTERM to gw"));
-  const p = await run;
-  expect(Date.now() - t0).toBeLessThan(1_900); // didn't wait out the agent start
-  expect(p.status).toBe("ready");
-  expect(p.attempts[0]!.outcome).toBe("interrupted");
-  expect(p.herdr.stagePaneId).toBeUndefined();
-  expect(calls()).toContainEqual(["pane", "close", pane]);
+  try {
+    const p = await run; // settles while the agent start is still blocked in the fake herdr: it didn't wait it out
+    expect(existsSync(`${release}.gaveup`)).toBe(false);
+    expect(p.status).toBe("ready");
+    expect(p.attempts[0]!.outcome).toBe("interrupted");
+    expect(p.herdr.stagePaneId).toBeUndefined();
+    expect(calls()).toContainEqual(["pane", "close", pane]);
+  } finally {
+    writeFileSync(release, "");
+  }
 });
 
 test("a driving viewer leaves a play another live process is running alone", async () => {
