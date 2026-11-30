@@ -157,7 +157,7 @@ gw client add acme --domain acme.com --workspace-id ws_demo    # twin
 gw client login <id> [--workspace <id>] [--yes]
 ```
 
-Signs the client in to Clay in its own login and pins the workspace. `--workspace` picks one of several signed-in workspaces; `--yes` pins one whose name doesn't look like the client's without asking. See [Onboarding](/guides/onboarding#2-sign-in-to-clay-and-pin-the-workspace).
+Signs the client in to Clay in its own login and pins the workspace. `--workspace` picks one of several signed-in workspaces; at a terminal, `--yes` pins one whose name doesn't look like the client's without asking; it is refused without a terminal, so an agent can't confirm a workspace for you. See [Onboarding](/guides/onboarding#2-sign-in-to-clay-and-pin-the-workspace).
 
 ### gw client pin
 
@@ -165,7 +165,7 @@ Signs the client in to Clay in its own login and pins the workspace. `--workspac
 gw client pin <id>
 ```
 
-Pins the workspace the client's Clay login resolves to now.
+Pins the workspace the client's Clay login resolves to now. It refuses one whose name doesn't look like the client's until a person has confirmed it with `gw client login`.
 
 ### gw client research
 
@@ -260,7 +260,7 @@ gw client suppression <id>                                          # list saved
 gw client suppression <id> <name> --csv <file> [--column <c>] [--yes]
 ```
 
-Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal, or with `--yes`. Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
 
 ### gw client list
 
@@ -480,6 +480,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds) |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
+| `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
 | `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |

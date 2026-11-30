@@ -584,8 +584,18 @@ test("client usage comes from the help text; empty and unconfirmed results say s
   writeFileSync(csv, "domain\na.com\n");
   const unsaved = gw("client", "suppression", "acme", "customers", "--csv", csv);
   expect(unsaved.code).toBe(1);
-  expect(unsaved.err).toBe("gw: Not saved: confirm with --yes.\n");
+  expect(unsaved.err).toBe(`gw: Not saved: a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression acme customers --csv ${csv}\n`);
   expect(unsaved.out).not.toContain("Not saved");
+  // --yes stands in for a person at a keyboard: an agent's shell has none, so it is refused and nothing is saved.
+  const forced = gw("client", "suppression", "acme", "customers", "--csv", csv, "--yes");
+  expect(forced.code).toBe(2);
+  expect(forced.err).toContain("--yes needs a terminal");
+  expect(forced.err).toContain("\n  gw client suppression acme customers --csv <file>");
+  expect(existsSync(join(root, "clients", "acme", "suppression"))).toBe(false);
+  const login = gw("client", "login", "acme", "--yes");
+  expect(login.code).toBe(2);
+  expect(login.err).toContain("--yes needs a terminal");
+  expect(login.err).toContain("\n  gw client login acme");
 }, 60_000);
 
 test("terminal-only commands refuse without a terminal instead of hanging an agent", () => {
