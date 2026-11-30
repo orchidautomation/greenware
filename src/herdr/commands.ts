@@ -141,8 +141,9 @@ export async function herdrCommand(f: Factory, sub: string, args: string[]): Pro
       const source = process.env.HERDR_PLUGIN_ID ? `plugin:${process.env.HERDR_PLUGIN_ID}` : "greenware";
       console.log(await setFactoryView(f, source));
       // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening
-      // Herdr is all it takes to see and drive your plays.
-      if (h.available()) {
+      // Herdr is all it takes to see and drive your plays. A play tab drives its play, so only a factory that
+      // runs on Herdr gets them (as with `gw herdr open`); any other factory drives its plays itself.
+      if (usingHerdr(f) && h.available()) {
         for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired")) {
           try {
             ensurePlayTab(f, h, p);
