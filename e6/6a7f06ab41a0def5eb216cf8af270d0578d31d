@@ -1,0 +1,26 @@
+src/cli/claycli.ts
+  s_2c04877753cf6b::t_3cdf18ba0fae10 5
+  s_2c04877753cf6b::t_fca922916c0ca1 49
+src/clay/catalog.ts
+  s_2c04877753cf6b::t_fca922916c0ca1 6-15,18
+test/runtime-env.test.ts
+  s_2c04877753cf6b::t_5f328deb125f6a 222-235
+test/cli.test.ts
+  s_2c04877753cf6b::t_5f328deb125f6a 158-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e66a7f06ab41a0def5eb216cf8af270d0578d31d",
+  "prompts": {},
+  "sessions": {
+    "s_2c04877753cf6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e5165b4-1dc7-4cd5-b6dd-6e2f323c6879",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
