@@ -37,6 +37,14 @@ function checkHeadings(dir: string, file: string, errors: string[]): void {
   }
 }
 
+function readOptionalJson(path: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, errors: string[]): z.infer<S> | null {
   const path = join(dir, file);
   if (!existsSync(path)) {
@@ -500,7 +508,25 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const readme = existsSync(join(dir, "deliverables", "README.md")) ? readFileSync(join(dir, "deliverables", "README.md"), "utf8") : "";
       const change = readme.split(/^## How to change it\s*$/m)[1]?.split(/^## /m)[0];
       if (change !== undefined && !/unpublish/i.test(change)) errors.push('deliverables/README.md: "## How to change it" must say the old workflow has to be unpublished in Clay: a new play never replaces it');
-      if (!existsSync(join(dir, "deliverables", "workflow.mmd"))) errors.push("deliverables/workflow.mmd is missing");
+      const runbook = section(readme, "## Runbook");
+      const published = readOptionalJson(join(dir, "published.json"));
+      const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
+      if (workflowId && !runbook.includes(workflowId)) errors.push(`deliverables/README.md: "## Runbook" must name this workflow's ID (${workflowId}, from published.json), not a placeholder`);
+      const prereqs = readOptionalJson(join(dir, "prereqs.json"));
+      for (const use of Array.isArray(prereqs?.existingTables) ? prereqs.existingTables : []) {
+        const id = typeof use === "string" && use.startsWith("destination:") ? use.slice("destination:".length) : null;
+        if (id && !runbook.includes(id)) errors.push(`deliverables/README.md: "## Runbook" must give table destination ${id} and its export command (gw export <client>/<play> --table ${id})`);
+      }
+      const ops = existsSync(join(dir, "ops.md")) ? readFileSync(join(dir, "ops.md"), "utf8") : "";
+      for (const id of new Set(section(ops, "## Still live; unpublish in Clay").match(/\bwf_[A-Za-z0-9]+/g) ?? [])) {
+        if (!runbook.includes(id)) errors.push(`deliverables/README.md: "## Runbook" must list ${id}, which ops.md says is still live and a person has to unpublish in Clay`);
+      }
+      for (const line of readme.split("\n")) {
+        if (/\bgw clay\b/.test(line) && !/--client\s+\S/.test(line)) errors.push(`deliverables/README.md: every gw clay command names the client (gw clay --client <client> …), but this one doesn't: ${line.trim().slice(0, 100)}`);
+      }
+      const mmd = join(dir, "deliverables", "workflow.mmd");
+      if (!existsSync(mmd)) errors.push("deliverables/workflow.mmd is missing");
+      else if (!/^\s*(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b/m.test(readFileSync(mmd, "utf8").replace(/^\s*%%.*$/gm, ""))) errors.push("deliverables/workflow.mmd must be a Mermaid flowchart (start with flowchart LR or graph TD)");
       break;
     }
     default:

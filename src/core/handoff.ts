@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadApproval } from "./gates.ts";
+import { writeAtomic } from "./fsutil.ts";
+import type { Factory } from "./factory.ts";
+import { playDir, refString } from "./play.ts";
+import type { PlayState } from "./schemas.ts";
+
+/**
+ * ops.md for the routes that have no Document stage (segment, function, routine and one-off search): where the
+ * result lives, how to look at it, what it costs to touch, and how it goes away. Written by the engine from the
+ * records it already holds, never by an agent, once the route's last step is confirmed.
+ */
+
+function record(dir: string, file: string): Record<string, unknown> {
+  const body = JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown;
+  if (!body || typeof body !== "object") throw new Error(`${file} is not a JSON object`);
+  return body as Record<string, unknown>;
+}
+
+export function writeNativeOps(f: Factory, play: PlayState): void {
+  const dir = playDir(f, play);
+  const ref = refString(play);
+  const gw = `gw clay --client ${play.client}`;
+  const gateId = play.deliverable === "segment" || play.deliverable === "one_off_search" ? "A" : "B";
+  const gate = loadApproval(f, play, gateId);
+  const approved = `Approved at Gate ${gateId} by: ${gate?.by ?? "?"} at ${gate?.at ?? "?"}`;
+  const retire = `\`gw retire ${ref}\` previews the cleanup and \`gw retire ${ref} --confirm\` applies it.`;
+  let lines: string[];
+  if (play.deliverable === "segment") {
+    const saved = record(dir, "segment-saved.json");
+    lines = [
+      `- Saved audience: ${saved.name} (${saved.id}), ${saved.entityType}, ${saved.count} records when counted`,
+      `- ${approved}`,
+      "- Nothing else was written to Clay: no records changed and no workflow was built.",
+      "",
+      "## Check it",
+      "",
+      `- \`${gw} audiences get ${saved.id}\``,
+      "",
+      "## Who may depend on it",
+      "",
+      "A saved audience is shared: any workflow, signal or play in this workspace can read it, and its filter now decides who they act on. Tell the people who use it before anyone edits its filter in Clay.",
+      "",
+      "## Retire it",
+      "",
+      `${retire} The audience is archived unless another play of this client still uses it; then retire keeps it and says so.`,
+    ];
+  } else if (play.deliverable === "function" || play.deliverable === "routine") {
+    const out = record(dir, "published.json");
+    const routine = play.deliverable === "routine";
+    lines = [
+      `- Published function: ${out.functionName} (${out.functionId})`,
+      ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
+      `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). That source workflow was not published.`,
+      `- ${approved}`,
+      "",
+      "## Check it",
+      "",
+      `- \`${gw} workflows get ${out.functionId}\``,
+      ...(routine ? [`- \`${gw} routines get ${out.routineId}\``] : []),
+      "",
+      "## Run it",
+      "",
+      routine
+        ? "Start runs from the routine in Clay. Every run spends the credits of the steps inside it, and Greenware starts none for you."
+        : "Call the function from a workflow with a function-call node in Clay. Nothing runs it on its own, and each call spends the credits of the steps inside it.",
+      "",
+      "## Retire it",
+      "",
+      `The Clay CLI cannot remove a published function or a routine. ${retire} Retire lists them as still live; remove them in Clay if they should go.`,
+    ];
+  } else {
+    const out = record(dir, "published.json");
+    lines = [
+      `- Search: ${out.searchId}, ${out.count} records, stopped because ${out.stoppedBecause}`,
+      `- ${approved}; ran at ${out.ranAt}`,
+      "- Nothing was written to Clay. The records are in this play's folder only.",
+      "",
+      "## Results",
+      "",
+      "- `deliverables/results.json` (the records, the search id, the quota Clay reported and why the run stopped)",
+      "- `deliverables/results.csv`",
+      "",
+      "## Run it again",
+      "",
+      "A search that paged is never repeated automatically: every record counts against the workspace's results quota. Start a new play to pull a fresh list.",
+      "",
+      "## Retire it",
+      "",
+      `Nothing in Clay needs cleaning up. ${retire}`,
+    ];
+  }
+  writeAtomic(join(dir, "ops.md"), `# Operations\n\n${lines.join("\n")}\n`);
+}
