@@ -33,6 +33,23 @@ test("the stage context snapshot has client files and knowledge but never holdou
   expect(existsSync(join(d.blueprints, "lookalikes", "blueprint.md"))).toBe(true);
 });
 
+test("onboarding proposals a person hasn't accepted stay out of the stage context snapshot", () => {
+  t = tempFactory();
+  const c = clientDir(t.f, "acme");
+  writeFileSync(join(c, "CLAUDE.proposed.md"), "# Proposed ICP\n");
+  writeFileSync(join(c, "standards.proposed.json"), "{}\n");
+  writeFileSync(join(c, "functions.proposed.md"), "# Proposed\n");
+  mkdirSync(join(c, "research"), { recursive: true });
+  writeFileSync(join(c, "research", "brief.proposed.md"), "# Proposed brief\n");
+  writeFileSync(join(c, "research", "brief.md"), "# Brief\n");
+  const d = prepareStageContext(t.f, createPlay(t.f, "acme", "lookalikes"));
+  expect(existsSync(join(d.client, "CLAUDE.md"))).toBe(true);
+  expect(existsSync(join(d.client, "research", "brief.md"))).toBe(true);
+  for (const name of ["CLAUDE.proposed.md", "standards.proposed.json", "functions.proposed.md", join("research", "brief.proposed.md")]) {
+    expect(existsSync(join(d.client, name))).toBe(false);
+  }
+});
+
 test("stage prompts point at the in-play snapshot and agents get no extra directories", async () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes");

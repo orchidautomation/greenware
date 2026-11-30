@@ -32,6 +32,7 @@ import {
   type RunInspection,
   signalGroup,
   waitForExitSync,
+  withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
@@ -422,6 +423,10 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
  * before anything is recorded.
  */
 export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
+  return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
+}
+
+function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
   const play = loadPlay(f, ref);
   assertNotRetired(play, "accept findings");
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {

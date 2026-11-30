@@ -107,25 +107,8 @@ export function applySetup(
     return r.json;
   };
 
-  const saved = new Map<string, string>();
-  for (const entityType of ["people", "companies"] as const) {
-    const wanted = prereqs.audiences.filter((a) => a.entityType === entityType);
-    if (!wanted.length) continue;
-    const existing = (call(["audiences", "list", "--entity-type", entityType]) as { data?: Array<{ id: string; name: string }> }).data ?? [];
-    for (const a of wanted) {
-      verifyAudienceCut(a, call);
-      const match = existing.find((candidate) => candidate.name === a.name);
-      if (!match) continue;
-      if (a.query) {
-        const result = call(["audiences", "get", match.id]) as { filter?: unknown } | undefined;
-        if (!isDeepStrictEqual(result?.filter, a.filter)) {
-          throw new FactoryError("Gate A can't reuse " + JSON.stringify(a.name) + ": the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or choose a new name in Plan.");
-        }
-      }
-      saved.set(entityType + ":" + a.name, match.id);
-    }
-  }
-
+  // Read-only checks first: nothing below the "Writes" marker runs until every one of these has passed, so a
+  // refused approval leaves Clay as it found it.
   const ids = new Map<string, string>();
   const idOwners = new Map<string, string>();
   const register = (key: string, id: string) => {
@@ -134,6 +117,51 @@ export function applySetup(
     idOwners.set(id, key);
   };
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
+  const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
+    if (typeof a.filter !== "string") return null;
+    const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
+    return { field: field!, value: value! };
+  };
+  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string): unknown => {
+    const symbolic = symbolicFilter(a);
+    if (!symbolic) return a.filter;
+    const dp = DATA_PATH[a.entityType];
+    return {
+      type: "GroupOp",
+      combinationMode: "And",
+      items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value: symbolic.value, entityType: dp.entity }],
+    };
+  };
+
+  // Audiences: every DSL/AST pair is proved, and an audience that already exists under its name must carry
+  // exactly the reviewed filter, before anything is created. A symbolic filter is built from its field's id, so
+  // it is compared once the fields are known.
+  const saved = new Map<string, string>();
+  const symbolicReuse: Array<{ a: Prereqs["audiences"][number]; id: string }> = [];
+  const mismatch = (a: Prereqs["audiences"][number], why: string) =>
+    new FactoryError("Gate A can't reuse " + JSON.stringify(a.name) + ": " + why + " Choose a new audience name in Plan. No prerequisites were created.");
+  for (const entityType of ["people", "companies"] as const) {
+    const wantedAudiences = prereqs.audiences.filter((a) => a.entityType === entityType);
+    if (!wantedAudiences.length) continue;
+    const existing = (call(["audiences", "list", "--entity-type", entityType]) as { data?: Array<{ id: string; name: string }> }).data ?? [];
+    for (const a of wantedAudiences) {
+      verifyAudienceCut(a, call);
+      const symbolic = symbolicFilter(a);
+      if (symbolic && !wanted.has(fieldKey(entityType, symbolic.field))) {
+        throw new FactoryError(`prereqs.json: audience "${a.name}" filters on field "${symbolic.field}", which isn't one of this play's fields. No prerequisites were created.`);
+      }
+      const match = existing.find((candidate) => candidate.name === a.name);
+      if (!match) continue;
+      if (symbolic) {
+        symbolicReuse.push({ a, id: match.id });
+        continue;
+      }
+      const result = call(["audiences", "get", match.id]) as { filter?: unknown } | undefined;
+      if (!isDeepStrictEqual(result?.filter, a.filter)) throw mismatch(a, "the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or");
+      saved.set(entityType + ":" + a.name, match.id);
+    }
+  }
+
   for (const entityType of ["people", "companies"] as const) {
     if (!prereqs.fields.some((x) => x.entityType === entityType)) continue;
     const result = call(["audiences", "fields", "list", "--entity-type", entityType, "--include-system"]);
@@ -150,22 +178,34 @@ export function applySetup(
       register(key, row.id);
     }
   }
+
   const limit = f.config.maxNewFieldsPerPlay;
   const { fresh, total } = assessFieldBudget(prereqs.fields, new Set(ids.keys()), wanted.size ? loadResources(f, client) : [], refString(ref));
   let waiver: Approval["fieldBudgetWaiver"];
-  if (fresh.length && total.length > limit) {
-    const why = `Field budget ${total.length}/${limit} for ${refString(ref)}; new fields: ${fresh.join(", ")}.`;
+  // The budget counts what this play already created (an earlier attempt, or a replan) plus what it creates now,
+  // so a retry after a failed approval still needs, and still records, the waiver.
+  if (total.length > limit) {
+    const why = `Field budget ${total.length}/${limit} for ${refString(ref)}; fields: ${total.join(", ")}${fresh.length ? ` (new: ${fresh.join(", ")})` : ""}.`;
     if (!prereqs.fieldBudgetRequest) throw new FieldBudgetError(`${why} Reject and replan: reuse fields or include a fieldBudgetRequest in prereqs.json. No prerequisites were created.`);
-    const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, fresh, total })]);
+    const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, total })]);
     if (waiveFieldBudget !== token) {
       throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`);
     }
-    waiver = { limit, newFields: fresh, playFields: total, token };
+    waiver = { limit, newFields: total, playFields: total, token };
   } else if (waiveFieldBudget !== undefined) {
     throw new FieldBudgetError("No field budget waiver is needed for the current proposal; approve again without --waive-field-budget.");
   }
 
-  // Existing tables: the last check before anything is written.
+  for (const { a, id } of symbolicReuse) {
+    const symbolic = symbolicFilter(a)!;
+    const fieldId = ids.get(fieldKey(a.entityType, symbolic.field));
+    if (!fieldId) throw mismatch(a, `it already exists, but this play hasn't created the field "${symbolic.field}" it filters on.`);
+    const result = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
+    if (!isDeepStrictEqual(result?.filter, filterFor(a, fieldId))) throw mismatch(a, `the saved filter differs from the reviewed one (${a.filter as string}).`);
+    saved.set(a.entityType + ":" + a.name, id);
+  }
+
+  // Existing tables.
   const uses = prereqs.existingTables;
   const tableErrors = tablePlanErrors(dir, uses);
   if (tableErrors.length) throw new FactoryError(tableErrors.join("; "));
@@ -182,85 +222,82 @@ export function applySetup(
     }
     tableConsent = { play: refString(ref), mode: f.config.clay, workspaceId: client.clayWorkspaceId, uses };
   }
-  const fields: Record<string, string> = {};
-  for (const [key, fld] of wanted) {
-    if (!ids.has(key)) {
-      const result = call(["audiences", "fields", "create", "--entity-type", fld.entityType, "--name", fld.name, "--data-type", fld.dataType]);
-      const created = CreatedField.safeParse(result);
-      if (!created.success) throw new FactoryError(`Clay returned an invalid field for ${key}; Gate A is not approved.`);
-      const { id, name, entityType, dataType } = created.data;
-      if ((name !== undefined && name !== fld.name) || (entityType !== undefined && entityType !== fld.entityType) || (dataType !== undefined && dataType !== fld.dataType)) {
-        throw new FactoryError(`Clay's created field did not match ${key} (${fld.dataType}); Gate A is not approved.`);
-      }
-      register(key, id);
-    }
-    const other = fld.entityType === "people" ? "companies" : "people";
-    fields[wanted.has(fieldKey(other, fld.name)) ? key : fld.name] = ids.get(key)!;
-  }
-
-  // Audiences: reuse by exact name, otherwise save. "field:<name>=<value>" filters on a field made above.
-  const audiences: Record<string, string> = {};
-  const audienceKey = (a: Prereqs["audiences"][number]) =>
-    prereqs.audiences.some((other) => other.entityType !== a.entityType && other.name === a.name) ? fieldKey(a.entityType, a.name) : a.name;
-  for (const entityType of ["people", "companies"] as const) {
-    const wanted = prereqs.audiences.filter((x) => x.entityType === entityType);
-    if (!wanted.length) continue;
-    for (const a of wanted) {
-      let filter: unknown = a.filter;
-      if (typeof a.filter === "string") {
-        const [, ref_, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
-        const fieldId = ids.get(fieldKey(entityType, ref_!));
-        if (!fieldId) throw new FactoryError(`prereqs.json: audience "${a.name}" filters on field "${ref_}", which isn't one of this play's fields`);
-        const dp = DATA_PATH[entityType];
-        filter = {
-          type: "GroupOp",
-          combinationMode: "And",
-          items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value, entityType: dp.entity }],
-        };
-      }
-      let id = saved.get(entityType + ":" + a.name);
-      if (!id) {
-        const created = CreatedAudience.safeParse(call(["audiences", "create", "--entity-type", entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]));
-        if (!created.success) throw new FactoryError(`Clay returned an invalid audience for ${JSON.stringify(a.name)}; Gate A is not approved. The create may have gone through: approve again to reuse it by name, or look for it in Clay.`);
-        const { name, entityType: createdType } = created.data;
-        if ((name !== undefined && name !== a.name) || (createdType !== undefined && createdType !== entityType)) {
-          throw new FactoryError(`Clay's created audience did not match ${JSON.stringify(a.name)} (${entityType}); Gate A is not approved.`);
-        }
-        id = created.data.id;
-      }
-      saved.set(entityType + ":" + a.name, id);
-      audiences[audienceKey(a)] = id;
-    }
-  }
-
-  // The real size of each audience, next to what Plan expected (counts are free reads).
-  const audienceCounts: Record<string, number | null> = {};
-  for (const a of prereqs.audiences) {
-    const id = audiences[audienceKey(a)];
-    if (!id) continue;
-    const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
-    const n = (r.json as { count?: unknown } | undefined)?.count;
-    audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
-  }
 
   // Records: confirm each named record exists.
   const records: Record<string, number> = {};
   for (const r of prereqs.records) {
     const got = (call(["audiences", "records", "get", "--entity-type", r.entityType, "--ids", String(r.recordId)]) as { data?: Array<{ recordId: number }> }).data ?? [];
-    if (!got.some((x) => x.recordId === r.recordId)) throw new FactoryError(`prereqs.json: record ${r.key} (${r.entityType} ${r.recordId}) doesn't exist in this workspace`);
+    if (!got.some((x) => x.recordId === r.recordId)) throw new FactoryError(`prereqs.json: record ${r.key} (${r.entityType} ${r.recordId}) doesn't exist in this workspace. No prerequisites were created.`);
     records[r.key] = r.recordId;
   }
 
-  const setup = SetupRecord.parse({
-    appliedAt: nowIso(),
-    fields,
-    audiences,
-    existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
-    audienceCounts,
-    records,
-    external: prereqs.external.map((x) => ({ ...x, status: "pending", value: null })),
-  });
-  writeJson(join(dir, "setup.json"), signRecord(f.root, setup as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
+  // Writes. A failure here leaves what was already created in the client's Clay, so name it.
+  const created: string[] = [];
+  const fields: Record<string, string> = {};
+  const audiences: Record<string, string> = {};
+  const audienceCounts: Record<string, number | null> = {};
+  const audienceKey = (a: Prereqs["audiences"][number]) =>
+    prereqs.audiences.some((other) => other.entityType !== a.entityType && other.name === a.name) ? fieldKey(a.entityType, a.name) : a.name;
+  try {
+    for (const [key, fld] of wanted) {
+      if (!ids.has(key)) {
+        const result = call(["audiences", "fields", "create", "--entity-type", fld.entityType, "--name", fld.name, "--data-type", fld.dataType]);
+        const created_ = CreatedField.safeParse(result);
+        if (!created_.success) throw new FactoryError(`Clay returned an invalid field for ${key}; Gate A is not approved.`);
+        const { id, name, entityType, dataType } = created_.data;
+        created.push(`field ${key} (${id})`);
+        if ((name !== undefined && name !== fld.name) || (entityType !== undefined && entityType !== fld.entityType) || (dataType !== undefined && dataType !== fld.dataType)) {
+          throw new FactoryError(`Clay's created field did not match ${key} (${fld.dataType}); Gate A is not approved.`);
+        }
+        register(key, id);
+      }
+      const other = fld.entityType === "people" ? "companies" : "people";
+      fields[wanted.has(fieldKey(other, fld.name)) ? key : fld.name] = ids.get(key)!;
+    }
+
+    // Audiences: reuse by exact name (checked above), otherwise save.
+    for (const a of prereqs.audiences) {
+      const savedKey = a.entityType + ":" + a.name;
+      if (!saved.has(savedKey)) {
+        const symbolic = symbolicFilter(a);
+        const filter = filterFor(a, symbolic ? ids.get(fieldKey(a.entityType, symbolic.field)) : undefined);
+        const made = CreatedAudience.safeParse(call(["audiences", "create", "--entity-type", a.entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]));
+        if (!made.success) throw new FactoryError(`Clay returned an invalid audience for ${JSON.stringify(a.name)}; Gate A is not approved. The create may have gone through: approve again to reuse it by name, or look for it in Clay.`);
+        if ((made.data.name !== undefined && made.data.name !== a.name) || (made.data.entityType !== undefined && made.data.entityType !== a.entityType)) {
+          throw new FactoryError(`Clay's created audience did not match ${JSON.stringify(a.name)} (${a.entityType}); Gate A is not approved.`);
+        }
+        const id = made.data.id;
+        created.push(`audience ${JSON.stringify(a.name)} (${id})`);
+        saved.set(savedKey, id);
+      }
+      audiences[audienceKey(a)] = saved.get(savedKey)!;
+    }
+
+    // The real size of each audience, next to what Plan expected (counts are free reads).
+    for (const a of prereqs.audiences) {
+      const id = audiences[audienceKey(a)];
+      if (!id) continue;
+      const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
+      const n = (r.json as { count?: unknown } | undefined)?.count;
+      audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
+    }
+
+    const setup = SetupRecord.parse({
+      appliedAt: nowIso(),
+      fields,
+      audiences,
+      existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
+      audienceCounts,
+      records,
+      external: prereqs.external.map((x) => ({ ...x, status: "pending", value: null })),
+    });
+    writeJson(join(dir, "setup.json"), signRecord(f.root, setup as unknown as Record<string, unknown>));
+    appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
+  } catch (e) {
+    if (!created.length) throw e;
+    const why = e instanceof Error ? e.message : String(e);
+    appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
+    throw new FactoryError(`${why} Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.`);
+  }
   return { fieldBudgetWaiver: waiver, tableConsent };
 }

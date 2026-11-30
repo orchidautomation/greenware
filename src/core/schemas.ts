@@ -351,7 +351,7 @@ export const Prereqs = z.object({
       z.object({
         entityType: z.enum(["people", "companies"]),
         name: GreenwareName,
-        dataType: z.enum(["text", "number", "date", "boolean", "url", "email", "currency"]).default("text"),
+        dataType: z.enum(["text", "number", "date", "boolean", "url", "email"]).default("text"),
         purpose: z.string().min(1),
       }),
     )

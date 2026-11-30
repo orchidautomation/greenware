@@ -109,6 +109,8 @@ Approve:
 gw approve acme/lookalikes-01 --gate A
 ```
 
+On a twin factory with no holdout data, Gate A refuses this bare approval. Add `--waive-gold "Twin demo has no holdouts"`, or import the holdout first with `gw client gold`.
+
 ## What Verify proves
 
 Verify is a separate agent. It never sees the builder's reasoning, and it is the only stage that can read `gold/`. It tests the exact draft snapshot on real-origin rows, checks the graph assertions, and runs the backtest against your holdout. On the twin:
