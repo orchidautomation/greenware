@@ -155,6 +155,10 @@ test("gw doctor requires an exact Clay version and won't replace GW_CLAY_BIN", (
   expect(wrong.out).toContain("gw doctor --fix");
   expect(check(`${catalog.version}-dev`).code).toBe(1);
   expect(check("1.20.0", true).err).toContain("GW_CLAY_BIN points to");
+  // Semver build metadata is the same release (as `clay --version` prints for some builds).
+  const build = check(`${catalog.version}+da85d35baf93`);
+  expect(build.code).toBe(0);
+  expect(build.out).toContain(`${catalog.version} (matches commands.json)`);
   const exact = check(catalog.version);
   expect(exact.code).toBe(0);
   expect(exact.out).toContain(`${catalog.version} (matches commands.json)`);

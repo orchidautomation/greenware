@@ -219,6 +219,20 @@ describe("the pinned Clay CLI is enforced when clayx runs (GREE-16 #15, GREE-17 
     expect(calls()).not.toContain("workflows create");
   });
 
+  test("semver build metadata is the same release: 1.23.0+<build> runs writes; another release or a prerelease still can't", () => {
+    const pinned = fakeVersion(`${known.version}+da85d35baf93`);
+    expect(clayx(["workflows", "create", "--name", "x"], { ...pinned.base, stage: "build" }).exitCode).toBe(0);
+    expect(pinned.calls()).toContain("workflows create");
+    const [major, minor, patch] = known.version.split(".").map(Number);
+    for (const other of [`${major}.${minor}.${patch! + 1}+da85d35baf93`, `${known.version}-beta.1`, `${known.version}-beta.1+da85d35`, `${known.version}+`]) {
+      const { base, calls } = fakeVersion(other);
+      const write = clayx(["workflows", "create", "--name", "x"], { ...base, stage: "build" });
+      expect(write.exitCode, other).toBe(EXIT_DENIED);
+      expect(write.stderr).toContain("clay_version_mismatch");
+      expect(calls()).not.toContain("workflows create");
+    }
+  });
+
   test("the pinned version runs writes, and asks the binary for its version once", () => {
     const { base, calls } = fakeVersion(known.version);
     expect(clayx(["workflows", "create", "--name", "x"], { ...base, stage: "build" }).exitCode).toBe(0);
