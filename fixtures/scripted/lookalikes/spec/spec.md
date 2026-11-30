@@ -16,5 +16,5 @@ Weekly segment schedule → similar companies → dedupe + suppression → hard 
 Email finding and outreach (runs only after approval, planned as the re-entry trigger).
 
 ## Assumptions
-- Hard filters: US + Canada, 50-1000 employees, B2B software (default accepted).
-- Competitor variant off (default accepted).
+- Q1, hard filters: US + Canada, 50-1000 employees, B2B software (default accepted).
+- Q2, competitor variant off (default accepted).

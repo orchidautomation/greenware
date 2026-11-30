@@ -9,7 +9,7 @@
   "requirements": [
     { "key": "seeds.closed_won", "decisions": ["D1"], "need": "Recent closed-won accounts to seed from", "status": "verified", "answer": "Audience audseg_closedwon45d", "source": "workspace", "evidence": "gw clay audiences list" },
     { "key": "crm.customer.flag", "decisions": ["D2"], "need": "Which accounts are customers", "status": "verified", "answer": "suppression_check (t_suppress) status customer", "source": "workspace", "evidence": "functions.md" },
-    { "key": "icp.company.default", "decisions": ["D3", "D4"], "need": "Size and geography bands", "status": "inferred", "answer": "50-2,000 employees, US", "source": "research", "evidence": "CLAUDE.md ICP" },
+    { "key": "icp.company.default", "decisions": ["D3", "D4"], "need": "Size and geography bands", "status": "inferred", "answer": "The answer to Q1 (the hard ICP filters), or its default when Q1 was assumed", "source": "client", "evidence": "questions.json Q1; CLAUDE.md ICP", "questions": ["Q1"] },
     { "key": "persona.default", "decisions": ["D5"], "need": "Buyer titles", "status": "guess", "answer": "", "source": "none", "evidence": "", "recommendation": "VP+ in revenue ops and marketing" }
   ]
 }

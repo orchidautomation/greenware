@@ -143,7 +143,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
       for (const l of pending.needsRuling.split("\n").filter((x) => x.trim()).slice(0, 12)) lines.push(`  ${fit(l, (process.stdout.columns ?? 120) - 4)}`);
     }
     for (const b of pending.blocked) lines.push(`  ${c.red}✗${c.reset} ${b.key}: ${fit(`${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, (process.stdout.columns ?? 120) - b.key.length - 8)}`);
-    const ruled = pending.needsRuling || pending.blocked.length ? ` --comment "<your rulings>"` : "";
+    const ruled = pending.needsRuling || pending.blocked.length || pending.unreadable ? ` --comment "<your rulings>"` : "";
     lines.push(`  ${c.dim}gw approve ${refString(play)} --gate ${g}${ruled}   ·   gw reject … --comment "what to change"${c.reset}`, "");
   }
   lines.push(`${c.bold}Activity${c.reset}`);

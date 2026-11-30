@@ -82,6 +82,8 @@ export const PlayState = z.object({
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional() }).optional(),
+  /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
+  blockedAtResearch: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
