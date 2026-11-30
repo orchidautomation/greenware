@@ -177,7 +177,7 @@ After a Gate B rejection Build must change the draft, or say there is nothing to
 
 A Gate B rejection named that row with `--rows`, and Verify has no fresh run on it (the row is gone from the test dataset, or Verify skipped it). `gw retry <client>/<play> --clear-rows` drops the requirement, or `gw reopen <client>/<play> --gate A` starts over. A row id typed only in the comment never requires anything.
 
-### A stage fails with "<file> was not rewritten"
+### A stage fails with "`<file>` was not rewritten"
 
 A stage sent back by a rejection or a reading correction must write its files again; one that left a file as it found it has redone nothing. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
 
