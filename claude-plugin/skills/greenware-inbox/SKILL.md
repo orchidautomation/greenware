@@ -8,7 +8,7 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw questions *), Bash(gw
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
 
-1. Run `gw status`. Plays in `waiting_human` have open questions.
+1. Run `gw status --json`. Plays in `waiting_human` whose `next.action` is `answer` have open questions. One whose `next.action` is `supply_list` isn't waiting on an answer: it needs a suppression list (a client without Audiences). Don't answer anything for it; ask the user for the CSV and give them the `gw client suppression …` command from `next` to run in their own terminal (never `--yes`).
 2. For each one, run `gw questions <client>/<play>` and show the user each open question **with its recommended default and why it matters**.
    First show how the agent read the idea (the top of `gw questions`). If the user says the reading is wrong, record their correction with `gw answer <client>/<play> reading "<their words>"`.
 3. Answer only with what the user tells you, one answer per command:
