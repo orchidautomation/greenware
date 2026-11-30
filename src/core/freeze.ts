@@ -1,9 +1,12 @@
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { loadPlay, type PlayRef } from "./play.ts";
+import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { signRecord } from "./integrity.ts";
+import { writeJson } from "./fsutil.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -24,11 +27,15 @@ type ReadStage = "build" | "publish" | "human";
 
 export interface DraftFreeze {
   triggerSettings: Record<string, Settings>;
+  workflowSettings: Settings;
   draftNodes: Fingerprints;
 }
 
 /** Fields Clay recomputes or rotates; they say nothing about how the trigger behaves. */
 const VOLATILE = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
+
+/** The workflow-level settings Build may set with `workflows update`: what it spends from and how a failed step behaves. */
+const WORKFLOW_SETTINGS = ["budget", "budgetId", "onNodeFailure"];
 
 /** The pseudo-node that fingerprints the graph's wiring. */
 const EDGES = "(edges)";
@@ -51,6 +58,9 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
   if (graph.exitCode !== 0 || !Array.isArray(body?.summary?.triggers) || !Array.isArray(body.nodes)) {
     return `Cannot read the draft's graph and triggers to record or compare them (graph get exit ${graph.exitCode})`;
   }
+  const workflow = read(["workflows", "get", workflowId]);
+  if (workflow.exitCode !== 0 || !workflow.json || typeof workflow.json !== "object") return `Cannot read the workflow's budget and failure handling (workflows get exit ${workflow.exitCode})`;
+  const workflowSettings = Object.fromEntries(WORKFLOW_SETTINGS.map((key) => [key, (workflow.json as Settings)[key] ?? null]));
   const draftNodes: Fingerprints = {};
   for (const node of body.nodes) {
     const id = node.id ?? node.nodeId;
@@ -65,7 +75,7 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
     if (trigger.exitCode !== 0 || !trigger.json || typeof trigger.json !== "object") return `Cannot read trigger ${id}'s settings (triggers get exit ${trigger.exitCode})`;
     triggerSettings[id] = Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key)));
   }
-  return { triggerSettings, draftNodes };
+  return { triggerSettings, workflowSettings, draftNodes };
 }
 
 function short(value: unknown): string {
@@ -89,6 +99,18 @@ function triggerDrift(recorded: Record<string, Settings>, live: Record<string, S
   return drift;
 }
 
+/** What differs between the workflow settings recorded at Build and the live workflow. */
+function workflowDrift(recorded: Settings, live: Settings): string[] {
+  const changed = [...new Set([...Object.keys(recorded), ...Object.keys(live)])].filter((key) => !isDeepStrictEqual(recorded[key], live[key]));
+  return changed.length ? [`the workflow's settings changed after Build: ${changed.map((key) => `${key} ${short(recorded[key])} → ${short(live[key])}`).join(", ")}`] : [];
+}
+
+/** The one way out for a play whose records predate the draft freeze: Build runs once more and records them. */
+function recordCommand(f: Factory, ref: PlayRef, stage: "publish" | "human"): string {
+  const play = refString(loadPlay(f, ref));
+  return stage === "publish" ? `gw reopen ${play} --gate B --comment "record the draft freeze"` : `gw reject ${play} --gate B --to build --comment "record the draft freeze"`;
+}
+
 /** The saved cuts Gate A approved, re-read from Clay: any filter that no longer matches setup.json. */
 export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" | "human"): string[] {
   const setup = loadSetup(f, ref);
@@ -98,7 +120,7 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
   for (const [key, id] of Object.entries(setup.audiences)) {
     const approved = setup.audienceFilters[key];
     if (approved === undefined) {
-      errors.push(`setup.json has no recorded filter for ${key}; reject Gate A and replan so it is recorded`);
+      errors.push(`setup.json has no recorded filter for ${key} (it predates the draft freeze); Build records it on its next run: ${recordCommand(f, ref, stage)}`);
       continue;
     }
     const live = read(["audiences", "get", id]);
@@ -114,10 +136,42 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref)): string[] {
   if (!snap) return ["snapshot.json is missing or was not written by the engine"];
   const errors = audienceFilterDrift(f, ref, stage);
-  if (!snap.triggerSettings) return [...errors, "snapshot.json records no trigger settings (it predates the draft freeze); retry from Build to record them"];
+  if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
-  return [...errors, ...triggerDrift(snap.triggerSettings, live.triggerSettings).map((d) => d.text)];
+  return [...errors, ...triggerDrift(snap.triggerSettings, live.triggerSettings).map((d) => d.text), ...workflowDrift(snap.workflowSettings, live.workflowSettings)];
+}
+
+/**
+ * True while a play still holds records from before the draft freeze. Build's next run is then a re-record, not a
+ * fix, so it needs no draft change to pass.
+ */
+export function needsFreezeRecord(f: Factory, ref: PlayRef): boolean {
+  const snap = snapshotOf(f, ref);
+  const setup = loadSetup(f, ref);
+  return !snap?.triggerSettings || !snap.workflowSettings || Object.keys(setup?.audiences ?? {}).some((key) => setup!.audienceFilters[key] === undefined);
+}
+
+/**
+ * Records the live filter of each Gate A audience that setup.json holds none for (a play from before the freeze).
+ * Build can't change those filters, so what Clay holds now is what Gate A approved. A recorded filter is never overwritten.
+ */
+export function recordMissingAudienceFilters(f: Factory, ref: PlayRef): string | null {
+  const setup = loadSetup(f, ref);
+  if (!setup) return null;
+  const missing = Object.entries(setup.audiences).filter(([key]) => setup.audienceFilters[key] === undefined);
+  if (!missing.length) return null;
+  const read = reader(f, ref, "build");
+  const audienceFilters = { ...setup.audienceFilters };
+  for (const [key, id] of missing) {
+    const live = read(["audiences", "get", id]);
+    const filter = (live.json as { filter?: unknown } | undefined)?.filter;
+    if (live.exitCode !== 0 || !filter || typeof filter !== "object") return `Cannot read audience ${key} (${id}) to record its filter (audiences get exit ${live.exitCode})`;
+    audienceFilters[key] = filter;
+  }
+  const { mac: _mac, ...record } = setup as typeof setup & { mac?: string };
+  writeJson(join(playDir(f, ref), "setup.json"), signRecord(f.root, { ...record, audienceFilters } as unknown as Record<string, unknown>));
+  return null;
 }
 
 /**
@@ -126,7 +180,7 @@ export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human",
  * play that was mid go-live when it upgraded) nothing is compared.
  */
 export function goLiveDiff(
-  tested: { draftNodes?: Fingerprints; triggerSettings?: Record<string, Settings> },
+  tested: { draftNodes?: Fingerprints; triggerSettings?: Record<string, Settings>; workflowSettings?: Settings },
   now: DraftFreeze,
   golive: string,
 ): string[] {
@@ -142,6 +196,12 @@ export function goLiveDiff(
   for (const [id, node] of Object.entries(tested.draftNodes)) if (!now.draftNodes[id]) errors.push(`go-live removed node ${id} (${node.name}); golive.md may only edit existing nodes`);
   for (const { id, text } of triggerDrift(tested.triggerSettings ?? {}, now.triggerSettings)) {
     if (!golive.includes(id)) errors.push(`go-live: ${text}, and golive.md does not name trigger ${id}`);
+  }
+  const squash = (text: string) => text.toLowerCase().replace(/[^a-z]/g, "");
+  for (const key of WORKFLOW_SETTINGS) {
+    if (tested.workflowSettings && !isDeepStrictEqual(tested.workflowSettings[key], now.workflowSettings[key]) && !squash(golive).includes(squash(key))) {
+      errors.push(`go-live changed the workflow's ${key} (${short(tested.workflowSettings[key])} → ${short(now.workflowSettings[key])}), and golive.md does not name it`);
+    }
   }
   return errors;
 }

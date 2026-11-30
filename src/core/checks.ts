@@ -17,7 +17,7 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, GOLIVE_FILE, goLiveDiff, readDraftFreeze } from "./freeze.ts";
+import { draftDrift, GOLIVE_FILE, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { planEstimate } from "./credits.ts";
 
 /**
@@ -135,7 +135,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
-  if (feedback?.buildPending) {
+  const rerecord = needsFreezeRecord(f, play);
+  if (feedback?.buildPending && !rerecord) {
     const before = snapshotOf(f, play);
     const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
@@ -144,6 +145,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   }
   const freeze = readDraftFreeze(f, play, wf, "build");
   if (typeof freeze === "string") return [freeze];
+  const unrecorded = recordMissingAudienceFilters(f, play);
+  if (unrecorded) return [unrecorded];
   if (play.goLive === "applying" && play.testedDraft?.workflowId === wf) {
     const golive = join(dir, GOLIVE_FILE);
     const diff = goLiveDiff(play.testedDraft, freeze, existsSync(golive) ? readFileSync(golive, "utf8") : "");
@@ -160,6 +163,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(members ? { functionTarget: { play: refString(play), mode: f.config.clay, workspaceId: loadClient(f, play.client).clayWorkspaceId, groupId: build.functionGroupId, nodeIds: members } } : {}),
       hash: latest.hash,
       triggerSettings: freeze.triggerSettings,
+      workflowSettings: freeze.workflowSettings,
       draftNodes: freeze.draftNodes,
       takenAt: nowIso(),
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,

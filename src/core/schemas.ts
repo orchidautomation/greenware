@@ -91,6 +91,7 @@ export const PlayState = z.object({
     /** The tested draft's node fingerprints and trigger settings: the go-live pass is diffed against them. */
     draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
     triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    workflowSettings: z.record(z.string(), z.unknown()).optional(),
   }).optional(),
   /** Findings a person accepted with `gw accept` (shown at Gate B). */
   accepted: z.array(z.string()).optional(),
@@ -236,6 +237,8 @@ export const SnapshotRecord = z.object({
    * edit, so the snapshot id can't show one: Gate B and Publish compare these to the live triggers instead.
    */
   triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
+  workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */
   draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
   takenAt: z.string(),

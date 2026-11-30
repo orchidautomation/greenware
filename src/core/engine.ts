@@ -421,7 +421,7 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
     );
     const snap = snapshotOf(f, play);
     if (!snap) return setStatus(f, play, "blocked", "Cannot apply go-live edits without the tested snapshot");
-    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso(), draftNodes: snap.draftNodes, triggerSettings: snap.triggerSettings } });
+    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso(), draftNodes: snap.draftNodes, triggerSettings: snap.triggerSettings, workflowSettings: snap.workflowSettings } });
     return setStatus(f, back, "ready", "Go-live pass: applying golive.md before Gate B");
   }
   return moveOn(f, play);

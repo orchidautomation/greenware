@@ -244,7 +244,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           review: existing(f, play, GATE_A_FILES),
         };
       }
-      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|snapshot.json records no trigger settings/.test(msg)) {
+      if (play.status === "blocked" && play.stage === "publish" && /changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/.test(msg)) {
         return {
           action: "reopen",
           command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`,

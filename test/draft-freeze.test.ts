@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { snapshotOf } from "../src/core/checks.ts";
+import { draftDrift } from "../src/core/freeze.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
-import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { reportHash, verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -61,10 +63,13 @@ describe("Verify holds no draft-editing class (GREE-16 #3, #9, #10; GREE-14 #9)"
     }
   });
 
-  test("a workflow stage update takes only --name and --description; budget and failure handling are gated", () => {
+  test("a workflow update is a build edit for the name, description, budget and failure handling; anything else is gated", () => {
     expect(classify(["workflows", "update", "wf_1", "--name", "x", "--description", "y"]).cls).toBe("build");
     expect(classify(["workflows", "update", "wf_1", "--name=x"]).cls).toBe("build");
-    for (const flag of [["--budget-id", "b_1"], ["--on-node-failure", "continue_empty"], ["--on-node-failure=continue_empty"], ["--input", "x.json"]]) {
+    for (const flag of [["--budget-id", "b_1"], ["--on-node-failure", "continue_empty"], ["--on-node-failure=continue_empty"], ["--clear-on-node-failure"]]) {
+      expect(classify(["workflows", "update", "wf_1", ...flag]).cls).toBe("build");
+    }
+    for (const flag of [["--type", "play"], ["--input", "x.json"]]) {
       expect(classify(["workflows", "update", "wf_1", ...flag]).cls).toBe("gated");
     }
   });
@@ -88,8 +93,8 @@ describe("Verify holds no draft-editing class (GREE-16 #3, #9, #10; GREE-14 #9)"
     expect(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"extra.example"}}]'], opts(ref, "verify")).exitCode).toBe(0);
     expect(clayx(["workflows", "update", wf, "--name", "renamed"], opts(ref, "build")).exitCode).toBe(0);
     for (const flag of [["--budget-id", "b_roomy"], ["--on-node-failure", "continue_empty"]]) {
-      const r = clayx(["workflows", "update", wf, ...flag], opts(ref, "build"));
-      expect(r.exitCode).toBe(EXIT_DENIED);
+      expect(clayx(["workflows", "update", wf, ...flag], opts(ref, "build")).exitCode).toBe(0);
+      expect(clayx(["workflows", "update", wf, ...flag], opts(ref, "human")).exitCode).toBe(EXIT_DENIED);
     }
   }, 60_000);
 });
@@ -126,6 +131,83 @@ describe("trigger settings are recorded at Build and compared at Gate B and Publ
     decideGate(t.f, ref, { gate: "B", decision: "approved" });
     expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
   }, 60_000);
+});
+
+describe("budget and failure handling: Build sets them, the signed snapshot records them (D4)", () => {
+  const budgeted: Runner = {
+    name: "budgeted",
+    runStage: async (ctx) => {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "build") {
+        const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
+        clayx(["workflows", "update", wf, "--budget-id", "b_roomy"], opts(ctx.play, "build"));
+        clayx(["workflows", "update", wf, "--on-node-failure", "continue_empty"], opts(ctx.play, "build"));
+      }
+      return r;
+    },
+  };
+
+  test("what Build sets is recorded and approved, and a later change is caught at Gate B and Publish", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const play = await advance(t.f, ref, { runner: budgeted });
+    expect(play.stage).toBe("gate_b");
+    const snap = snapshotOf(t.f, ref)!;
+    expect(snap.workflowSettings).toMatchObject({ budgetId: "b_roomy", onNodeFailure: "continue_empty" });
+    expect(clayx(["workflows", "update", snap.workflowId, "--budget-id", "b_other"], opts(ref, "build")).exitCode).toBe(0);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/workflow's settings changed after Build: budgetId "b_roomy" → "b_other"/);
+    expect(clayx(["workflows", "update", snap.workflowId, "--budget-id", "b_roomy"], opts(ref, "build")).exitCode).toBe(0);
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    clayx(["workflows", "update", snap.workflowId, "--clear-on-node-failure"], opts(ref, "build"));
+    const blocked = await advance(t.f, ref, { runner: scripted });
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.statusMessage).toContain("onNodeFailure");
+  }, 120_000);
+});
+
+describe("a play from before the freeze is sent through Build once, not dead-ended", () => {
+  test("Gate B refuses with the command that records the freeze, Build records it, and the play publishes", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    const dir = playDir(t.f, ref);
+    const rewrite = (file: string, change: (record: Record<string, unknown>) => void) => {
+      const { mac: _mac, ...record } = JSON.parse(readFileSync(join(dir, file), "utf8"));
+      change(record);
+      writeFileSync(join(dir, file), JSON.stringify(signRecord(t.f.root, record)));
+    };
+    rewrite("snapshot.json", (r) => {
+      delete r.triggerSettings;
+      delete r.workflowSettings;
+      delete r.draftNodes;
+    });
+    rewrite("setup.json", (r) => {
+      delete r.audienceFilters;
+    });
+    expect(loadSetup(t.f, ref)!.audienceFilters).toEqual({});
+    savePlay(t.f, { ...loadPlay(t.f, ref), verifiedReportHash: reportHash(t.f, ref) });
+
+    expect(draftDrift(t.f, ref, "publish").join(" ")).toContain("gw reopen acme/lookalikes-01 --gate B");
+    let refusal = "";
+    try {
+      decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    } catch (e) {
+      refusal = (e as Error).message;
+    }
+    expect(refusal).toContain("predates the draft freeze");
+    const command = refusal.match(/gw reject \S+ --gate B --to build --comment "[^"]+"/)![0];
+    expect(command).toContain("acme/lookalikes-01");
+
+    decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "build", comment: "record the draft freeze" });
+    const again = await advance(t.f, ref, { runner: scripted });
+    expect(again.stage).toBe("gate_b");
+    expect(Object.keys(snapshotOf(t.f, ref)!.triggerSettings ?? {})).toHaveLength(1);
+    expect(snapshotOf(t.f, ref)!.workflowSettings).toBeDefined();
+    const setup = loadSetup(t.f, ref)!;
+    for (const key of Object.keys(setup.audiences)) expect(setup.audienceFilters[key]).toBeDefined();
+
+    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
+  }, 180_000);
 });
 
 describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
