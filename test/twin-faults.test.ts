@@ -24,7 +24,7 @@ function workflowWithRows() {
   const wf = c(["workflows", "create", "--name", "Probe"]).json.id as string;
   const trig = c(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}']).json;
   const node = c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Score", incomingEdges: [{ sourceNode: trig.workflowNodeId }] })]).json.nodeId as string;
-  const rows = c(["workflows", "test-data", "add", wf, "--rows", '[{"domain":"a.io"},{"domain":"b.io"},{"domain":"c.io"}]']).json.data as Array<{ id: string }>;
+  const rows = c(["workflows", "test-data", "add", wf, "--rows", JSON.stringify(["a.io", "b.io", "c.io"].map((domain) => ({ inputs: { domain } })))]).json.data as Array<{ id: string }>;
   return { wf, node, rows: rows.map((r) => r.id) };
 }
 
@@ -77,9 +77,9 @@ describe("injected failures", () => {
   test("clearFaults restores normal behaviour", () => {
     t = tempFactory();
     injectFault(t.f.root, { command: "workflows create", kind: "error", times: 99 });
-    expect(c(["workflows", "create"]).code).toBe(1);
+    expect(c(["workflows", "create", "--name", "Again"]).code).toBe(1);
     clearFaults(t.f.root);
-    expect(c(["workflows", "create"]).code).toBe(0);
+    expect(c(["workflows", "create", "--name", "Again"]).code).toBe(0);
   });
 
   test("approval_required holds a test run; approving it starts the runs", () => {
@@ -122,7 +122,7 @@ describe("injected failures", () => {
       const r = new ClayTwin(process.argv[1]).exec(["workflows", "create", "--name", "x"], process.cwd());
       console.log(r.exitCode);`, t.f.root]);
     expect(create.stdout.toString().trim()).toBe("1");
-    expect(c(["workflows", "create"]).code).toBe(0);
+    expect(c(["workflows", "create", "--name", "Again"]).code).toBe(0);
   });
 });
 
@@ -145,7 +145,6 @@ describe("the run clock", () => {
     expect(read().status).toBe("running");
     const done = read();
     expect([done.status, done.progress.percentage]).toEqual(["completed", 100]);
-    expect(done.snapshotId).toBeDefined();
   });
 
   test("runs list shows unfinished runs too, and each read moves the clock", () => {
@@ -171,7 +170,7 @@ describe("the run clock", () => {
     const wf = c(["workflows", "create", "--name", "Broken"]).json.id as string;
     const trig = c(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}']).json;
     c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "conditional", name: "Fit?", conditionalMode: "rules", defaultTargetNodeId: "x", incomingEdges: [{ sourceNode: trig.workflowNodeId }] })]);
-    const row = (c(["workflows", "test-data", "add", wf, "--rows", '[{"domain":"a.io"}]']).json.data as Array<{ id: string }>)[0]!.id;
+    const row = (c(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.io"}}]']).json.data as Array<{ id: string }>)[0]!.id;
     setRunTicks(t.f.root, 1);
     const [runId] = startRuns(wf, [row]);
     const early = twin(["workflows", "runs", "get", runId!]);

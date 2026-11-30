@@ -61,7 +61,7 @@ test("gw retire previews the play's IDs, then archives and hides exactly the pri
   expect(cli(["retire", "watch", "--confirm"]).stderr.toString()).toContain("Stop this play");
   setStatus(f, play, "stopped", "finished with this play");
   expect(cli(["action", "watch", "--", "signals", "pause", "td_demo", "--confirm"]).stderr.toString()).toContain("pass --confirm");
-  const action = cli(["action", "watch", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"segmentIds":["seg_closed_won_45d"],"entityType":"CONTACT"}']);
+  const action = cli(["action", "watch", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"segmentIds":["audseg_closedwon45d"],"entityType":"CONTACT"}']);
   expect(action.exitCode).toBe(0);
   expect(JSON.parse(action.stdout.toString())).toMatchObject({ runStatus: "Paused" });
   const preview = cli(["retire", "watch"]);

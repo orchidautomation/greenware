@@ -64,6 +64,8 @@ describe("the full factory on the Clay twin", () => {
 
   test("the builder never sees holdouts; the verifier does", async () => {
     t = tempFactory({ gold: true });
+    // The twin's seed rows differ from the helper's gold rows, as live ones can; give the backtest rows that overlap.
+    writeFileSync(join(t.f.root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
     const ref = await toGateA();
     const seen: Record<string, boolean> = {};
     const runner = withOverrides({});
