@@ -14,7 +14,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { rewriteOutputs, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });
@@ -327,6 +327,7 @@ test("a second play reuses the first play's shared ledger ids, and a replan cann
   const rerun = { name: "replan", async runStage() {
     write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
     dropOutputAudience(dir);
+    rewriteOutputs(dir, ["plan.md", "workflow.mmd"]);
     return { ok: true };
   } };
   await advance(t.f, one, { runner: rerun, maxSteps: 1 });

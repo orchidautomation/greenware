@@ -112,7 +112,7 @@ On the twin, the lookalikes contract's backtest (A2) comes back `unverified` bec
 
 ```bash
 gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
-gw reject acme/lookalikes-01 --gate B --comment "closed_won holdout added; run the A2 backtest"
+gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run the A2 backtest"
 ```
 
 ## The commands, in order

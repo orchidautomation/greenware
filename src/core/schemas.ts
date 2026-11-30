@@ -80,7 +80,8 @@ export const PlayState = z.object({
   attempts: z.array(StageAttempt).default([]),
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean() }).optional(),
+  /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional() }).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
@@ -220,6 +221,8 @@ export const BuildRecord = z.object({
   /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
   claims: z.array(z.string()).default([]),
   notes: z.string().optional(),
+  /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
+  retestOnly: z.string().trim().min(1).optional(),
 });
 export type BuildRecord = z.infer<typeof BuildRecord>;
 

@@ -4,6 +4,8 @@ import { snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { assertionsWithoutPathNode } from "./upgrade.ts";
+import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
@@ -90,6 +92,16 @@ function missingLists(f: Factory, play: PlayState): string[] {
   }
 }
 
+/** The Verify report Gate B approves is the one Verify's evidence checks passed (the same test decideGate applies). */
+function verifiedReport(f: Factory, play: PlayState): boolean {
+  if (play.deliverable !== "workflow") return true;
+  try {
+    return Boolean(play.verifiedReportHash) && reportHash(f, play) === play.verifiedReportHash;
+  } catch {
+    return false;
+  }
+}
+
 function snapshotId(f: Factory, play: PlayState): string {
   try {
     return snapshotOf(f, play)?.snapshotId ?? "?";
@@ -103,6 +115,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
   const title = stageDef(play.stage).title;
   const herdr = f.config.runner === "herdr";
   const msg = play.statusMessage ?? "";
+
+  const noPathNode = assertionsWithoutPathNode(f, play);
+  if (noPathNode) {
+    return {
+      action: "reopen",
+      command: `gw reopen ${ref} --gate A --comment "<why>"`,
+      needsHuman: true,
+      reason: `the contract names no pathNode for ${noPathNode.join(", ")} (a play specced before v0.10.0), so Verify can't pass it and nothing runs: the user reopens Gate A to rerun Spec, Plan and Gate A, then approves again`,
+      review: existing(f, play, ["contract.json"]),
+    };
+  }
 
   switch (play.status) {
     case "ready": {
@@ -153,7 +176,14 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         action: "reject_gate",
         command: `gw reject ${ref} --gate ${gate} --comment "<their words>"`,
         needsHuman: true,
-        reason: play.deliverable === "workflow" ? (gate === "A" ? "the user wants changes: back to Plan" : "back to Build by default; use --to plan for a replan or --to verify for fresh tests") : (gate === "A" ? "the user wants changes: back to Spec" : "the user wants changes: back to Build"),
+        reason:
+          play.deliverable === "workflow"
+            ? gate === "A"
+              ? "the user wants changes: back to Plan by default; --to decompose when the reading of the idea is wrong (deliverable or destination), --to research for a changed fact or answer, --to spec for a changed spec or contract"
+              : "back to Build by default; use --to plan for a replan or --to verify for fresh tests (--rows names test rows to re-run)"
+            : gate === "A"
+              ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
+              : "the user wants changes: back to Build",
       };
       if (play.deliverable !== "workflow") {
         return {
@@ -171,7 +201,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
         const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw stop, gw answer, then gw retry --from research` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
         const tables = loadPrereqs(playDir(f, play))?.existingTables ?? [];
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
@@ -196,6 +226,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${fanOutNote}`,
           review,
           alternatives: [reject],
+        };
+      }
+      if (!verifiedReport(f, play)) {
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B --to verify --comment "<why>"`,
+          needsHuman: true,
+          reason: "the verified report is missing, changed, or predates the engine's evidence checks, so Gate B can't be approved: the user sends it back to Verify for a fresh run",
+          review: gateReviewFiles(f, play, "B"),
         };
       }
       const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;

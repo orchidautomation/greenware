@@ -59,7 +59,7 @@ export function changeAssumed(play: PlayState, id = "Qn"): string | null {
   const window = answerWindow(play);
   if (window === "clarify") return play.status === "stopped" ? `${answer} && gw retry ${ref}` : answer;
   if (window === "later") return `${answer} && gw retry ${ref} --from research`;
-  if (play.stage === "gate_a" && play.status === "gate") return `gw stop ${ref} --comment "change ${id}" && ${answer} && gw retry ${ref} --from research`;
+  if (play.stage === "gate_a" && play.status === "gate") return `gw reject ${ref} --gate A --to research --comment "${id}: <your answer>"`;
   return null;
 }
 
@@ -198,36 +198,78 @@ export function syncQuestionsMd(f: Factory, ref: PlayRef): void {
 export const READING_QUESTION = "Is this reading of your idea right (what it does, what starts it, where results go)?";
 
 /**
- * The person corrects Decompose's reading of the idea while Clarify waits on them. Recorded as an answered
- * human P0 question, so Research, Spec and Plan treat it as binding like every other answer in questions.json.
+ * Record the person's correction of Decompose's reading as an answered human P0 question, so Research, Spec and
+ * Plan treat it as binding like every other answer in questions.json. A route without Clarify has no questions
+ * file: its correction travels as gate feedback only.
  */
-export function correctReading(f: Factory, ref: PlayRef, correction: string): QuestionsFile {
-  return withPlayLease(f, ref, () => {
-    const play = loadPlay(f, ref);
-    assertNotRetired(play, "take answers");
-    if (answerWindow(play) !== "clarify") {
-      throw new FactoryError(
-        `${ref.client}/${ref.id} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers. Later, reject at Gate A with the correction.`,
-      );
-    }
-    if (!correction.trim()) throw new FactoryError("The correction is empty");
-    const q = loadQuestions(f, ref);
-    if (!q) throw new FactoryError("This play has no questions.");
-    const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
-    q.questions.push({
-      id: `Q${next}`,
-      question: READING_QUESTION,
-      why: "Decompose's reading of the idea decides what Research looks for and what the plan builds.",
-      default: "Yes, as written in breakdown.md",
-      source: "human",
-      priority: "P0",
-      status: "answered",
-      answer: correction.trim(),
-      answeredBy: "human",
-    });
-    save(f, ref, q);
-    appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
-    resumeIfAnswered(f, ref, q);
-    return q;
+export function addReadingQuestion(f: Factory, ref: PlayRef, correction: string): void {
+  const q = loadQuestions(f, ref);
+  if (!q) return;
+  const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
+  q.questions.push({
+    id: `Q${next}`,
+    question: READING_QUESTION,
+    why: "Decompose's reading of the idea decides what Research looks for and what the plan builds.",
+    default: "Yes, as written in breakdown.md",
+    source: "human",
+    priority: "P0",
+    status: "answered",
+    answer: correction,
+    answeredBy: "human",
   });
+  save(f, ref, q);
+  appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
+}
+
+/**
+ * A Gate A rejection back at Decompose, Research or Spec may carry answers as lines like `Q3: EMEA only`. Each one
+ * replaces the assumed default or agent answer it changes, as the person's own answer; a question the person
+ * already answered keeps its answer (the rejection comment is still binding feedback). Returns the ids it replaced.
+ */
+export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): string[] {
+  const q = loadQuestions(f, ref);
+  if (!q) return [];
+  const replaced: string[] = [];
+  for (const line of comment.split("\n")) {
+    const m = /^\s*(Q\d+)\s*[:=]\s*(\S.*)$/i.exec(line);
+    const item = m && q.questions.find((x) => x.id === m[1]!.toUpperCase());
+    if (!m || !item || item.status === "open" || item.answeredBy === "human") continue;
+    item.history = [...(item.history ?? []), { status: item.status, answer: item.answer ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
+    item.status = "answered";
+    item.answer = m[2]!.trim();
+    item.answeredBy = "human";
+    item.standing = undefined;
+    replaced.push(item.id);
+    appendEvent(f, ref, "question.answered", { id: item.id, by: "human", ruling: by }, "clarify");
+  }
+  if (replaced.length) save(f, ref, q);
+  return replaced;
+}
+
+/**
+ * Clarify runs again from scratch when Decompose re-reads the idea. What the person already said stays: a question
+ * the new round asks again takes their answer, and one it no longer asks is kept as an answered question of its own
+ * (a person's words are never dropped silently). Returns how many answers it carried over.
+ */
+export function carryAnswersForward(f: Factory, ref: PlayRef, prior: QuestionsFile): number {
+  const q = loadQuestions(f, ref);
+  if (!q) return 0;
+  let carried = 0;
+  for (const old of prior.questions) {
+    if (old.answeredBy !== "human" || old.status !== "answered") continue;
+    const same = q.questions.find((x) => x.question === old.question);
+    if (same?.answeredBy === "human") continue;
+    if (same) {
+      same.status = "answered";
+      same.answer = old.answer;
+      same.answeredBy = "human";
+      same.standing = old.standing;
+    } else {
+      const next = Math.max(0, ...q.questions.map((x) => Number(x.id.slice(1)))) + 1;
+      q.questions.push({ ...old, id: `Q${next}`, unknowns: undefined });
+    }
+    carried++;
+  }
+  if (carried) save(f, ref, q);
+  return carried;
 }
