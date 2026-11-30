@@ -383,15 +383,15 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   sh("add", "."), sh("commit", "-qm", "one");
   const onMain = updatePlan(root);
   const refresh = [
-    { argv: ["bun", "install", "--frozen-lockfile"], cwd: root },
-    { argv: [process.execPath, join(root, "src/cli/clay-maintenance.ts")], cwd: root },
+    { argv: ["bun", "install", "--frozen-lockfile"], cwd: root, label: expect.stringContaining("dependencies") },
+    { argv: [process.execPath, join(root, "src/cli/clay-maintenance.ts")], cwd: root, label: expect.stringContaining("Clay") },
   ];
-  expect(onMain.ok && onMain.steps).toEqual([{ argv: ["git", "-C", root, "pull", "--ff-only"] }, ...refresh]);
+  expect(onMain.ok && onMain.steps).toEqual([{ argv: ["git", "-C", root, "pull", "--ff-only"], label: `pull main in ${root}` }, ...refresh]);
   sh("checkout", "-q", "--detach");
   const detached = updatePlan(root);
   expect(detached.ok && detached.steps).toEqual([
-    { argv: ["git", "-C", root, "fetch", "origin"] },
-    { argv: ["git", "-C", root, "checkout", "--detach", "origin/main"] },
+    { argv: ["git", "-C", root, "fetch", "origin"], label: `fetch origin in ${root}` },
+    { argv: ["git", "-C", root, "checkout", "--detach", "origin/main"], label: `move ${root} to origin/main` },
     ...refresh,
   ]);
   sh("checkout", "-qb", "greenware/x");
@@ -400,6 +400,34 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   await Bun.write(join(root, "a.ts"), "2\n");
   const dirty = updatePlan(root);
   expect(!dirty.ok && dirty.reason).toContain("1 uncommitted change");
+});
+
+test("gw update offline (or for a tag with no release) says it couldn't download, not its internal script, and changes nothing", async () => {
+  const { runUpdate } = await import("../src/cli/update.ts");
+  root = mkdtempSync(join(tmpdir(), "gw-upd-off-"));
+  const app = join(root, "app");
+  const bin = join(root, "bin");
+  mkdirSync(app);
+  mkdirSync(bin);
+  writeFileSync(join(app, "keep"), "installed\n");
+  writeFileSync(join(bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host" >&2\nexit 6\n', { mode: 0o755 });
+  // No gh on PATH (the private-fork fallback), as on most machines.
+  const path = process.env.PATH;
+  const error = console.error;
+  const errors: string[] = [];
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+  let code: number;
+  try {
+    code = runUpdate("v9.9.9", app);
+  } finally {
+    process.env.PATH = path;
+    console.error = error;
+  }
+  expect(code).toBe(1);
+  expect(errors.join("\n")).toContain("couldn't reinstall v9.9.9");
+  expect(errors.join("\n")).not.toContain("set -eu");
+  expect(readFileSync(join(app, "keep"), "utf8")).toBe("installed\n");
 });
 
 test("the factory's gw shim follows the copy of Greenware that runs the factory now", async () => {

@@ -9,6 +9,8 @@ export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/gree
 export interface UpdateStep {
   argv: string[];
   cwd?: string;
+  /** What the step does, for the error when it fails ("couldn't <label>"). Never the argv: one step is a script. */
+  label: string;
 }
 
 export type UpdatePlan = { ok: true; how: string; steps: UpdateStep[] } | { ok: false; reason: string };
@@ -31,23 +33,32 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
     // The release's own installer, reinstalled in place (it also refreshes the Claude Code and Herdr plugins).
     // A private fork's asset needs the user's gh login, so gh is the fallback.
     const url = `https://github.com/${RELEASE_REPO}/releases/${tag ? `download/${tag}` : "latest/download"}/install.sh`;
-    const script = `set -eu; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl -fsSL "$2" -o "$f" 2>/dev/null || gh release download ${tag ?? ""} --repo "$1" --pattern install.sh --clobber -O "$f"; GREENWARE_HOME="$3" GREENWARE_NO_START=1 sh "$f" ${tag ?? ""}`;
-    return { ok: true, how: `reinstall ${tag ?? "the newest release"} from ${RELEASE_REPO}`, steps: [{ argv: ["sh", "-c", script, "gw-update", RELEASE_REPO, url, dir] }] };
+    // A failed download changes nothing, and says so: offline, rate-limited, or a tag with no release.
+    const script = `set -eu; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl -fsSL "$2" -o "$f" 2>/dev/null || { command -v gh >/dev/null 2>&1 && gh release download ${tag ?? ""} --repo "$1" --pattern install.sh --clobber -O "$f" 2>/dev/null; } || { echo "gw update: couldn't download $2 (offline, rate-limited, or no such release?). Nothing changed; gw is as it was." >&2; exit 1; }; GREENWARE_HOME="$3" GREENWARE_NO_START=1 sh "$f" ${tag ?? ""}`;
+    return {
+      ok: true,
+      how: `reinstall ${tag ?? "the newest release"} from ${RELEASE_REPO}`,
+      steps: [{ argv: ["sh", "-c", script, "gw-update", RELEASE_REPO, url, dir], label: `reinstall ${tag ?? "the newest release"} (the message above says why)` }],
+    };
   }
   if (tag) return { ok: false, reason: `${dir} is a git checkout; pick a version with git (git -C ${dir} checkout --detach ${tag})` };
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const dirty = (git(dir, ["status", "--porcelain", "--untracked-files=no"]) ?? "").split("\n").filter(Boolean).length;
   if (dirty) return { ok: false, reason: `${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}; it's a development checkout, so update it by hand` };
   const refresh: UpdateStep[] = [
-    { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir },
-    { argv: [process.execPath, join(dir, "src", "cli", "clay-maintenance.ts")], cwd: dir },
+    { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir, label: `install the new code's dependencies; run bun install --frozen-lockfile in ${dir} before using gw` },
+    { argv: [process.execPath, join(dir, "src", "cli", "clay-maintenance.ts")], cwd: dir, label: "refresh the Clay CLI and catalog; gw doctor --fix retries it" },
   ];
-  if (branch === "main") return { ok: true, how: `pull main in ${dir}`, steps: [{ argv: ["git", "-C", dir, "pull", "--ff-only"] }, ...refresh] };
+  if (branch === "main") return { ok: true, how: `pull main in ${dir}`, steps: [{ argv: ["git", "-C", dir, "pull", "--ff-only"], label: `pull main in ${dir}` }, ...refresh] };
   if (branch !== "HEAD") return { ok: false, reason: `${dir} is on branch ${branch}; it's a development checkout, so update it by hand` };
   return {
     ok: true,
     how: `move ${dir} to origin/main`,
-    steps: [{ argv: ["git", "-C", dir, "fetch", "origin"] }, { argv: ["git", "-C", dir, "checkout", "--detach", "origin/main"] }, ...refresh],
+    steps: [
+      { argv: ["git", "-C", dir, "fetch", "origin"], label: `fetch origin in ${dir}` },
+      { argv: ["git", "-C", dir, "checkout", "--detach", "origin/main"], label: `move ${dir} to origin/main` },
+      ...refresh,
+    ],
   };
 }
 
@@ -78,7 +89,7 @@ export function updateBlockers(): string[] {
   return root ? liveRuns({ root }).map((r) => r.ref + " (pid " + r.lease.pid + " on " + r.lease.host + ", since " + r.lease.startedAt + ")") : [];
 }
 
-export function runUpdate(tag?: string): number {
+export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
   const running = updateBlockers();
   if (running.length) {
     console.error(
@@ -86,7 +97,7 @@ export function runUpdate(tag?: string): number {
     );
     return 1;
   }
-  const plan = updatePlan(PACKAGE_ROOT, tag);
+  const plan = updatePlan(dir, tag);
   if (!plan.ok) {
     console.error(`gw update: ${plan.reason}`);
     return 1;
@@ -95,7 +106,7 @@ export function runUpdate(tag?: string): number {
   for (const s of plan.steps) {
     const r = spawnSync(s.argv[0]!, s.argv.slice(1), { cwd: s.cwd, stdio: "inherit" });
     if (r.status !== 0) {
-      console.error(`gw update: ${s.argv.slice(0, 3).join(" ")} failed`);
+      console.error(`gw update: couldn't ${s.label} (exit ${r.status ?? r.signal ?? r.error?.message})`);
       return 1;
     }
   }
