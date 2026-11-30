@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
@@ -7,6 +8,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { Herdr, herdrBin } from "../src/herdr/cli.ts";
+import { herdrCommand } from "../src/herdr/commands.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
@@ -437,4 +439,42 @@ test("tests never reach the live Herdr: no Herdr env leaks in, and the default b
   expect(process.env.HERDR_SESSION).toBeUndefined();
   expect(herdrBin()).not.toBe("herdr");
   expect(new Herdr().available()).toBe(false);
+});
+
+describe("the startup hook (gw herdr view) when Herdr starts", () => {
+  const saved = { bin: process.env.HERDR_BIN_PATH, sock: process.env.HERDR_SOCKET_PATH };
+  afterEach(() => {
+    for (const [k, v] of [["HERDR_BIN_PATH", saved.bin], ["HERDR_SOCKET_PATH", saved.sock]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  const view = async (runner: "herdr" | "scripted") => {
+    t = tempFactory();
+    createPlay(t.f, "acme", "lookalikes off closed-won");
+    const { calls } = fake();
+    process.env.HERDR_BIN_PATH = FAKE;
+    // A stand-in API socket: never the live session's.
+    const sock = join(t.f.root, "herdr.sock");
+    const server = createServer((c) => c.on("data", () => c.end(`${JSON.stringify({ id: "fake", result: {} })}\n`)));
+    await new Promise<void>((r) => server.listen(sock, r));
+    process.env.HERDR_SOCKET_PATH = sock;
+    const out = console.log;
+    console.log = () => {};
+    try {
+      await herdrCommand({ ...t.f, config: { ...t.f.config, runner } }, "view", []);
+    } finally {
+      console.log = out;
+      server.close();
+    }
+    return calls().filter((x) => x[0] === "tab" && x[1] === "create");
+  };
+
+  test("a factory on another runner gets no play tabs: opening Herdr must not start driving its plays", async () => {
+    expect(await view("scripted")).toEqual([]);
+  });
+
+  test("a runner=herdr factory gets its active plays' tabs back", async () => {
+    expect((await view("herdr")).length).toBe(1);
+  });
 });
