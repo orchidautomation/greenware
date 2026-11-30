@@ -165,6 +165,22 @@ It stopped on something only a person can resolve. Read `verification.md` or `au
 
 A stage produced an invalid artifact twice. `gw logs` shows the validation errors. Fix the cause (often missing client context), then `gw retry <play>`.
 
+### A play is `blocked` with "The contract names no pathNode"
+
+The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment "<why>"`, then approve the new plan at Gate A. See [Plays in flight](/install).
+
+### Build stops with "No Clay changes since the last rejection"
+
+After a Gate B rejection Build must change the draft, or say there is nothing to change. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+
+### Verify fails with "Gate feedback requires a fresh test run on row …"
+
+A Gate B rejection named that row with `--rows`, and Verify has no fresh run on it (the row is gone from the test dataset, or Verify skipped it). `gw retry <client>/<play> --clear-rows` drops the requirement, or `gw reopen <client>/<play> --gate A` starts over. A row id typed only in the comment never requires anything.
+
+### A stage fails with "`<file>` was not rewritten"
+
+A stage sent back by a rejection or a reading correction must write its files again; one that left a file as it found it has redone nothing. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+
 ### "Gate A has decisions only you can make"
 
 The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:

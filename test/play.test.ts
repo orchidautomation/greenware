@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { appendEvent, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, playDir, playSlug, readEvents, resolveRef, setStatus } from "../src/core/play.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { FactoryError, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { acceptAllDefaults, correctReading, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
-import { decideGate, pendingRulings } from "../src/core/gates.ts";
+import { acceptAllDefaults, loadQuestions, openQuestions, READING_QUESTION } from "../src/core/questions.ts";
+import { correctReading, decideGate, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { stderrTail } from "../src/runner/stderr.ts";
@@ -33,31 +33,40 @@ test("a play can't start for a client with no pinned Clay workspace", () => {
   expect(existsSync(join(t.f.root, "plays", "acme"))).toBe(false);
 });
 
-test("the reading can be corrected while Clarify waits, and the correction is a binding human answer", async () => {
+test("the reading can be corrected while Clarify waits: the correction is a binding human answer and Decompose runs again", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
-  expect(loadReading(t.f, ref)?.job).toBeTruthy();
-  const before = openQuestions(loadQuestions(t.f, ref)).length;
+  expect(loadReading(t.f, ref)).toMatchObject({ kind: "workflow", blueprint: expect.any(String) });
   correctReading(t.f, ref, "Seeds are closed-won in the last 45 days, routed to the seed's AE only");
-  const q = loadQuestions(t.f, ref)!;
-  const added = q.questions.at(-1)!;
+  const added = loadQuestions(t.f, ref)!.questions.at(-1)!;
   expect(added).toMatchObject({ question: READING_QUESTION, status: "answered", answeredBy: "human", priority: "P0" });
-  expect(openQuestions(q).length).toBe(before); // still waiting on the agent's questions
-  expect(loadPlay(t.f, ref).status).toBe("waiting_human");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "decompose", status: "ready", clarifyRounds: 0 });
+  expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((n) => /^gate-reading-.*\.md$/.test(n))).toBe(true);
+  const reread = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+  expect(reread).toMatchObject({ stage: "clarify", status: "waiting_human" });
   acceptAllDefaults(t.f, ref);
-  expect(() => correctReading(t.f, ref, "too late")).toThrow(/while Clarify waits/);
+  expect(() => correctReading(t.f, ref, "too late")).toThrow(/while Clarify waits.*Gate A/);
 });
 
-test("the questions popup shows the reading first and records a correction", async () => {
+test("the questions popup shows the reading first, records a correction and sends the play back to Decompose", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
   await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
-  // correction, then enter (default) for every question
+  // The correction ends this play's questions: Decompose reads the idea again and Clarify asks afresh.
   await inboxPopup(t.f, { asker: asker(["Route to the seed's AE only", "", "", "", ""]) });
   const q = loadQuestions(t.f, ref)!;
   expect(q.questions.find((x) => x.question === READING_QUESTION)?.answer).toBe("Route to the seed's AE only");
-  expect(openQuestions(q)).toEqual([]);
+  expect(openQuestions(q).length).toBeGreaterThan(0);
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "decompose", status: "ready" });
+});
+
+test("the popup takes every default when the reading is right", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "p1" });
+  await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+  await inboxPopup(t.f, { asker: asker(["", "", "", "", "", ""]) });
+  expect(openQuestions(loadQuestions(t.f, ref)!)).toEqual([]);
   expect(loadPlay(t.f, ref).status).toBe("ready");
 });
 

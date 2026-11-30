@@ -18,7 +18,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, correctReading, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema, STAGES } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -91,14 +91,20 @@ Usage:
                                     waits (the old one stays in questions.json); --standing: holds for every later play of the client
                                     a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
-                                    correct how the agent read your idea (while Clarify waits on you)
+                                    correct how the agent read your idea (while Clarify waits on you, or at Gate A):
+                                    Decompose runs again, so the deliverable, blueprint and destinations are recomputed
   gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
                                     --max-fanout <N> (workflow A): the most items one input fans out to; prices a
                                     fan-out graph's Verify test runs at floor × N against the credit ceiling
-  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
-                                    back to Plan (workflow A), Spec (segment/function A) or Build (B; --to for workflows).
+  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
+                                    back to Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
+                                    the stage: A decompose|research|spec|plan (native routes: decompose|spec), B
+                                    plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment replace
+                                    the assumed answers they name. --rows <ids> (B, to build or verify): test rows
+                                    Verify must re-run, checked against the draft's test dataset; ids typed in the
+                                    comment are only words.
                                     --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and covers
                                     that replan only, never a prose ruling or a validation retry
   gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
@@ -111,9 +117,10 @@ Usage:
                                     void a passed gate from a stopped play: back to the revision stage
                                     with your rulings as feedback. --approve (workflow A): your ruling approves
                                     an in-scope replan only, never a validation retry
-  gw retry <client>/<play> [--from <stage>] [--detach] [--json]
+  gw retry <client>/<play> [--from <stage>] [--clear-rows] [--detach] [--json]
                                     re-run a blocked or manual play (fresh budgets; --from build after Gate A),
-                                    resume a stopped one where it was, or recover an interrupted run
+                                    resume a stopped one where it was, or recover an interrupted run;
+                                    --clear-rows drops the test rows a Gate B rejection required
   gw stop <client>/<play> --comment "why" [--force] [--json]
                                     take a play off the active board (gw retry resumes it); --force stops a live run
   gw wait <client>/<play> [--timeout <seconds>] [--json]
@@ -601,8 +608,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         acceptAllDefaults(f, ref);
         said = recorded.length ? `Took the defaults for ${recorded.join(", ")}.` : "No open questions.";
       } else if (p.positional[1]?.toLowerCase() === "reading") {
+        const { correctReading } = await import("../core/gates.ts");
         correctReading(f, ref, need(p.text() || undefined, "the correction"));
-        said = "Recorded your correction of the reading.";
+        said = "Recorded your correction of the reading; Decompose reads the idea again with it.";
       } else {
         const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
         const text = p.text();
@@ -645,6 +653,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
         approveReplan: cmd === "reject" && p.bool("approve"),
         to: cmd === "reject" ? p.str("to") : undefined,
+        rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
         waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
         ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
@@ -682,7 +691,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
       const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
-      if (!interrupted || from) resetForRetry(f, ref, from);
+      if (!interrupted || from || p.bool("clear-rows")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows") });
       return carryOn(f, io, { command: "retry", ref, from: playState(before), t0 }, { detach: p.bool("detach"), herdrOpen: true });
     }
     case "stop": {
