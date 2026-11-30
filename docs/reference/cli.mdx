@@ -77,6 +77,8 @@ gw doctor [--fix]
 
 Checks Bun, Claude Code, the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo) and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
 
+It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
+
 ### gw init
 
 ```bash

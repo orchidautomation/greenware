@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { printDoctor, sharedStatusFilterChecks } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
 import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
@@ -170,6 +171,24 @@ test("a held or review audience on a shared ledger field is refused at Plan and 
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/shared field.*Reject and replan.*No prerequisites were created/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
 });
+
+test("doctor warns about approved plays whose held audience filters on a shared ledger field, and only those", async () => {
+  t = tempFactory({ gold: true });
+  fakeWorkspace();
+  const audience = (filter: string) => ({ entityType: "companies", name: "[GREENWARE] HELD LIST", description: "live holds", filter });
+  const legacy = await atGate("legacy");
+  const current = await atGate("current");
+  const early = await atGate("early");
+  decideGate(t.f, legacy, { gate: "A", decision: "approved" });
+  decideGate(t.f, current, { gate: "A", decision: "approved" });
+  write(join(playDir(t.f, legacy), "prereqs.json"), { fields: shared, audiences: [audience("field:[GREENWARE] Play Status=legacy:held:kill_switch_off")] });
+  write(join(playDir(t.f, early), "prereqs.json"), { fields: shared, audiences: [audience("field:[GREENWARE] Play Status=early:held:kill_switch_off")] });
+  const checks = sharedStatusFilterChecks(t.f);
+  expect(checks).toHaveLength(1);
+  expect(checks[0]).toMatchObject({ name: "play acme/legacy", ok: null });
+  expect(checks[0]!.fix).toContain('gw reopen acme/legacy --gate A --comment "Filter held and review audiences on [GREENWARE] legacy: Status"');
+  expect(printDoctor(checks)).toBe(0);
+}, 30_000);
 
 test("two plays of one client hold their records in separate status fields", async () => {
   t = tempFactory({ gold: true });
