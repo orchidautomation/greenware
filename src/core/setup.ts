@@ -116,7 +116,7 @@ export function applySetup(
   };
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
   const shared = sharedFilterErrors(prereqs, refString(ref));
-  if (shared.length) throw new FactoryError(`${shared.join(" ")} Reject and replan. No prerequisites were created.`);
+  if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
   const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
     if (typeof a.filter !== "string") return null;
     const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
