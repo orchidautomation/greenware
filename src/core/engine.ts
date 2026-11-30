@@ -375,7 +375,7 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   }
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
   // The go-live read-back keeps its own evidence window (the runs on the tested draft), so it takes no checkpoint.
-  const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true } };
+  const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
   const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
   return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
@@ -947,7 +947,7 @@ function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
 
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
 function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && snapshotOf(f, play) !== null;
+  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && snapshotOf(f, play) !== null;
 }
 
 /** Clarify has asked its questions and none is open any more. */
