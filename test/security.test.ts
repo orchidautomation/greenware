@@ -84,6 +84,36 @@ describe("clayx: no file arguments outside the play folder", () => {
       process.chdir(cwd);
     }
   });
+
+  test("the play folder bounds a stage's file arguments wherever its shell is (ORCHID-231)", () => {
+    t = tempFactory();
+    const client = loadClient(t.f, "acme");
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const dir = playDir(t.f, play);
+    const build = { factory: t.f, client, play, stage: "build" as const, mode: "twin" as const };
+    const wf = (clayx(["workflows", "create", "--name", "Probe"], build).json as { id: string }).id;
+    const trigger = (clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build).json as { workflowNodeId: string }).workflowNodeId;
+    const node = (name: string) => JSON.stringify({ nodeType: "agent", name, agentPrompt: "x", incomingEdges: [{ sourceNode: trigger }] });
+    // A file at the factory root, outside the play folder, and the play's own file of the same relative name.
+    writeFileSync(join(t.f.root, "node.json"), node("Outside"));
+    mkdirSync(join(dir, "build"), { recursive: true });
+    writeFileSync(join(dir, "build", "node.json"), node("Inside"));
+    const cwd = process.cwd();
+    process.chdir(t.f.root);
+    try {
+      // From the factory root, "node.json" names the outside file; it must not be read and sent to Clay.
+      const outside = clayx(["workflows", "nodes", "create", wf, "--input", "node.json"], build);
+      expect(outside.exitCode).not.toBe(0);
+      // A path relative to the play folder still works, wherever the shell is.
+      const inside = clayx(["workflows", "nodes", "create", wf, "--input", "build/node.json"], build);
+      expect(inside.exitCode).toBe(0);
+    } finally {
+      process.chdir(cwd);
+    }
+    const graph = JSON.stringify(clayx(["workflows", "graph", "get", wf], build).json);
+    expect(graph).toContain("Inside");
+    expect(graph).not.toContain("Outside");
+  });
 });
 
 describe("engine-owned records can't be forged by a stage agent", () => {
