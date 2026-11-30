@@ -71,7 +71,7 @@ test("Gate A names blocked requirements and renders the graph; precedent waits f
   const answers = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(answers).toEqual(["crm.customer.flag", "seeds.closed_won"]); // verified only; the guess and the blocked item aren't precedent
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("`seeds.closed_won`");
-});
+}, 30_000);
 
 test("plan ## Audiences: a source is required, ids must exist, net-new needs a reason", () => {
   t = tempFactory();

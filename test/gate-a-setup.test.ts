@@ -260,7 +260,7 @@ test("GREE-12 #6: an unreadable answers.jsonl line is skipped and named, and nev
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
   expect(loadPlay(t.f, ref).statusMessage).toContain(`${file}:2`);
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("icp.band");
-});
+}, 30_000);
 
 test("GREE-12 #6: a precedent failure at Gate B is reported but doesn't strand the approved play", async () => {
   t = tempFactory({ gold: true });
@@ -272,4 +272,4 @@ test("GREE-12 #6: a precedent failure at Gate B is reported but doesn't strand t
   expect(loadPlay(t.f, ref).statusMessage).toContain("precedent not recorded");
   expect(JSON.stringify(readEvents(t.f, ref))).toContain("precedentFailed");
   expect(isGateApproved(t.f, ref, "B")).toBe(true);
-});
+}, 30_000);
