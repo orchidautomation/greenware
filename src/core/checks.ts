@@ -287,6 +287,24 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}` }] : []));
 }
 
+/** The blockers in an audit: the loop and `gw accept` both take them from the findings' severities, never from the verdict. */
+export const auditBlockers = (a: AuditRecord) => a.findings.filter((x) => x.severity === "blocker");
+
+export const auditFixLine = (x: AuditRecord["findings"][number]) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`;
+
+/** The failures the stage's own agent can fix in the draft: what a trip back to Build is for. Read-only. */
+export function fixableFindings(f: Factory, play: PlayState): string[] {
+  if (play.stage === "verify") {
+    return readJson(join(playDir(f, play), "verification.json"), Verification)
+      .verdicts.filter((x) => x.status === "failed" && !x.needsHuman)
+      .map((x) => `${x.id}: ${x.fix ?? x.evidence}`);
+  }
+  return play.stage === "audit" ? auditBlockers(readAudit(f, play)).map(auditFixLine) : [];
+}
+
+/** Every build loop the play may take is spent (maxBuildLoops counts fix rounds, so N loops are N rounds). */
+export const noBuildLoopLeft = (f: Factory, play: PlayState): boolean => play.buildLoops >= f.config.maxBuildLoops;
+
 /** For views: what a play stopped at Verify or Audit waits on a person for; empty otherwise, or when the stage's result can't be read. */
 export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) return [];

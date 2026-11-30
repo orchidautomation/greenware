@@ -36,7 +36,7 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, gateCreditWarning, type HumanFinding, humanFindings, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -48,7 +48,7 @@ import { GOLIVE_FILE } from "./freeze.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { confirmFixes, currentRulings, withRulings } from "./rulings.ts";
+import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
   const bin = ensureShim(f);
@@ -359,22 +359,23 @@ function gateBMessage(f: Factory, play: PlayState): string {
   return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
-/** One more trip back to Build would spend the play's last build loop (maxBuildLoops): it stops for a person instead. */
-function noBuildLoopLeft(f: Factory, play: PlayState): boolean {
-  return play.buildLoops + 1 >= f.config.maxBuildLoops;
-}
-
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}`;
 
-/** Send the play back to Build with a fix list, or stop for a human once the loop budget is spent. */
+/**
+ * Send the play back to Build with a fix list, or stop for a human once every build loop is spent (maxBuildLoops
+ * counts fix rounds). A stop still writes the list, which `gw retry --from build` hands to Build, and takes no loop.
+ */
 function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string): PlayState {
-  const loops = play.buildLoops + 1;
+  const spent = noBuildLoopLeft(f, play);
+  const loops = spent ? play.buildLoops : play.buildLoops + 1;
   const dir = playDir(f, play);
   const ruled = ruling ? `\n\n${ruling}` : "";
-  writeAtomic(join(dir, "feedback", `${from}-${loops}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (loop ${loops})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
-  if (noBuildLoopLeft(f, play)) {
-    return setStatus(f, savePlay(f, { ...play, buildLoops: loops }), "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
-  }
+  // Named by time, never by the loop count: a retry restarts the count, and an older list must not look like a newer one.
+  let at = Date.now();
+  while (existsSync(join(dir, "feedback", `${from}-${at}.md`))) at++;
+  const heading = spent ? `no build loop left, ${play.buildLoops} of ${f.config.maxBuildLoops} used` : `loop ${loops} of ${f.config.maxBuildLoops}`;
+  writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
+  if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
   // The go-live read-back keeps its own evidence window (the runs on the tested draft), so it takes no checkpoint.
   const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
@@ -413,10 +414,12 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "verify") {
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
-    const v = applyVerification(f, play);
-    const human = humanFindings(f, play);
-    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
-    if (v.failed.length) return loopToBuild(f, play, "verify", v.failed.map((x) => `${x.id}: ${x.fix ?? x.evidence}`));
+    applyVerification(f, play);
+    const ruled = carryRulings(f, play, humanFindings(f, play));
+    play = ruled.play;
+    if (ruled.open.length) return setStatus(f, play, "manual", `Needs a human: ${ruled.open.map(findingLine).join(" · ").slice(0, 400)}`);
+    const fixable = fixableFindings(f, play);
+    if (fixable.length) return loopToBuild(f, play, "verify", fixable);
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
     play = confirmFixes(f, play, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
   }
@@ -425,13 +428,11 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     return moveOn(f, savePlay(f, { ...play, stage: "audit", goLive: "done" }));
   }
   if (play.stage === "audit") {
-    const a = readAudit(f, play);
-    const human = humanFindings(f, play);
-    if (human.length) return setStatus(f, play, "manual", `Needs a human: ${human.map(findingLine).join(" · ").slice(0, 400)}`);
-    if (a.verdict === "changes_requested") {
-      const blockers = a.findings.filter((x) => x.severity === "blocker");
-      return loopToBuild(f, play, "audit", (blockers.length ? blockers : a.findings).map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`));
-    }
+    const ruled = carryRulings(f, play, humanFindings(f, play));
+    play = ruled.play;
+    if (ruled.open.length) return setStatus(f, play, "manual", `Needs a human: ${ruled.open.map(findingLine).join(" · ").slice(0, 400)}`);
+    const blockers = fixableFindings(f, play);
+    if (blockers.length) return loopToBuild(f, play, "audit", blockers);
     return afterAuditPassed(f, confirmFixes(f, play, "audit", () => true));
   }
   if (play.stage === "plan") return awaitSuppressionLists(f, play) ?? moveOn(f, play);
@@ -525,11 +526,18 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     if (!ids.length || unknown.length) {
       throw new FactoryError(`--fix takes all or ids of the findings ${title} stopped on (${stopped.map((x) => x.id).join(", ")})${unknown.length ? `; ${unknown.join(", ")} isn't one` : ""}`);
     }
-    if (noBuildLoopLeft(f, play)) {
-      throw new FactoryError(
-        `${refString(play)} has no build loop left (${play.buildLoops} used, maxBuildLoops ${f.config.maxBuildLoops}), so --fix can't send findings back to Build. Accept them instead, or gw retry ${refString(play)} --from build for a fresh loop budget and rule again when it stops.`,
-      );
-    }
+  }
+  // Failures Build can fix go back to Build with the ruling, and a spent budget has nowhere to send them: refuse before anything is recorded.
+  const fixable = fixableFindings(f, play);
+  if (noBuildLoopLeft(f, play) && (fixable.length || d.fix)) {
+    const name = refString(play);
+    const spent = `${name} has no build loop left (${play.buildLoops} used, maxBuildLoops ${f.config.maxBuildLoops})`;
+    const retry = `gw retry ${name} --from build for a fresh loop budget`;
+    throw new FactoryError(
+      fixable.length
+        ? `${spent}, and ${title} still has failures Build could fix (${fixable.map((x) => x.split(":")[0]).join(", ")}): accepting would only send them back to a Build that can't run, and wave nothing through. Run ${retry}${stopped.length ? ", and rule on the needs-a-human findings if it stops on them again" : ""}.`
+        : `${spent}, so --fix can't send findings back to Build. Accept them instead, or ${retry} and rule again when it stops.`,
+    );
   }
   const by = d.by ?? process.env.USER ?? "human";
   const comment = d.comment.trim();
@@ -550,20 +558,14 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
   // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
   const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
-  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), snapshotId });
+  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
   const acceptedNow = stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
   const cleared = savePlay(f, { ...play, ...withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) }) });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
   const toFix = fixed.map(findingLine);
-  if (play.stage === "verify") {
-    const fixable = applyVerification(f, play).failed.filter((x) => !x.needsHuman);
-    const fixes = [...fixable.map((x) => `${x.id}: ${x.fix ?? x.evidence}`), ...toFix];
-    return fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared);
-  }
-  const a = readAudit(f, play);
-  const blockers = a.verdict === "changes_requested" ? a.findings.filter((x) => x.severity === "blocker") : [];
-  const fixes = [...blockers.map((x) => `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}`), ...toFix];
+  const fixes = [...fixable, ...toFix];
+  if (play.stage === "verify") return fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared);
   return fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared);
 }
 
@@ -787,12 +789,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 }
 
 /**
- * Make a blocked or manual play ready to re-run with a fresh retry and build-loop budget.
- * `from` restarts at an earlier agent stage (never before a gate the play has already passed).
+ * Make a blocked or manual play ready to re-run. `from` restarts at an earlier agent stage (never before a gate the
+ * play has already passed) and, like `freshBudget`, gives it a fresh build-loop budget; a plain retry keeps the count.
  * A play left `running` by a process that is gone is recovered first (its attempt closed as interrupted);
  * a live run throws PlayBusyError naming its pid, host and start time.
  */
-export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { clearRows?: boolean } = {}): PlayState {
+export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be retried");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
@@ -804,16 +806,24 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { 
   }
 }
 
-function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean } = {}): PlayState {
+function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
   const recovered = play.status === "running";
   play = recoverIfRunning(f, play, inspected);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
-  if (recovered && !from) return play;
+  if (recovered && !from && !opts.freshBudget) return play;
   if (play.status === "stopped" && !from) return resumeStopped(f, play);
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.`);
+  }
+  // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
+  const waiting = from ? [] : awaitingRuling(f, play);
+  if (waiting.length) {
+    const name = refString(play);
+    throw new FactoryError(
+      `${name} stopped at ${stageDef(play.stage).title} for a ruling (${waiting.map((x) => x.id).join(", ")}), and a plain retry would re-run it and drop the stop with no ruling on record. Rule on it: gw accept ${name} --comment "<ruling>" to accept as they are, or gw accept ${name} --fix all --comment "<ruling>" to have Build fix them; gw reopen ${name} --gate A revises the contract. To re-run on purpose: gw retry ${name} --from ${play.stage}.`,
+    );
   }
   // Rows a person required with `--rows` stay required across retries; `--clear-rows` drops them (one was deleted, or the person changed their mind).
   if (opts.clearRows) {
@@ -841,7 +851,10 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const freshRounds = from === "decompose" || from === "clarify";
   if (freshRounds) clearRounds(playDir(f, play));
   const kept = play.attempts.filter((a) => a.stage !== stage || a.outcome === "success");
-  return setStatus(f, { ...play, stage, attempts: kept, buildLoops: 0, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}`);
+  // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
+  const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
+  const budget = `build loops ${(fresh.buildLoops ?? play.buildLoops)}/${f.config.maxBuildLoops}`;
+  return setStatus(f, { ...play, stage, attempts: kept, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title} (${budget})`);
 }
 
 /**

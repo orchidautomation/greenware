@@ -513,6 +513,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (audit?.verdict === "pass" && audit.findings.some((x) => x.severity === "blocker")) {
         errors.push('audit.json: the verdict is "pass" but a finding is a blocker. A blocker means "changes_requested"; lower its severity only if it is not one');
       }
+      if (audit?.verdict === "changes_requested" && !audit.findings.some((x) => x.severity === "blocker" || x.severity === "needs_human")) {
+        errors.push('audit.json: the verdict is "changes_requested" but no finding is a blocker or needs_human. Suggestions never block: use "pass", or raise the severity of the finding that must change');
+      }
       break;
     case "document": {
       checkHeadings(dir, "deliverables/README.md", errors);

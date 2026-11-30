@@ -156,10 +156,16 @@ The error names what Clay already holds (for example `field companies:[GREENWARE
 
 It stopped on something only a person can resolve. Read `verification.md` or `audit.md`, then:
 
-- `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build);
+- `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build, and with no build loop left a plain accept is refused: use the retry below);
 - `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling; the rest are accepted. It counts against `maxBuildLoops` and is refused when none is left;
 - `gw reopen <play> --gate A --comment "<ruling>"` when the plan or contract itself was wrong (it replans and stops at Gate A for your review);
-- `gw retry <play> --from build` to rebuild without a ruling.
+- `gw retry <play> --from build` to rebuild with a fresh loop budget and without a ruling.
+
+A plain `gw retry` is refused while a needs-a-human finding has no ruling: it would re-run the stage and drop the stop. Add `--from verify` (or `build`) to re-run on purpose.
+
+### A play stopped with "N build loops without passing verify"
+
+Every build loop is spent and Build could still fix the failures. `gw accept` is refused (it would only send them back to a Build that can't run). Start a fresh budget with `gw retry <play> --from build` (the newest `feedback/verify-<timestamp>.md` or `audit-<timestamp>.md` holds the fix list Build starts from), or `gw reopen <play> --gate A` when the plan or contract was wrong. `maxBuildLoops` counts fix rounds: with 3, Build runs four times at most, and a plain `gw retry` doesn't reset the count (`--from` and `--fresh-budget` do).
 
 ### A play is in `manual` elsewhere
 

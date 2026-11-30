@@ -1,7 +1,9 @@
+import { type HumanFinding, humanFindings } from "./checks.ts";
 import type { Factory } from "./factory.ts";
-import { savePlay } from "./play.ts";
+import { appendEvent, savePlay } from "./play.ts";
 import type { PlayState, Ruling } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { reportHash } from "./verify-evidence.ts";
 
 /** One ruling per finding: a new one replaces an earlier one on the same finding, so a re-raised finding is never listed twice. */
 const sameFinding = (a: Ruling, b: Ruling) => a.stage === b.stage && a.finding === b.finding && (a.finding !== null || a.snapshotId === b.snapshotId);
@@ -24,6 +26,39 @@ export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"]
   if (!sent.length) return play;
   const at = snapshotOf(f, play)?.snapshotId ?? null;
   return savePlay(f, { ...play, fixed: play.fixed!.map((x) => (sent.includes(x) ? { ...x, state: "fixed" as const, fixedAt: at } : x)) });
+}
+
+/**
+ * A finding Verify or Audit raises again with the same id and the same words as one a person already accepted
+ * (on an earlier draft) is under that ruling: it is recorded again on this snapshot, naming the person's
+ * comment, and doesn't stop the play a second time. Returns the play and the findings still open.
+ */
+export function carryRulings(f: Factory, play: PlayState, raised: HumanFinding[]): { play: PlayState; open: HumanFinding[] } {
+  const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
+  const earlier = (x: HumanFinding) => (play.accepted ?? []).find((r) => r.stage === play.stage && r.finding === x.id && r.findingText === x.text);
+  const carried = raised.flatMap((x) => {
+    const ruling = earlier(x);
+    return ruling ? [{ id: x.id, ruling }] : [];
+  });
+  if (!carried.length) return { play, open: raised };
+  const kept = carried.map(({ ruling }) => ({ ...ruling, snapshotId, text: ruling.snapshotId === snapshotId ? ruling.text : `${ruling.text} · raised again on ${snapshotId ?? "this draft"} unchanged, so the ruling carries` }));
+  appendEvent(f, play, "note", { carried: { stage: play.stage, findings: carried.map((x) => x.id), snapshotId } }, play.stage);
+  const next = savePlay(f, { ...play, ...withRulings(play, { accepted: kept, sent: [] }) });
+  return { play: next, open: raised.filter((x) => !carried.some((c) => c.id === x.id)) };
+}
+
+/**
+ * What a play that Verify or Audit stopped on is waiting on a person for: the needs-a-human findings of a valid,
+ * unchanged report. Empty for any other stop, a spent loop budget and a failed validation included.
+ */
+export function awaitingRuling(f: Factory, play: PlayState): HumanFinding[] {
+  if (play.status !== "manual" || play.attempts.at(-1)?.outcome === "flawed" || (play.stage !== "verify" && play.stage !== "audit")) return [];
+  try {
+    if (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play))) return [];
+    return humanFindings(f, play);
+  } catch {
+    return [];
+  }
 }
 
 export interface CurrentRulings {

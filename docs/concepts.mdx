@@ -92,7 +92,7 @@ Each stage's output is checked by deterministic code (`src/core/validate.ts`), n
 
 **Clarify** answers what it can from your client context and Clay, and marks those `answered by agent`. It asks you every P0 question it couldn't answer (one that changes the graph, a contract assertion, a destination or the budget), however many there are, plus at most 5 P1/P2 questions a round (`maxQuestionsPerRound`). Each comes with a recommended default. It assumes the remaining P1/P2s with their defaults, and never assumes a P0. When you answer in your own words, Clarify runs another round to follow up on those answers, up to `maxClarifyRounds` (2) in all; the last round says so, and after it the play goes on to Research. Taking the defaults goes straight on. Gate A lists every answer nobody typed (`assumed: … (default)` or `(agent)`) with the command to change it.
 
-**Build → Verify → Audit** loops: a failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3). After Audit passes, Build applies the plan's `golive.md` edits (for example switching a test-mode constant to production), Verify reads them back, and the play goes to Gate B.
+**Build → Verify → Audit** loops: a failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. After Audit passes, Build applies the plan's `golive.md` edits (for example switching a test-mode constant to production), Verify reads them back, and the play goes to Gate B.
 
 ## Gates
 

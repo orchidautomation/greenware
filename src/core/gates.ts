@@ -433,8 +433,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Back at Decompose, Clarify starts over with a fresh round budget, as `gw retry --from decompose` does.
     if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = expected ? { gate: d.gate, by: approval.by, at: approval.at, comment: d.comment!.trim(), expected } : undefined;
-    const loops = state.buildLoops + (d.gate === "B" ? 1 : 0);
-    const exhausted = d.gate === "B" && loops >= f.config.maxBuildLoops;
+    // A Gate B rejection takes a build loop while one is left; with none left it still goes back, but the play stops for a person to start a fresh budget.
+    const exhausted = d.gate === "B" && state.buildLoops >= f.config.maxBuildLoops;
+    const loops = state.buildLoops + (d.gate === "B" && !exhausted ? 1 : 0);
     const moved = savePlay(f, {
       ...state,
       stage: back,
@@ -447,7 +448,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
       ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
     });
-    setStatus(f, moved, exhausted ? "manual" : "ready", `Rejected at Gate ${d.gate}: back to ${stageDef(back, state.deliverable).title} with feedback${exhausted ? ` · ${loops} build loops used; retry to start a fresh loop budget` : ""}`);
+    setStatus(f, moved, exhausted ? "manual" : "ready", `Rejected at Gate ${d.gate}: back to ${stageDef(back, state.deliverable).title} with feedback${exhausted ? ` · no build loop left (${loops} of ${f.config.maxBuildLoops} used); gw retry ${refString(state)} --from ${back} for a fresh loop budget` : ""}`);
     return approval;
   }
 

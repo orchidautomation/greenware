@@ -111,16 +111,20 @@ Usage:
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
                                     back to Build with your comment as the ruling (one build loop of
-                                    maxBuildLoops); the rest are accepted. Recorded in your name and tied to the
+                                    maxBuildLoops; refused when none is left); the rest are accepted. A plain accept is
+                                    refused too while Build-fixable failures remain and no loop is left: gw retry
+                                    <play> --from build starts a fresh budget. Recorded in your name and tied to the
                                     snapshot it was made on; Gate B shows which were accepted, which were sent
                                     to Build, and which a later passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
                                     void a passed gate from a stopped play: back to the revision stage
                                     with your rulings as feedback. --approve (workflow A): your ruling approves
                                     an in-scope replan only, never a validation retry
-  gw retry <client>/<play> [--from <stage>] [--clear-rows] [--detach] [--json]
-                                    re-run a blocked or manual play (fresh budgets; --from build after Gate A),
-                                    resume a stopped one where it was, or recover an interrupted run;
+  gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--detach] [--json]
+                                    re-run a blocked or manual play (--from build after Gate A), resume a stopped
+                                    one where it was, or recover an interrupted run. A plain retry keeps the build
+                                    loop count; --from <stage> or --fresh-budget starts a fresh maxBuildLoops
+                                    budget. A stop that waits for your ruling (gw accept) takes only --from.
                                     --clear-rows drops the test rows a Gate B rejection required
   gw stop <client>/<play> --comment "why" [--force] [--json]
                                     take a play off the active board (gw retry resumes it); --force stops a live run
@@ -288,7 +292,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
-  say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}`);
+  say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`);
   for (const l of nextLines(f, play, nextStep(f, play, run))) say(l);
   return 0;
 }
@@ -693,7 +697,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
       const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
-      if (!interrupted || from || p.bool("clear-rows")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows") });
+      if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       return carryOn(f, io, { command: "retry", ref, from: playState(before), t0 }, { detach: p.bool("detach"), herdrOpen: true });
     }
     case "stop": {

@@ -115,6 +115,17 @@ gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
 gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run the A2 backtest"
 ```
 
+### When a holdout fails and the loops run out
+
+A holdout Verify ran and that did not hold (the backtest lands at 35%, say) fails the assertion, and the play goes back to Build with a fix list. `maxBuildLoops` (3) counts those rounds: three fix rounds, and the failure after the third stops the play (`manual`) with `3 build loops without passing verify`. `gw accept` is refused there, because accepting would only send the failure back to a Build that has no loop left. The next step is yours, and it is one of two:
+
+```bash
+gw retry acme/lookalikes-01 --from build                   # a fresh loop budget: Build gets the last fix list (the newest feedback/verify-<timestamp>.md)
+gw reopen acme/lookalikes-01 --gate A --comment "similarity on tech stack and business model, not size"   # the contract or plan was wrong
+```
+
+A plain `gw retry` keeps the loop count, so a crash or a Clay error in the middle of the loops doesn't hand out a second budget. `--from <stage>` and `--fresh-budget` are the two ways to start over on purpose.
+
 ## The commands, in order
 
 ```bash

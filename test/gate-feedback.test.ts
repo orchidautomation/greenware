@@ -104,7 +104,11 @@ test("B rejections to Verify, Plan and Build share the same loop budget", async 
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Try again" });
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "manual", buildLoops: 3 });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready", buildLoops: 3 }); // three loops are three rounds
+  expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "And again" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "manual", buildLoops: 3 }); // none left: stops for a person without taking a fourth
+  expect(loadPlay(t.f, ref).statusMessage).toContain("gw retry acme/");
   expect(isGateApproved(t.f, ref, "B")).toBe(false);
 }, 40_000);
 

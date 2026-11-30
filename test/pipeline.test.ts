@@ -27,6 +27,11 @@ async function toGateA() {
   return ref;
 }
 
+/** The play's fix lists for a stage, oldest first: they are named by time, not by loop count. */
+function fixLists(ref: { client: string; id: string }, prefix: string): string[] {
+  return readdirSync(join(playDir(t.f, ref), "feedback")).filter((x) => x.startsWith(prefix)).sort();
+}
+
 /** Use the scripted runner, but swap in a custom implementation for selected stages. */
 function withOverrides(over: Partial<Record<string, (ctx: StageContext) => Promise<{ ok: boolean; error?: string }>>>): Runner {
   return {
@@ -132,9 +137,9 @@ describe("the full factory on the Clay twin", () => {
     const play = await advance(t.f, ref, { runner: withOverrides({ verify: failingVerify }), maxSteps: 30 });
     expect(play.status).toBe("manual");
     expect(play.buildLoops).toBe(3);
-    const fb = readFileSync(join(playDir(t.f, ref), "feedback", "verify-1.md"), "utf8");
+    const fb = readFileSync(join(playDir(t.f, ref), "feedback", fixLists(ref, "verify-")[0]!), "utf8");
     expect(fb).toContain("suppress CRM customers before fit");
-    expect(play.attempts.filter((a) => a.stage === "build").length).toBe(3);
+    expect(play.attempts.filter((a) => a.stage === "build").length).toBe(4); // the first build and three fix rounds
   }, 30_000);
 
   test("an audit with blockers loops to Build; suggestions alone do not", async () => {
@@ -152,7 +157,7 @@ describe("the full factory on the Clay twin", () => {
     const play = await advance(t.f, ref, { runner: withOverrides({ audit }), maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     expect(play.buildLoops).toBe(1);
-    expect(readFileSync(join(playDir(t.f, ref), "feedback", "audit-1.md"), "utf8")).toContain("email waterfall runs before suppression");
+    expect(readFileSync(join(playDir(t.f, ref), "feedback", fixLists(ref, "audit-")[0]!), "utf8")).toContain("email waterfall runs before suppression");
   }, 30_000);
 
   test("a workspace that requires approval to publish: Gate B consent approves exactly that publish", async () => {
@@ -319,7 +324,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.buildLoops).toBe(1);
     expect(play.statusMessage).toContain("Back to Build: 1 verify finding to fix");
     const feedback = join(playDir(t.f, ref), "feedback");
-    const toBuild = readFileSync(join(feedback, "verify-1.md"), "utf8");
+    const toBuild = readFileSync(join(feedback, fixLists(ref, "verify-")[0]!), "utf8");
     expect(toBuild).toContain(`- ${held}: Decide whether lookup-failed candidates are held or dropped`);
     expect(toBuild).toContain("Hold them for review"); // Build sees the ruling
     expect(toBuild).not.toContain("180-credit"); // the accepted finding is not a fix
@@ -373,7 +378,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.stage).toBe("build");
     expect(play.buildLoops).toBe(1);
     expect(play.statusMessage).toContain("Back to Build: 3 audit findings to fix");
-    const toBuild = readFileSync(join(playDir(t.f, ref), "feedback", "audit-1.md"), "utf8");
+    const toBuild = readFileSync(join(playDir(t.f, ref), "feedback", fixLists(ref, "audit-")[0]!), "utf8");
     expect(toBuild).toContain("All three are build defects: fix them.");
     expect(toBuild).toContain("- F2: [prompts] no candidate can reach qualified");
     expect(toBuild).toContain("- F3: [safety] the write node stamps records whose lookup failed");
@@ -398,11 +403,11 @@ describe("the full factory on the Clay twin", () => {
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F1"] })).toThrow(/F1 isn't one/); // a suggestion was never stopped on
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: [] })).toThrow(/--fix takes all or ids/);
 
-    // One loop left would be the last: the play would stop at once, so --fix is refused rather than recorded as fixed.
-    savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops - 1 });
-    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: "all" })).toThrow(/has no build loop left \(2 used, maxBuildLoops 3\)/);
+    // With every loop spent there is nowhere to send them, so --fix is refused rather than recorded as fixed.
+    savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops });
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: "all" })).toThrow(/has no build loop left \(3 used, maxBuildLoops 3\)/);
     let play = loadPlay(t.f, ref);
-    expect(play).toMatchObject({ stage: "audit", status: "manual", buildLoops: 2 });
+    expect(play).toMatchObject({ stage: "audit", status: "manual", buildLoops: 3 });
     expect(play.fixed).toBeUndefined();
     expect(recorded()).toEqual([]);
 

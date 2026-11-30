@@ -73,6 +73,8 @@ export const Ruling = z.object({
   finding: z.string().nullable(),
   stage: z.enum(["verify", "audit"]),
   text: z.string(),
+  /** The finding as the stage worded it when the person ruled: a later pass that raises the same id with the same words is carried under this ruling. */
+  findingText: z.string().optional(),
   /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
   snapshotId: z.string().nullable(),
   /** `--fix` entries: "sent" to Build until a later run passes without raising the finding, then "fixed". */
