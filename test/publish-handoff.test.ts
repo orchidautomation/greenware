@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -12,6 +12,8 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** S7: Publish records only what Clay confirms, retries after a crash never publish twice, and every route ends with a handoff. */
+
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -49,7 +51,7 @@ test("Publish never records a publication Clay did not confirm (GREE-15 #9)", as
   expect(play.statusMessage).toContain("still shows no published version");
   expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
   expect(existsSync(join(playDir(t.f, ref), "ops.md"))).toBe(false);
-}, 60_000);
+});
 
 test("Publish refuses a workflow Clay shows published at a snapshot Gate B never approved", async () => {
   const ref = await toPublish();
@@ -65,7 +67,7 @@ test("Publish refuses a workflow Clay shows published at a snapshot Gate B never
   expect(play).toMatchObject({ stage: "publish", status: "blocked" });
   expect(play.statusMessage).toContain("not the snapshot");
   expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
-}, 60_000);
+});
 
 for (const approvalMode of [false, true]) {
   test(`a crash between Clay's confirmation and the record is recorded on retry, never published twice (publish approval ${approvalMode}) (GREE-15 #12)`, async () => {
@@ -98,7 +100,7 @@ for (const approvalMode of [false, true]) {
     const ops = readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
     expect(ops).toContain("Clay already showed it live");
     expect(ops).not.toContain("Published version: 2");
-  }, 60_000);
+  });
 }
 
 test("ops.md names the client in every gw clay command (GREE-15 #20)", async () => {
@@ -169,7 +171,7 @@ for (const route of ROUTES) {
     const ops = readFileSync(join(dir, "ops.md"), "utf8");
     for (const want of route.check(ops, { published: read("published.json"), saved: read("segment-saved.json") })) expect(ops).toContain(want);
     for (const line of ops.split("\n").filter((l) => l.includes("gw clay"))) expect(line).toContain("gw clay --client acme ");
-  }, 30_000);
+  });
 }
 
 test("the done hint prints gw export only when the workflow has a [GREENWARE] result node (GREE-17 #4)", async () => {
