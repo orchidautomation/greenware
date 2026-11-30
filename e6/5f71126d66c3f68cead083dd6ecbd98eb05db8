@@ -1,0 +1,30 @@
+test/draft-freeze.test.ts
+  s_e029037234be3d::t_8c158158497267 13
+  s_e029037234be3d::t_de084d3eeeac54 235-247,259-262
+src/core/checks.ts
+  s_e029037234be3d::t_a0ba29b85ac7d2 20,525,563,591-596
+src/core/next.ts
+  s_e029037234be3d::t_a47cd224a7a260 318,320-327
+  s_e029037234be3d::t_e3ca4ef0552943 319
+src/core/freeze.ts
+  s_e029037234be3d::t_a0ba29b85ac7d2 114-121,139
+  s_e029037234be3d::t_42513936b5c908 137-138
+src/core/gates.ts
+  s_e029037234be3d::t_a0ba29b85ac7d2 24,361-365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e65f71126d66c3f68cead083dd6ecbd98eb05db8",
+  "prompts": {},
+  "sessions": {
+    "s_e029037234be3d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "55059009-ccda-4c7b-b81d-a2260e7dcc30",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
