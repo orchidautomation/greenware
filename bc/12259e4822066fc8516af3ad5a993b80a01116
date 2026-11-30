@@ -1,0 +1,40 @@
+src/core/blueprints.ts
+  ai_agent 1-108
+src/core/context.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 4-5,77-78
+src/runner/prompt.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 1,4,42,60
+test/blueprints.test.ts
+  s_d99a13b0bef4fc::t_34f1a7e8d6d665 1-151
+docs/guides/factory-in-git.md
+  s_d99a13b0bef4fc::t_0ee8508c369981 37
+src/core/validate.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 1,8,10,300-303,305-308
+test/install.test.ts
+  s_d99a13b0bef4fc::t_8cf62f1c944c6e 2,12,16
+  s_d99a13b0bef4fc::t_54a606ee7855d1 13-15,17-18,117-122,149
+src/cli/args.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 91
+docs/reference/cli.mdx
+  s_d99a13b0bef4fc::t_0ee8508c369981 107,141-147
+src/cli/main.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 156-157,556-568
+src/core/onboard.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 6,20,438,451
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "bc12259e4822066fc8516af3ad5a993b80a01116",
+  "prompts": {},
+  "sessions": {
+    "s_d99a13b0bef4fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b4699304-a849-45d2-9efb-13d28102c810",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
