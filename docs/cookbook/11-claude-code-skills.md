@@ -18,7 +18,7 @@ The skills call `gw`, so install the CLI too.
 
 ## The skills, and what each runs without asking
 
-`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. A status question doesn't approve anything: the status skill's steps never run a gate command.
+`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. The same goes for `gw client login` and `gw client suppression`: neither is pre-approved, and their person-only `--yes` is refused without a terminal. A status question doesn't approve anything: the status skill's steps never run a gate command.
 
 | Skill | Say | Runs without asking |
 |---|---|---|
