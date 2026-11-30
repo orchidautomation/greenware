@@ -162,7 +162,7 @@ test("GREE-13 #6 (f05): at Gate A an unreadable requirements.json is a pending r
 }, 30_000);
 
 test("GREE-12 #5: a function plan's Gate A comment reaches Build through feedback/", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("function");
   const ref = createPlay(t.f, "acme", "Normalize incoming domains as a reusable function", { id: "fn" });
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_a");

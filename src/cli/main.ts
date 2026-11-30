@@ -93,7 +93,7 @@ Usage:
   gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
                                     correct how the agent read your idea (while Clarify waits on you, or at Gate A):
                                     Decompose runs again, so the deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
                                     when the planner asked for rulings (needs-ruling.md) or a requirement is
                                     blocked, --comment "<your rulings>" is required and goes to Build
                                     --max-fanout <N> (workflow A): the most items one input fans out to; prices a
@@ -111,8 +111,9 @@ Usage:
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
                                     back to Build with your comment as the ruling (one build loop of
-                                    maxBuildLoops); the rest are accepted. Recorded in your name; Gate B shows
-                                    which were accepted and which were fixed
+                                    maxBuildLoops); the rest are accepted. Recorded in your name and tied to the
+                                    snapshot it was made on; Gate B shows which were accepted, which were sent
+                                    to Build, and which a later passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
                                     void a passed gate from a stopped play: back to the revision stage
                                     with your rulings as feedback. --approve (workflow A): your ruling approves
@@ -656,6 +657,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
         waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
         acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+        acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
         ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
         allowTables: cmd === "approve" ? p.list("allow-table") : [],
         maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,

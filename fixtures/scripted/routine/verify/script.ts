@@ -16,7 +16,7 @@ if (!normalize?.code.includes('(context.get_input("domain") or "").strip().lower
     present.inputSchema.domain.sourceNodeId !== normalize.id || present.outputSchema.present !== "boolean") throw new Error("Wrong domain normalization, output, or missing-input logic");
 let rows = gw("workflows", "test-data", "list", wf).data;
 if (!rows.length) rows = gw("workflows", "test-data", "seed", wf).data;
-const sample = rows.filter((row) => row.origin === "csv").slice(0, 2);
+const sample = rows.filter((row) => row.origin === "csv").slice(0, 3);
 if (!sample.length) throw new Error("No real-source test rows");
 const response = gw("workflows", "test-data", "run", wf, "--rows", sample.map((r) => r.id).join(","));
 if (response.failedRows.length) throw new Error("Clay could not start every row");
@@ -27,8 +27,8 @@ for (const { run } of response.data) {
   creditsUsed += detail.dataCreditsUsed;
 }
 const verdicts = [
-  { id: "A1", status: "passed", evidence: `Graph read-back: ${normalize.id} trims/lowercases domain, and ${present.id} consumes its output.` },
-  { id: "A2", status: "passed", evidence: "Read both handlers: missing input becomes an empty domain and bool(empty) is false." },
+  { id: "A1", status: "passed", nodeId: normalize.id, rowIds: sample.map((r) => r.id), evidence: `Graph read-back: ${normalize.id} trims/lowercases domain, and ${present.id} consumes its output.` },
+  { id: "A2", status: "passed", nodeId: present.id, rowIds: sample.map((r) => r.id), evidence: "Read both handlers: missing input becomes an empty domain and bool(empty) is false." },
   { id: "A3", status: "unverified", evidence: "No independent holdout was provided." },
 ];
 writeFileSync("verification.json", JSON.stringify({ snapshotId: snap.snapshotId, realRecordsTested: sample.length, creditsUsed, verdicts }));

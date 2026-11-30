@@ -43,7 +43,7 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   play = await advance(f, ref);
   step(play, "Build → Verify → Audit done: built through the Clay CLI, tested against the contract, audited");
   log(`            → you approve publishing this exact version (Gate B); the demo approves`);
-  decideGate(f, ref, { gate: "B", decision: "approved", by: "demo" });
+  decideGate(f, ref, { gate: "B", decision: "approved", by: "demo", acceptUnverified: "Simulated play without client holdouts; the backtest stays unverified." });
   play = await advance(f, ref);
   step(play, play.status === "done" ? "Published (sequences never launched) and documented for the client" : `stopped: ${play.statusMessage ?? play.status}`);
   const dir = playDir(f, ref);

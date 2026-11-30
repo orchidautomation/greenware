@@ -15,7 +15,7 @@ export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
-import { REAL_ORIGINS } from "./coverage.ts";
+import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, GOLIVE_FILE, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { planEstimate } from "./credits.ts";
@@ -232,6 +232,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
   const exercised = new Set<string>();
+  const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
@@ -244,13 +245,22 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
       const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
-      for (const n of run.data.nodes) if (n.status === "completed") exercised.add(n.nodeId);
+      for (const n of run.data.nodes) {
+        if (n.status !== "completed") continue;
+        exercised.add(n.nodeId);
+        byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
+      }
       runIds.add(runId);
       realRows.add(rowId);
     }
   }
   if (!runIds.size || !target.nodeIds.every((id) => exercised.has(id))) return ["No completed real-source test coverage for every function group member on the reviewed snapshot"];
   if (report.realRecordsTested !== realRows.size) return [`verification.json: realRecordsTested must match the ${realRows.size} successfully tested source rows`];
+  // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
+  const contract = readJson(join(dir, "contract.json"), Contract);
+  const passed = contract.assertions.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status === "passed");
+  const evidence = [...passingRowErrors(report.verdicts, byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
+  if (evidence.length) return evidence;
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   const artifactsHash = functionEvidenceHash(dir);

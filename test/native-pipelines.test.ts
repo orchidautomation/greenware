@@ -51,7 +51,7 @@ test("gw saves the counted segment only at explicit Gate A, including after a re
 }, 30_000);
 
 test("gw publishes the tested group after explicit Gate B, without publishing its parent", () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "function-01" });
   const name = "acme/function-01";
   const dir = playDir(t.f, ref);
@@ -64,7 +64,7 @@ test("gw publishes the tested group after explicit Gate B, without publishing it
   expect(show.next.review).toContain("build.json");
   expect(existsSync(join(dir, "published.json"))).toBe(false);
   expect(loadPlay(t.f, ref).attempts.map((a) => a.stage)).toEqual(["decompose", "spec", "build", "verify"]);
-  gw("function", "approve", name, "--gate", "B");
+  gw("function", "approve", name, "--gate", "B", "--accept-unverified", "Fixture holdout is unverified");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done" });
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
   expect(out.functionId).toBeTruthy();
@@ -86,7 +86,7 @@ test("native specs retry and then stop when they omit a client standard", async 
 });
 
 test("function Gate A is bound to its spec and reopens at Spec, not Plan", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "reusable function");
   const runner = new ScriptedRunner("function");
   await advance(t.f, ref, { runner });
@@ -122,7 +122,7 @@ test("a signed state from before native routes still uses all workflow stages", 
 });
 
 test("gw runs a routine play to done: the tested group is published as a function and registered once as a routine", () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Let ops run domain normalization on a list", { id: "routine-01" });
   const name = "acme/routine-01";
   const dir = playDir(t.f, ref);
@@ -135,7 +135,7 @@ test("gw runs a routine play to done: the tested group is published as a functio
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("registering it as a routine");
   expect(runPersonAction(t.f, ref, ["routines", "create", "workflow", "wf_demo", "--name", "Normalize domains"], true).stderr).toContain("routine_register_denied");
-  gw("routine", "approve", name, "--gate", "B");
+  gw("routine", "approve", name, "--gate", "B", "--accept-unverified", "Fixture holdout is unverified");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done", deliverable: "routine" });
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
   expect(out).toMatchObject({ deliverable: "routine", routineId: `workflow:${out.functionId}`, routineName: "Normalize domains" });

@@ -98,17 +98,23 @@ export function holdoutGoldGaps(clientPath: string, assertions: readonly Pick<As
 
 type Verdict = Pick<Verification["verdicts"][number], "id" | "status">;
 
+/**
+ * Every verdict that isn't a pass counts toward maxUnverifiedShare: an assertion that failed and was accepted
+ * is as unproven as one nobody could test. `failedIds` are the failed ones, which also need their own reason.
+ */
 export function unverifiedCoverage(verdicts: readonly Verdict[], maxShare = DEFAULT_MAX_UNVERIFIED_SHARE) {
   if (!Number.isFinite(maxShare) || maxShare < 0 || maxShare > 1) throw new FactoryError("maxUnverifiedShare must be between 0 and 1");
   if (!verdicts.length) throw new FactoryError("verification.json has no verdicts");
   const seen = new Set<string>();
   const unverifiedIds: string[] = [];
+  const failedIds: string[] = [];
   for (const { id, status } of verdicts) {
     if (seen.has(id)) throw new FactoryError(`verification.json: duplicate verdict for ${id}`);
     seen.add(id);
     if (status === "unverified") unverifiedIds.push(id);
+    if (status === "failed") failedIds.push(id);
   }
-  return { total: seen.size, unverifiedIds, requiresAcceptance: unverifiedIds.length / seen.size > maxShare };
+  return { total: seen.size, unverifiedIds, failedIds, requiresAcceptance: (unverifiedIds.length + failedIds.length) / seen.size > maxShare };
 }
 
 export function passingRowErrors(

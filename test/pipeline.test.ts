@@ -11,6 +11,7 @@ import { Contract } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -52,7 +53,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
     expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
     play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("done");
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
@@ -158,7 +159,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
     process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
     try {
       const play = await advance(t.f, ref, { runner: scripted });
@@ -328,9 +329,13 @@ describe("the full factory on the Clay twin", () => {
 
     play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
     expect(play.stage).toBe("gate_b");
-    expect(play.statusMessage).toContain("1 finding accepted by a person · 1 fixed on a person's ruling");
-    expect(play.accepted).toEqual([`Verify ${overrun}: Accept or reject the 180-credit test overrun (sam: Hold them for review. The overrun is simulated credits; allowance 200.)`]);
-    expect(play.fixed).toEqual([`Verify ${held}: Decide whether lookup-failed candidates are held or dropped (sam: Hold them for review. The overrun is simulated credits; allowance 200.)`]);
+    const ruledBy = "sam: Hold them for review. The overrun is simulated credits; allowance 200.";
+    expect(play.accepted).toMatchObject([{ finding: overrun, stage: "verify", text: `Verify ${overrun}: Accept or reject the 180-credit test overrun (${ruledBy})` }]);
+    expect(play.fixed).toMatchObject([{ finding: held, stage: "verify", text: `Verify ${held}: Decide whether lookup-failed candidates are held or dropped (${ruledBy})` }]);
+    // The accepted finding was ruled on before Build changed the draft; only the fix is confirmed on this snapshot.
+    expect(play.accepted![0]!.snapshotId).not.toBe(snapshotOf(t.f, play)?.snapshotId);
+    expect(play.statusMessage).toContain("1 fixed on a person's ruling, confirmed by a later passing run");
+    expect(play.statusMessage).toContain("1 earlier ruling on other drafts not carried");
   }, 30_000);
 
   /** Audit's first run returns the end-to-end case from #16: changes_requested, three needs_human findings Build can fix, no blocker. */
@@ -379,7 +384,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.stage).toBe("gate_b");
     expect(play.statusMessage).toContain("3 fixed on a person's ruling");
     expect(play.statusMessage).not.toContain("accepted by a person");
-    expect(play.fixed?.map((x) => x.split(":")[0])).toEqual(["Audit F2", "Audit F3", "Audit F4"]);
+    expect(play.fixed?.map((x) => [x.text.split(":")[0], x.state])).toEqual([["Audit F2", "fixed"], ["Audit F3", "fixed"], ["Audit F4", "fixed"]]);
   }, 30_000);
 
   test("gw accept --fix is refused, with nothing recorded, for an id the stage didn't stop on or when no build loop is left; accepting still works", async () => {
@@ -404,7 +409,7 @@ describe("the full factory on the Clay twin", () => {
     play = acceptFindings(t.f, ref, { comment: "Ship as is; we tune scoring after launch.", by: "sam" });
     expect(play.stage).toBe("gate_b");
     expect(play.statusMessage).toContain("3 findings accepted by a person");
-    expect(play.accepted?.map((x) => x.split(":")[0])).toEqual(["Audit F2", "Audit F3", "Audit F4"]);
+    expect(play.accepted?.map((x) => x.text.split(":")[0])).toEqual(["Audit F2", "Audit F3", "Audit F4"]);
     expect(recorded()).toHaveLength(1);
   }, 30_000);
 
@@ -412,7 +417,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
     const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
     // Someone edits the draft after approval (in the Clay UI, say).
     const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));

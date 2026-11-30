@@ -19,7 +19,7 @@ afterEach(() => {
 
 /** Function and routine plays up to Gate B, with the first publish-as-function call answered by `failure` instead of the twin. */
 async function atGateB(kind: "function" | "routine", failure: { exitCode: number; stderr: string }) {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   process.env.GW_SCENARIO = kind;
   writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: `${kind}-01` });
@@ -41,7 +41,7 @@ async function atGateB(kind: "function" | "routine", failure: { exitCode: number
 for (const kind of ["function", "routine"] as const) {
   test(`${kind}: a rate-limited publish releases the journal, and gw retry publishes (GREE-15 #1)`, async () => {
     const { ref, runner, journal, submissions } = await atGateB(kind, { exitCode: 4, stderr: JSON.stringify({ error: { code: "rate_limited", message: "Too many requests" } }) + "\n" });
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
     const first = await advance(t.f, ref, { runner: runner() });
     expect(first).toMatchObject({ stage: "publish", status: "blocked" });
     expect(first.statusMessage).toContain("nothing was submitted");
@@ -55,7 +55,7 @@ for (const kind of ["function", "routine"] as const) {
 
   test(`${kind}: a publish whose outcome is unknown stays journaled, gw next names reopening Gate B, and the new approval supersedes it`, async () => {
     const { ref, runner, journal, submissions } = await atGateB(kind, { exitCode: 5, stderr: JSON.stringify({ error: { code: "network_error", message: "connection lost" } }) + "\n" });
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
     expect((await advance(t.f, ref, { runner: runner() })).status).toBe("blocked");
     expect(existsSync(journal)).toBe(true);
     resetForRetry(t.f, ref);
@@ -65,7 +65,7 @@ for (const kind of ["function", "routine"] as const) {
     expect(nextStep(t.f, again)).toMatchObject({ action: "reopen", command: `gw reopen acme/${kind}-01 --gate B --comment "<what Clay shows>"`, needsHuman: true });
     reopenGate(t.f, ref, { gate: "B", comment: "Checked Clay: the group is still a group" });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_b", status: "gate" });
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
     expect(submissions()).toEqual([5, 0]);
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(true);
