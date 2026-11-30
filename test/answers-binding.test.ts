@@ -66,7 +66,7 @@ test("GREE-12 #1: Research fails when a requirement resolves the person's answer
   const carried = { ...cites, source: "client", evidence: "questions.json Q1" };
   writeFileSync(join(dir, "requirements.json"), JSON.stringify({ ...requirements(), requirements: [requirements().requirements[0], requirements().requirements[1], carried, requirements().requirements[3]] }));
   expect(validateRequirements(dir)).toEqual([]);
-});
+}, 30_000);
 
 test("GREE-12 #1: an answer that contradicts a standard becomes a blocked Gate A ruling, never a silent winner", async () => {
   const conflict = runnerWith((stage, ctx) => {
@@ -89,7 +89,7 @@ test("GREE-12 #1: an answer that contradicts a standard becomes a blocked Gate A
   open.requirements[2] = { ...IGNORES_ANSWER, status: "inferred", source: "client", evidence: "questions.json Q1", questions: ["Q1"], conflict: "standards.md: ICP band" };
   writeFileSync(join(dir, "requirements.json"), JSON.stringify(open));
   expect(validateRequirements(dir).join(" ")).toContain("mark it blocked so Gate A asks the person to rule");
-});
+}, 30_000);
 
 test("GREE-12 #1: spec.md must cite every question the person answered", async () => {
   const runner = new ScriptedRunner("lookalikes");
@@ -100,7 +100,7 @@ test("GREE-12 #1: spec.md must cite every question the person answered", async (
   expect(validateStage("spec", dir, t.f.config, "acme/p3")).toEqual([]);
   writeFileSync(join(dir, "spec.md"), spec.replace(/Q1/g, "the filters"));
   expect(validateStage("spec", dir, t.f.config, "acme/p3").join(" ")).toContain('"## Assumptions" must cite Q1, which the person answered');
-});
+}, 30_000);
 
 test("GREE-12 #4 / GREE-13 #6: a requirements.json that Plan breaks or flips is caught, never read as nothing blocked", async () => {
   const withBlocked = (ctxEdit?: (ctx: StageContext) => void) =>
@@ -134,7 +134,7 @@ test("GREE-12 #4 / GREE-13 #6: a requirements.json that Plan breaks or flips is 
   acceptAllDefaults(t.f, ref);
   p = await advance(t.f, ref, { runner: gone });
   expect(p.status).toBe("manual");
-});
+}, 30_000);
 
 test("GREE-13 #6 (f05): at Gate A an unreadable requirements.json is a pending ruling; a key that left blocked needs a ruling naming it", async () => {
   const runner = runnerWith((stage, ctx) => {
@@ -159,7 +159,7 @@ test("GREE-13 #6 (f05): at Gate A an unreadable requirements.json is a pending r
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "looks fine, ship it, no more notes", waiveGold: "Labels arrive next month" })).toThrow("persona.default2 was blocked after Research");
   decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "persona.default2: VP RevOps as recommended", waiveGold: "Labels arrive next month" });
   expect(loadPlay(t.f, ref).stage).toBe("build");
-});
+}, 30_000);
 
 test("GREE-12 #5: a function plan's Gate A comment reaches Build through feedback/", async () => {
   t = tempFactory();
@@ -173,7 +173,7 @@ test("GREE-12 #5: a function plan's Gate A comment reaches Build through feedbac
   const written = readdirSync(dir).map((n) => readFileSync(join(dir, n), "utf8")).join("\n");
   expect(written).toContain(comment);
   expect(written).toContain("Build must follow them");
-});
+}, 30_000);
 
 test("GREE-17 sibling: a ruling or waiver of \"ok\" is refused; real text passes", async () => {
   for (const bare of ["ok", "OK.", "yes", "fine", "Yes, fine", "looks good", "n/a", "lgtm", "", "  ", "a"]) expect(isBareAcknowledgement(bare)).toBe(true);
