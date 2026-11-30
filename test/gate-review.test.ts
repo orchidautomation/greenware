@@ -1,0 +1,171 @@
+import { afterEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gateCreditWarning } from "../src/core/checks.ts";
+import { advance } from "../src/core/engine.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { nextStep } from "../src/core/next.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { showJson } from "../src/cli/views.ts";
+import { gatesPopup } from "../src/herdr/interactive.ts";
+import { maestroMessage } from "../src/herdr/maestro.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+/**
+ * S4: gates show what is actually being approved. Regression tests for GREE-13 #14 and #19, GREE-14 #13,
+ * #14 and #16, GREE-16 #19 and GREE-17 #9, #12, #13 and #16; each fails on main at b8803af+M1.
+ */
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+const scripted = new ScriptedRunner("lookalikes");
+const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
+
+function gw(...args: string[]) {
+  const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+async function gateA() {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  return ref;
+}
+
+async function gateB() {
+  const ref = await gateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner: scripted });
+  expect(loadPlay(t.f, ref).stage).toBe("gate_b");
+  return ref;
+}
+
+function setSnapshotEstimate(ref: { client: string; id: string }, estimatedCredits: { data: number | null; action: number | null; hasFanOut: boolean }) {
+  const p = join(playDir(t.f, ref), "snapshot.json");
+  const { mac: _mac, ...snap } = JSON.parse(readFileSync(p, "utf8"));
+  writeFileSync(p, JSON.stringify(signRecord(t.f.root, { ...snap, estimatedCredits })));
+}
+
+test("the estimate shows data, action and total credits, and marks fan-out as at least (GREE-13 #19, GREE-14 #14, GREE-16 #19, GREE-17 #12)", async () => {
+  const ref = await gateB();
+  setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
+  const play = loadPlay(t.f, ref);
+  expect(showJson(t.f, play).credits).toMatchObject({ data: 7, action: 11, estimated: 18, atLeast: false });
+  let text = gw("show", "acme/gates").out;
+  expect(text).toContain("~18/run (7 data + 11 action) estimated");
+  expect(text).not.toContain("~7/run");
+  expect(gateCreditWarning(t.f, play, "B")).toBeNull();
+
+  setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
+  expect(showJson(t.f, play).credits).toMatchObject({ estimated: 18, atLeast: true });
+  text = gw("show", "acme/gates").out;
+  expect(text).toContain("at least ~18/run (7 data + 11 action; per-item floor, the graph fans out)");
+  expect(text).toContain("Verify test runs are refused");
+  expect(gateCreditWarning(t.f, play, "B")).toContain("per-item floor");
+}, 30_000);
+
+test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and the review list is every bound artifact (GREE-13 #14)", async () => {
+  const ref = await gateA();
+  const play = loadPlay(t.f, ref);
+  const json = showJson(t.f, play);
+  expect(json.gate?.summary.join("\n")).toContain("~320/run planned");
+  expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
+  for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
+    expect(json.gate?.review).toContain(file);
+    expect(nextStep(t.f, play).review).toContain(file);
+  }
+  writeFileSync(join(playDir(t.f, ref), "golive.md"), "# Go-live edits\n- node Send: dry_run true → false\n");
+  expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
+  const text = gw("show", "acme/gates").out;
+  expect(text).toContain("Approving Gate A creates");
+  expect(text).toContain("hard ceiling 500 credits");
+});
+
+test("Gate B is rendered from verification.json, contract.json and audit.json, and prose that disagrees is flagged (GREE-14 #13)", async () => {
+  const ref = await gateB();
+  const dir = playDir(t.f, ref);
+  const verification = JSON.parse(readFileSync(join(dir, "verification.json"), "utf8"));
+  const first = verification.verdicts[0];
+  const json = showJson(t.f, loadPlay(t.f, ref));
+  const report = json.gate!.report!;
+  expect(report.assertions.map((a) => a.id)).toEqual(verification.verdicts.map((v: { id: string }) => v.id));
+  expect(report.assertions[0]).toMatchObject({ id: first.id, status: first.status, evidence: first.evidence });
+  expect(report.assertions[0]!.statement).toBeTruthy();
+  expect(report.audit?.verdict).toBe(JSON.parse(readFileSync(join(dir, "audit.json"), "utf8")).verdict);
+  expect(report.mismatches).toEqual([]);
+  const text = gw("show", "acme/gates").out;
+  expect(text).toContain("Verification (verification.json):");
+  expect(text).toContain("Audit (audit.json):");
+  expect(text).toContain(first.evidence.slice(0, 40));
+
+  // The agent's prose says one thing, the engine's record another: the person sees the engine's verdict, and the clash.
+  const other = first.status === "passed" ? "failed" : "passed";
+  writeFileSync(join(dir, "verification.md"), readFileSync(join(dir, "verification.md"), "utf8") + "\n| " + first.id + " | " + other + " | all good |\n");
+  const flagged = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
+  expect(flagged.mismatches.join("\n")).toContain("verification.md says " + first.id + " " + other + ", but verification.json (the engine's record) says " + first.status);
+  expect(gw("show", "acme/gates").out).toContain("(the engine's record) says " + first.status);
+
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    await gatesPopup(t.f, { asker: { question: async () => "s", close() {} } });
+  } finally {
+    console.log = log;
+  }
+  const popup = lines.join("\n");
+  expect(popup).toContain("Verification (verification.json)");
+  expect(popup).toContain("the engine's record");
+  expect(popup).not.toContain("## Summary");
+}, 30_000);
+
+test("an audit that says pass with a blocker is shown as a problem, not as a clean pass (GREE-14 #13)", async () => {
+  const ref = await gateB();
+  const p = join(playDir(t.f, ref), "audit.json");
+  writeFileSync(p, JSON.stringify({ verdict: "pass", findings: [{ area: "safety", severity: "blocker", finding: "writes to prod CRM", fix: "dry run" }] }));
+  const report = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
+  expect(report.problems.join("\n")).toContain("audit.json says pass but lists a blocker");
+  expect(gw("show", "acme/gates").out).toContain("F1 blocker [safety] writes to prod CRM");
+}, 30_000);
+
+test("the maestro offers accept or --fix only where the engine takes them (GREE-14 #16, GREE-17 #9)", async () => {
+  t = tempFactory();
+  const base = createPlay(t.f, "acme", "lookalikes", { id: "maestro" });
+  const flawed = { ...base, stage: "verify" as const, status: "manual" as const, statusMessage: "Verify did not produce a valid report", attempts: [{ stage: "verify" as const, attempt: 1, startedAt: "2026-11-29T00:00:00Z", endedAt: "2026-11-29T00:01:00Z", outcome: "flawed" as const, errors: ["verification.json: A1 is not in the contract"], runner: "scripted" }] };
+  savePlay(t.f, flawed);
+  const refusing = maestroMessage(t.f, loadPlay(t.f, base), 0)!.text;
+  expect(refusing).toContain("gw retry acme/maestro");
+  expect(refusing).not.toContain("gw accept");
+  expect(refusing).not.toContain("--fix");
+  const next = nextStep(t.f, loadPlay(t.f, base));
+  expect(next.action).toBe("retry");
+
+  writeFileSync(join(playDir(t.f, base), "verification.json"), JSON.stringify({ snapshotId: "wfs_1", realRecordsTested: 3, verdicts: [{ id: "A1", status: "failed", evidence: "cap exceeded", fix: "raise it", needsHuman: true }] }));
+  savePlay(t.f, { ...loadPlay(t.f, base), attempts: [{ ...flawed.attempts[0]!, outcome: "success" as const, errors: [] }] });
+  const ruling = maestroMessage(t.f, loadPlay(t.f, base), 0)!.text;
+  expect(ruling).toContain("gw accept acme/maestro --comment");
+  expect(ruling).toContain("--fix all");
+});
+
+test("a live client that was never onboarded is named at gw idea and at Gate A (GREE-17 #16)", () => {
+  t = tempFactory();
+  const live = (...args: string[]) => {
+    const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", GW_CLAY: "live", GW_RUNNER: "scripted" } });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const text = live("idea", "acme", "lookalikes off closed-won", "--id", "p-live", "--no-run");
+  expect(text.code).toBe(0);
+  expect(text.out).toContain("Created acme/p-live");
+  expect(text.out).toContain("Warning: client acme is not onboarded");
+  expect(text.out).toContain("Client context (CLAUDE.md)");
+  const json = JSON.parse(live("idea", "acme", "another lookalikes ask", "--id", "p-json", "--no-run", "--json").out);
+  expect(json.warnings[0]).toContain("not onboarded");
+  // A twin factory has no workspace to onboard, so it never warns.
+  expect(gw("idea", "acme", "twin ask", "--id", "p-twin", "--no-run").out).not.toContain("not onboarded");
+});

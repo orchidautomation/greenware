@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { decideGate } from "../core/gates.ts";
+import { gateSummary } from "../core/review.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay } from "../core/play.ts";
 import { answerQuestion } from "../core/questions.ts";
@@ -56,7 +57,7 @@ function fit(s: string, w: number): string {
 }
 
 type View = "board" | "inbox" | "gates";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string } | { kind: "idea"; client: string };
 
 export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number }) {
   const f = props.factory;
@@ -116,6 +117,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         props.actions.kick({ client, id });
       }, text ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
     }
+    if (m.kind === "approve") {
+      if (text.toLowerCase() !== "approve") return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
+      const [client, id] = m.ref.split("/") as [string, string];
+      act(() => {
+        decideGate(f, { client, id }, { gate: m.gate, decision: "approved" });
+        props.actions.kick({ client, id });
+      }, `Approved Gate ${m.gate} for ${m.ref}`);
+    }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
       const [client, id] = m.ref.split("/") as [string, string];
@@ -133,6 +142,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   useKeyboard((key) => {
+    // The approve confirm reads keys itself: an input element would also receive the "a" that opened it.
+    if (mode().kind === "approve") {
+      if (key.name === "escape") {
+        setMode({ kind: "normal" });
+        setDraft("");
+      } else if (key.name === "return" || key.name === "enter") submit(draft());
+      else if (key.name === "backspace") setDraft((d) => d.slice(0, -1));
+      else if (!key.ctrl && !key.meta && key.sequence.length === 1) setDraft((d) => d + key.sequence);
+      return;
+    }
     if (mode().kind !== "normal") {
       if (key.name === "escape") {
         setMode({ kind: "normal" });
@@ -172,10 +191,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (!row) return;
     const gate = gateOf(row.play);
     if (k === "a" && gate && row.play.status === "gate") {
-      return act(() => {
-        decideGate(f, row.play, { gate, decision: "approved" });
-        props.actions.kick(row.play);
-      }, `Approved Gate ${gate} for ${row.ref}`);
+      // One key never approves: show what the approval commits to and ask for the word.
+      setTab("Review");
+      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate) });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
@@ -184,14 +202,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const header = () => {
     const m = model();
     const wait = m.oldestWaitMin !== null ? ` (oldest ${m.oldestWaitMin}m)` : "";
-    return { text: ` greenware `, stats: `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`, credits: `~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests ` };
+    return { text: ` greenware `, stats: `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`, credits: `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests ` };
   };
 
   const footer = () => {
     const m = mode();
     if (m.kind !== "normal") return "";
     if (view() === "inbox") return " ⏎ answer · d accept default · j/k move · 1 board · 3 gates · n new idea · q quit";
-    return " j/k plays · h/l tabs · a approve gate · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates · q quit";
+    return " j/k plays · h/l tabs · a approve gate (asks to confirm) · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates · q quit";
   };
 
   const prompt = () => {
@@ -201,6 +219,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
+    if (m.kind === "approve") return `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     return "";
   };
@@ -281,10 +300,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </box>
       </box>
 
+      <Show when={mode().kind === "approve"}>
+        <text fg={C.warn} wrapMode="word">{` ${(mode() as Extract<Mode, { kind: "approve" }>).summary}`}</text>
+      </Show>
       <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate>{footer()}</text>}>
         <box flexDirection="row" height={1}>
           <text fg={C.warn}>{prompt()} </text>
-          <input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />
+          <Show when={mode().kind === "approve"} fallback={<input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />}>
+            <text fg={C.fg}>{draft()}▏</text>
+          </Show>
         </box>
       </Show>
     </box>
