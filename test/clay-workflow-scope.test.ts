@@ -22,7 +22,7 @@ function setup() {
   const play = createPlay(t.f, "acme", "Build a play");
   const other = createPlay(t.f, "acme", "Another play");
   const o = { factory: t.f, client, play, stage: "build" as const, mode: "twin" as const };
-  const create = (p: typeof play) => (clayx(["workflows", "create"], { ...o, play: p }).json as { id: string }).id;
+  const create = (p: typeof play) => (clayx(["workflows", "create", "--name", "Test workflow"], { ...o, play: p }).json as { id: string }).id;
   return { o, play, other, wf: create(play), foreign: create(other) };
 }
 
@@ -41,7 +41,7 @@ test("workflow writes and spend use the actual positional workflow id, not flags
     expect(r.stderr).toContain("workflow_scope_denied");
   }
   expect(clayx(["workflows", "update", wf, "--name", "Own draft"], o).json).toMatchObject({ name: "Own draft" });
-  expect(clayx(["workflows", "get", foreign], o).json).toMatchObject({ name: "Untitled workflow" });
+  expect(clayx(["workflows", "get", foreign], o).json).toMatchObject({ name: "Test workflow" });
 });
 
 test("trigger-only commands resolve the actual Clay trigger and cannot touch another play's trigger", () => {

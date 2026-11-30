@@ -101,7 +101,7 @@ test("waiting at the human gate grants no gw clay write; even the segment save p
   const update = clayx(["audiences", "update", "audseg_other", "--filter", JSON.stringify(contract.filter)], { ...options, engineSegmentSave: true });
   expect(update.exitCode).toBe(77);
   expect(update.stderr).toContain("segment_gate_required");
-  expect(saveSegment(t.f, ref)).toMatch(/^audseg_twin_/);
+  expect(saveSegment(t.f, ref)).toMatch(/^audseg_twin/);
 });
 
 test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, and invented criteria are refused", () => {

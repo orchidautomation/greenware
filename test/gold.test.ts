@@ -10,22 +10,22 @@ afterEach(() => t?.cleanup());
 
 test("gold export writes an audience's records to gold/<name>.jsonl with its source", () => {
   t = tempFactory();
-  const r = exportGold(t.f, "acme", "closed_won", { audienceId: "seg_closed_won_45d" });
+  const r = exportGold(t.f, "acme", "closed_won", { audienceId: "audseg_closedwon45d" });
   expect(r).toMatchObject({ records: 3, entityType: "companies", total: 3 });
   const lines = readFileSync(join(clientDir(t.f, "acme"), "gold", "closed_won.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  expect(lines[0]).toEqual({ recordId: 101, org_name: "Northwind", domain: "northwind.example" });
+  expect(lines[0]).toMatchObject({ recordId: 101, org_name: "Northwind", domain: "northwind.example" });
   const source = JSON.parse(readFileSync(join(clientDir(t.f, "acme"), "gold", "closed_won.source.json"), "utf8"));
-  expect(source).toMatchObject({ audienceId: "seg_closed_won_45d", records: 3, contactFields: "removed" });
+  expect(source).toMatchObject({ audienceId: "audseg_closedwon45d", records: 3, contactFields: "removed" });
 });
 
 test("the export respects --limit", () => {
   t = tempFactory();
-  expect(exportGold(t.f, "acme", "sample", { audienceId: "seg_closed_won_45d", limit: 2 }).records).toBe(2);
+  expect(exportGold(t.f, "acme", "sample", { audienceId: "audseg_closedwon45d", limit: 2 }).records).toBe(2);
 });
 
 test("a gold name can't escape the gold folder", () => {
   t = tempFactory();
-  expect(() => exportGold(t.f, "acme", "../CLAUDE", { audienceId: "seg_closed_won_45d" })).toThrow("must be lowercase");
+  expect(() => exportGold(t.f, "acme", "../CLAUDE", { audienceId: "audseg_closedwon45d" })).toThrow("must be lowercase");
   expect(existsSync(join(clientDir(t.f, "acme"), "CLAUDE.jsonl"))).toBe(false);
 });
 

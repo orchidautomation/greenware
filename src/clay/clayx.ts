@@ -107,14 +107,14 @@ export function errorEnvelope(code: string, message: string, details?: Record<st
   return `${JSON.stringify({ error: details ? { code, message, details } : { code, message } })}\n`;
 }
 
-/** What to do instead when a stage may not run a command of this class. */
+/** What to do instead when a stage may not run a command of this class. The stages that may run it are appended from `permittedStages`. */
 const CLASS_HINTS: Record<ClayClass, string> = {
   read: "reads run in every stage that talks to Clay; this one doesn't",
-  sizing: "Research and Plan can size a net-new search, and Verify can test it; never page through results to count them",
-  segment: "saving [GREENWARE] audiences is for Research, Spec, Plan, Build and Verify (and people); describe the audience in your artifact instead",
+  sizing: "size a net-new search with a preview or query-mode create; never page through results to count them",
+  segment: "describe the audience in your artifact instead",
   schema: "a person (or the Gate A setup) adds [GREENWARE] fields; list the field as a prerequisite in your artifact",
-  build: "the Build stage does this; describe it in your artifact instead",
-  spend: "the Verify stage does this, only when its estimate fits what is left of the play's hard credit ceiling; describe the test in your artifact instead",
+  build: "describe it in your artifact instead",
+  spend: "it runs only when its estimate fits what is left of the play's hard credit ceiling; describe the test in your artifact instead",
   gated: "Publish handles the approved workflow after Gate B; for supported operations, ask a person to use gw action with --confirm",
   never: "Greenware never runs this; a person does it in Clay",
 };
@@ -123,6 +123,11 @@ const CLASS_HINTS: Record<ClayClass, string> = {
 export function permittedStages(cls: ClayClass): Array<StageId | "human"> {
   const out: Array<StageId | "human"> = PIPELINE.filter((s) => s.clay.includes(cls)).map((s) => s.id);
   return allowedClasses("human").includes(cls) ? [...out, "human"] : out;
+}
+
+function classHint(cls: ClayClass): string {
+  const stages = permittedStages(cls);
+  return cls === "read" || cls === "never" || !stages.length ? CLASS_HINTS[cls] : `${CLASS_HINTS[cls]} (stages that may run it: ${stages.join(", ")})`;
 }
 
 interface DenialDetails {
@@ -150,7 +155,36 @@ export const MAX_CALL_TIMEOUT_MS = 600_000;
 const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 const WAIT_MARGIN_MS = 30_000;
 
-/** Time limit for one Clay CLI call: 120 s, or `--wait <s>` plus 30 s when that is longer, never over 600 s. */
+/**
+ * Clay waits for as long as `--wait` says (a bare `--wait` waits indefinitely, a number up to 3600 s), but clayx
+ * kills the call at MAX_CALL_TIMEOUT_MS. Pass Clay a wait that ends inside that limit, so it answers before the kill.
+ */
+export function clampWait(args: string[]): string[] {
+  const maxWait = String((MAX_CALL_TIMEOUT_MS - WAIT_MARGIN_MS) / 1000);
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const inline = a.startsWith("--wait=");
+    if (a !== "--wait" && !inline) {
+      out.push(a);
+      continue;
+    }
+    const next = inline ? a.slice(7) : args[i + 1];
+    const bare = !inline && (next === undefined || next.startsWith("-"));
+    const numeric = next !== undefined && /^\d+(\.\d+)?$/.test(next);
+    const value = bare || (numeric && Number(next) > Number(maxWait)) ? maxWait : undefined;
+    if (value === undefined) {
+      out.push(a);
+      continue;
+    }
+    if (inline) out.push(`--wait=${value}`);
+    else out.push(a, value);
+    if (!inline && !bare) i++;
+  }
+  return out;
+}
+
+/** Time limit for one Clay CLI call: 120 s, or the (clamped) `--wait <s>` plus 30 s when that is longer, never over 600 s. */
 export function commandTimeoutMs(args: string[]): number {
   let wait: number | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -239,7 +273,7 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const simulated = new ClayTwin(o.factory.root).exec(args, process.cwd(), scenario);
+    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, process.cwd(), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
@@ -734,7 +768,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
     !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
-    return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: CLASS_HINTS.gated });
+    return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: classHint("gated") });
   } else if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
       EXIT_DENIED,
@@ -744,8 +778,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         retryable: false,
         hint:
           o.stage === "human" && classified.cls !== "never"
-            ? `people at the terminal may run read, segment and schema commands; ${CLASS_HINTS[classified.cls]}`
-            : CLASS_HINTS[classified.cls],
+            ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls)}`
+            : classHint(classified.cls),
       },
     );
   }
@@ -1084,7 +1118,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   // Help requests run only `<path> --help`: a "--help" placed as an option value must never smuggle the real command through.
-  const runArgs = classified.help ? [...classified.path, "--help"] : args;
+  const runArgs = classified.help ? [...classified.path, "--help"] : clampWait(args);
   return { classified, expected, runArgs, workflowId, buildTest };
 }
 
