@@ -502,6 +502,16 @@ test("gw init reads --flag=value (it used to make a live factory) and refuses ba
   expect(gw("init", join(root, "bad"), "--clay=nope").err).toContain("--clay must be one of live, twin");
 }, 60_000);
 
+test("gw init for Herdr panes says how to trust the factory when nobody is at a terminal to ask", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  const herdr = gwEnv({ GW_RUNNER: "" }, "init", join(root, "panes"), "--runner=herdr", "--clay=twin");
+  expect(herdr.code).toBe(0);
+  expect(herdr.out).toContain("Herdr stage panes stop at Claude Code's \"trust this folder?\" prompt");
+  expect(herdr.out).toContain("gw doctor --fix");
+  // Headless stages never meet the prompt: nothing to say.
+  expect(gwEnv({ GW_RUNNER: "" }, "init", join(root, "headless"), "--runner=headless", "--clay=twin").out).not.toContain("trust this folder");
+}, 60_000);
+
 test("gw init keeps the remembered factory unless --remember (test runs used to clobber the real one)", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   const state = join(root, "state");

@@ -6,7 +6,7 @@ import { factoryTrustCheck } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
-import { claudeConfigFile, folderTrusted, offerTrust, TrustError, trustFolder } from "../src/runner/claude-trust.ts";
+import { claudeConfigFile, folderTrusted, offerPaneTrust, offerTrust, PANE_TRUST_HINT, TrustError, trustFolder } from "../src/runner/claude-trust.ts";
 import { HerdrRunner, TRUST_ATTENTION } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -74,6 +74,27 @@ test("trust refuses to write when Claude Code never ran or its config isn't JSON
   const file = claudeConfig("{ not json");
   expect(() => trustFolder(root)).toThrow(/isn't valid JSON/);
   expect(readFileSync(file, "utf8")).toBe("{ not json");
+});
+
+test("a factory set up for Herdr panes is offered trust when a person can answer, and told how when nobody can", async () => {
+  claudeConfig({ projects: {} });
+  const log: string[] = [];
+  const asked: string[] = [];
+  // Headless or scripted stages never show the prompt: nothing to offer.
+  await offerPaneTrust(folder(), "headless", async (q) => (asked.push(q), "y"), (l) => log.push(l));
+  expect(asked).toEqual([]);
+  // No terminal (an agent running gw init for the person): the exact fix, and nothing written.
+  const quiet = folder();
+  await offerPaneTrust(quiet, "herdr", null, (l) => log.push(l));
+  expect(log.at(-1)).toBe(PANE_TRUST_HINT);
+  expect(folderTrusted(quiet)).toBe(false);
+  // A person at the terminal says yes: the factory is trusted, so no play's first stage pane waits on the prompt.
+  const root = folder();
+  await offerPaneTrust(root, "herdr", async (q) => (asked.push(q), "y"), (l) => log.push(l));
+  expect(asked).toHaveLength(1);
+  expect(folderTrusted(join(root, "plays", "acme", "p1"))).toBe(true);
+  await offerPaneTrust(root, "herdr", async (q) => (asked.push(q), "y"), (l) => log.push(l));
+  expect(asked).toHaveLength(1); // already trusted: not asked again
 });
 
 test("setup's offer writes nothing on no, trusts on yes, and doesn't ask again once trusted", async () => {

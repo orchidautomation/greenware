@@ -460,6 +460,17 @@ async function main(argv: string[], io: Io): Promise<number> {
     } else {
       console.log(`Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
     }
+    // Herdr stage panes stop at Claude Code's folder-trust prompt in a folder nobody trusted: ask now, while a person is here.
+    const { offerPaneTrust } = await import("../runner/claude-trust.ts");
+    if (process.stdin.isTTY) {
+      const { ttyAsker } = await import("./tty.ts");
+      const r = ttyAsker();
+      try {
+        await offerPaneTrust(f.root, f.config.runner, (q) => r.question(q), console.log);
+      } finally {
+        r.close();
+      }
+    } else await offerPaneTrust(f.root, f.config.runner, null, console.log);
     console.log("Next: gw client add <id> --domain <company.com>   (or run `gw start` for a guided setup)");
     return 0;
   }
