@@ -410,7 +410,7 @@ Takes a play off the active board. `gw retry` resumes it. A play whose run is li
 gw wait <client>/<play> [--timeout <seconds>] [--json]
 ```
 
-Blocks until the play stops moving (it's no longer `ready` or `running`, or its run was interrupted), then prints where it landed and the next step. It checks every 2 seconds. A `ready` play that nothing runs for 10 seconds is reported with exit `0` and `next: … → gw run <client>/<play> --detach`, instead of waiting for a run nobody started. On a timeout it prints `still running <Stage> (attempt n, <elapsed>; last event <time> <type>)`. Exits like any command ([exit codes](#exit-codes)): `0` healthy (questions, a gate, done), `3` blocked, manual or interrupted, `124` when `--timeout` passed first (default 540 seconds, under the 10-minute limit of a Claude Code Bash call). On `124` the play is still running: wait again.
+Blocks until the play stops moving (it's no longer `ready` or `running`, or its run was interrupted), then prints where it landed and the next step. It checks every 2 seconds. A `ready` play that nothing runs for 10 seconds is reported with exit `0` and `next: … → gw run <client>/<play> --detach`, instead of waiting for a run nobody started. When its last attempt was interrupted (a `SIGTERM` from a caller's timeout, for example), the exit is `3` and `--json` has `interrupted: true`. On a timeout it prints `still running <Stage> (attempt n, <elapsed>; last event <time> <type>)`. Exits like any command ([exit codes](#exit-codes)): `0` healthy (questions, a gate, done), `3` blocked, manual or interrupted, `124` when `--timeout` passed first (default 540 seconds, under the 10-minute limit of a Claude Code Bash call). On `124` the play is still running: wait again.
 
 ```bash
 gw idea acme "route inbound demo requests to the right AE" --detach
@@ -479,7 +479,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
 | `twin_unsupported` | own code | Twin mode doesn't model that command. It says nothing about real Clay |
-| `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds) |
+| `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds). A bare `--wait` or one above 570 reaches Clay as `--wait 570`, so Clay answers before clayx stops the call |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
 | `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |

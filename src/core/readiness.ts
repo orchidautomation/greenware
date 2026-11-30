@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
 import { currentDecisions } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
+import { listPlays } from "./play.ts";
 import { loadStandards } from "./standards.ts";
 
 /**
@@ -36,13 +36,9 @@ export function factoryOnboarded(f: Factory): boolean {
   if (f.config.clay === "twin") return true;
   const marker = join(f.root, ".greenware", "onboarded");
   if (existsSync(marker)) return true;
-  for (const id of clients) {
-    const client = loadClient(f, id);
-    if (!client.clayWorkspaceId) return false;
-    const result = clayx(["whoami"], { factory: f, client, stage: "human", mode: "live", timeoutMs: 5_000 });
-    const workspace = (result.json as { workspace?: { id?: unknown } } | undefined)?.workspace?.id;
-    if (result.exitCode !== 0 || (typeof workspace !== "string" && typeof workspace !== "number") || String(workspace) !== client.clayWorkspaceId) return false;
-  }
+  // One pinned client or one play proves setup happened. A lapsed login or a client still mid-onboarding is
+  // `gw doctor`'s business, and must not walk an existing factory back into setup.
+  if (!clients.some((id) => loadClient(f, id).clayWorkspaceId) && !listPlays(f).length) return false;
   writeAtomic(marker, "onboarded\n");
   return true;
 }
