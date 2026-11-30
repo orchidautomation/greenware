@@ -88,13 +88,15 @@ test("neither play runner enables web or MCP, even with a legacy MCP stage confi
     const args = claudeArgs(ctx);
     const interactive = interactiveClaudeArgs(ctx);
     for (const launch of [args, interactive]) {
+      // The play folder is the agent's cwd and it can write there: Claude Code must not load project or local settings from it.
+      expect(launch.slice(launch.indexOf("--setting-sources"), launch.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
       expect(launch).toContain("--strict-mcp-config");
       expect(launch).not.toContain("--mcp-config");
       expect(launch).toContain("--disable-slash-commands");
     }
     const settings = JSON.parse(readFileSync(interactive[interactive.indexOf("--settings") + 1]!, "utf8")).permissions;
     expect(settings.allow.join(",")).not.toContain("mcp__");
-    expect(settings.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch"]));
+    expect(settings.deny).toEqual(expect.arrayContaining(["WebFetch", "WebSearch", `Edit(/${ctx.dir}/.claude/**)`, `Edit(/${ctx.dir}/CLAUDE.md)`, `Edit(/${ctx.dir}/CLAUDE.local.md)`]));
     expect(args[args.indexOf("--allowedTools") + 1]).not.toContain("mcp__");
     expect(args[args.indexOf("--disallowedTools") + 1]).toContain("WebFetch,WebSearch");
   }
