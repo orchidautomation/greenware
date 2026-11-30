@@ -740,6 +740,11 @@ describe("resolveClayTarget", () => {
     const play = createPlay(t.f, "acme", "lookalikes");
     expect(resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}` }).client.id).toBe("acme");
     expect(err(() => resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}`, GW_CLIENT: "beta" })).code).toBe("client_mismatch");
+    // A GW_PLAY left over in the shell is the usual cause: the hint says how to reach the client the person named (ORCHID-231).
+    const mismatch = err(() => resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}` }, { client: "beta" }));
+    expect(mismatch.code).toBe("client_mismatch");
+    expect(mismatch.details.hint).toContain("to work as client beta, unset GW_PLAY");
+    expect(mismatch.details.hint).toContain(`to work in acme/${play.id}, drop --client`);
     expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "acme/nope" })).code).toBe("unknown_play");
     expect(err(() => resolveClayTarget(t.f, { GW_PLAY: "not a ref" })).code).toBe("invalid_play");
   });

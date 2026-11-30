@@ -89,7 +89,8 @@ export function resolveClayTarget(f: Factory, env: ClayTargetEnv, opts: { client
     if (named !== undefined && named !== play.client) {
       throw new ClayTargetError("client_mismatch", `GW_PLAY=${refString(play)} belongs to client ${play.client}, not ${named}`, {
         retryable: false,
-        hint: "drop --client / GW_CLIENT when GW_PLAY is set",
+        // GW_PLAY often lingers in a shell from an earlier session; the client the person named is usually what they meant.
+        hint: `to work as client ${named}, unset GW_PLAY in this shell (it is left over from ${refString(play)}); to work in ${refString(play)}, drop --client / GW_CLIENT`,
       });
     }
     clientId = play.client;
