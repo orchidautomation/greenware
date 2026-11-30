@@ -1,0 +1,21 @@
+scripts/install.sh
+  s_2c04877753cf6b::t_b644d517c99bdc 145-149
+test/install.test.ts
+  s_2c04877753cf6b::t_7411e4498edee1 153-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "9653bb1e8a8e306898abcd595e78939f87cb725b",
+  "prompts": {},
+  "sessions": {
+    "s_2c04877753cf6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e5165b4-1dc7-4cd5-b6dd-6e2f323c6879",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
