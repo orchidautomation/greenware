@@ -1,0 +1,21 @@
+herdr-plugin/bin/gw-plugin
+  s_86f286d4d2f836::t_1a2f50c5cf31b9 8-19,22,25-27,30,32
+test/gw-plugin.test.ts
+  s_86f286d4d2f836::t_369a70a8f5255c 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "96a158aec4da5851519d86a0f871c762024ef047",
+  "prompts": {},
+  "sessions": {
+    "s_86f286d4d2f836": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ddb84612-bd11-46b4-b202-c198bfa1c3d2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
