@@ -1,0 +1,23 @@
+test/suppression.test.ts
+  s_2c04877753cf6b::t_4921c8b19466c8 73-88
+src/core/suppression.ts
+  s_2c04877753cf6b::t_a352c21a9c6184 22-23,77-78,117,119-125,131,143
+src/cli/main.ts
+  s_2c04877753cf6b::t_a352c21a9c6184 944
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "a802e43c5e7abfeb06dd5f607f6729310143ec0e",
+  "prompts": {},
+  "sessions": {
+    "s_2c04877753cf6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e5165b4-1dc7-4cd5-b6dd-6e2f323c6879",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
