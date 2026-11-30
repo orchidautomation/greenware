@@ -1,0 +1,23 @@
+prompts/stages/spec.md
+  s_2c04877753cf6b::t_32c6d610b76d14 13
+src/core/review.ts
+  s_2c04877753cf6b::t_c48056c7f71368 10-11,77-112,124
+test/gate-review.test.ts
+  s_2c04877753cf6b::t_2ff55cffe39cb1 10,175-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "1259c5b8e426b4b75f32ec62ba0271e88dd152b0",
+  "prompts": {},
+  "sessions": {
+    "s_2c04877753cf6b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e5165b4-1dc7-4cd5-b6dd-6e2f323c6879",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
