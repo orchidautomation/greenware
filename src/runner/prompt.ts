@@ -67,6 +67,7 @@ export function renderStagePrompt(
     clarifyRound: String(play.clarifyRounds + 1),
     maxClarifyRounds: String(f.config.maxClarifyRounds),
     minRealRows: String(f.config.minRealRowsPerAssertion),
+    maxNewFields: String(f.config.maxNewFieldsPerPlay),
     headings: headingsBlock(),
     clayClasses: def.clay.join(", ") || "none",
   };

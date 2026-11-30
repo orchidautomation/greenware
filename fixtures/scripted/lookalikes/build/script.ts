@@ -1,7 +1,7 @@
 // Scripted Build: drives the Clay twin through `gw clay` exactly like a build agent would.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadFactory } from "../../../../src/core/factory.ts";
-import { isSharedLedgerField } from "../../../../src/core/field-budget.ts";
+import { isSharedLedgerField, playStatusField } from "../../../../src/core/field-budget.ts";
 import { parseRef } from "../../../../src/core/play.ts";
 import { loadPrereqs, loadSetup } from "../../../../src/core/setup.ts";
 
@@ -14,7 +14,7 @@ mkdirSync("build", { recursive: true });
 const factory = loadFactory();
 if (factory.config.clay !== "twin") throw new Error("The scripted lookalikes graph models twin run inputs; do not build it in a live workspace.");
 const play = parseRef(process.env.GW_PLAY ?? "");
-const wanted = loadPrereqs(process.cwd())?.fields.filter((f) => f.entityType === "companies" && isSharedLedgerField(f.name)) ?? [];
+const wanted = loadPrereqs(process.cwd())?.fields.filter((f) => f.entityType === "companies" && (isSharedLedgerField(f.name) || f.name === playStatusField(play.id))) ?? [];
 const setup = loadSetup(factory, play);
 const fieldIds = new Map(wanted.map((f) => {
   const id = setup?.fields[`companies:${f.name}`] ?? setup?.fields[f.name];
@@ -65,7 +65,7 @@ for (const [key, outcome, edge] of [
     });
     terminals.push({ id: guard, name, nodeType: "conditional" });
     const values = new Map([
-      ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
+      [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
       ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
     ]);
     const write = "Write to Audiences: " + outcome;

@@ -81,6 +81,7 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
   expect(gw("answer", ref, "--defaults").out).toContain("Gate A · gate");
   const dir = join(root, "plays", "acme", "p-01");
   const pre = join(dir, "prereqs.json");
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
   const a = { entityType: "companies", name: "[GREENWARE] Won cut", description: "One won deal", query: 'count from companies where country = "United States"' };
   const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "country", dataPath: ["account_entity_field_values", "field", "country"], operator: "Equal", value: "United States", entityType: "ACCOUNT" }] };
   for (const invalid of [a, { ...a, filter, query: undefined }]) {

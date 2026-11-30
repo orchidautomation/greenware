@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
+import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
@@ -93,7 +94,8 @@ Usage:
                                     fan-out graph's Verify test runs at floor × N against the credit ceiling
   gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to plan|build|verify] [--no-run | --detach] [--json]
                                     back to Plan (workflow A), Spec (segment/function A) or Build (B; --to for workflows).
-                                    --approve (workflow A) covers an in-scope replan only, never a validation retry
+                                    --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and covers
+                                    that replan only, never a prose ruling or a validation retry
   gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
                                     rule on what Verify or Audit stopped on: accept the findings and continue,
                                     or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
@@ -257,6 +259,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
     for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
+    const cuts = loadCutCounts(playDir(f, ref));
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => `  ${cutLine(c)}`).join("\n")}`);
   }
   for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
   if (play.stage === "gate_b") {

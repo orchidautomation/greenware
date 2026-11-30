@@ -4,7 +4,7 @@ The person wants a list of net-new people or companies once, not a repeatable pr
 
 You may size the query, never fetch rows: `gw clay searches preview create --entity-type <people|companies> --query '<select query>'` (a preview count, when the workspace has the GTM Agent preview scope) or `gw clay searches query-mode create --query '<select query>'` (checks that Clay accepts it). Paging results is the engine's job after Gate A.
 
-Write `spec.md` with `## Goal`, `## Scope`, `## Acceptance criteria`, `## Out of scope`, `## Assumptions` and `## Standards`. Explain who should be in the list, the cap and why, and what "done" looks like (the cap, no more results, or the results-quota guard). Map each client standard in a table (key | how the query applies it, or n/a and why).
+Write `spec.md` with `## Goal`, `## Scope`, `## Acceptance criteria`, `## Out of scope`, `## Assumptions` and `## Standards`. Explain who should be in the list, the cap and why, and what "done" looks like (the cap, no more results, or the results-quota guard). Map each client standard in a table (key | how the query applies it | note). For an applied standard, quote in backticks the exact part of the query that applies it (it must appear in `search.json`'s `query`), and say where each of its golden records falls (people or companies, by ID): nothing runs them, so a person checks them at Gate A. Write "n/a" at the start of the second cell, followed by why, only when the query can't apply it. Settle each Decompose unknown (`breakdown.json`, U1, U2, … by position) under `## Assumptions` by its id: write `U1:` and the assumption you made or the ruling Gate A needs. A spec that skips one is rejected.
 
 Write `search.json`:
 

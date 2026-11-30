@@ -148,10 +148,11 @@ export const Breakdown = z.object({
   requestType: Deliverable,
   blueprint: z.string().nullable(),
   blueprintConfidence: z.enum(["high", "medium", "low"]),
-  job: z.string().min(1),
-  trigger: z.string().min(1),
-  destinations: z.array(z.string()).min(1),
-  unknowns: z.array(z.string()),
+  job: z.string().trim().min(1),
+  trigger: z.string().trim().min(1),
+  destinations: z.array(z.string().trim().min(1)).min(1),
+  /** What the plan still needs to know. Cited by position as U1, U2, …: Clarify (or a native spec's Assumptions) settles each. */
+  unknowns: z.array(z.string().trim().min(1)),
 });
 export type Breakdown = z.infer<typeof Breakdown>;
 
@@ -165,6 +166,8 @@ export const Question = z.object({
   source: z.enum(["auto", "human"]),
   priority: z.enum(["P0", "P1", "P2"]),
   status: z.enum(["open", "answered", "assumed"]),
+  /** The Decompose unknowns this question settles, as U1, U2, … (by position in breakdown.json). */
+  unknowns: z.array(z.string().regex(/^U\d+$/)).optional(),
   answer: z.string().optional(),
   answeredBy: z.enum(["agent", "human", "default"]).optional(),
 });
@@ -179,10 +182,10 @@ export type QuestionsFile = z.infer<typeof QuestionsFile>;
 export const Assertion = z.object({
   pathNode: z.string().trim().min(1).optional(),
   id: z.string().regex(/^A\d+$/),
-  statement: z.string().min(1),
+  statement: z.string().trim().min(1),
   kind: z.enum(["deterministic", "holdout", "judgment"]),
-  evidence: z.string().min(1),
-  tool: z.string().min(1),
+  evidence: z.string().trim().min(1),
+  tool: z.string().trim().min(1),
   threshold: z.string().optional(),
   status: z.enum(["pending", "claimed", "passed", "failed", "unverified"]).default("pending"),
   /** Set only by the engine from the Verify stage's verdicts. */
@@ -409,6 +412,9 @@ export const ClaySignals = z.object({ data: z.array(z.object({
 /** The engine's record of an applied prereqs.json (setup.json). */
 export const SetupRecord = z.object({
   appliedAt: z.string(),
+  /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
+  mode: z.enum(["live", "twin"]).optional(),
+  workspaceId: z.string().nullable().optional(),
   fields: z.record(z.string(), z.string()),
   audiences: z.record(z.string(), z.string()),
   /** Audience ids this play's plan reuses as `existing` (it didn't create them): other plays' cleanup keeps them. */

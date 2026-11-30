@@ -79,6 +79,8 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
+Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+
 Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd`, `prereqs.json`, `requirements.json` and `golive.md` if there is one. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the cost per run next to the hard credit ceiling, and the fields, audiences and records approving creates in the workspace. If the plan fans out (repeat, map or fork), its figure is "at least" a per-item floor; tell Greenware the most items one input fans out to with `gw approve … --max-fanout <N>`, or Verify's test runs on that graph are refused. `gw show` also lists what's there and what's next, including every answer Clarify assumed instead of asking you: `assumed: <answer> (default)`, or `(agent)` when it found the answer in your client context or Clay. To change one, stop the play, record your answer and re-run from Research, so the spec and contract are rebuilt on it (a Gate A rejection re-runs only Plan):
 
 ```bash
@@ -113,7 +115,7 @@ Reject with what to change and the play goes back to Plan:
 gw reject acme/lookalikes-01 --gate A --comment "Cap at 25 lookalikes per seed; drop the competitor branch"
 ```
 
-Add `--approve` only to authorize an unchanged plan or an exact primitive limit change. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play before setup.
+Add `--approve` only to authorize an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`). A prose ruling can't be approved unseen, because it asks for a change: `--approve` is refused up front, and also when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. A validation retry, an unanticipated edit, new fields, audiences or assertions, or an open ruling stops the play at Gate A, and the gate's status says why. If Clay is unavailable while the approval is applied, it stays standing and `gw run` tries it again.
 
 ```bash
 gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -186,10 +188,10 @@ The named findings go to Build as fixes with your ruling, and the rest are accep
 When a later stage shows the approved plan or contract was wrong, reopen the gate from a `blocked` or `manual` play. The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
 
 ```bash
-gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days" --approve
+gw reopen acme/lookalikes-01 --gate A --comment "Holdout must be closed_won_12m, not 45 days"
 ```
 
-`--approve` (Gate A only) is limited to the exact scope described above. A holdout-file change needs a fresh review.
+`--approve` (Gate A only) takes the same `Plan limit:` line and has the same limits as above, and only while Gate A's approval still covers the current artifacts. A holdout-file change needs a fresh review.
 
 ### Retry
 

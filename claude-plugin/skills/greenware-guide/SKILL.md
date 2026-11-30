@@ -40,7 +40,7 @@ The user reviews the spec, the pass/fail contract, the plan, the audience plan, 
 Verify tests on real records and the golden companies, and approves its own test runs within the budget. When something needs the user:
 - Accept a finding and keep going: `gw accept <client>/<play> --comment "…"` (the user's words).
 - Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`; the rest are accepted).
-- Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…" --approve`. The ruling is the approval unless the planner raises something new.
+- Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…"`. The play replans and stops at Gate A for the user's review. `--approve` is for a one-line `Plan limit: cap 25 -> 10` ruling only; a prose ruling can't approve a plan unseen.
 After Audit, the **go-live pass** applies the plan's `golive.md` edits (such as production mode) and reads them back.
 
 ## 5. Gate B, publish, switch ON

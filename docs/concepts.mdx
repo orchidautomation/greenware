@@ -103,7 +103,7 @@ Two points where only a person decides.
 
 Gate A warns if the plan is missing a per-run or monthly credit estimate. Gate B warns if Clay couldn't price the exact draft snapshot, so you know which cost checks you can't rely on. Neither warning treats an unknown estimate as zero or approves anything for you.
 
-An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` (its definitions, not verdicts), `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md` for Gate A; `verification.md`, `audit.md` and `snapshot.json` for Gate B. **Change any of them afterwards and the approval is void.** Approvals are signed with the factory's secret, so a file an agent wrote is refused.
+An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` (its definitions, not verdicts), `plan.md`, `workflow.mmd`, `prereqs.json`, `golive.md` and `requirements.json` for Gate A; `verification.md`, `audit.md` and `snapshot.json` for Gate B. Both gates are also bound to the Clay mode (twin or live), the client's pinned workspace and the client's standards, so an approval made in the twin, or before a re-pin, doesn't carry over. **Change any of them afterwards and the approval is void.** Approvals are signed with the factory's secret, so a file an agent wrote is refused.
 
 When the planner needs a ruling (it writes `needs-ruling.md`, or a requirement is blocked), Gate A requires your rulings as `--comment`. See [Running plays](/guides/running-plays#gate-a).
 
@@ -116,7 +116,7 @@ When the planner needs a ruling (it writes `needs-ruling.md`, or a requirement i
   "id": "A2",
   "statement": "Temporal backtest: >= 60% of last-45-day closed-won rank in top 20% when seeded from 46-135 days ago",
   "kind": "holdout",
-  "evidence": "verification over gold/closed_won.csv",
+  "evidence": "verification over gold/closed_won.jsonl",
   "tool": "gw clay workflows test-data run",
   "threshold": "recall@20% >= 0.60",
   "status": "pending"
@@ -130,9 +130,9 @@ Anything Verify couldn't verify is shown to you at Gate B.
 
 ## Standards, decisions and holdouts
 
-- **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs an assertion tagged `std:<key>` that runs each standard's golden records. `gw client standard`, `gw client standards`.
+- **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs a deterministic or holdout assertion whose statement starts with `std:<key>` and names each of that standard's golden records. "n/a" counts only at the start of the row's implementation cell, with a reason. A one-off search has no contract, so its Standards row quotes the part of the query that applies the standard. `gw client standard`, `gw client standards`.
 - **Decisions** are settled choices (`outreach.sequencer = instantly`). The latest per key wins and every stage reads `decisions.md`. `gw client decide`.
-- **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. `gw client gold`.
+- **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. Spec sees a gold index (`gold-index.json`: names, entity types and record counts, never rows), and a `gold/<name>.csv` reference is met by the `.jsonl` that `gw client gold` wrote. `gw client gold`.
 
 ## clayx
 

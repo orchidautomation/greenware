@@ -12,11 +12,11 @@ This page covers the five moves, from the lightest to the heaviest.
 | Situation | Command | Where the play goes |
 |---|---|---|
 | Gate A, the planner asked you something | `gw approve <play> --gate A --comment "<rulings>"` | Build, with your rulings as feedback |
-| Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>" --approve` | Plan, then Build only within the recorded scope on the first pass |
+| Gate A, the plan is wrong in a way you can state | `gw reject <play> --gate A --comment "<what to change>"` (add a `Plan limit: cap 25 -> 10` line and `--approve` for one numeric limit change) | Plan, then back to Gate A for your review (Build directly only for an approved numeric limit change) |
 | Gate B, the draft needs a fix | `gw reject <play> --gate B --comment "<what to fix>"` | Build |
 | Verify or Audit stopped on something only you can decide | `gw accept <play> --comment "<what you accept and why>"` | On, with your acceptance shown at Gate B |
 | Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them fixed |
-| A passed gate turned out wrong | `gw reopen <play> --gate A\|B --comment "<rulings>" [--approve]` | Plan (A) or Build (B) |
+| A passed gate turned out wrong | `gw reopen <play> --gate A\|B --comment "<rulings>"` | Plan (A) or Build (B) |
 
 ## 1. Rulings at Gate A
 
@@ -28,7 +28,7 @@ the planner needs your ruling (needs-ruling.md):
   # Needs your ruling
   1. The seed AE or the candidate territory owner approves? Recommended: seed AE.
 next: Rule on …/needs-ruling.md (or the blocked requirements), then: gw approve acme/rule-01 --gate A --comment "<your rulings>"
-      ·  or replan: gw reject acme/rule-01 --gate A --comment "<rulings>" --approve
+      ·  or replan: gw reject acme/rule-01 --gate A --comment "<rulings>"
 ```
 
 A plain approval is refused, because approving past an open question would drop it:
@@ -45,15 +45,19 @@ Two ways forward:
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.
 gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
 
-# The rulings change the plan: replan, and let your ruling approve the new plan.
-gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65" --approve
+# The rulings change the plan: replan, and review the new plan at Gate A.
+gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"
 ```
 
-With `--approve`, unchanged artifacts can be approved in your name, citing your ruling. An exact primitive limit change can also be authorized (for example, the standalone comment line `Plan limit: cap 25 -> 10`). Other changes, any validation retry, a new ruling, and new fields, audiences or assertions require a fresh Gate A decision. On an unchanged twin replan, the approval file reads:
+`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (the plan's `Estimate:` line may be re-priced with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
+
+```bash
+gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
+```
 
 ```json
 { "gate": "A", "decision": "approved", "by": "<you>",
-  "comment": "Approved by ruling (--approve, 2026-11-28T22:30:10.442Z): Seed AE approves; fit threshold 65",
+  "comment": "Approved by ruling (--approve, 2026-11-28T22:30:10.442Z): Plan limit: cap 25 -> 10",
   "artifactHash": "766c6eeb…", "mac": "1fce9036…" }
 ```
 
@@ -100,13 +104,13 @@ On the twin, with `maxCreditsPerPlay: 10`, Verify's test run is refused before i
 {"error":{"code":"budget_would_exceed","message":"this call starts 5 runs at about 6 credits each (30 in all), but only 10 of the play's 10 credits are left"}}
 ```
 
-Reopen Gate A with your ruling, and approve the replan in the same step:
+Reopen Gate A with your ruling:
 
 ```bash
-gw reopen acme/rule-03 --gate A --comment "Fit threshold 65; keep the cap" --approve
+gw reopen acme/rule-03 --gate A --comment "Fit threshold 65; keep the cap"
 ```
 
-The play replans, the ruling approves the new plan, and Build and Verify run again. Here Verify blocked again, because the next test would still cross the cap. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
+The play replans and stops at Gate A for your review; approve the new plan there, and Build and Verify run again. Here Verify blocked again, because the next test would still cross the cap. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
 
 ```bash
 gw retry acme/rule-03
@@ -124,6 +128,7 @@ The cap is checked before each spend-class Clay call, so one call can take a pla
 | `… is gate` / `… is ready` | Reopen works only on a play that stopped for a human (blocked or manual) after the gate | Wait for it to stop, or rule at the next gate |
 | `… hasn't passed Gate A` | Nothing to void | Answer the questions, or `gw retry` |
 | `Reopening a gate needs a comment` | Rulings are the point | `--comment "<rulings>"` |
+| `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or gold data, a field budget request, existing tables or a blocked requirement need your own decision | Reopen without `--approve`, then approve the replan at the gate |
 
 ## 5. Stopping and resuming
 

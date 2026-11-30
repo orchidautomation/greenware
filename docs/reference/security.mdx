@@ -86,8 +86,8 @@ Stage agents can write files in their own play folder, so the engine signs what 
 
 ## Gates
 
-- **Gate A** is bound to a hash of `spec.md`, the contract's definitions, `plan.md`, `workflow.mmd`, `prereqs.json` and `golive.md`. Gate A's prerequisites are created by the engine, not an agent, and only after your approval and after every read-only check has passed. A decision at Gate A or B (approve, reject, reopen, accept) holds the play's run lease for its whole duration, so two decisions at once can't both write.
-- **Gate B** is bound to `verification.md`, `audit.md` and `snapshot.json`. Publish runs only with a Gate B approval of the current artifacts, only if the workflow's latest snapshot is still the one you approved, and always with `--no-launch-sequences`.
+- **Gate A** is bound to a hash of `spec.md`, the contract's definitions, `plan.md`, `workflow.mmd`, `prereqs.json`, `golive.md` and `requirements.json`, and to the Clay mode, the pinned workspace and the client's standards, which setup.json records too. Approving re-runs the Spec and Plan validators and refuses when the client's standards changed since the plan was written. Gate A's prerequisites are created by the engine, not an agent, and only after your approval and after every read-only check has passed. A decision at Gate A or B (approve, reject, reopen, accept) holds the play's run lease for its whole duration, so two decisions at once can't both write.
+- **Gate B** is bound to `verification.md`, `audit.md` and `snapshot.json`, and to the same mode, workspace and standards. Publish runs only with a Gate B approval of the current artifacts, only if the workflow's latest snapshot is still the one you approved, and always with `--no-launch-sequences`.
 - Changing a reviewed file afterwards voids the approval. Approvals record who decided and when, and only a person makes them: the Claude Code gates skill and the maestro run `gw approve` only on your explicit go-ahead, and Claude Code asks you to confirm.
 
 ## What a person still owns

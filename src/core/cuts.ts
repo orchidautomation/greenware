@@ -1,0 +1,101 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { nowIso, writeJson } from "./fsutil.ts";
+import { loadPlay, type PlayRef, playDir } from "./play.ts";
+import { loadPrereqs } from "./setup.ts";
+import { planExistingAudiences } from "./validate.ts";
+
+/**
+ * The live size of every audience cut a workflow plan runs on, read before Gate A is decided (counts are
+ * free reads). Gate A shows them beside the counts Plan expected, and a source or suppression cut that
+ * matches nothing needs the person's ruling: an empty source runs a workflow over no one, and an empty
+ * suppression cut suppresses no one.
+ */
+
+export const CUT_COUNTS = "audience-counts.json";
+
+export interface CutCount {
+  name: string;
+  origin: "new" | "existing";
+  entityType: string | null;
+  role: string;
+  expected: string;
+  /** The canonical DSL's count (new cuts) or the saved audience's count (existing ones). */
+  dsl: number | null;
+  /** The AST filter's count, for new cuts. */
+  ast: number | null;
+  /** Why a count is missing: a Clay read failed. */
+  error?: string;
+  /** Clay has no saved audience with this id. */
+  missing?: boolean;
+}
+
+const COUNTED_ROLES = ["source", "suppression"];
+
+function errorCode(stderr: string): string {
+  try {
+    return (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error?: { code?: string } }).error?.code ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Read each cut's live count, record them in the play folder for Gate A to show, and return them. */
+export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
+  const dir = playDir(f, ref);
+  const path = join(dir, CUT_COUNTS);
+  rmSync(path, { force: true });
+  const cuts: CutCount[] = [];
+  const options: ClayCallOptions = { factory: f, client: loadClient(f, loadPlay(f, ref).client), stage: "gate_a", play: ref, mode: f.config.clay };
+  const read = (args: string[]): { n: number | null; error?: string; missing?: boolean; json?: unknown } => {
+    const r = clayx(args, options);
+    if (r.exitCode !== 0) return { n: null, error: `clay ${args.slice(0, 3).join(" ")} failed (exit ${r.exitCode})`, missing: errorCode(r.stderr) === "not_found" };
+    const n = (r.json as { count?: unknown } | undefined)?.count;
+    return { n: typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null, json: r.json };
+  };
+  for (const a of loadPrereqs(dir)?.audiences ?? []) {
+    if (!a.query) continue;
+    const dsl = read(["audiences", "records", "search-count", "--query", a.query]);
+    const ast = read(["audiences", "records", "search-count", "--entity-type", a.entityType, "--filter", JSON.stringify(a.filter)]);
+    cuts.push({ name: a.name, origin: "new", entityType: a.entityType, role: a.role ?? "source", expected: a.expectedCount ?? "", dsl: dsl.n, ast: ast.n, error: dsl.error ?? ast.error });
+  }
+  const plan = join(dir, "plan.md");
+  for (const a of existsSync(plan) ? planExistingAudiences(readFileSync(plan, "utf8")) : []) {
+    const got = read(["audiences", "get", a.id]);
+    const entityType = (got.json as { entityType?: unknown } | undefined)?.entityType;
+    if (got.error || (entityType !== "people" && entityType !== "companies")) {
+      cuts.push({ name: a.id, origin: "existing", entityType: null, role: a.role, expected: a.expected, dsl: null, ast: null, error: got.error ?? `clay audiences get returned no entity type for ${a.id}`, missing: got.missing });
+      continue;
+    }
+    const size = read(["audiences", "records", "search-count", "--entity-type", entityType, "--audience-id", a.id]);
+    cuts.push({ name: a.id, origin: "existing", entityType, role: a.role, expected: a.expected, dsl: size.n, ast: null, error: size.error });
+  }
+  if (cuts.length) writeJson(path, { at: nowIso(), cuts });
+  return cuts;
+}
+
+/** The counts recorded by the last preview (empty when none was taken). */
+export function loadCutCounts(dir: string): CutCount[] {
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, CUT_COUNTS), "utf8")) as { cuts?: CutCount[] };
+    return Array.isArray(raw.cuts) ? raw.cuts : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Source and suppression cuts that match no records. */
+export function emptyCuts(cuts: CutCount[]): CutCount[] {
+  return cuts.filter((c) => COUNTED_ROLES.includes(c.role) && c.error === undefined && c.dsl === 0 && (c.ast ?? 0) === 0);
+}
+
+export function missingAudiences(cuts: CutCount[]): CutCount[] {
+  return cuts.filter((c) => c.origin === "existing" && c.missing);
+}
+
+export function cutLine(c: CutCount): string {
+  const size = c.error ? `count unavailable (${c.error})` : c.origin === "new" && c.dsl !== c.ast ? `DSL ${c.dsl} but AST ${c.ast}` : `${c.dsl} record${c.dsl === 1 ? "" : "s"}`;
+  return `${c.role} ${c.name}: ${size}${c.expected ? ` (plan expected ${c.expected})` : ""}${c.missing ? " · NOT FOUND in this workspace" : ""}`;
+}
