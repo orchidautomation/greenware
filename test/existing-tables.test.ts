@@ -5,6 +5,7 @@ import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
@@ -130,4 +131,22 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((s) => s.startsWith("tables"))).toEqual([`tables get ${table}`]);
   appendFileSync(join(dir, "prereqs.json"), " ");
   expect(() => exportResults(t.f, ref, { table })).toThrow(/not a Gate A-approved destination/);
+});
+
+test("Gate A's next.command never pre-fills --allow-table; the reason names each use for the person to approve (GREE-17 #13)", () => {
+  const { ref } = atGate([source, destination]);
+  const next = nextStep(t.f, loadPlay(t.f, ref));
+  expect(next.command).not.toContain(`--allow-table ${source}`);
+  expect(next.command).not.toContain(`--allow-table ${destination}`);
+  expect(next.command).not.toContain(table);
+  expect(next.command?.match(/--allow-table "<use \d, only if the user approved it>"/g)).toHaveLength(2);
+  expect(next.reason).toContain(`${source} (reads its rows)`);
+  expect(next.reason).toContain(`${destination} (a CSV they import by hand)`);
+  expect(next.review).toContain("prereqs.json");
+  // Run as written, the placeholder is refused instead of approving the planner's own list.
+  const r = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "approve", "acme/table-play", "--gate", "A", "--allow-table", "<use 1, only if the user approved it>", "--no-run"], {
+    env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
+  });
+  expect(r.exitCode).not.toBe(0);
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });

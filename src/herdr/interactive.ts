@@ -6,7 +6,9 @@ import { addClient, clayConfigHome, clientDir, type Factory, listClients, loadCl
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
+import { creditEstimate } from "../core/credits.ts";
 import { decideGate, gateArtifacts, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
@@ -119,7 +121,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         for (const file of gateArtifacts(play.deliverable, gate)) console.log(`${bold(file)}\n${read(file)}`);
       } else if (gate === "A") {
         console.log(`${bold("Goal")}\n${section(read("spec.md"), "## Goal", 6)}`);
-        console.log(`${bold("Cost estimate")}\n${section(read("plan.md"), "## Cost estimate", 8)}`);
+        console.log(bold("Cost, and what approving creates (the engine's figures)"));
+        for (const l of gateReviewLines(f, play, "A")) console.log(`  ${l.text}`);
+        console.log(`${bold("Planner's cost notes")}\n${section(read("plan.md"), "## Cost estimate", 8)}`);
         const assumed = assumedAnswers(loadQuestions(f, play));
         if (assumed.length) {
           console.log(bold("Assumed answers (defaults and the agent's own answers)"));
@@ -131,15 +135,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           console.log(bold("Blocked requirements (only you can answer)"));
           for (const b of pending.blocked) console.log(`  ${b.key}: ${b.need}${b.recommendation ? dim(`  recommended: ${b.recommendation}`) : ""}`);
         }
-        console.log(dim(`full review: ${dir}/spec.md · plan.md · workflow.mmd · contract.json${pending.needsRuling ? " · needs-ruling.md" : ""}`));
+        console.log(dim(`full review: ${gateReviewFiles(f, play, "A").map((x) => `${dir}/${x}`).join(" · ")}`));
       } else {
         console.log(play.statusMessage ?? "");
-        if (play.accepted?.length) console.log(`${bold("Accepted by a person")}\n${play.accepted.map((x) => `  ${x}`).join("\n")}`);
-        if (play.fixed?.length) console.log(`${bold("Fixed on a person's ruling")}\n${play.fixed.map((x) => `  ${x}`).join("\n")}`);
-        console.log(`${bold("Verification")}\n${section(read("verification.md"), "## Summary", 6)}\n${section(read("verification.md"), "## Assertions", 14)}`);
-        console.log(`${bold("Audit")}\n${section(read("audit.md"), "## Verdict", 6)}`);
-        console.log(dim(`full review: ${dir}/verification.md · audit.md · workflow.built.mmd · snapshot.json`));
-        console.log(dim("approving publishes exactly this snapshot (draft sequences are never launched)"));
+        // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
+        for (const l of gateReviewLines(f, play, "B")) console.log(l.tone === "bad" ? bold(l.text) : l.tone === "dim" ? dim(l.text) : l.text);
+        console.log(dim(`full review: ${gateReviewFiles(f, play, "B").map((x) => `${dir}/${x}`).join(" · ")}`));
       }
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
@@ -165,6 +166,15 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
             ackLive = live.map((s) => s.id);
           }
         }
+        let maxFanout: number | undefined;
+        if (gate === "A" && play.deliverable === "workflow" && creditEstimate(f, play)?.atLeast) {
+          const typed = ((await r.question("The plan fans out, so its estimate is a floor. Most items one input fans out to (blank = none; Verify's test runs on this graph then stay refused) › ")) ?? "").trim();
+          if (typed && !/^[1-9]\d*$/.test(typed)) {
+            console.log("That is not a whole number of at least 1, so nothing was approved.");
+            continue;
+          }
+          if (typed) maxFanout = Number(typed);
+        }
         if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
           console.log("Table use was not approved; leaving Gate A open.");
           continue;
@@ -173,9 +183,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables, ackLive });
+          if (comment) decideGate(f, play, { gate, decision: "approved", comment, waiveGold, acceptUnverified, allowTables, ackLive, maxFanout });
           else console.log("No ruling, so nothing was approved.");
-        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables, ackLive });
+        } else decideGate(f, play, { gate, decision: "approved", waiveGold, acceptUnverified, allowTables, ackLive, maxFanout });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();
