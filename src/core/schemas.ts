@@ -469,6 +469,8 @@ export const Approval = z.object({
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
+  /** Gate A: the person-stated most items one input fans out to. A fan-out graph's estimate is a per-item floor; Verify prices its test runs at floor × this against the credit ceiling. Signed with the approval. */
+  maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),

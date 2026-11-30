@@ -114,6 +114,8 @@ export interface GateDecision {
   acceptUnverified?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
+  maxFanout?: number;
 }
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
@@ -189,6 +191,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.waiveFieldBudget !== undefined && (process.env.GW_STAGE || process.env.GW_PLAY)) {
     throw new FactoryError("--waive-field-budget requires a person at the terminal, outside a play stage.");
   }
+  if (d.maxFanout !== undefined) {
+    if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--max-fanout applies only to approving a workflow at Gate A.");
+    if (!Number.isInteger(d.maxFanout) || d.maxFanout < 1) throw new FactoryError("--max-fanout needs a whole number of at least 1: the most items one input fans out to, as the person states it.");
+    if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--max-fanout is the person's number: it requires a person at the terminal, outside a play stage.");
+  }
   if (d.to !== undefined && (d.gate !== "B" || d.decision !== "rejected" || !["plan", "build", "verify"].includes(d.to))) {
     throw new FactoryError("--to plan|build|verify applies only to a Gate B rejection");
   }
@@ -256,9 +263,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acknowledgedLive,
     tableConsent,
+    maxFanout: d.maxFanout,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id) }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
   // What this play verified or heard from the client becomes precedent for the client's next plays.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
   let precedentNote = "";

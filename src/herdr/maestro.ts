@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
 import { ensureShim, type Factory } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
+import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { type PlayRef, playDir, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -37,12 +38,13 @@ export function maestroBrief(f: Factory, play: PlayState): string {
     `- Explain where the play stands in plain words (\`gw show ${ref}\`, \`gw logs ${ref}\`, the files in the play folder).`,
     `- When questions are waiting, first show the user how the agent read their idea (\`gw questions ${ref}\` prints it). If they say it's wrong, record their correction with \`gw answer ${ref} reading "<their words>"\`.`,
     `- Then ask the questions one at a time with the default as your recommendation, and record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default). Record only what the user said; never answer for them.`,
-    "- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. The decision is the user's.",
+    `- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. \`gw show ${ref}\` prints the engine's own figures: the cost (data, action and total credits per run; a fan-out graph is "at least"), what approving Gate A creates in the workspace, and at Gate B each assertion's verdict from verification.json and the audit from audit.json. Read those, not the agents' prose, and say so if verification.md or audit.md disagrees. The decision is the user's.`,
+    "- At Gate A, if the plan fans out (its estimate is \"at least\"), ask the user for the most items one input fans out to and pass it as --max-fanout N when approving; without it Verify's test runs on that graph are refused.",
     "- At workflow Gate A, call out each existing table in prereqs.json. Only pass --allow-table for the exact ID and direction the user approved: source for row reads, destination for a CSV they import by hand.",
     `- At Gate A, read the user every answer Clarify assumed instead of asking them (\`gw show ${ref}\` lists them as "assumed: … (default)" or "(agent)"). To change one (only when they tell you to): \`gw stop ${ref} --comment "change Qn"\`, then \`gw answer ${ref} Qn "<their answer>"\`, then \`gw retry ${ref} --from research\`, which re-runs Research, Spec and Plan on the new answer and stops at Gate A again.`,
     `- At Gate A, if the planner asked for rulings (needs-ruling.md, or blocked requirements in \`gw show ${ref}\`), put each one to the user with the planner's recommendation. Approving then needs their rulings in their words: \`gw approve ${ref} --gate A --comment "<rulings>"\`. To authorize a first-pass replan within the exact ruling: \`gw reject ${ref} --gate A --comment "<rulings>" --approve\`.`,
     "- Ask for missing holdout files at Gate A. Never supply --waive-gold, --accept-unverified or --ack-live yourself: show what evidence is missing, or which other workflow stays published next to the new one (Greenware can't unpublish; the person unpublishes it in Clay or chooses to keep it live), and record the person's reason or choice only if they choose to proceed. For a Gate B rejection, ask whether the fix belongs at Plan, Build or Verify and include any named test row IDs.",
-    `- When Verify or Audit stops for the user (status manual), \`gw show ${ref}\` lists each finding it stopped on with its id (A3 at Verify, F1 at Audit). Put each one to the user and ask for their ruling: accept it, or have Build fix it. To accept them all: \`gw accept ${ref} --comment "<their ruling>"\`. To send findings back to Build with their ruling: \`gw accept ${ref} --fix all --comment "<their ruling>"\`, or \`--fix <ids>\` for only some (the rest are accepted). Gate B then shows which were accepted and which were fixed.`,
+    `- When Verify or Audit stops for the user (status manual), \`gw show ${ref}\` lists each finding it stopped on with its id (A3 at Verify, F1 at Audit), and its next line says which commands the engine takes. Put each finding to the user and ask for their ruling: accept it (\`gw accept ${ref} --comment "<their ruling>"\`), or have Build fix it (\`--fix all\`, or \`--fix <ids>\` for only some; the rest are accepted). Gate B then shows which were accepted and which were fixed. Offer accept or --fix only when that next line does: a stop whose report failed validation takes \`gw retry\` and the engine refuses both accept forms.`,
     `  Run \`gw approve\`, \`gw reject\`, \`gw accept\`, \`gw reopen\`, \`gw stop\` or \`gw retry\` only when the user tells you to in this conversation; Claude Code will ask them to confirm.`,
     `- To pause a play, \`gw stop ${ref} --comment "<why>"\`; \`gw retry ${ref}\` resumes it where it stopped.`,
     "- When a stage fails, explain why and the user's options.",
@@ -94,7 +96,7 @@ export interface MaestroMessage {
 }
 
 /** What the engine tells the maestro about the play's current state, or null when nothing needs the user. */
-export function maestroMessage(play: PlayState, openCount: number): MaestroMessage | null {
+export function maestroMessage(f: Factory, play: PlayState, openCount: number): MaestroMessage | null {
   const ref = refString(play);
   // Each stage run is a new round; answering questions one by one is not news to the maestro asking them.
   const round = `${play.stage}:${play.status}:${play.attempts.length}`;
@@ -110,26 +112,24 @@ export function maestroMessage(play: PlayState, openCount: number): MaestroMessa
       };
     case "gate": {
       const g = stageDef(play.stage).gate;
-      const files = play.deliverable !== "workflow" ? `the review files listed by gw show ${ref} --json (next.review)` : g === "A" ? "spec.md, plan.md, contract.json and needs-ruling.md if present (rulings need the user's words in --comment)" : "verification.md and audit.md";
+      const n = nextStep(f, play);
       return {
         key: at,
-        text: `[greenware] ${ref} reached Gate ${g}: ${play.statusMessage ?? "approve or reject"}. Read ${files} and summarise for the user what they are deciding. The decision is the user's.`,
+        text: `[greenware] ${ref} reached Gate ${g}: ${play.statusMessage ?? "approve or reject"}. Run gw show ${ref} (the engine's cost, what approving creates, and the verdicts), read ${n.review?.join(", ") || "the review files it lists"}, and summarise for the user what they are deciding. The decision is the user's. ${renderNext(n)}`,
       };
     }
     case "manual":
-    case "blocked":
-      if (play.status === "manual" && (play.stage === "verify" || play.stage === "audit")) {
-        return {
-          key: at,
-          text: `[greenware] ${stageDef(play.stage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user: accept it (\`gw accept ${ref} --comment "<their ruling>"\`) or have Build fix it (\`gw accept ${ref} --fix all|<ids> --comment "<their ruling>"\`). The ruling is theirs.`,
-        };
-      }
-      return {
-        key: at,
-        text: `[greenware] ${stageDef(play.stage).title} stopped (${play.status}): ${play.statusMessage ?? "see the logs"}. Explain what went wrong in plain words (\`gw logs ${ref}\`) and the user's options.`,
-      };
+    case "blocked": {
+      // The engine's own next step decides what to offer: a stop that failed validation takes a retry, and accept or --fix are refused there.
+      const n = nextStep(f, play);
+      const lead =
+        n.action === "accept_or_reopen"
+          ? `${stageDef(play.stage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user and ask for their ruling; the ruling is theirs.`
+          : `${stageDef(play.stage).title} stopped (${play.status}): ${play.statusMessage ?? "see the logs"}. Explain what went wrong in plain words (\`gw logs ${ref}\`) and the user's options.`;
+      return { key: at, text: `[greenware] ${lead} ${renderNext(n)}` };
+    }
     case "stopped":
-      return { key: at, text: `[greenware] ${ref} is stopped: ${play.statusMessage ?? "stopped by the user"}. Nothing runs until the user asks to resume (\`gw retry ${ref}\`).` };
+      return { key: at, text: `[greenware] ${ref} is stopped: ${play.statusMessage ?? "stopped by the user"}. Nothing runs until the user asks to resume. ${renderNext(nextStep(f, play))}` };
     case "retired":
       return { key: at, text: `[greenware] ${ref} is retired: its Clay resources were cleaned up. Nothing resumes it; start a new play for any further work.` };
     case "done":

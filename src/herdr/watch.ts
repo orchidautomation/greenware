@@ -9,7 +9,9 @@ import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, 
 import { assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
-import { gateArtifacts, pendingRulings } from "../core/gates.ts";
+import { creditEstimate, creditsShort } from "../core/credits.ts";
+import { pendingRulings } from "../core/gates.ts";
+import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
@@ -28,11 +30,12 @@ export interface Attention {
 
 /** How a play should appear in Herdr's Agents view: blocked whenever it needs a human. */
 /** Estimated credits per run for the Herdr sidebar token: one decimal, "?" when not estimated yet. */
-export function creditsToken(estimated: number | null | undefined): string {
-  return estimated === null || estimated === undefined ? "?" : String(Math.round(estimated * 10) / 10);
+export function creditsToken(estimated: number | null | undefined, atLeast = false): string {
+  return estimated === null || estimated === undefined ? "?" : `${atLeast ? "≥" : ""}${Math.round(estimated * 10) / 10}`;
 }
 
-export function attentionFor(play: PlayState, openCount: number): Attention {
+/** perRun: the engine's per-run cost for a gate message (`creditsShort`), e.g. "~18/run (7 data + 11 action)". */
+export function attentionFor(play: PlayState, openCount: number, perRun?: string): Attention {
   if (play.attention) return { state: "blocked", message: play.attention };
   switch (play.status) {
     case "running":
@@ -45,8 +48,7 @@ export function attentionFor(play: PlayState, openCount: number): Attention {
       return { state: "blocked", message: `${openCount} question${openCount === 1 ? "" : "s"} waiting: press the inbox key or run gw answer` };
     case "gate": {
       const g = stageDef(play.stage).gate;
-      const est = play.spend.estimatedCredits;
-      return { state: "blocked", message: play.statusMessage ?? `Gate ${g}: approve or reject${est !== null ? ` · ~${est} cr/run` : ""}` };
+      return { state: "blocked", message: play.statusMessage ?? `Gate ${g}: approve or reject${perRun ? ` · ${perRun}` : ""}` };
     }
     case "manual":
       return { state: "blocked", message: `Needs you: ${play.statusMessage ?? "stage failed"}` };
@@ -92,7 +94,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
   lines.push(`${tone}${glyph} ${stageDef(play.stage).title} · ${play.status}${c.reset}${play.statusMessage ? `  ${play.statusMessage}` : ""}`);
   if (play.attention) lines.push(`${c.yellow}! ${play.attention}${c.reset}`);
-  lines.push(`${c.dim}blueprint: ${play.blueprint ?? "-"} · credits est/run: ${play.spend.estimatedCredits === null ? "unknown" : Math.round(play.spend.estimatedCredits * 10) / 10} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}${c.reset}`, "");
+  lines.push(`${c.dim}blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}${c.reset}`, "");
 
   const open = openQuestions(loadQuestions(f, play));
   if (open.length) {
@@ -120,15 +122,14 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   }
   if (play.status === "gate") {
     const g = stageDef(play.stage).gate;
-    const review = play.deliverable !== "workflow" ? gateArtifacts(play.deliverable, g!).join(" · ") : g === "A" ? "spec.md · plan.md · workflow.mmd" : "verification.md · audit.md · workflow.built.mmd";
+    const review = gateReviewFiles(f, play, g!).join(" · ");
     lines.push(`${c.bold}Gate ${g}: review${c.reset}  ${dir}/${review}`);
     if (g === "B" && play.statusMessage) lines.push(`  ${play.statusMessage}`);
-    if (g === "B") {
-      for (const x of play.accepted ?? []) lines.push(`  ${c.yellow}accepted${c.reset} ${fit(x, (process.stdout.columns ?? 120) - 13)}`);
-      for (const x of play.fixed ?? []) lines.push(`  ${c.green}fixed${c.reset}    ${fit(x, (process.stdout.columns ?? 120) - 13)}`);
-    }
+    // The engine's own records: cost (data + action), what approving creates (A) or each verdict from verification.json and audit.json (B).
+    const tone = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
+    for (const l of gateReviewLines(f, play, g!)) lines.push(`  ${l.tone ? tone[l.tone] : ""}${fit(l.text, (process.stdout.columns ?? 120) - 4)}${l.tone ? c.reset : ""}`);
     const cp = join(dir, "contract.json");
-    if (existsSync(cp)) {
+    if (g === "A" && existsSync(cp)) {
       try {
         const mark = { pending: " ", claimed: "·", passed: `${c.green}✓${c.reset}`, failed: `${c.red}✗${c.reset}`, unverified: `${c.yellow}?${c.reset}` } as const;
         for (const a of readJson(cp, Contract).assertions) lines.push(`  ${mark[a.status]} ${a.id} ${c.dim}${a.kind.padEnd(13)}${c.reset} ${fit(a.statement, (process.stdout.columns ?? 120) - 24)}`);
@@ -182,7 +183,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let maestroKey: string | null | undefined; // undefined: nothing observed yet
   const tellMaestro = (play: PlayState, open: number) => {
     if (!maestro || !o.herdr) return;
-    const m = maestroMessage(play, open);
+    const m = maestroMessage(f, play, open);
     const key = m?.key ?? null;
     if (key === maestroKey) return;
     // The state at startup is covered by the intro (fresh maestro) or already known (reused one).
@@ -199,14 +200,15 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const play = loadPlay(f, ref);
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
-    const att = attentionFor(play, open);
+    const priced = creditEstimate(f, play);
+    const att = attentionFor(play, open, priced ? creditsShort(priced) : undefined);
     if (o.herdr && o.paneId && (att.state !== lastState?.state || att.message !== lastState?.message)) {
       try {
         o.herdr.reportAgent(o.paneId, { source: SOURCE, agent: AGENT_LABEL, state: att.state, message: att.message, resume: o.resume });
         o.herdr.reportPaneMetadata(o.paneId, {
           source: SOURCE,
           title: refString(play),
-          tokens: { stage: STAGE_SHORT[play.stage], status: play.status, credits: creditsToken(play.spend.estimatedCredits) },
+          tokens: { stage: STAGE_SHORT[play.stage], status: play.status, credits: creditsToken(priced?.total, priced?.atLeast) },
         });
         if (att.state === "blocked" && lastState?.state !== "blocked") o.herdr.notify(`Greenware · ${refString(play)}`, att.message, "request");
         if (play.status === "done" && lastState && lastState.state !== "idle") o.herdr.notify(`Greenware · ${refString(play)}`, "Play finished", "done");

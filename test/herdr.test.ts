@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -153,7 +154,9 @@ describe("AC10: the viewer reports the play to Herdr and notifies on new attenti
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes");
     const p = loadPlay(t.f, play);
-    savePlay(t.f, { ...p, stage: "gate_a", status: "gate", spend: { ...p.spend, estimatedCredits: 13.899999999999999 } });
+    savePlay(t.f, { ...p, stage: "gate_a", status: "gate" });
+    // The token is the engine's per-run total from the signed snapshot (data plus action), not the data-only field.
+    writeFileSync(join(playDir(t.f, play), "snapshot.json"), JSON.stringify(signRecord(t.f.root, { workflowId: "wf_demo", snapshotId: "wfs_1", takenAt: "2000-01-01", estimatedCredits: { data: 13.899999999999999, action: 0, hasFanOut: false } })));
     const { herdr, calls } = fake();
     await runWatch(t.f, play, { drive: false, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
     const meta = calls().find((x) => x[0] === "pane" && x[1] === "report-metadata")!;
@@ -259,23 +262,24 @@ describe("the maestro (a pane you talk to about the play)", () => {
     t = tempFactory();
     const p = createPlay(t.f, "acme", "lookalikes");
     const ref = `acme/${p.id}`;
-    const q = maestroMessage({ ...p, stage: "clarify", status: "waiting_human" }, 2)!;
+    const q = maestroMessage(t.f, { ...p, stage: "clarify", status: "waiting_human" }, 2)!;
     expect(q.text).toContain(`gw questions ${ref}`);
     expect(q.text).toContain(`gw answer ${ref} Qn`);
     expect(q.text).toContain("2 questions");
     // Answering one question is not news (the maestro is the one asking); a new Clarify round is.
-    expect(maestroMessage({ ...p, stage: "clarify", status: "waiting_human", statusMessage: "1 question waiting for you" }, 1)!.key).toBe(q.key);
+    expect(maestroMessage(t.f, { ...p, stage: "clarify", status: "waiting_human", statusMessage: "1 question waiting for you" }, 1)!.key).toBe(q.key);
     const again = { ...p, attempts: [{ stage: "clarify" as const, attempt: 2, startedAt: "2026-11-28T00:00:00Z", errors: [], runner: "herdr" }] };
-    expect(maestroMessage({ ...again, stage: "clarify", status: "waiting_human" }, 2)!.key).not.toBe(q.key);
-    expect(maestroMessage({ ...p, stage: "gate_a", status: "gate" }, 0)!.text).toContain("The decision is the user's");
-    expect(maestroMessage({ ...p, stage: "plan", status: "manual", statusMessage: "Plan failed validation" }, 0)!.text).toContain("Plan failed validation");
-    const ruling = maestroMessage({ ...p, stage: "audit", status: "manual", statusMessage: "Needs a human: F2: [prompts] fit caps at 20" }, 0)!.text;
-    expect(ruling).toContain("Needs a human: F2: [prompts] fit caps at 20");
-    expect(ruling).toContain(`gw accept ${p.client}/${p.id} --fix all|<ids> --comment "<their ruling>"`);
-    expect(maestroMessage({ ...p, status: "done" }, 0)!.text).toContain("is done");
-    expect(maestroMessage({ ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
-    expect(maestroMessage({ ...p, status: "running" }, 0)).toBeNull();
-    expect(maestroMessage({ ...p, status: "ready" }, 0)).toBeNull();
+    expect(maestroMessage(t.f, { ...again, stage: "clarify", status: "waiting_human" }, 2)!.key).not.toBe(q.key);
+    expect(maestroMessage(t.f, { ...p, stage: "gate_a", status: "gate" }, 0)!.text).toContain("The decision is the user's");
+    expect(maestroMessage(t.f, { ...p, stage: "plan", status: "manual", statusMessage: "Plan failed validation" }, 0)!.text).toContain("Plan failed validation");
+    writeFileSync(join(playDir(t.f, p), "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "prompts", severity: "needs_human", finding: "fit caps at 20", fix: "raise it" }] }));
+    const ruling = maestroMessage(t.f, { ...p, stage: "audit", status: "manual", statusMessage: "Needs a human: F1: [prompts] fit caps at 20" }, 0)!.text;
+    expect(ruling).toContain("Needs a human: F1: [prompts] fit caps at 20");
+    expect(ruling).toContain(`gw accept ${p.client}/${p.id} --fix all --comment "<their ruling>"`);
+    expect(maestroMessage(t.f, { ...p, status: "done" }, 0)!.text).toContain("is done");
+    expect(maestroMessage(t.f, { ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
+    expect(maestroMessage(t.f, { ...p, status: "running" }, 0)).toBeNull();
+    expect(maestroMessage(t.f, { ...p, status: "ready" }, 0)).toBeNull();
   });
 
   test("a driving viewer starts the maestro on the left before any stage, then tells it once when questions arrive", async () => {
