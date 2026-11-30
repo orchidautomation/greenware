@@ -1,0 +1,21 @@
+test/trust.test.ts
+  s_a357dbcc89eb47::t_6e9393f28ac93c 2,100-115
+src/runner/claude-trust.ts
+  s_a357dbcc89eb47::t_eaae89b167966a 55-56,72-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d1379caa2b31e711c5ed2f0290c0e6dd7ea3a522",
+  "prompts": {},
+  "sessions": {
+    "s_a357dbcc89eb47": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9da334d-6761-4480-ba28-bb23f26ae27c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
