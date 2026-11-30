@@ -58,9 +58,16 @@ Answer one at a time, take a default, or take them all:
 
 ```bash
 gw answer acme/lookalikes-01 Q1 "US only, 100-2000 employees"
-gw answer acme/lookalikes-01 Q2 -                  # "-" takes the default
+gw answer acme/lookalikes-01 Q2 -                  # "-", "default" or "skip" take the default
 gw answer acme/lookalikes-01 --defaults            # every open question takes its default
+gw answer acme/lookalikes-01 Q3 "Closed Won, any amount" --standing   # holds for every later play of this client
 ```
+
+An answer can be changed while Clarify waits for you: answer the question again, and the old answer stays in `questions.json` (and `questions.md`) as history. Answers are taken only while Clarify waits on you, or after `gw stop` and before Gate A is approved; a play that another process is running refuses them (exit 4) rather than losing them. You can stop a play, answer its questions while it's stopped (to check with the client first), and `gw retry` it: it goes back to waiting if questions are still open and runs on if every one is answered.
+
+`--standing` marks an answer in your own words as one that holds beyond this play. Gate B records it, and what Verify stood behind, as client precedent (`gw client precedent <client>`); an answer you don't mark stays with the play.
+
+```bash
 
 If the agent misread the idea, correct the reading while Clarify waits on you:
 

@@ -13,7 +13,8 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    First show how the agent read the idea (the top of `gw questions`). If the user says the reading is wrong, record their correction with `gw answer <client>/<play> reading "<their words>"`.
 3. Answer only with what the user tells you, one answer per command:
    - `gw answer <client>/<play> Q<n> "<their answer, in their words>"`
-   - `gw answer <client>/<play> Q<n> -` accepts that question's default (only when the user says to)
+   - `gw answer <client>/<play> Q<n> -` accepts that question's default (only when the user says to); `default` and `skip` do the same
+   - an answer can be changed while the play waits for answers: answer the question again. Add `--standing` only when the user says that answer holds for every later play of this client (it becomes client precedent at Gate B); never decide that for them
    - `gw answer <client>/<play> --defaults` accepts every default. Never suggest it, and run it only when the user asks for it in so many words ("accept all the defaults").
 
    After each answer, gw prints what's still open. Ask the next open question; don't re-run `gw questions` to find it.

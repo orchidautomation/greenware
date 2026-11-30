@@ -130,8 +130,6 @@ test("while Clarify waits, the person can replace an assumed default or an agent
   const q = loadQuestions(t.f, ref)!;
   expect(q.questions.find((x) => x.id === "Q9")).toMatchObject({ status: "answered", answer: "Keep the CRM's own name", answeredBy: "human" });
   expect(q.questions.find((x) => x.id === "Q10")).toMatchObject({ status: "answered", answeredBy: "human" });
-  expect(() => answerQuestion(t.f, ref, "Q10", "again")).toThrow("Q10 is already answered");
-  expect(() => answerQuestion(t.f, ref, "Q9", null)).toThrow("Q9 is already answered");
   expect(openQuestions(q)).toHaveLength(8);
 });
 
