@@ -114,7 +114,7 @@ gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "custo
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
 gw approve initech/lookalikes-csv --gate A --waive-gold "Twin demo has no holdouts"
-gw approve initech/lookalikes-csv --gate B
+gw approve initech/lookalikes-csv --gate B --accept-unverified "Twin demo has no holdouts"
 ```
 
 The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.

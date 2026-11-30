@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
+import { type Question, QuestionsFile } from "./schemas.ts";
 
 /**
  * The requirements graph (requirements.json, written by Research): every decision in the breakdown broken
@@ -30,6 +31,10 @@ export const Requirement = z.object({
   evidence: z.string().default(""),
   /** For guess and blocked: what you recommend, so a person can answer with "yes". */
   recommendation: z.string().default(""),
+  /** The questions.json ids of the person's answers this requirement resolves. Every question the person answered is cited by some requirement. */
+  questions: z.array(z.string().regex(/^Q\d+$/)).default([]),
+  /** Set when the person's answer contradicts a client standard, a decision or CLAUDE.md: what it contradicts. The requirement is then blocked, so Gate A asks the person to rule. */
+  conflict: z.string().default(""),
 });
 export type Requirement = z.infer<typeof Requirement>;
 
@@ -48,6 +53,19 @@ export function loadRequirements(dir: string): RequirementsFile | null {
     return null;
   }
 }
+
+export const humanAnswered = (x: Question) => x.status === "answered" && x.answeredBy === "human" && Boolean(x.answer?.trim());
+
+function readQuestions(dir: string): QuestionsFile | null {
+  try {
+    return QuestionsFile.parse(JSON.parse(readFileSync(join(dir, "questions.json"), "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+/** Where a person's answer ranks among the sources: right after standards and decisions, so only these may carry it. */
+const CARRIES_PERSON_ANSWER: ReadonlyArray<Requirement["source"]> = ["standard", "decision", "client"];
 
 /** Deterministic checks on a play's requirements.json. */
 export function validateRequirements(dir: string): string[] {
@@ -75,11 +93,71 @@ export function validateRequirements(dir: string): string[] {
     if (r.status === "verified" && !r.evidence.trim()) errors.push(`requirements.json: ${r.key} is verified but cites no evidence`);
     if ((r.status === "guess" || r.status === "blocked") && !r.recommendation.trim()) errors.push(`requirements.json: ${r.key} is ${r.status} without a recommendation`);
   }
+  errors.push(...answerErrors(dir, file));
+  return errors;
+}
+
+/** The person's answers are binding: each is carried by a requirement, outranks the sources below standards and decisions, and a contradiction with a standard is the person's ruling at Gate A. */
+function answerErrors(dir: string, file: RequirementsFile): string[] {
+  const q = readQuestions(dir);
+  if (!q) return [];
+  const errors: string[] = [];
+  const known = new Set(q.questions.map((x) => x.id));
+  const human = new Set(q.questions.filter(humanAnswered).map((x) => x.id));
+  const cited = new Set<string>();
+  for (const r of file.requirements) {
+    for (const id of r.questions) {
+      cited.add(id);
+      if (!known.has(id)) errors.push(`requirements.json: ${r.key} cites ${id}, which isn't in questions.json`);
+    }
+    const theirs = r.questions.filter((id) => human.has(id));
+    if (r.conflict.trim()) {
+      if (!theirs.length) errors.push(`requirements.json: ${r.key} names a conflict but cites no answer the person gave; a conflict is between their answer (cite its question id in "questions") and a standard, a decision or CLAUDE.md`);
+      if (r.status !== "blocked") errors.push(`requirements.json: ${r.key} conflicts with ${r.conflict.trim().slice(0, 80)}; mark it blocked so Gate A asks the person to rule. Neither the answer nor the standard wins silently`);
+      continue;
+    }
+    if (!theirs.length) continue;
+    if (!CARRIES_PERSON_ANSWER.includes(r.source)) {
+      errors.push(`requirements.json: ${r.key} cites ${theirs.join(", ")}, the person's answer, but resolves from ${r.source}, which ranks below it. Resolve it from the answer (source "client"); if the answer contradicts a standard, a decision or CLAUDE.md, set "conflict" and mark it blocked`);
+    }
+    if (r.status === "guess") errors.push(`requirements.json: ${r.key} rests on ${theirs.join(", ")}, which the person answered; that is not a guess`);
+  }
+  for (const id of human) {
+    if (!cited.has(id)) errors.push(`requirements.json: the person answered ${id}, but no requirement cites it in "questions". Resolve the requirement it settles from their answer (source "client"), or add a requirement for it`);
+  }
   return errors;
 }
 
 export function blockedRequirements(dir: string): Requirement[] {
   return loadRequirements(dir)?.requirements.filter((r) => r.status === "blocked") ?? [];
+}
+
+/**
+ * Why requirements.json can't be read, or null. A file that can't be read hides its blocked requirements, so Gate A
+ * treats it as a ruling only the person can make. A missing file counts only when Research left something blocked
+ * in it (`blockedWas`).
+ */
+export function unreadableRequirements(dir: string, blockedWas = false): string | null {
+  if (!existsSync(join(dir, "requirements.json"))) return blockedWas ? "requirements.json is missing" : null;
+  if (loadRequirements(dir)) return null;
+  return validateRequirements(dir)[0] ?? "requirements.json can't be read";
+}
+
+/**
+ * Keys that were blocked when Research finished and aren't now, and that no ruling of the person names: the
+ * planner can't rule on a blocked requirement. A ruling is a Gate A comment (`comment`, the one being given) or a
+ * feedback/ file, which only the engine writes from the person's words.
+ */
+export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment = ""): string[] {
+  const was = loadPlay(f, ref).blockedAtResearch ?? [];
+  if (!was.length) return [];
+  const dir = playDir(f, ref);
+  const file = loadRequirements(dir);
+  if (!file) return was;
+  const blocked = new Set(file.requirements.filter((r) => r.status === "blocked").map((r) => r.key));
+  const feedback = join(dir, "feedback");
+  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => readFileSync(join(feedback, n), "utf8")) : [])].join("\n");
+  return was.filter((k) => !blocked.has(k) && !said.includes(k));
 }
 
 const MARK: Record<Requirement["status"], string> = { verified: "✓", inferred: "~", guess: "?", blocked: "✗" };

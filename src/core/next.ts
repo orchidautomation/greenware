@@ -92,6 +92,11 @@ function missingLists(f: Factory, play: PlayState): string[] {
   }
 }
 
+/** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
+function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {
+  return `${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${coverage?.requiresFailedAcceptance ? ' --accept-failed "<the user\'s reason>"' : ""}`;
+}
+
 /** The Verify report Gate B approves is the one Verify's evidence checks passed (the same test decideGate applies). */
 function verifiedReport(f: Factory, play: PlayState): boolean {
   if (play.deliverable !== "workflow") return true;
@@ -186,11 +191,14 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
               : "the user wants changes: back to Build",
       };
       if (play.deliverable !== "workflow") {
+        const fn = buildsFunction(play.deliverable);
+        const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
+        const coverage = fn && gate === "B" && existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate ${gate}`,
+          command: `gw approve ${ref} --gate ${gate}${gold.length ? ' --waive-gold "<the user\'s reason>"' : ""}${acceptFlags(coverage)}`,
           needsHuman: true,
-          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}`,
+          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : ""}`,
           review: gateReviewFiles(f, play, gate),
           alternatives: [reject],
         };
@@ -209,7 +217,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
         if (hasPendingRulings(pending)) {
-          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
+          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
             command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,
@@ -241,7 +249,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       const live = recordedLiveSiblings(f, play);
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
+        command: `gw approve ${ref} --gate B${acceptFlags(coverage)}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
         needsHuman: true,
         reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),

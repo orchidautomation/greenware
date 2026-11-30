@@ -35,7 +35,7 @@ function ledger() {
 }
 
 test("Build rejects an ordinary workflow, an absent group, or a group from another play", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atBuild();
   const other = createPlay(t.f, "acme", "another workflow");
   const call = (...args: string[]) => clayx(args, { factory: t.f, play: other, stage: "build", client: loadClient(t.f, "acme"), mode: "twin" }).json as Record<string, string>;
@@ -59,7 +59,7 @@ test("Build rejects an ordinary workflow, an absent group, or a group from anoth
 });
 
 test("Verify turns malformed build.json and agent-reported passes without a real run into flawed attempts", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
   const original = readFileSync(file(ref, "build.json"), "utf8");
@@ -81,21 +81,21 @@ test("Verify turns malformed build.json and agent-reported passes without a real
 });
 
 test("Build target edits before Gate B approval cannot retarget the signed test evidence", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(2);
+  expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(3);
   writeFileSync(file(ref, "build.json"), JSON.stringify({ ...json(ref, "build.json"), functionGroupId: "wfg_other" }));
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).status).toBe("blocked");
   expect(ledger().some((e) => e.args.includes("publish-as-function"))).toBe(false);
 });
 
 test("a held conversion is read on retries; only the human decides it and the parent stays unpublished", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   expect(held).toMatchObject({ stage: "publish", status: "blocked" });
@@ -140,12 +140,12 @@ process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.e
 }
 
 test("malformed success never creates a receipt or triggers a second conversion", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const respond = fakeClay();
   respond({ "workflows groups publish-as-function": { out: { ok: true } } });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("did not confirm");
   resetForRetry(t.f, ref);
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("will not resubmit");
@@ -154,7 +154,7 @@ test("malformed success never creates a receipt or triggers a second conversion"
 }, 30_000);
 
 test("held bounded tests require the exact approved rows, completed member steps, and original snapshot; held publish rejects unrelated or ambiguous approvals", async () => {
-  t = tempFactory();
+  t = tempFactory({ gold: true });
   const respond = fakeClay();
   respond({});
   const ref = await atBuild();
@@ -203,7 +203,7 @@ test("held bounded tests require the exact approved rows, completed member steps
   respond({ ["approvals get " + id]: { out: { ...request, result } } });
   expect((await advance(t.f, ref, { runner: reports })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toEqual([started.data[0].run.id]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   const publishId = /approval (aar_[a-zA-Z0-9]+) is pending/.exec(held.statusMessage!)![1]!;

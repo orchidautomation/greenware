@@ -105,11 +105,13 @@ On approval the engine creates the fields and audiences in `prereqs.json` (never
 
 ### When the planner needs a ruling
 
-If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. The rulings go to Build:
+If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment, in words a later stage can act on: "ok", "yes" or "fine" is refused, and so is a `--waive-gold` reason like that. Every Gate A approval comment, ruling or not, goes to Build in `feedback/`, so on a function or routine plan it is where you answer the spec's open decisions. The rulings go to Build:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; use the AE owner field, not territory"
 ```
+
+Your answers to Clarify's questions bind the play. Research carries each one into `requirements.json` (the requirement lists the question ids it resolves) and the spec cites each one under Assumptions; a requirement that resolves your answer from precedent, the workspace or CLAUDE.md fails Research. When your answer contradicts a client standard, a decision or CLAUDE.md, the requirement is blocked with the conflict named, so Gate A asks you to rule: neither your answer nor the standard wins silently. Plan can't move a blocked requirement off blocked, a `requirements.json` that can't be read counts as a ruling only you can make, and a requirement that left blocked needs a ruling of yours that names its key.
 
 ### Rejecting
 
@@ -155,7 +157,7 @@ next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/loo
 gw approve acme/lookalikes-01 --gate B
 ```
 
-Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Above the unverified-share limit, publishing also needs `--accept-unverified "<reason>"`. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 
@@ -194,7 +196,7 @@ gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score
 gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3; F2's batch size is fine as it is"
 ```
 
-The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused, so a finding is never marked fixed without a rebuild. Gate B lists the accepted and the fixed findings.
+The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry.
 
 ### Reopen a passed gate
 

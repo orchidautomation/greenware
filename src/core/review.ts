@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { creditEstimate, creditLines, creditsShort } from "./credits.ts";
-import type { Factory } from "./factory.ts";
+import { type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage } from "./gates.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadPrereqs } from "./setup.ts";
+import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 /**
@@ -69,19 +71,27 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   return lines;
 }
 
+/** Where approving lands: the Clay mode and workspace this play runs against, which an approval is bound to. */
+export function clayTarget(f: Factory, play: PlayState): string {
+  const client = loadClient(f, play.client);
+  const where = client.clayWorkspaceId ? `workspace ${client.clayWorkspaceId}${client.clayWorkspaceName ? ` ("${client.clayWorkspaceName}")` : ""}${client.clayWorkspaceConfirmed ? "" : " (not confirmed by a person)"}` : "no workspace pinned";
+  return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^fan-out:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
-    return [...cost, ...gateACreates(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return [target, ...cost, ...gateACreates(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
   }
   const report = gateBReport(f, play);
-  return [...cost, ...gateBLines(report)];
+  return [target, ...cost, ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
 export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): string {
-  const parts: string[] = [];
+  const parts: string[] = [`${f.config.clay} Clay`, loadClient(f, play.client).clayWorkspaceId ?? "no workspace"];
   const e = creditEstimate(f, play);
   if (e) parts.push(creditsShort(e));
   if (gate === "A") {
@@ -123,9 +133,13 @@ export interface GateBReport {
   realRecordsTested: number | null;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
-  accepted: string[];
-  fixed: string[];
-  coverage: { requiresAcceptance: boolean; unverifiedIds: string[]; total: number } | null;
+  /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
+  accepted: { finding: string | null; text: string }[];
+  sentToBuild: { finding: string | null; text: string }[];
+  fixed: { finding: string | null; text: string }[];
+  /** Rulings made about earlier drafts, no longer shown as applying. */
+  otherRulings: number;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; total: number } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -173,14 +187,15 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     return { id: v.id, statement: a?.statement ?? null, kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
   });
   let coverage: GateBReport["coverage"] = null;
-  if (verification.value && play?.deliverable === "workflow") {
+  if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, unverifiedIds: c.unverifiedIds, total: c.total };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, total: c.total };
     } catch {
       coverage = null;
     }
   }
+  const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
@@ -190,8 +205,10 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
-    accepted: play?.accepted ?? [],
-    fixed: play?.fixed ?? [],
+    accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
+    sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
+    fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
+    otherRulings: rulings.other,
     coverage,
     mismatches: verification.value ? findMismatches(dir, verification.value, auditValue, contract.value, publishes) : [],
     problems,
@@ -208,9 +225,17 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
-    if (r.coverage?.requiresAcceptance) lines.push({ text: `  ${r.coverage.unverifiedIds.length}/${r.coverage.total} assertions are unverified (${r.coverage.unverifiedIds.join(", ")}): publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED and were accepted (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresAcceptance) {
+      const why = [
+        r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
+        r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
+      ].filter(Boolean).join("; ");
+      lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+    }
     for (const a of r.assertions) {
-      const disposition = [...r.accepted, ...r.fixed].some((x) => x.startsWith(`${a.id}:`) || x.startsWith(`${a.id} `)) ? " (ruled on by a person)" : "";
+      const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
+      const disposition = ruled ? " (ruled on by a person)" : "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${disposition}`, tone: TONE[a.status] });
       lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
@@ -220,7 +245,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     lines.push({ text: `Audit (audit.json): ${r.audit.verdict === "pass" ? "pass" : "changes requested"}${r.audit.findings.length ? `, ${r.audit.findings.length} finding${r.audit.findings.length === 1 ? "" : "s"}` : ""}`, tone: "heading" });
     for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
   }
-  for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x}`, tone: "warn" });
-  for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling: ${x}`, tone: "good" });
+  for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x.text}`, tone: "warn" });
+  for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
+  for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
+  if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });
   return lines;
 }

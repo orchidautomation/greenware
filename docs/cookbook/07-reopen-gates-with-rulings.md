@@ -17,7 +17,7 @@ This page covers the five moves, from the lightest to the heaviest.
 | Gate B, the draft needs a fix | `gw reject <play> --gate B --comment "<what to fix>"` | Build |
 | Gate B, only new test runs are needed (a holdout was added, a row must be re-run) | `gw reject <play> --gate B --to verify [--rows <ids>] --comment "<what to test>"` | Verify, on the draft you reviewed |
 | Verify or Audit stopped on something only you can decide | `gw accept <play> --comment "<what you accept and why>"` | On, with your acceptance shown at Gate B |
-| Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them fixed |
+| Verify or Audit stopped on something you rule must be fixed | `gw accept <play> --fix all\|<ids> --comment "<ruling>"` | Build, with those findings and your ruling; Gate B shows them as sent to Build until a later passing run confirms them fixed |
 | A passed gate turned out wrong | `gw reopen <play> --gate A\|B --comment "<rulings>"` | Plan (A) or Build (B) |
 
 ## 1. Rulings at Gate A
@@ -63,7 +63,7 @@ gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
   "artifactHash": "766c6eeb…", "mac": "1fce9036…" }
 ```
 
-Good rulings are short, numbered to match the questions, and testable: "1: seed AE. 2: threshold 65. 3: no competitor variant."
+Good rulings are short, numbered to match the questions, and testable: "1: seed AE. 2: threshold 65. 3: no competitor variant." A bare "ok", "yes" or "fine" is refused, for a ruling and for a waiver reason alike. Where your answer to a Clarify question contradicts a client standard, the requirement shows as blocked (with the conflict named) and the ruling is yours. A requirement that was blocked and isn't any more needs a ruling that names its key.
 
 ## 2. Fixes at Gate B
 

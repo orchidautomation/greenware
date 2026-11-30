@@ -109,13 +109,13 @@ describe("trigger settings are recorded at Build and compared at Gate B and Publ
     expect(clayx(["workflows", "triggers", "update", trg, "--input", '{"batchProcessing":null}'], opts(ref, "build")).exitCode).toBe(0);
     const latest = (clayx(["workflows", "snapshots", "list", wf], opts(ref, "build")).json as { data: { id: string }[] }).data[0]!.id;
     expect(latest).toBe(snap.snapshotId);
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/trigger .* changed after Build: batchProcessing/);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/trigger .* changed after Build: batchProcessing/);
   }, 60_000);
 
   test("a trigger edited after Gate B is approved blocks Publish, and gw next names the way out", async () => {
     t = tempFactory();
     const { ref, snap } = await toGateB();
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     const trg = Object.keys(snap.triggerSettings!)[0]!;
     clayx(["workflows", "triggers", "update", trg, "--input", '{"scheduleConfig":{"type":"hourly"}}'], opts(ref, "build"));
     const play = await advance(t.f, ref, { runner: scripted });
@@ -128,7 +128,7 @@ describe("trigger settings are recorded at Build and compared at Gate B and Publ
   test("an unedited draft publishes", async () => {
     t = tempFactory();
     const { ref } = await toGateB();
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
   }, 60_000);
 });
@@ -155,9 +155,9 @@ describe("budget and failure handling: Build sets them, the signed snapshot reco
     const snap = snapshotOf(t.f, ref)!;
     expect(snap.workflowSettings).toMatchObject({ budgetId: "b_roomy", onNodeFailure: "continue_empty" });
     expect(clayx(["workflows", "update", snap.workflowId, "--budget-id", "b_other"], opts(ref, "build")).exitCode).toBe(0);
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/workflow's settings changed after Build: budgetId "b_roomy" → "b_other"/);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/workflow's settings changed after Build: budgetId "b_roomy" → "b_other"/);
     expect(clayx(["workflows", "update", snap.workflowId, "--budget-id", "b_roomy"], opts(ref, "build")).exitCode).toBe(0);
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     clayx(["workflows", "update", snap.workflowId, "--clear-on-node-failure"], opts(ref, "build"));
     const blocked = await advance(t.f, ref, { runner: scripted });
     expect(blocked.status).toBe("blocked");
@@ -189,7 +189,7 @@ describe("a play from before the freeze is sent through Build once, not dead-end
     expect(draftDrift(t.f, ref, "publish").join(" ")).toContain("gw reopen acme/lookalikes-01 --gate B");
     let refusal = "";
     try {
-      decideGate(t.f, ref, { gate: "B", decision: "approved" });
+      decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     } catch (e) {
       refusal = (e as Error).message;
     }
@@ -205,7 +205,7 @@ describe("a play from before the freeze is sent through Build once, not dead-end
     const setup = loadSetup(t.f, ref)!;
     for (const key of Object.keys(setup.audiences)) expect(setup.audienceFilters[key]).toBeDefined();
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
   }, 180_000);
 });
@@ -231,14 +231,14 @@ describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
     const [key, id] = Object.entries(loadSetup(t.f, ref)!.audiences)[0]!;
     expect(loadSetup(t.f, ref)!.audienceFilters[key]).toBeDefined();
     expect(clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human")).exitCode).toBe(0);
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/filter of .* no longer matches the cut Gate A approved/);
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).toThrow(/filter of .* no longer matches the cut Gate A approved/);
   }, 60_000);
 
   test("a filter changed after Gate B is approved blocks Publish", async () => {
     t = tempFactory();
     const { ref } = await toGateB();
     const id = Object.values(loadSetup(t.f, ref)!.audiences)[0]!;
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
     clayx(["audiences", "update", id, "--filter", everything], opts(ref, "human"));
     const play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("blocked");
