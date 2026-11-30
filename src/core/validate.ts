@@ -509,7 +509,10 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "audit":
       checkHeadings(dir, "audit.md", errors);
-      checkJson(dir, "audit.json", AuditRecord, errors);
+      const audit = checkJson(dir, "audit.json", AuditRecord, errors);
+      if (audit?.verdict === "pass" && audit.findings.some((x) => x.severity === "blocker")) {
+        errors.push('audit.json: the verdict is "pass" but a finding is a blocker. A blocker means "changes_requested"; lower its severity only if it is not one');
+      }
       break;
     case "document": {
       checkHeadings(dir, "deliverables/README.md", errors);

@@ -26,7 +26,7 @@ import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, pre
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
   A: ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json?", "golive.md?", "requirements.json?"],
-  B: ["verification.md", "verification.json", "audit.md", "snapshot.json"],
+  B: ["verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json"],
 };
 
 export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
@@ -124,6 +124,8 @@ export interface GateDecision {
   rows?: string[];
   waiveGold?: string;
   acceptUnverified?: string;
+  /** Gate B approval only: the reason to publish with assertions that failed and were accepted. */
+  acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
@@ -183,9 +185,36 @@ export function missingGold(f: Factory, ref: PlayRef): string[] {
   return holdoutGoldGaps(clientDir(f, ref.client), contract.assertions);
 }
 
+/**
+ * What Gate B approval must be told about: every verdict that isn't a pass counts toward maxUnverifiedShare;
+ * a holdout the person waived at Gate A and that never passed needs a reason whatever the share; and a failed
+ * assertion that was accepted needs its own. `requiresAcceptance` is what needs --accept-unverified.
+ */
 export function gateBCoverage(f: Factory, ref: PlayRef) {
-  const report = readJson(join(playDir(f, ref), "verification.json"), Verification);
-  return unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
+  const dir = playDir(f, ref);
+  const report = readJson(join(dir, "verification.json"), Verification);
+  const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
+  const waived = loadApproval(f, ref, "A")?.waiveGold ? readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout") : [];
+  const waivedHoldoutIds = waived.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status !== "passed").map((a) => a.id);
+  return {
+    ...coverage,
+    waivedHoldoutIds,
+    exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
+    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0,
+    requiresFailedAcceptance: coverage.failedIds.length > 0,
+  };
+}
+
+/** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
+function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pick<GateDecision, "acceptUnverified" | "acceptFailed">): string | null {
+  if (coverage.requiresFailedAcceptance && !d.acceptFailed) {
+    return `Gate B: ${coverage.failedIds.join(", ")} failed and a person accepted that (gw accept). A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass --accept-failed "<reason>".`;
+  }
+  if (!coverage.requiresAcceptance || d.acceptUnverified) return null;
+  const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;
+  const share = coverage.exceedsShare ? `${notPassed}/${coverage.total} assertions ${coverage.failedIds.length ? "not passed" : "unverified"} (${coverage.unverifiedIds.join(", ")})` : "";
+  const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} that was waived at Gate A and didn't pass` : "";
+  return `Gate B: ${[share, waived].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
 }
 
 /**
@@ -226,7 +255,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.approveReplan && (d.gate !== "A" || d.decision !== "rejected")) {
     throw new FactoryError("--approve on a decision applies to a Gate A rejection only: your ruling approves the replan. Gate B always needs your explicit approval.");
   }
-  if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || d.waiveGold !== undefined || d.acceptUnverified !== undefined)) {
+  const evidenceOptions = d.waiveGold !== undefined || d.acceptUnverified !== undefined || d.acceptFailed !== undefined;
+  if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
     throw new FactoryError("Native deliverables need an explicit approval or rejection of the reviewed contract or tested draft, without workflow gate options.");
   }
   if (d.waiveFieldBudget !== undefined && (d.gate !== "A" || d.decision !== "approved")) {
@@ -260,6 +290,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.to === "verify" && state.goLive === "done") throw new FactoryError("This is the go-live draft. Reject to Build to restore test mode before running rows.");
   if (d.waiveGold !== undefined && (d.gate !== "A" || d.decision !== "approved" || !d.waiveGold.trim())) throw new FactoryError('--waive-gold "<reason>" applies only to approval at Gate A');
   if (d.acceptUnverified !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptUnverified.trim())) throw new FactoryError('--accept-unverified "<reason>" applies only to approval at Gate B');
+  if (d.acceptFailed !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptFailed.trim())) throw new FactoryError('--accept-failed "<reason>" applies only to approval at Gate B');
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
   }
@@ -312,15 +343,17 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
-  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow") {
+  if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const gaps = missingGold(f, ref);
     if (gaps.length && !d.waiveGold) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data or approve with --waive-gold "<reason>".`);
-    ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
+    if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
+  }
+  if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
+    if (state.deliverable === "workflow" && (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash)) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
+    const acceptance = gateBAcceptanceError(gateBCoverage(f, ref), d);
+    if (acceptance) throw new FactoryError(acceptance);
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
-    if (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
-    const coverage = gateBCoverage(f, ref);
-    if (coverage.requiresAcceptance && !d.acceptUnverified) throw new FactoryError(`Gate B: ${coverage.unverifiedIds.length}/${coverage.total} assertions unverified. Review ${coverage.unverifiedIds.join(", ")} and pass --accept-unverified "<reason>" to publish.`);
     // Publishing adds a workflow; it never replaces one. Anything of this client's that stays live next to it is the person's call.
     const siblings = liveSiblingsAtGateB(f, ref);
     const acked = new Set(d.ackLive ?? []);
@@ -347,12 +380,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     fieldBudgetWaiver,
     waiveGold: d.waiveGold?.trim(),
     acceptUnverified: d.acceptUnverified?.trim(),
+    acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
     tableConsent,
     maxFanout: d.maxFanout,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

@@ -9,6 +9,7 @@ import { isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { creditEstimate, planEstimate } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { currentRulings } from "../core/rulings.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -20,6 +21,12 @@ import type { PlayEvent, PlayState } from "../core/schemas.ts";
 const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
+
+/** What a person ruled on, for the snapshot under review; "sentToBuild" findings no later passing run has confirmed yet. */
+function rulingsJson(f: Factory, play: PlayState) {
+  const r = currentRulings(f, play);
+  return { accepted: r.accepted.map((x) => x.text), sentToBuild: r.sent.map((x) => x.text), fixed: r.fixed.map((x) => x.text), otherRulings: r.other };
+}
 
 /** `acme/p-01  Clarify · waiting_human · <message>` */
 export function playLine(play: PlayState): string {
@@ -140,8 +147,7 @@ export function showJson(f: Factory, play: PlayState) {
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
     stoppedOn: stoppedOn(f, play),
-    accepted: play.accepted ?? [],
-    fixed: play.fixed ?? [],
+    ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
     lastAttempt: lastAttemptJson(play),
     run: runJson(play, r),
