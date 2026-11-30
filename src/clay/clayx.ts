@@ -280,10 +280,18 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
   return null;
 }
 
+/**
+ * The folder relative file arguments resolve in: a stage's play folder, whatever directory the agent's shell is in,
+ * so the path rule and the Clay CLI read the same file. A person (or a stage call with no play) keeps their own.
+ */
+function callDir(o: ClayCallOptions): string {
+  return o.play && o.stage !== "human" ? playDir(o.factory, o.play) : process.cwd();
+}
+
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, process.cwd(), scenario);
+    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, callDir(o), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
@@ -312,6 +320,7 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
   }
   const bin = process.env.GW_CLAY_BIN ?? "clay";
   const r = spawnSync(bin, args, {
+    cwd: callDir(o),
     encoding: "utf8",
     env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(o.factory, o.client) },
     timeout: timeoutMs,
@@ -767,9 +776,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   const buildTest = !classified.help && o.stage === "build" && (BUILD_TESTS.has(command) || approval);
 
   // Stage agents may not point the CLI at files outside their play folder (--input/--inputs/--file read a
-  // path and upload it to Clay). Mirrors the path rule in Clay's own approve-cli.sh hook.
+  // path and upload it to Clay). Mirrors the path rule in Clay's own approve-cli.sh hook. Paths resolve in the
+  // play folder (callDir), never the shell's directory: `cd` elsewhere must not move the boundary.
   if (o.stage !== "human") {
-    const bad = unsafePathArg(args, process.cwd());
+    const bad = unsafePathArg(args, callDir(o));
     if (bad) {
       return deny(EXIT_DENIED, "path_outside_play", `argument ${JSON.stringify(bad.slice(0, 80))} points outside the play folder; use a relative path inside it`, {
         retryable: true,
@@ -1481,7 +1491,7 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
       clearTimeout(timer);
       finish(r);
     };
-    const child = spawn(bin, args, { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(o.factory, o.client) } });
+    const child = spawn(bin, args, { cwd: callDir(o), env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(o.factory, o.client) } });
     let stdout = "";
     let stderr = "";
     // Answer at the limit even if a grandchild still holds the pipes open (close would wait for it).
