@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clayx.ts";
-import { loadResources } from "../clay/resources.ts";
+import { ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
+import { loadResources, pendingResource } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
@@ -81,6 +81,8 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
 const FieldId = z.string().regex(/\S/);
 const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional() })) });
 const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataType: z.string().optional(), entityType: z.string().optional() });
+
+const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
 
 export class FieldBudgetError extends FactoryError {}
 
@@ -161,6 +163,14 @@ export function applySetup(
       if (!isDeepStrictEqual(result?.filter, a.filter)) throw mismatch(a, "the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or");
       saved.set(entityType + ":" + a.name, match.id);
     }
+  }
+
+  for (const fld of prereqs.fields) {
+    const pending = pendingResource(f, client, "field", fld.name, refString(ref));
+    if (!pending || pending.entityType !== fld.entityType) continue;
+    const read = reconcilePending(o, pending);
+    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
+    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
   }
 
   for (const entityType of ["people", "companies"] as const) {
@@ -263,7 +273,12 @@ export function applySetup(
       if (!saved.has(savedKey)) {
         const symbolic = symbolicFilter(a);
         const filter = filterFor(a, symbolic ? ids.get(fieldKey(a.entityType, symbolic.field)) : undefined);
-        const id = (call(["audiences", "create", "--entity-type", a.entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]) as { id: string }).id;
+        const made = CreatedAudience.safeParse(call(["audiences", "create", "--entity-type", a.entityType, "--name", a.name, "--description", a.description, "--filter", JSON.stringify(filter)]));
+        if (!made.success) throw new FactoryError(`Clay returned an invalid audience for ${JSON.stringify(a.name)}; Gate A is not approved. The create may have gone through: approve again to reuse it by name, or look for it in Clay.`);
+        if ((made.data.name !== undefined && made.data.name !== a.name) || (made.data.entityType !== undefined && made.data.entityType !== a.entityType)) {
+          throw new FactoryError(`Clay's created audience did not match ${JSON.stringify(a.name)} (${a.entityType}); Gate A is not approved.`);
+        }
+        const id = made.data.id;
         created.push(`audience ${JSON.stringify(a.name)} (${id})`);
         saved.set(savedKey, id);
       }

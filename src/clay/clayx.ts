@@ -14,7 +14,7 @@ import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
-import { addResource, type FactoryResource, loadResources, type ResourceKind, workflowScope } from "./resources.ts";
+import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
@@ -728,6 +728,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     });
   }
 
+  if (o.play && o.stage !== "human" && !classified.help && loadPlay(o.factory, o.play).status === "retired") {
+    return deny(EXIT_DENIED, "play_retired", `${refString(o.play)} is retired; no stage may call Clay for it`, {
+      retryable: false,
+      hint: "retirement is terminal: stop, and start a new play for any further work",
+    });
+  }
+
   if (approval && o.stage === "verify" && !human) {
     const id = args[2] ?? "<aar_id>";
     const command = `gw test-data ${o.play ? refString(o.play) : "<client>/<play>"} run --approve ${id}`;
@@ -1154,18 +1161,47 @@ function twinHelp(o: ClayCallOptions, classified: Classified): { exitCode: numbe
 }
 
 /** Commands whose success creates something Greenware owns, and what kind of thing. */
+const CREATES: Record<string, ResourceKind> = {
+  "audiences create": "audience",
+  "audiences fields create": "field",
+  "workflows create": "workflow",
+  "signals create": "signal",
+  "schedules create": "schedule",
+  "workflows alerts create": "alert",
+  "routines create": "routine",
+  "workflows groups publish-as-function": "function",
+};
+
 function createdKind(path: string[]): ResourceKind | null {
-  const key = path.join(" ");
-  if (key === "audiences create") return "audience";
-  if (key === "audiences fields create") return "field";
-  if (key === "workflows create") return "workflow";
-  if (key === "signals create") return "signal";
-  if (key === "schedules create") return "schedule";
-  if (key === "workflows alerts create") return "alert";
-  return null;
+  return CREATES[path.join(" ")] ?? null;
 }
 
-/** Record what Clay just created in the client's resource registry. */
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** The id Clay confirmed for a create, from the shape each command answers with. */
+function receiptOf(kind: ResourceKind, json: unknown): { id: string; name?: string; entityType?: string; dataType?: string } | null {
+  if (!json || typeof json !== "object") return null;
+  const j = json as { id?: unknown; name?: unknown; entityType?: unknown; dataType?: unknown; operation?: unknown; workflow?: { id?: unknown; name?: unknown } };
+  const id = kind === "function" ? (j.operation === "published" ? str(j.workflow?.id) : undefined) : str(j.id);
+  if (!id) return null;
+  return { id, name: str(kind === "function" ? j.workflow?.name : j.name), entityType: str(j.entityType), dataType: str(j.dataType) };
+}
+
+/** The name the create asked for: `--name`, or `name` in inline `--input` JSON. Functions and unnamed signals have none to adopt by. */
+function requestedName(kind: ResourceKind, args: string[], pathLen: number): string {
+  if (kind === "function") return "";
+  const flags = argParts(args, pathLen).flags;
+  const named = flags.get("--name");
+  if (named) return named;
+  try {
+    const input = JSON.parse(flags.get("--input") ?? "") as { name?: unknown };
+    return str(input?.name) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Record what Clay just created in the client's resource registry; an unreadable answer leaves a pending entry. */
 function recordResource(o: ClayCallOptions, args: string[], classified: Classified, json: unknown): void {
   if (classified.path.join(" ") === "workflows groups create") {
     const group = z.object({ operation: z.literal("created"), nodeGroup: z.object({ id: z.string().min(1), name: z.string() }) }).safeParse(json);
@@ -1175,21 +1211,124 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
     return;
   }
   const kind = createdKind(classified.path);
-  const a = json as { id?: unknown; name?: unknown; entityType?: unknown; dataType?: unknown } | undefined;
-  if (!kind || typeof a?.id !== "string") return;
+  if (!kind) return;
   const flags = argParts(args, classified.path.length).flags;
-  addResource(o.factory, o.client, {
+  const receipt = receiptOf(kind, json);
+  const base = {
     kind,
-    id: a.id,
-    ...(kind === "alert" ? { workflowId: args[classified.path.length] } : {}),
-    name: typeof a.name === "string" ? a.name : (flags.get("--name") ?? ""),
-    entityType: typeof a.entityType === "string" ? a.entityType : flags.get("--entity-type"),
-    dataType: typeof a.dataType === "string" ? a.dataType : flags.get("--data-type"),
+    name: receipt?.name ?? requestedName(kind, args, classified.path.length),
+    entityType: receipt?.entityType ?? flags.get("--entity-type"),
+    dataType: receipt?.dataType ?? flags.get("--data-type"),
+    ...(kind === "alert" || kind === "function" ? { workflowId: args[classified.path.length] } : {}),
     createdAt: nowIso(),
     stage: o.stage,
     play: o.play ? refString(o.play) : null,
     workspaceId: o.client.clayWorkspaceId ?? undefined,
     mode: o.mode,
+  };
+  if (receipt) addResource(o.factory, o.client, { ...base, id: receipt.id });
+  else if (kind !== "function") addPendingResource(o.factory, o.client, base);
+}
+
+/** A create that failed ambiguously (exit 1, 5 or 81) may still have finished in Clay: leave a pending entry to read back later. */
+function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: Classified): void {
+  const kind = createdKind(classified.path);
+  if (!kind || kind === "function") return;
+  const flags = argParts(args, classified.path.length).flags;
+  addPendingResource(o.factory, o.client, {
+    kind,
+    name: requestedName(kind, args, classified.path.length),
+    entityType: flags.get("--entity-type"),
+    dataType: flags.get("--data-type"),
+    ...(kind === "alert" ? { workflowId: args[classified.path.length] } : {}),
+    createdAt: nowIso(),
+    stage: o.stage,
+    play: o.play ? refString(o.play) : null,
+    workspaceId: o.client.clayWorkspaceId ?? undefined,
+    mode: o.mode,
+  });
+}
+
+/** Commands that end a registered resource's life; once Clay confirms one, retire skips that entry. */
+function markRetiredByCommand(o: ClayCallOptions, args: string[], classified: Classified): void {
+  const path = classified.path.join(" ");
+  const target = args[classified.path.length];
+  const hide = args.some((a, i) => (a === "--hidden" && args[i + 1] === "true") || a === "--hidden=true");
+  const kind: ResourceKind | null = path === "audiences archive" ? "audience" : path === "audiences fields delete" || (path === "audiences fields update" && hide) ? "field"
+    : path === "signals delete" ? "signal" : path === "schedules delete" ? "schedule" : null;
+  if (kind && target) markResourceRetired(o.factory, o.client, kind, target);
+}
+
+type Readback =
+  | { state: "adopted"; resource: FactoryResource }
+  | { state: "gone" }
+  | { state: "ambiguous"; ids: string[] }
+  | { state: "unreadable"; reason: string };
+
+function readbackArgs(r: FactoryResource): string[] | null {
+  switch (r.kind) {
+    case "audience": return r.entityType ? ["audiences", "list", "--entity-type", r.entityType] : null;
+    case "field": return r.entityType ? ["audiences", "fields", "list", "--entity-type", r.entityType, "--include-system"] : null;
+    case "workflow": return ["workflows", "list"];
+    case "signal": return ["signals", "list"];
+    case "schedule": return ["schedules", "list"];
+    case "routine": return ["routines", "list"];
+    case "alert": return r.workflowId ? ["workflows", "alerts", "list", r.workflowId] : null;
+    default: return null;
+  }
+}
+
+/**
+ * Settle a pending create by reading Clay back for the exact name: exactly one match that the registry
+ * doesn't already own is adopted (the pending entry becomes a real one), none means Clay never made it
+ * (the pending entry is dropped), several or an unreadable list leave it for a person.
+ */
+export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): Readback {
+  const list = readbackArgs(pending);
+  if (!pending.name || !list) return { state: "unreadable", reason: `${pending.kind} "${pending.name}" can't be looked up by name` };
+  const owned = new Set(loadResources(o.factory, o.client).filter((r) => !r.pending).map((r) => `${r.kind}:${r.id}`));
+  const found: Array<{ id: string; name?: string; entityType?: string; dataType?: string }> = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const r = exec([...list, ...(cursor ? ["--cursor", cursor] : [])], o);
+    const body = parseJson(r.stdout) as { data?: unknown; cursor?: string } | unknown[] | undefined;
+    const rows = Array.isArray(body) ? body : (body as { data?: unknown } | undefined)?.data;
+    if (r.exitCode !== 0 || !Array.isArray(rows)) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a list (exit ${r.exitCode})` };
+    for (const row of rows) if (row?.name === pending.name && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`)) found.push(row);
+    const next = Array.isArray(body) ? undefined : (body as { cursor?: unknown } | undefined)?.cursor;
+    if (typeof next !== "string" || !next || next === cursor) break;
+    cursor = next;
+  }
+  if (found.length > 1) return { state: "ambiguous", ids: found.map((x) => x.id) };
+  if (!found.length) {
+    dropPendingResource(o.factory, o.client, pending);
+    return { state: "gone" };
+  }
+  const hit = found[0]!;
+  const { pending: _pending, ...rest } = pending;
+  const resource: FactoryResource = { ...rest, id: hit.id, name: pending.name, entityType: hit.entityType ?? pending.entityType, dataType: hit.dataType ?? pending.dataType };
+  addResource(o.factory, o.client, resource);
+  if (o.play) appendEvent(o.factory, o.play, "note", { adopted: { kind: resource.kind, id: resource.id, name: resource.name } }, o.stage === "human" ? undefined : o.stage);
+  return { state: "adopted", resource };
+}
+
+/** A create whose earlier attempt left a pending entry reads Clay back first, so a retry never duplicates. */
+function adoptPendingCreate(o: ClayCallOptions, args: string[], classified: Classified): ClayCallResult | null {
+  const kind = createdKind(classified.path);
+  if (!kind || classified.help) return null;
+  const name = requestedName(kind, args, classified.path.length);
+  const pending = name ? pendingResource(o.factory, o.client, kind, name, o.play ? refString(o.play) : null) : undefined;
+  if (!pending) return null;
+  const read = reconcilePending(o, pending);
+  if (read.state === "gone") return null;
+  if (read.state === "adopted") {
+    const json = { id: read.resource.id, name: read.resource.name, ...(read.resource.entityType ? { entityType: read.resource.entityType } : {}), adopted: true };
+    return { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified };
+  }
+  const why = read.state === "ambiguous" ? `Clay holds several ${kind} resources named ${JSON.stringify(name)} (${read.ids.join(", ")})` : read.reason;
+  return denial(o, classified, EXIT_DENIED, "pending_create_unresolved", `An earlier create of ${kind} ${JSON.stringify(name)} timed out or answered unreadably, and Clay can't settle it: ${why}`, {
+    retryable: false,
+    hint: "do not create it again; a person finds it in Clay and removes the duplicate, or runs gw retire to clean up",
   });
 }
 
@@ -1243,10 +1382,11 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     if (result.exitCode === 0) {
       if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids);
       recordResource(o, args, classified, json);
-    }
+    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified);
   }
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
+  else if (result.exitCode === 0 && !classified.help) markRetiredByCommand(o, args, classified);
   record(o, args, result, human);
   return result;
 }
@@ -1290,6 +1430,11 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
   if ("denied" in p) {
     record(o, args, p.denied, human);
     return p.denied;
+  }
+  const adopted = adoptPendingCreate(o, args, p.classified);
+  if (adopted) {
+    record(o, args, adopted, human);
+    return adopted;
   }
   if (p.buildTest && o.play) {
     const play = loadPlay(o.factory, o.play);

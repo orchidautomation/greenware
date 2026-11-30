@@ -33,8 +33,9 @@ export type Deliverable = z.infer<typeof Deliverable>;
  * - manual: the engine gave up after retries; a human must intervene
  * - blocked: an external prerequisite is missing (auth, wrong workspace, unimplemented stage)
  * - done: the pipeline finished
+ * - retired: `gw retire --confirm` began cleaning up the play's Clay resources; terminal, nothing resumes it
  */
-export const PlayStatus = z.enum(["ready", "running", "waiting_human", "gate", "manual", "blocked", "done", "stopped"]);
+export const PlayStatus = z.enum(["ready", "running", "waiting_human", "gate", "manual", "blocked", "done", "stopped", "retired"]);
 export type PlayStatus = z.infer<typeof PlayStatus>;
 
 /**

@@ -10,7 +10,7 @@ import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts"
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, writeJson } from "./fsutil.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
 import { Breakdown, type Outcome, type PlayState, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId } from "./schemas.ts";
@@ -441,6 +441,7 @@ export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; b
 
 function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
   const play = loadPlay(f, ref);
+  assertNotRetired(play, "accept findings");
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
@@ -543,6 +544,7 @@ export interface RunStageOptions {
  */
 export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOptions = {}): Promise<PlayState> {
   const before = loadPlay(f, ref);
+  assertNotRetired(before, "run");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const run = startRun(f, ref, opts.signal);
   try {
@@ -711,6 +713,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
  */
 export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId): PlayState {
   const before = loadPlay(f, ref);
+  assertNotRetired(before, "be retried");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
@@ -722,6 +725,7 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId): PlaySta
 
 function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection): PlayState {
   let play = loadPlay(f, ref);
+  assertNotRetired(play, "be retried");
   const recovered = play.status === "running";
   play = recoverIfRunning(f, play, inspected);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
@@ -773,6 +777,7 @@ function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
  */
 export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & { maxSteps?: number } = {}): Promise<PlayState> {
   const before = loadPlay(f, ref);
+  assertNotRetired(before, "run");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const run = startRun(f, ref, opts.signal);
   try {
@@ -802,6 +807,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  */
 export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean }): PlayState {
   const before = loadPlay(f, ref);
+  assertNotRetired(before, "be stopped");
   if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
   const by = d.by ?? process.env.USER ?? "human";
