@@ -154,7 +154,13 @@ test("gw doctor requires an exact Clay version and won't replace GW_CLAY_BIN", (
   expect(wrong.out).toContain(`1.20.0; commands.json requires exactly ${catalog.version}`);
   expect(wrong.out).toContain("gw doctor --fix");
   expect(check(`${catalog.version}-dev`).code).toBe(1);
-  expect(check("1.20.0", true).err).toContain("GW_CLAY_BIN points to");
+  // --fix can't replace GW_CLAY_BIN: it says why, and still prints every check rather than crashing.
+  const fix = check("1.20.0", true);
+  expect(fix.err).toContain("Couldn't install the pinned Clay CLI: GW_CLAY_BIN points to");
+  expect(fix.err).not.toContain("internal error");
+  expect(fix.out).toContain("1.20.0; commands.json requires exactly");
+  expect(fix.out).toContain("factory");
+  expect(fix.code).toBe(1);
   // Semver build metadata is the same release (as `clay --version` prints for some builds).
   const build = check(`${catalog.version}+da85d35baf93`);
   expect(build.code).toBe(0);

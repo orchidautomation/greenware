@@ -382,7 +382,13 @@ async function main(argv: string[], io: Io): Promise<number> {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (p.bool("fix")) {
       const { ensureClayCli } = await import("./claycli.ts");
-      ensureClayCli(console.log);
+      // A fix that can't be made (GW_CLAY_BIN pinned to another version, offline) is one more finding: say why,
+      // then still print every check, which is what someone running doctor came for.
+      try {
+        ensureClayCli(console.log);
+      } catch (e) {
+        console.error(`✗ Couldn't install the pinned Clay CLI: ${e instanceof Error ? e.message : String(e)}`);
+      }
       // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
       const root = findFactoryRoot();
       const { factoryTrustCheck } = await import("./doctor.ts");
