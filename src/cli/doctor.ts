@@ -72,6 +72,23 @@ export function herdrCheck(versionLine: string | null, running: boolean): Check 
 }
 
 /**
+ * `herdr config check` → a check. Herdr keeps the first binding of a key and disables later ones, and ignores a
+ * config.toml it can't parse, so a Greenware key can do nothing without any error. A warning, never a failure:
+ * Greenware runs without its keys. Null input means Herdr isn't installed (that has its own check).
+ */
+export function herdrConfigCheck(r: { status: number | null; stdout: string; stderr: string } | null): Check | null {
+  if (!r) return null;
+  const name = "herdr config";
+  const out = `${r.stdout}\n${r.stderr}`.trim();
+  if (r.status === 0 && /config: ok/.test(out)) return { name, ok: true, detail: "config.toml ok (herdr config check)" };
+  if (/config: issues found/.test(out)) {
+    const issues = out.split("\n").map((l) => l.trim()).filter((l) => l && !/^config: issues found/.test(l));
+    return { name, ok: null, detail: `herdr config check found issues: ${issues.join(" · ")}`, fix: "fix the lines herdr config check names in Herdr's config.toml (gw herdr setup lists Greenware's keys), then run herdr config check" };
+  }
+  return { name, ok: null, detail: "not checked (this Herdr has no `herdr config check`)", fix: "update Herdr (https://herdr.dev)" };
+}
+
+/**
  * Claude Code's folder trust for the factory. Herdr stage panes run interactive sessions, which stop at the
  * trust prompt in a folder nobody trusted; headless runs never show it. `herdr.maestro` defaults on, so it
  * isn't what makes a factory need the trust: only the Herdr runner does.
@@ -149,6 +166,10 @@ export function runDoctor(): Check[] {
   const h = new Herdr();
   const herdr = version(h.bin);
   checks.push(herdrCheck(herdr, herdr ? h.available() : false));
+  // Reads config.toml only; it needs no running server.
+  const config = herdr ? spawnSync(h.bin, ["config", "check"], { encoding: "utf8", timeout: 10_000 }) : null;
+  const configCheck = herdrConfigCheck(config && !config.error ? config : null);
+  if (configCheck) checks.push(configCheck);
 
   const root = findFactoryRoot();
   if (!root) {
