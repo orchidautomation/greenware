@@ -6,7 +6,7 @@ import { advance } from "../src/core/engine.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { Herdr } from "../src/herdr/cli.ts";
+import { Herdr, herdrBin } from "../src/herdr/cli.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
@@ -428,4 +428,13 @@ test("a driving viewer leaves a play another live process is running alone", asy
   } finally {
     lease.release();
   }
+});
+
+test("tests never reach the live Herdr: no Herdr env leaks in, and the default binary is never running", () => {
+  // Run inside a Herdr pane, HERDR_BIN_PATH and HERDR_SOCKET_PATH name the live session; test/preload.ts clears them.
+  expect(process.env.HERDR_SOCKET_PATH).toBeUndefined();
+  expect(process.env.HERDR_PANE_ID).toBeUndefined();
+  expect(process.env.HERDR_SESSION).toBeUndefined();
+  expect(herdrBin()).not.toBe("herdr");
+  expect(new Herdr().available()).toBe(false);
 });
