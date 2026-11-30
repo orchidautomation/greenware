@@ -170,7 +170,7 @@ An onboarded client with only the optional extras left looks like this:
 acme is ready for plays: gw idea acme "<raw ask>"
 ```
 
-`✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays).
+`✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
 ## What lives where
 

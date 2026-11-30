@@ -288,7 +288,7 @@ acme	workspace=ws_demo
 gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
 ```
 
-Starts a play and runs it to its first stop (usually Clarify's questions). Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
+Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
 
 ```bash
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
@@ -313,7 +313,7 @@ The board as text: plays × stages and what each is waiting on. `--watch` redraw
 `--json` prints a JSON array with one compact item per play, for example:
 
 ```json
-[{"ref":"acme/lookalikes-01","client":"acme","id":"lookalikes-01","stage":"gate_a","status":"gate","statusMessage":"Gate A: review spec, contract and plan, then approve or reject","updatedAt":"2026-11-29T15:02:11Z","waitingSince":"2026-11-29T15:02:11Z","credits":{"estimated":140,"spent":0},"next":{"action":"approve_gate","command":"gw approve acme/lookalikes-01 --gate A","needsHuman":true,"reason":"Gate A is the user's decision: show them spec.md, contract.json, plan.md, requirements.json","review":["spec.md","contract.json","plan.md","requirements.json"],"alternatives":[{"action":"reject_gate","command":"gw reject acme/lookalikes-01 --gate A --comment \"<their words>\"","needsHuman":true,"reason":"the user wants changes: back to Plan"}]}}]
+[{"ref":"acme/lookalikes-01","client":"acme","id":"lookalikes-01","stage":"gate_a","status":"gate","statusMessage":"Gate A: review spec, contract and plan, then approve or reject","updatedAt":"2026-11-29T15:02:11Z","waitingSince":"2026-11-29T15:02:11Z","credits":{"estimated":null,"data":null,"action":null,"atLeast":false,"maxFanout":null,"worstCase":null,"planned":140,"perMonth":560,"spent":0,"cap":500},"next":{"action":"approve_gate","command":"gw approve acme/lookalikes-01 --gate A","needsHuman":true,"reason":"Gate A is the user's decision: show them spec.md, contract.json, plan.md, workflow.mmd, prereqs.json, requirements.json, the cost and what approving creates (gw show)","review":["spec.md","contract.json","plan.md","workflow.mmd","prereqs.json","requirements.json"],"alternatives":[{"action":"reject_gate","command":"gw reject acme/lookalikes-01 --gate A --comment \"<their words>\"","needsHuman":true,"reason":"the user wants changes: back to Plan"}]}}]
 ```
 
 `run` (`{state, pid?, host?, since?, reason}`) appears while a play is `running` or a process holds it; `state` is `live`, or `stale` when nobody is running it any more. `--full` prints every play's full state instead (attempts, budgets and the rest), the shape `--json` printed in earlier releases. A play folder that can't be read is named on stderr and the command exits `1`, after printing the rest.
@@ -329,7 +329,7 @@ acme/lookalikes-01  ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   
 gw show <client>/<play> [--json]
 ```
 
-State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes), gate status and pending rulings, at Gate B the findings a person accepted and the ones they had fixed, credits, and the next step. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). When the last attempt failed, its errors print in full. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text}], accepted, fixed, gate?:{id, approved, needsRuling, blocked}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, buildLoops, next}`.
+State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes), gate status and pending rulings, credits, and the next step. At a gate it prints the engine's own figures, never an agent's prose: the cost per run as data, action and total credits (a graph that fans out reads "at least": its estimate is a per-item floor) next to the hard ceiling and, once a person has stated one at Gate A, the maximum fan-out and floor × that maximum; at Gate A what approving creates in the workspace (fields, audiences, named records, table uses) from `prereqs.json`; at Gate B each assertion's verdict and evidence from `verification.json` and `contract.json`, the audit from `audit.json` with its findings numbered `F1…`, the findings a person accepted and the ones they had fixed, and a line for anything the agents' `verification.md` or `audit.md` says that those records don't. For a client that was never onboarded (a live factory), Gate A names what is missing. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). When the last attempt failed, its errors print in full. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text}], accepted, fixed, gate?:{id, approved, creditWarning, needsRuling, blocked, review, summary, report?}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, buildLoops, next}`.
 
 ### gw questions
 
@@ -353,7 +353,7 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--no-run | --detach]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build.
@@ -366,7 +366,9 @@ Gate A checks every holdout's named file under the client's `gold/` before creat
 
 Gate B for a workflow also checks the client's other published workflows. Any that share this play's name or trigger source would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay".
 
-If a workflow's `prereqs.json` declares `"existingTables":["source:t_abc123","destination:t_def456"]`, review both uses and pass `--allow-table source:t_abc123 --allow-table destination:t_def456`. Gate A confirms the IDs in the pinned workspace. A source permits Build and Verify to read rows. A destination is a manual CSV import into an existing regular table, **not** permission to write records, change settings or create tables. Missing or extra uses are refused; a replan requires fresh consent.
+If a workflow's `prereqs.json` declares `"existingTables":["source:t_abc123","destination:t_def456"]`, review both uses with the person and pass `--allow-table source:t_abc123 --allow-table destination:t_def456` only for the uses they approved (`gw show` and `next.command` name each use but never pre-fill the flag; `next.command` carries a quoted placeholder per use). Gate A confirms the IDs in the pinned workspace. A source permits Build and Verify to read rows. A destination is a manual CSV import into an existing regular table, **not** permission to write records, change settings or create tables. Missing or extra uses are refused; a replan requires fresh consent.
+
+A fan-out graph (a `repeat`, `map` or `fork` node) is priced by Clay only as a per-item floor, so Verify's test runs on it are refused (`budget_unverifiable`) unless the person states a ceiling on the fan-out. `--max-fanout <N>` (Gate A, a workflow, a whole number of at least 1; a person at the terminal, never a stage) records "one input fans out to at most N" in the signed approval. Every test run of that graph is then priced at the floor × N against the credit ceiling and refused if that could cross what is left. Gate A shows the floor, and after approval floor × N next to the ceiling, so the person sees both. A replan or reopen needs it again.
 
 ### gw reject
 
