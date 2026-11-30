@@ -27,15 +27,15 @@ function readText(path: string): string | null {
   }
 }
 
-/** Whether the lock's owner is still working on it. */
-function held(path: string): boolean {
+/** Whether the owner named in the lock text ("pid:token") is still working on it. */
+function held(path: string, text: string): boolean {
   try {
     const age = Date.now() - statSync(path).mtimeMs;
-    const pid = Number((readText(path) ?? "").trim());
+    const pid = Number(text.split(":")[0]);
     if (!pid) return age < EMPTY_GRACE_MS;
-    return age <= LOCK_STALE_MS && Number.isInteger(pid) && pidAlive(pid);
+    return age <= LOCK_STALE_MS && pidAlive(pid);
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -45,19 +45,19 @@ export function withTwinLock<T>(lockPath: string, fn: () => T): T {
   for (;;) {
     try {
       const fd = openSync(lockPath, "wx");
-      writeSync(fd, String(process.pid));
+      writeSync(fd, `${process.pid}:${Math.random().toString(36).slice(2)}`);
       closeSync(fd);
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       const seen = readText(lockPath);
       if (seen === null) continue;
-      if (held(lockPath)) {
+      if (held(lockPath, seen)) {
         if (Date.now() > deadline) throw new Error(`The twin store is locked by another process (${lockPath})`);
         sleepSync(5);
         continue;
       }
-      if (seen === readText(lockPath)) rmSync(lockPath, { force: true });
+      if (readText(lockPath) === seen) rmSync(lockPath, { force: true });
     }
   }
   try {
