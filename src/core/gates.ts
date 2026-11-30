@@ -11,7 +11,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, applyRulingAnswers, clearRounds } from "./questions.ts";
-import { blockedRequirements, recordPrecedent, type Requirement } from "./requirements.ts";
+import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs, loadSetup } from "./setup.ts";
@@ -128,6 +128,8 @@ export interface GateDecision {
   acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
+  byRuling?: boolean;
   /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
   maxFanout?: number;
 }
@@ -137,6 +139,8 @@ export interface PendingRulings {
   /** needs-ruling.md, when the planner wrote one. */
   needsRuling: string | null;
   blocked: Requirement[];
+  /** Why requirements.json exists but can't be read: it can hide blocked requirements, so the person rules on it. */
+  unreadable?: string | null;
   /** Source or suppression cuts that match no records right now (audience-counts.json): the person rules on running with none. */
   emptyCuts?: CutCount[];
 }
@@ -145,16 +149,32 @@ export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   const dir = playDir(f, ref);
   const p = join(dir, NEEDS_RULING);
   const text = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  return { needsRuling: text || null, blocked: blockedRequirements(dir), emptyCuts: emptyCuts(loadCutCounts(dir)) };
+  return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(loadPlay(f, ref).blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
 export function hasPendingRulings(r: PendingRulings): boolean {
-  return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.emptyCuts?.length);
+  return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.unreadable) || Boolean(r.emptyCuts?.length);
+}
+
+const ACKNOWLEDGEMENTS = new Set([
+  "ok", "okay", "k", "kk", "yes", "y", "yep", "yeah", "yup", "sure", "fine", "good", "great", "right", "correct", "approve", "approved", "agree", "agreed", "accept", "accepted",
+  "lgtm", "ack", "acknowledged", "noted", "proceed", "go", "ahead", "ship", "it", "looks", "sounds", "all", "as", "is", "done", "na", "none", "nothing", "skip", "waive", "waived", "please", "pls", "thanks", "thx",
+]);
+
+/** True for text that says nothing a stage could act on: "ok", "yes", "fine", "looks good", "n/a", a stray character. A ruling or waiver must be more. */
+export function isBareAcknowledgement(text: string): boolean {
+  const words = text.toLowerCase().replace(/n\/a/g, "na").split(/[^a-z0-9]+/).filter(Boolean);
+  return words.join("").length < 3 || words.every((w) => ACKNOWLEDGEMENTS.has(w));
+}
+
+function requireSubstance(text: string, what: string): void {
+  if (isBareAcknowledgement(text)) throw new FactoryError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
 }
 
 function describePending(r: PendingRulings): string {
   const parts: string[] = [];
   if (r.needsRuling) parts.push("the planner's questions in needs-ruling.md");
+  if (r.unreadable) parts.push(`requirements.json, which can't be read (${r.unreadable}) and can hide blocked requirements`);
   if (r.blocked.length) parts.push(`${r.blocked.length} blocked requirement${r.blocked.length === 1 ? "" : "s"} (${r.blocked.map((x) => x.key).join(", ")})`);
   if (r.emptyCuts?.length) parts.push(`${r.emptyCuts.length} audience cut${r.emptyCuts.length === 1 ? "" : "s"} with no records (${r.emptyCuts.map(cutLine).join("; ")})`);
   return parts.join(" and ");
@@ -296,6 +316,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       `Gate A has decisions only you can make: ${describePending(pending)}. Approve with --comment "<your rulings>" (for example "1-4 as recommended"), or reject with --comment to replan.`,
     );
   }
+  if (d.decision === "approved" && hasPendingRulings(pending) && !d.byRuling) requireSubstance(d.comment!, "A ruling");
+  if (d.waiveGold !== undefined) requireSubstance(d.waiveGold, "--waive-gold");
+  if (d.gate === "A" && d.decision === "approved") {
+    const left = keysLeftBlockedWithoutRuling(f, ref, d.comment ?? "");
+    if (left.length) {
+      throw new FactoryError(`Gate A: ${left.join(", ")} was blocked after Research and is no longer, but no ruling of yours names it. Name it in --comment with your ruling, or reject to replan.`);
+    }
+  }
   // An approved Gate A creates the play's prerequisites first; if that fails, nothing is approved.
   const requested = d.allowTables ?? [];
   if (requested.length && (state.deliverable !== "workflow" || d.gate !== "A" || d.decision !== "approved")) {
@@ -373,17 +401,21 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       precedentNote = ` · precedent not recorded: ${why}`;
     }
   }
-  if (d.decision === "approved" && hasPendingRulings(pending)) {
+  if (d.gate === "A" && d.decision === "approved" && d.comment?.trim() && !d.byRuling) {
     // feedback/ is human authority that later stages obey, so it holds only the person's words; the planner's
-    // own text stays in needs-ruling.md and requirements.json, named here for context.
+    // own text stays in needs-ruling.md and requirements.json, named here for context. Every Gate A comment is
+    // written, not only a ruling on a pending item: a function or routine plan has no pending list, and its
+    // open decisions are answered in the comment.
     const answers = [
       pending.needsRuling ? "the planner's questions in needs-ruling.md" : "",
       pending.blocked.length ? `the blocked requirements in requirements.json (${pending.blocked.map((r) => `\`${r.key}\``).join(", ")})` : "",
       pending.emptyCuts?.length ? `the audience cuts with no records (${pending.emptyCuts.map(cutLine).join("; ")})` : "",
+      pending.unreadable ? "requirements.json, which couldn't be read" : "",
     ].filter(Boolean);
+    const answering = answers.length ? `which answer ${answers.join(" and ")}` : "which answer the open decisions in the spec";
     writeAtomic(
       join(playDir(f, ref), "feedback", `gate-A-rulings-${Date.now()}.md`),
-      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, which answer ${answers.join(" and ")}. Build must follow them where they differ from plan.md.\n\n${d.comment!.trim()}\n`,
+      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${d.comment!.trim()}\n`,
     );
   }
 
@@ -535,7 +567,7 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string): vo
  */
 function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): string | null {
   const pending = pendingRulings(f, ref);
-  const open = { needsRuling: answersRulings ? null : pending.needsRuling, blocked: pending.blocked };
+  const open = { needsRuling: answersRulings ? null : pending.needsRuling, blocked: pending.blocked, unreadable: pending.unreadable };
   if (hasPendingRulings(open)) return `Gate A still has decisions only you can make: ${describePending(open)}`;
   const gaps = missingGold(f, ref);
   if (gaps.length) return `gold data is missing (${gaps.join("; ")}), which only an explicit approval with --waive-gold can waive`;
@@ -573,7 +605,7 @@ export function applyAutoApprove(f: Factory, ref: PlayRef): boolean {
   const issue = replanIssue(playDir(f, ref), GATE_ARTIFACTS.A, auto.expected, auto.comment);
   if (issue) return decline(issue);
   try {
-    decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}` });
+    decideGate(f, ref, { gate: "A", decision: "approved", by: auto.by, comment: `Approved by ruling (--approve, ${auto.at}): ${auto.comment}`, byRuling: true });
   } catch (e) {
     if (e instanceof ClayUnavailableError) {
       const current = loadPlay(f, ref);

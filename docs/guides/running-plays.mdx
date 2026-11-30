@@ -105,11 +105,13 @@ On approval the engine creates the fields and audiences in `prereqs.json` (never
 
 ### When the planner needs a ruling
 
-If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. The rulings go to Build:
+If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment, in words a later stage can act on: "ok", "yes" or "fine" is refused, and so is a `--waive-gold` reason like that. Every Gate A approval comment, ruling or not, goes to Build in `feedback/`, so on a function or routine plan it is where you answer the spec's open decisions. The rulings go to Build:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; use the AE owner field, not territory"
 ```
+
+Your answers to Clarify's questions bind the play. Research carries each one into `requirements.json` (the requirement lists the question ids it resolves) and the spec cites each one under Assumptions; a requirement that resolves your answer from precedent, the workspace or CLAUDE.md fails Research. When your answer contradicts a client standard, a decision or CLAUDE.md, the requirement is blocked with the conflict named, so Gate A asks you to rule: neither your answer nor the standard wins silently. Plan can't move a blocked requirement off blocked, a `requirements.json` that can't be read counts as a ruling only you can make, and a requirement that left blocked needs a ruling of yours that names its key.
 
 ### Rejecting
 

@@ -4,7 +4,7 @@ Ground the plan in facts about this client and this Clay workspace. Read-only.
 
 Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/custom_objects.md` for native custom objects and `{{claySkillsDir}}/audiences/filters.md` for filter DSL, activities, and field values.
 
-1. Read `breakdown.md`, `questions.json` (the human answers are binding), the client folder, and the matched blueprint.
+1. Read `breakdown.md`, `questions.json` (the answers the person gave this play, `answeredBy: "human"`, are binding: see the order in step 3), the client folder, and the matched blueprint.
 2. Use Clay in Clay's own escalation order. **Audiences first**: reading what the workspace already has is free.
    - List what exists (`gw clay audiences list --entity-type companies|people`) and size every cut the play needs with `gw clay audiences records search-count --query '<DSL>'` (e.g. `count from people where opportunities.exists(is_won = true and close_date >= today() - interval 1095 day)`). Field ids come from `gw clay audiences fields list --entity-type <type> --include-system`.
    - **Profile every field a decision uses before choosing a filter value.** Run `gw clay audiences fields list-values <field-id> --entity-type <people|companies|deals>`, including deal type, stage and owner when they are used. Keep the exact values, counts, null group and whether the response was truncated. For unsupported fields (e.g. booleans), record the failed profiling command and use DSL counts by supported value or a labeled bounded record sample; never guess. Read `{{clientDir}}/research/deals-profile.json` for onboarding's baseline and use `records get` to spot-check ambiguous values. If the baseline or live read is unavailable, say why, not zero. For Salesforce record type IDs, follow `06-requirement-keys.md` before choosing a value.
@@ -14,13 +14,17 @@ Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/cust
 3. **Build the requirements graph.** Break every decision in `breakdown.md` (number them D1, D2, …) into the facts it depends on, each under a canonical key from `{{knowledgeDir}}/06-requirement-keys.md` (add a new dotted key only when none fits). Resolve each from the best source, in this order, and stop at the first that answers it:
    1. `standards.md` (source `standard`)
    2. `decisions.md` (`decision`)
-   3. `answers.md`, the precedent from earlier plays (`precedent`; cite the play, and re-check a field still exists)
-   4. the workspace: `workspace.json`, `functions.md` and a `gw clay` read (`workspace`)
-   5. the client's onboarding brief or factory knowledge (`research`)
-   6. the client's own words in `questions.json` (`client`)
+   3. **this play's human answers** in `questions.json`: every question with `answeredBy: "human"`, including a correction of Decompose's reading (`client`). A person's answer for this play outranks everything below it, so it is never replaced by precedent, the workspace, CLAUDE.md or the onboarding brief.
+   4. `answers.md`, the precedent from earlier plays (`precedent`; cite the play, and re-check a field still exists)
+   5. the workspace: `workspace.json`, `functions.md` and a `gw clay` read (`workspace`)
+   6. the client's onboarding brief or factory knowledge (`research`)
    7. otherwise `none`
 
-   Status: `verified` (you read or ran it), `inferred`, `guess`, or `blocked` (nothing can be built responsibly until a person answers). Every guess and every blocked item gets a recommendation the person can answer with "yes". Write `requirements.json`: `{"decisions":[{"id":"D1","title":"…"}],"requirements":[{"key":"crm.customer.flag","decisions":["D2"],"need":"…","status":"verified","answer":"…","source":"workspace","evidence":"gw clay audiences fields list …","recommendation":""}]}`. The validator checks every decision has a requirement, verified items cite evidence, and guesses and blocked items have a recommendation. Keep blocked items rare: most gaps are guesses with a good default.
+   **Carry every human answer.** Each question the person answered goes in the `"questions"` list (e.g. `["Q1"]`) of the requirement it settles, with source `client`, the answer as they gave it, and `questions.json Qn` in the evidence. Every human-answered question is cited by some requirement (add a key when none fits), and the validator rejects one that isn't, or one that cites an answer but resolves from `precedent`, `workspace`, `research` or `none`.
+
+   **When the answer contradicts a standard, a decision or CLAUDE.md, neither side wins silently.** Write the requirement as `status: "blocked"`, source `client`, the person's answer in `answer`, `"questions": ["Qn"]`, `"conflict"` saying what it contradicts (the standard's key or the CLAUDE.md line), and a `recommendation` for the ruling. Gate A then asks the person to rule on it. Never resolve it to the standard, and never resolve it to the answer without the conflict.
+
+   Status: `verified` (you read or ran it), `inferred`, `guess`, or `blocked` (nothing can be built responsibly until a person answers). Every guess and every blocked item gets a recommendation the person can answer with "yes". Write `requirements.json`: `{"decisions":[{"id":"D1","title":"…"}],"requirements":[{"key":"crm.customer.flag","decisions":["D2"],"need":"…","status":"verified","answer":"…","source":"workspace","evidence":"gw clay audiences fields list …","recommendation":"","questions":[],"conflict":""}]}`. The validator checks every decision has a requirement, verified items cite evidence, guesses and blocked items have a recommendation, and the person's answers are carried as above. Keep blocked items rare: most gaps are guesses with a good default.
 4. Read the relevant knowledge sections for this play (mechanics for the trigger and node types it needs, blueprint card, failure modes from practitioner patterns).
 5. Write `research.md`:
    - `## Client context`: the facts that shape this play, each with a source.
