@@ -16,7 +16,8 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
 2. **Gate A** (before anything is built): read `spec.md`, `contract.json`, `plan.md`, `requirements.json` and `prereqs.json`. Summarize:
    - the goal, and the graph (nodes and branches, including where suppression and approvals sit)
    - the **audience plan** (`## Audiences`: source, suppression and output cuts, whether each is reused or new, and expected counts)
-   - **function reuse** and the **standards** mapping
+   - **function reuse** and the **standards** mapping (a standard is off only by an `n/a` at the start of its implementation cell, with a reason)
+   - the **live audience counts** in `gw show` and the status line, beside what Plan expected. A source or suppression cut with no records needs the user's ruling (`--comment`), and an existing audience Clay can't find stops the approval.
    - each existing table ID and its direction: source permits row reads, destination is an export for a person to import. Obtain explicit consent for every use before adding its exact `--allow-table source:t_ID` or `--allow-table destination:t_ID` flag. A generic approval or ruling is not table consent.
    - the requirements: count verified, inferred, guesses and blocked. Every **blocked** requirement and every guess needs the user's yes or an answer; quote the recommendation.
    - each contract assertion, the cost estimate (per run and per month, data plus action credits), the prerequisites the engine will create, `golive.md` if present, and `needs-ruling.md` if present.

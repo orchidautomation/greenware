@@ -3,6 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { BLUEPRINTS_DIR, KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
+import { writeJson } from "./fsutil.ts";
+import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -58,6 +60,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     if (login && name === login) continue;
     cpSync(join(src, name), join(dirs.client, name), { recursive: true });
   }
+  writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;
   if (existsSync(skills)) cpSync(skills, dirs.claySkills, {

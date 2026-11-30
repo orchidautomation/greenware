@@ -121,32 +121,111 @@ export function renderStandards(f: Factory, clientId: string): void {
 
 function mappingRow(text: string, key: string): string | undefined {
   const body = text.split(/^## /m).slice(1).find((s) => s.split("\n", 1)[0]?.trim() === "Standards");
-  return body?.split("\n").find((r) => r.trim().startsWith("|") && (r.includes(`\`${key}\``) || r.includes(`| ${key} `)));
+  return body?.split("\n").find((r) => r.trim().startsWith("|") && (r.includes("`" + key + "`") || r.includes(`| ${key} `)));
+}
+
+const N_A = /^[\s`*_]*n\/a\b[\s`*_]*[:\-–—.,;]*/i;
+
+/**
+ * How a plan or spec maps one standard: the implementation cell is the one after the standard's key. Only
+ * that cell can switch the standard off, and only by starting with "n/a"; an "n/a" elsewhere in the row
+ * (a note about a partner cut, a reason) is prose.
+ */
+function mapping(text: string, key: string): { row: string; implementation: string; notApplicable: boolean; reason: string } | undefined {
+  const row = mappingRow(text, key);
+  if (!row) return undefined;
+  const cells = row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
+  const at = cells.findIndex((c) => c.replaceAll("`", "") === key || c.includes("`" + key + "`"));
+  const first = at < 0 ? 0 : at;
+  const implementation = cells[first + 1] ?? "";
+  const notApplicable = N_A.test(implementation);
+  const reason = [implementation.replace(N_A, ""), ...cells.slice(first + 2)].join(" ");
+  return { row, implementation, notApplicable, reason };
 }
 
 export function standardApplies(text: string, key: string): boolean {
-  const row = mappingRow(text, key);
-  return !!row && !/\bn\/a\b/i.test(row);
+  const m = mapping(text, key);
+  return !!m && !m.notApplicable;
 }
 
-export function checkStandards(dir: string, text: string, file: "plan.md" | "spec.md", segment = false): string[] {
+/** What the contract's assertions say, tolerating a contract that fails its own schema (the contract check reports that). */
+function contractAssertions(dir: string): Array<{ statement: string; kind?: string; text: string }> {
+  try {
+    const parsed = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { assertions?: unknown };
+    if (!Array.isArray(parsed.assertions)) return [];
+    return parsed.assertions.flatMap((a: unknown) => {
+      const o = a as Record<string, unknown> | null;
+      if (!o || typeof o.statement !== "string") return [];
+      const text = [o.statement, o.evidence, o.tool].filter((x) => typeof x === "string").join(" ");
+      return [{ statement: o.statement, kind: typeof o.kind === "string" ? o.kind : undefined, text }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+const escapeRe = (x: string) => x.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+const squash = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+const names = (id: number) => new RegExp(`\\b${id}\\b`);
+
+export type StandardsMode =
+  /** A workflow, function or routine: applied standards with golden records need a tagged contract assertion. */
+  | "assertion"
+  /** A saved segment: the engine checks golden membership from segment.json. */
+  | "segment"
+  /** A one-off search: the query itself applies the standard, and each applied row quotes the part that does. */
+  | "search";
+
+export function checkStandards(dir: string, text: string, file: "plan.md" | "spec.md", mode: StandardsMode = "assertion"): string[] {
   const standards = standardsIn(dir);
   if (!standards.length) return [];
-  const errors: string[] = [];
   if (!/^## Standards\s*$/m.test(text)) return [`${file} is missing the heading "## Standards" (the client has standards every play must map)`];
-  let contract = "";
-  try {
-    contract = readFileSync(join(dir, "contract.json"), "utf8");
-  } catch {}
+  const errors: string[] = [];
+  const assertions = mode === "assertion" ? contractAssertions(dir) : [];
+  let query = "";
+  if (mode === "search") {
+    try {
+      query = squash(String((JSON.parse(readFileSync(join(dir, "search.json"), "utf8")) as { query?: unknown }).query ?? ""));
+    } catch {}
+  }
   for (const s of standards) {
-    const row = mappingRow(text, s.key);
-    if (!row) {
+    const m = mapping(text, s.key);
+    if (!m) {
       errors.push(`${file} "## Standards" leaves out \`${s.key}\`: map it to ${file === "spec.md" ? "the deliverable" : "a node"}, or write "n/a" and why`);
       continue;
     }
-    const applies = !/\bn\/a\b/i.test(row);
-    if (!segment && applies && s.golden.length && !contract.includes(`std:${s.key}`)) {
-      errors.push(`contract.json needs an assertion tagged std:${s.key} that runs its golden records (${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")})`);
+    if (m.notApplicable) {
+      if (!/\w{2,}/.test(m.reason)) errors.push(`${file} "## Standards": \`${s.key}\` is n/a with no reason; say why it doesn't apply to this play`);
+      continue;
+    }
+    if (!m.implementation.trim()) {
+      errors.push(`${file} "## Standards": \`${s.key}\` maps to nothing; name what implements it, or write "n/a" and why`);
+      continue;
+    }
+    const golden = s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ");
+    if (mode === "search") {
+      const quoted = [...m.row.matchAll(/`([^`]+)`/g)].map((q) => q[1]!).filter((q) => q !== s.key);
+      if (!quoted.some((q) => squash(q).length > 1 && query.includes(squash(q)))) {
+        errors.push(`${file} "## Standards": the search applies \`${s.key}\`, so quote the part of the query that does it in backticks, exactly as written in search.json; or write "n/a" and why`);
+      }
+      const unnamed = s.golden.filter((g) => !names(g.recordId).test(m.row));
+      if (unnamed.length) {
+        errors.push(`${file} "## Standards": say how the query treats ${unnamed.length === 1 ? "the golden record" : "the golden records"} of \`${s.key}\` (${unnamed.map((g) => `${g.entityType} ${g.recordId}`).join(", ")}); a person checks them at Gate A`);
+      }
+      continue;
+    }
+    if (mode !== "assertion" || !s.golden.length) continue;
+    const tag = new RegExp("^[\\s`*_]*std:" + escapeRe(s.key) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])");
+    const tagged = assertions.filter((a) => tag.test(a.statement));
+    if (!tagged.length) {
+      errors.push(`contract.json needs an assertion tagged std:${s.key} (its statement starts with the tag) that runs its golden records (${golden})`);
+      continue;
+    }
+    const runs = tagged.filter((a) => a.kind !== "judgment");
+    if (!runs.length) {
+      errors.push(`contract.json: the std:${s.key} assertion is a judgment; make it deterministic or a holdout so Verify runs its golden records (${golden})`);
+    } else if (!runs.some((a) => s.golden.every((g) => names(g.recordId).test(a.text)))) {
+      errors.push(`contract.json: the std:${s.key} assertion must name every golden record it runs (${golden})`);
     }
   }
   return errors;

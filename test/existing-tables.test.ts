@@ -120,7 +120,7 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   expect(validateStage("build", dir, t.f.config).join()).toContain("[GREENWARE] result t_demo123");
   build.nodes[0]!.name += ` ${table}`;
   writeFileSync(join(dir, "build.json"), JSON.stringify(build));
-  writeFileSync(join(dir, "build.md"), "## Built\n\n## Deviations from plan\n\n## Open issues\n");
+  writeFileSync(join(dir, "build.md"), "## Built\nx\n\n## Deviations from plan\nnone\n\n## Open issues\nnone\n");
   expect(validateStage("build", dir, t.f.config)).toEqual([]);
   writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { workflowId: build.workflowId, snapshotId: "snap_1", takenAt: "now", estimatedCredits: null })));
   expect(() => exportResults(t.f, ref, { table: "t_wrong" })).toThrow(/not a Gate A-approved destination/);

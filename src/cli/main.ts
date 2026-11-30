@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
+import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning, planEstimate } from "../core/checks.ts";
 import { stoppedOn } from "../core/checks.ts";
@@ -249,6 +250,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
     for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
+    const cuts = loadCutCounts(playDir(f, ref));
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => `  ${cutLine(c)}`).join("\n")}`);
   }
   for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
   if (play.stage === "gate_b") {

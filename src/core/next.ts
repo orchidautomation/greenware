@@ -169,7 +169,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const tableFlags = (loadPrereqs(playDir(f, play))?.existingTables ?? []).map((u) => ` --allow-table ${u}`).join("");
         const review = tableFlags ? [...GATE_A_FILES, "prereqs.json"] : GATE_A_FILES;
         if (hasPendingRulings(pending)) {
-          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : ""].filter(Boolean).join(" and ");
+          const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
             command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -121,4 +121,35 @@ export function importGoldCsv(f: Factory, clientId: string, name: string, file: 
   writeFileSync(path, `${lines.join("\n")}\n`);
   writeJson(join(dir, `${name}.source.json`), { csv: basename(file), exportedAt: nowIso(), records: lines.length, total: rows.length, contactFields: o.keepContact ? "kept" : "removed" });
   return { path, records: lines.length, entityType: "rows", audience: basename(file), total: rows.length };
+}
+
+export interface GoldSet {
+  name: string;
+  /** The client-relative file a holdout assertion names in its evidence. */
+  file: string;
+  records: number;
+  /** people or companies for an audience export; "rows" for a CSV import. */
+  entityType: string;
+}
+
+/**
+ * The client's gold sets by name, entity type and record count, never a row: Spec names the gold files its
+ * holdouts need, but the holdouts themselves stay hidden from every stage but Verify.
+ */
+export function goldIndex(clientPath: string): GoldSet[] {
+  const dir = join(clientPath, "gold");
+  if (!existsSync(dir)) return [];
+  const sets: GoldSet[] = [];
+  for (const file of readdirSync(dir).sort()) {
+    const m = /^([a-z0-9][a-z0-9_-]{0,63})\.jsonl$/.exec(file);
+    if (!m) continue;
+    let entityType = "rows";
+    try {
+      const source = JSON.parse(readFileSync(join(dir, `${m[1]}.source.json`), "utf8")) as { entityType?: unknown };
+      if (typeof source.entityType === "string") entityType = source.entityType;
+    } catch {}
+    const records = readFileSync(join(dir, file), "utf8").split("\n").filter((l) => l.trim()).length;
+    sets.push({ name: m[1]!, file: `gold/${file}`, records, entityType });
+  }
+  return sets;
 }

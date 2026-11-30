@@ -35,7 +35,7 @@ Standards are versioned. Setting the same key again bumps the version and keeps 
 
 ### What every plan must then contain
 
-From the moment a client has standards, every plan for that client needs a `## Standards` table with one row per standard, by its backticked key, naming the node that implements it, or `n/a` and why:
+From the moment a client has standards, every plan for that client needs a `## Standards` table with one row per standard, by its backticked key, naming the node that implements it, or `n/a` and why. Only the cell after the key can switch a standard off, and only by starting with `n/a`; give the reason after it or in the next cell. A bare `n/a`, or an `n/a` inside a longer note, doesn't count:
 
 ```markdown
 ## Standards
@@ -45,7 +45,7 @@ From the moment a client has standards, every plan for that client needs a `## S
 | `persona.default` | n/a: account-level play, it finds no people |
 ```
 
-And for every standard the plan applies that has golden records, `contract.json` needs an assertion tagged `std:<key>`:
+And for every standard the plan applies that has golden records, `contract.json` needs a `deterministic` or `holdout` assertion whose statement *starts with* `std:<key>` and names every golden record's id. A tag in the middle of other text, a judgment assertion, or one that skips a record doesn't count:
 
 ```json
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "status": "pending" }
@@ -66,7 +66,11 @@ acme/lal-std  Plan · manual · Plan failed validation 2 times: plan.md is missi
 That is the check working. The validator is code, not an LLM's opinion. An invalid plan makes the stage `flawed`, the agent gets one retry with the validation errors in front of it, and a second failure stops the play for you (`manual`). There's no fallback that lets a plan through without mapping your rules. A real planner reads the error and adds the table. Other messages you may see:
 
 - ``plan.md "## Standards" leaves out `reach.company.exclude`: map it to a node, or write "n/a" and why``
-- `contract.json needs an assertion tagged std:customer.definition that runs its golden records (companies 1042, companies 2077)`
+- `contract.json needs an assertion tagged std:customer.definition (its statement starts with the tag) that runs its golden records (companies 1042, companies 2077)`
+- `contract.json: the std:customer.definition assertion must name every golden record it runs (companies 1042, companies 2077)`
+- ``plan.md "## Standards": `geo.default` is n/a with no reason; say why it doesn't apply to this play``
+
+A **one-off search** has no contract or Verify, so nothing can run its golden records. Its Standards row for an applied standard quotes, in backticks, the exact part of `search.json`'s query that applies it and says where each golden record falls; a person checks those at Gate A. Write `n/a` and why when the query can't apply it. A saved segment's golden records are checked by the engine from `segment.json`.
 
 After fixing the cause (a standard you didn't mean to set, say), `gw retry acme/lal-std` runs Plan again with fresh budgets.
 
@@ -88,7 +92,7 @@ gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
 gw client gold acme known_bad  --csv examples/csv/gold-known-bad.csv
 ```
 
-Both write `clients/<id>/gold/<name>.jsonl` and a `<name>.source.json` that records where it came from. Email and phone fields, and any value that looks like an email, are removed unless you pass `--keep-contact`. Keep them out: a holdout rarely needs to reach anyone. `gold/` is gitignored.
+Both write `clients/<id>/gold/<name>.jsonl` and a `<name>.source.json` that records where it came from. Spec gets a gold index (`gold-index.json` in its context: names, entity types, record counts, no rows) so its holdouts name a file that exists, and a `gold/<name>.csv` reference is met by the `.jsonl` of the same name. Email and phone fields, and any value that looks like an email, are removed unless you pass `--keep-contact`. Keep them out: a holdout rarely needs to reach anyone. `gold/` is gitignored.
 
 ### Holdout assertions worth stealing
 

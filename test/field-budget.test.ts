@@ -113,7 +113,7 @@ test("Plan counts distinct new fields across entities, not existing fields or re
   expect(plan([...shared, status])).toEqual([]);
   expect(plan(both).join(" ")).toContain("field budget 6/5");
   expect(plan(both, request)).toEqual([]);
-  write(join(client, "workspace.json"), { fields: { companies: [{ ...status, id: "audf_existing" }] } });
+  write(join(client, "workspace.json"), { fields: { companies: [{ ...status, id: "audf_existing" }] }, audiences: { companies: [{ id: "seg_closed_won_45d" }] } });
   expect(plan(both)).toEqual([]);
   write(join(client, "resources.json"), { resources: [{ kind: "field", entityType: "companies", name: "[GREENWARE] Previous", play: "acme/p" }] });
   expect(plan(both).join(" ")).toContain("field budget 6/5");
@@ -198,7 +198,7 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   const ref = await atGate("drift");
   const dir = playDir(t.f, ref);
   const inventory = join(dir, ".greenware", "context", "client", "workspace.json");
-  write(inventory, { fields: { companies: [{ id: "old", name: status.name }] } });
+  write(inventory, { fields: { companies: [{ id: "old", name: status.name }] }, audiences: { companies: [{ id: "seg_closed_won_45d" }] } });
   write(join(dir, "prereqs.json"), { fields: both });
   dropOutputAudience(dir);
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);

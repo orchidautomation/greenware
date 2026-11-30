@@ -79,7 +79,12 @@ export function holdoutGoldGaps(clientPath: string, assertions: readonly Pick<As
         issues.add("use client-relative gold/<name>.csv or gold/<name>.jsonl references (lowercase names, no subdirectories)");
         continue;
       }
-      if (!checked.has(name)) checked.set(name, checkGoldFile(join(clientPath, "gold"), name));
+      // gw client gold writes <name>.jsonl, so a .csv reference is met by the .jsonl of the same name.
+      if (!checked.has(name)) {
+        const own = checkGoldFile(join(clientPath, "gold"), name);
+        const jsonl = name.endsWith(".csv") && own ? checkGoldFile(join(clientPath, "gold"), name.replace(/\.csv$/, ".jsonl")) : undefined;
+        checked.set(name, jsonl === null ? null : own);
+      }
       const issue = checked.get(name);
       if (issue) issues.add(issue);
     }
