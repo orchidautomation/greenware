@@ -5,16 +5,30 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 main="$here/../src/cli/main.ts"
-if [ -z "${GW_HOME:-}" ] && [ -n "${HERDR_PLUGIN_CONFIG_DIR:-}" ] && [ -f "$HERDR_PLUGIN_CONFIG_DIR/factory-root" ]; then
-  GW_HOME=$(cat "$HERDR_PLUGIN_CONFIG_DIR/factory-root")
-  export GW_HOME
-fi
-[ -n "${GW_HOME:-}" ] && cd "$GW_HOME"
-BUN=${BUN:-bun}
-command -v "$BUN" >/dev/null 2>&1 || BUN="$HOME/.bun/bin/bun"
-if [ -z "${GW_HOME:-}" ] && [ ! -f "${GREENWARE_STATE_DIR:-$HOME/.greenware}/factory" ]; then
-  echo "greenware: no factory yet. Run 'gw start' in a terminal first." >&2
+
+# The startup hook (`herdr view`) runs every time Herdr starts: it must never fail or delay that start,
+# so with nothing to open it exits quietly. Popups close as soon as this exits, so their reason stays up a moment.
+startup=no
+[ "${1:-}" = herdr ] && [ "${2:-}" = view ] && startup=yes
+fail() {
+  [ "$startup" = yes ] && exit 0
+  echo "greenware: $1" >&2
   sleep 3
   exit 1
+}
+
+if [ -z "${GW_HOME:-}" ] && [ -n "${HERDR_PLUGIN_CONFIG_DIR:-}" ] && [ -f "$HERDR_PLUGIN_CONFIG_DIR/factory-root" ]; then
+  GW_HOME=$(cat "$HERDR_PLUGIN_CONFIG_DIR/factory-root")
+  [ -d "$GW_HOME" ] || fail "the factory Herdr opens ($GW_HOME) is gone. Run 'gw herdr setup' in your factory to point Herdr at it."
+  export GW_HOME
+fi
+if [ -n "${GW_HOME:-}" ]; then
+  cd "$GW_HOME" 2>/dev/null || fail "can't open the factory at $GW_HOME."
+fi
+BUN=${BUN:-bun}
+command -v "$BUN" >/dev/null 2>&1 || BUN="$HOME/.bun/bin/bun"
+[ -x "$BUN" ] || command -v "$BUN" >/dev/null 2>&1 || fail "bun isn't installed or isn't on Herdr's PATH. Install it (https://bun.sh), then restart Herdr."
+if [ -z "${GW_HOME:-}" ] && [ ! -f "${GREENWARE_STATE_DIR:-$HOME/.greenware}/factory" ]; then
+  fail "no factory yet. Run 'gw start' in a terminal first."
 fi
 exec "$BUN" "$main" "$@"
