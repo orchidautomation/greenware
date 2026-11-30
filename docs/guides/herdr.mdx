@@ -47,9 +47,11 @@ If Herdr isn't running, the play is created and waits; it appears in its tab, re
 | Key | Action |
 | --- | --- |
 | `prefix+i` | New idea (popup) |
-| `prefix+a` | Answer questions (inbox popup) |
+| `prefix+u` | Answer questions (inbox popup) |
 | `prefix+y` | Review gates (popup) |
 | `prefix+m` | Board |
+
+Herdr keeps the first binding of a key and disables the rest, so a Greenware key another plugin already holds does nothing. The installer leaves those keys out, and `gw herdr setup` names any Greenware key that's disabled and what holds it. `herdr config check` shows the same conflict.
 
 The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab. The popups are plain `gw` commands underneath: `gw herdr idea`, `gw herdr inbox`, `gw herdr gates`, `gw herdr client`.
 

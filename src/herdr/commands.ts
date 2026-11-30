@@ -9,6 +9,7 @@ import { HerdrError } from "./cli.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
 import { factoryViewParams, socketRequest } from "./socket.ts";
 import { clientPopup, gatesPopup, ideaPopup, inboxPopup } from "./interactive.ts";
+import { GREENWARE_KEYS, keysSnippet, shadowedGreenwareKeys, takenKeys } from "./keys.ts";
 
 export const PLUGIN_ID = "greenware";
 export const PLUGIN_DIR = join(PACKAGE_ROOT, "herdr-plugin");
@@ -26,32 +27,6 @@ export function openPlay(f: Factory, play: PlayState): void {
   const p = ensurePlayTab(f, h, play);
   console.log(`${refString(p)} is running in Herdr: workspace gw:${p.client}, tab ${p.id} (${p.herdr.tabId}).`);
 }
-
-const KEYS_SNIPPET = `# Add to your Herdr config (herdr --default-config shows where it lives):
-[[keys.command]]
-key = "prefix+i"
-type = "plugin_action"
-command = "${PLUGIN_ID}.idea"
-description = "Greenware: new idea"
-
-[[keys.command]]
-key = "prefix+a"
-type = "plugin_action"
-command = "${PLUGIN_ID}.inbox"
-description = "Greenware: answer questions"
-
-# prefix+g is Herdr's goto, so gates sit on y.
-[[keys.command]]
-key = "prefix+y"
-type = "plugin_action"
-command = "${PLUGIN_ID}.gates"
-description = "Greenware: review gates"
-
-[[keys.command]]
-key = "prefix+m"
-type = "plugin_action"
-command = "${PLUGIN_ID}.board"
-description = "Greenware: board"`;
 
 async function setFactoryView(f: Factory, source: string): Promise<string> {
   const h = herdrFor(f);
@@ -106,8 +81,7 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
     out.push("✓ Stages now run as live Claude Code panes in Herdr (runner: herdr)");
   }
   const cfg = join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "config.toml");
-  const hasKeys = existsSync(cfg) && readFileSync(cfg, "utf8").includes(`${PLUGIN_ID}.`);
-  if (!hasKeys) out.push(`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${KEYS_SNIPPET}`);
+  out.push(...keyLines(cfg, existsSync(cfg) ? readFileSync(cfg, "utf8") : ""));
   if (!running) out.push("\nHerdr isn't running. Start it with `herdr`: the Greenware board and your plays appear there.");
   out.push(
     folderTrusted(f.root)
@@ -115,6 +89,27 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
       : "Claude Code asks you to trust each new play's folder in its first stage pane. Trust the whole factory once instead: gw doctor --fix.",
   );
   return out;
+}
+
+/**
+ * What to tell a person about Greenware's keys in their Herdr config: the snippet to add (without keys
+ * something else already holds), or which Greenware keys Herdr disables because an earlier binding
+ * holds the same key. `herdr config check` reports those as "kept ... disabled ...".
+ */
+export function keyLines(cfg: string, text: string): string[] {
+  const taken = takenKeys(text);
+  if (!text.includes(`${PLUGIN_ID}.`)) {
+    const skipped = GREENWARE_KEYS.filter((k) => taken.has(k.key));
+    const lines = [`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${keysSnippet(new Set(taken.keys()))}`];
+    for (const k of skipped) lines.push(`Left out ${k.key} (${k.description}): ${taken.get(k.key)!.where} already binds it. Bind greenware.${k.action} to a free key.`);
+    return lines;
+  }
+  return shadowedGreenwareKeys(text).map(({ binding, by }) => {
+    const action = binding.command!.slice(PLUGIN_ID.length + 1);
+    const preferred = GREENWARE_KEYS.find((k) => k.action === action)?.key;
+    const hint = preferred && preferred !== binding.key && !taken.has(preferred) ? `change it to "${preferred}"` : "change it to a free key";
+    return `! ${binding.key} for ${binding.command} does nothing: ${by.where} in ${cfg} binds it first. In ${binding.where}, ${hint}, then run \`herdr config check\`.`;
+  });
 }
 
 /** The popups read a person's keystrokes; without a terminal they would return at once having done nothing. */
