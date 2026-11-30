@@ -47,7 +47,7 @@ You are one stage of Greenware, a factory for verified Clay workflows, saved aud
 | `path_outside_play` | A file argument points outside the play folder | Retryable: use a relative path inside the play folder |
 | `unknown_command` | No such Clay command (a typo) | Retryable: fix it; the message suggests the closest command |
 | `twin_unsupported` | The simulated Clay doesn't model that command | Treat the answer as unknown. Don't conclude the feature is absent in real Clay |
-| `timeout` | The command ran out of time | Retry once with a smaller request; keep any `--wait` at 90 seconds or less |
+| `timeout` | The command ran out of time and may still have finished in Clay | A read: retry once with a smaller request. A write (a create, an update, a run): never retry it; read back first (`audiences list`, `workflows list`, …) to see whether it landed, and say so in your artifact. A create left unconfirmed is registered as pending and settled by exact name on your next create of it. Keep any `--wait` at 90 seconds or less |
 | `validation_error` | Clay rejected the input (exit 2) | Fix the input from the message; for `graph validate`, read `errors[]` on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | Wrong or unpinned Clay workspace (exit 78) | Stop. A person fixes the login; record it as a risk and don't work around it |
 | `workspace_check_unavailable` | Clay didn't answer the workspace check (exit 82; rate limit, network or timeout) | Nothing was sent. Wait a moment and retry the same command once; if it fails again, record it as a blocker, not a wrong workspace |

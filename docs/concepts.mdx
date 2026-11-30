@@ -34,7 +34,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `standards.json` | always-on rules every plan must map (`customer.definition`, `reach.company.exclude`, …), versioned, with golden records |
 | `decisions.md` | decisions in force (`outreach.sequencer = instantly`); history in `decisions.jsonl` |
 | `workspace.json` | saved audiences, record counts, field ids and types (or `audiencesAvailable: false`) |
-| `resources.json` | everything Greenware created in the workspace, with the play and stage |
+| `resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage; entries retire in place and a create that timed out is held as pending until it is read back by name |
 | `gold/` | holdouts: labeled records only the Verify stage reads |
 | `suppression/` | factory-held suppression lists, for [workspaces without Audiences](/guides/no-audiences) |
 | `ledger.jsonl` | every Clay call, with its class and result |
@@ -62,6 +62,7 @@ One idea on its way to a workflow, saved segment or workflow function, addressed
 | `blocked` | An external prerequisite is missing (auth, wrong workspace, a stage pane that never started) |
 | `stopped` | Taken off the active board with `gw stop`; `gw retry` resumes it |
 | `done` | The pipeline finished |
+| `retired` | `gw retire --confirm` started cleaning up the play's Clay resources. Terminal: `run`, `retry`, `reopen`, `accept`, `answer` and gate decisions refuse it |
 
 ## Stages
 

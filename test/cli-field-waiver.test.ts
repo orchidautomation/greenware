@@ -60,7 +60,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");
     expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);
-    expect(gw("action", "small", "--confirm", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}').out).toContain("Paused");
+    expect(gw("action", "small", "--confirm", "--acknowledge-unowned", "audseg_closedwon45d", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}').out).toContain("Paused");
     const heldCleanup = gw("retire", "small", "--confirm");
     expect(heldCleanup.code).not.toBe(0);
     expect(heldCleanup.err).toContain("Unpublish workflow");
