@@ -1,0 +1,19 @@
+src/core/factory.ts
+  s_debab57b29420f::t_b52bd43c966b2e 102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "17c81a476cadadeb2f590cabbd705e1ebcc7bf44",
+  "prompts": {},
+  "sessions": {
+    "s_debab57b29420f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "81182415-cf86-4433-9454-322cb6e81405",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
