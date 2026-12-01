@@ -1,0 +1,50 @@
+blueprints/crm-hygiene/blueprint.md
+  s_c6acd1274284c2::t_ca192ed0ac8de6 1-72
+blueprints/web-intent/blueprint.md
+  s_c6acd1274284c2::t_3620d49aa1a9a3 1-71
+blueprints/social-engagers/blueprint.md
+  s_c6acd1274284c2::t_96578a4d94d828 1-69
+blueprints/multi-campaign/blueprint.md
+  s_c6acd1274284c2::t_5b69319d9aab9f 1-73
+blueprints/scoring/blueprint.md
+  s_c6acd1274284c2::t_e75362665ef046 1-71
+knowledge/synthesis/03-workflow-blueprints.md
+  s_c6acd1274284c2::t_8f03d5a856fdff 896-915
+blueprints/signal-outbound/blueprint.md
+  s_c6acd1274284c2::t_4df47a34014f89 1-73
+blueprints/closed-lost/blueprint.md
+  s_c6acd1274284c2::t_5903dbc3064a42 1-66
+blueprints/abm-ad-sync/blueprint.md
+  s_c6acd1274284c2::t_7e0a7995548967 1-66
+blueprints/reply-handling/blueprint.md
+  s_c6acd1274284c2::t_ab82ab7411287f 1-76
+blueprints/inbound-routing/blueprint.md
+  s_c6acd1274284c2::t_54117341e6ce85 1-80
+blueprints/pql-expansion/blueprint.md
+  s_c6acd1274284c2::t_4d01be871ffde8 1-66
+blueprints/tam-build/blueprint.md
+  s_c6acd1274284c2::t_6c3f3074cbe75d 13
+  s_c6acd1274284c2::t_2743623a16399d 1-12,14-73
+blueprints/lookalikes/blueprint.md
+  s_c6acd1274284c2::t_088cda3f019251 5,7,11-12
+blueprints/meeting-prep/blueprint.md
+  s_c6acd1274284c2::t_b181e6b19a91a1 1-68
+test/substance.test.ts
+  s_c6acd1274284c2::t_c6ce103b68518a 170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "f1f8fe7087e9ab262af105105d1f8a3c752ecc48",
+  "prompts": {},
+  "sessions": {
+    "s_c6acd1274284c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ab3b57a8-9e9c-4408-bc31-cd1977162500",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
