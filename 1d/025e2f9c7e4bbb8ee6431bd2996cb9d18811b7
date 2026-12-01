@@ -1,0 +1,48 @@
+docs/guides/running-plays.mdx
+  s_44eeb67c031ee0::t_413f3a7d387df8 150
+src/cli/main.ts
+  s_44eeb67c031ee0::t_51089b7d5d2fcf 194-195
+src/core/review.ts
+  s_44eeb67c031ee0::t_122f215afd3127 125-126,182,233,268
+  s_44eeb67c031ee0::t_33d1c9dadbcd4f 5-6
+docs/cookbook/06-golden-records-and-holdouts.md
+  s_44eeb67c031ee0::t_413f3a7d387df8 120-129
+src/core/schemas.ts
+  s_44eeb67c031ee0::t_451ef49f61908f 526-527
+src/cli/start.ts
+  s_44eeb67c031ee0::t_cef2431a6b8bee 5,187
+docs/reference/cli.mdx
+  ai_agent 277-282
+src/core/gates.ts
+  s_44eeb67c031ee0::t_7902bcd73fb25f 10,171-172,177-192,202-209,213-214,362,374-376,381-382,384,416,424
+test/holdouts-decision.test.ts
+  s_44eeb67c031ee0::t_440a9626b64687 1-148,150-163
+  s_44eeb67c031ee0::t_5a05cce043405a 149
+src/cli/client-setup.ts
+  s_44eeb67c031ee0::t_cef2431a6b8bee 161-162
+src/core/decisions.ts
+  s_44eeb67c031ee0::t_451ef49f61908f 5,50,70-103
+src/core/readiness.ts
+  s_44eeb67c031ee0::t_a7bbbcf091c650 3,71-73,75-84,89-91,185-191,193-194
+  s_44eeb67c031ee0::t_cef2431a6b8bee 74
+  s_44eeb67c031ee0::t_90027a7459988d 85-88
+  s_44eeb67c031ee0::t_5a05cce043405a 192
+src/core/engine.ts
+  s_44eeb67c031ee0::t_440a9626b64687 399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "1d025e2f9c7e4bbb8ee6431bd2996cb9d18811b7",
+  "prompts": {},
+  "sessions": {
+    "s_44eeb67c031ee0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2c51b538-e638-4791-b43d-b0de263cf0b9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
