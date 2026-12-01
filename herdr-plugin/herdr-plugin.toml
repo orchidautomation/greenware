@@ -1,6 +1,6 @@
 id = "greenware"
 name = "Greenware"
-version = "0.12.2"
+version = "0.12.3"
 min_herdr_version = "0.9.0"
 description = "From raw idea to verified Clay workflow: plays as tabs, stages as live Claude Code panes, questions and gates in popups."
 platforms = ["linux", "macos"]
