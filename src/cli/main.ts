@@ -740,7 +740,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       console.log(table(["id", "source", "used by", "title"], rows));
       console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
       const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
-      console.log(nextLine(`gw blueprint show ${most.id}`, count(most.id) ? "the plays that used it" : "what it is; no play has used one yet"));
+      if (count(most.id)) console.log(nextLine(`gw blueprint show ${most.id}`, "the plays that used it"));
+      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
       return 0;
     }
     case "blueprint": {
