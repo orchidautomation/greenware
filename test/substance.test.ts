@@ -167,7 +167,7 @@ test("an unknown blueprint id fails Decompose; a real folder id and null pass (1
   const d = fixture("lookalikes", "decompose");
   for (const id of ["lookalike", "Lookalikes", "champion-job-change"]) {
     editJson(d, "breakdown.json", (b) => (b.blueprint = id));
-    expect(validateStage("decompose", d, config)[0]).toContain(`blueprint "${id}" has no folder under blueprints/ (available: lookalikes)`);
+    expect(validateStage("decompose", d, config)[0]).toMatch(new RegExp(`blueprint "${id}" has no folder under blueprints/ \\(available: [^)]*\\blookalikes\\b`));
   }
   editJson(d, "breakdown.json", (b) => (b.blueprint = "lookalikes"));
   expect(validateStage("decompose", d, config)).toEqual([]);

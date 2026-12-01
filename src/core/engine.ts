@@ -4,6 +4,7 @@ import { ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
+import { snapshotVersion } from "./blueprints.ts";
 import { prepareStageContext } from "./context.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
@@ -15,7 +16,7 @@ import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playD
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
 import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
-import { audiencesUnavailable, planSuppressionLists, validateStage } from "./validate.ts";
+import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
   breakLease,
@@ -427,7 +428,9 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
   if (play.stage === "decompose") {
     const b = readJson(join(dir, "breakdown.json"), Breakdown);
-    play = savePlay(f, { ...play, blueprint: b.blueprint, deliverable: b.requestType });
+    // The version Decompose matched, from its own snapshot: the snapshot is rebuilt for every stage, so this is the only moment it is known.
+    const version = b.blueprint ? snapshotVersion(join(dir, ".greenware", "context", "blueprints"), b.blueprint) : null;
+    play = savePlay(f, { ...play, blueprint: b.blueprint, blueprintVersion: version ?? undefined, deliverable: b.requestType });
   }
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
@@ -479,13 +482,13 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
 }
 
 /**
- * Without Audiences, a plan applies factory suppression lists. One the client hasn't saved is for a person
- * to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
+ * A plan whose `## Audiences` table describes data (planDescribesData) applies factory suppression lists. One
+ * the client hasn't saved is for a person to supply, not for the planner to retry: the play waits, naming each `gw client suppression` command, and
  * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
  */
 function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
   const dir = playDir(f, play);
-  if (!audiencesUnavailable(dir) || !existsSync(join(dir, "plan.md"))) return null;
+  if (!planDescribesData(dir)) return null;
   const saved = join(clientDir(f, play.client), "suppression");
   const missing = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8")).filter((n) => !existsSync(join(saved, `${n}.csv`)));
   if (!missing.length) return null;

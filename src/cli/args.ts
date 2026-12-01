@@ -89,6 +89,8 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
   models: { boolean: ["json"], positionals: [] },
   blueprints: { boolean: ["json"], positionals: [] },
+  "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
+  "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },
   // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 
@@ -104,7 +106,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {

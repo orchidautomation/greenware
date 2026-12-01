@@ -2,13 +2,14 @@
 
 **Job:** on a schedule, take recent closed-won accounts, find similar companies (optionally the won accounts' competitors), filter them on ICP, surface decision-makers, and let the owning AE approve or deny each one before any outreach.
 
-**Matches ideas like:** "lookalikes off closed-won", "find more companies like our best customers", "clone our last 45 days of wins", "similar accounts to recent deals, routed to AEs", "competitors of our customers", "expand from wins".
+**Matches ideas like:** "lookalikes off closed-won", "find more companies like our best customers", "similar to our best customers", "clone wins", "clone our last 45 days of wins", "last N days of wins", "similar accounts to recent deals, routed to AEs", "competitors of our customers", "expand from wins".
 
-**Not this blueprint:** a one-time "find 50 companies like X" (that's a one-off search); scoring existing accounts (account scoring).
+**Not this blueprint:** whole-market sourcing with no winning seeds (`tam-build`); a one-time "find 50 companies like X" (that's a one-off search); scoring existing accounts (`scoring`).
 
 ## Trigger and source
 - Default: a weekly `audience_scheduled` trigger over a segment "closed-won in the last N days" (N = 45 by default), with batch processing on. This needs CRM opportunities in Audiences with close date and owner.
-- Fallbacks: a `manual` trigger fed by a CSV of closed-won accounts, or `scheduled` plus a CRM query action. Verify what the workspace supports (`gw clay workflows triggers --help`, Audiences segments).
+- Other sources: a `manual` trigger fed by a CSV of closed-won accounts, or `scheduled` plus a CRM query action. Verify what the workspace supports (`gw clay workflows triggers --help`, Audiences segments).
+- No-Audiences path: source `csv: closed-won export (last N days)` or `webhook: payload.seeds` from the CRM; suppression `list: suppression/customers` and `list: suppression/open-opps` (or `webhook: payload.suppress` when the CRM sends them with the seeds); output `export: deliverables/results.csv` holding each candidate's review card and decision. The AE approval then happens outside Clay (task, Slack, or the reviewed export), so the approval re-entry trigger is a second CSV or webhook of approved domains.
 
 ## Node graph (reference)
 1. Trigger: segment schedule, "Closed-won last N days".

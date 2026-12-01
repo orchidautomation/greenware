@@ -127,10 +127,10 @@ test("gw blueprints lists both sources and marks an override; --json carries id,
   };
   const text = run();
   expect(text.code).toBe(0);
-  expect(text.out).toMatch(/^lookalikes\s+shipped\s+closed-won lookalikes$/m);
-  expect(text.out).toMatch(/^renewal-risk\s+factory\s+renewal risk watch$/m);
+  expect(text.out).toMatch(/^lookalikes\s+shipped\s+0 plays\s+closed-won lookalikes$/m);
+  expect(text.out).toMatch(/^renewal-risk\s+factory\s+0 plays\s+renewal risk watch$/m);
   addBlueprint(t.f.root, "lookalikes", "# Blueprint: our lookalikes (`lookalikes`)\n");
-  expect(run().out).toMatch(/^lookalikes\s+factory, replaces shipped\s+our lookalikes$/m);
+  expect(run().out).toMatch(/^lookalikes\s+factory, replaces shipped\s+0 plays\s+our lookalikes$/m);
   const json = JSON.parse(run("--json").out) as { factoryDir: string; blueprints: Array<Record<string, unknown>> };
   expect(json.factoryDir).toBe(factoryBlueprintsDir(t.f.root));
   expect(json.blueprints.find((b) => b.id === "lookalikes")).toMatchObject({ title: "our lookalikes", source: "factory", overrides: true });
