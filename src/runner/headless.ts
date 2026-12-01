@@ -45,6 +45,14 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
  */
 export const SETTING_SOURCES = ["--setting-sources", "user"];
 
+/**
+ * Stage agents and the maestro load the user's own settings (auth, model access), but never the user's hooks:
+ * a hook's injected instructions (another plugin's "report your progress with …", a session-start brief) would
+ * steer the agent off its stage, and in dontAsk mode the commands they ask for are denied, which agents then
+ * read as "the shell is denied" and stop trying their allowed tools (ORCHID-277).
+ */
+export const NO_USER_HOOKS = { disableAllHooks: true } as const;
+
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
   return { allow: STAGE_ALLOWED_TOOLS, deny: stageDisallowedTools(ctx) };
@@ -63,6 +71,8 @@ export function claudeArgs(ctx: StageContext): string[] {
     "--permission-mode",
     "dontAsk",
     ...SETTING_SOURCES,
+    "--settings",
+    JSON.stringify(NO_USER_HOOKS),
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",

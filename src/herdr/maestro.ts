@@ -1,3 +1,4 @@
+import { NO_USER_HOOKS } from "../runner/headless.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
@@ -72,7 +73,9 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   // here, not on the command line: Herdr types that line into a shell, which may cut it at 1024 bytes.
   const deny = ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => `Read(${abs(p)})`)];
   const settings = agentSettings(f, "maestro");
-  writeAtomic(settingsFile, `${JSON.stringify({ permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
+  // No user hooks: another plugin's injected instructions made the maestro chain its own commands onto gw ones,
+  // which then matched no allow rule and asked the person to approve each one (ORCHID-277).
+  writeAtomic(settingsFile, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
   return [
     "--model",
     settings.model.value,

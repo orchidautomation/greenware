@@ -152,6 +152,9 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
     expect(perms.deny).toContain(`Edit(/${ctx.dir}/.clay-recheck.json)`); // the engine's marker that skips an agent
     expect(perms.additionalDirectories).toEqual(ctx.readDirs);
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "dontAsk"]);
+    // The user's hooks never reach a stage agent (ORCHID-277): headless says so on the line, Herdr in the file.
+    expect(JSON.parse(readFileSync(settings, "utf8")).disableAllHooks).toBe(true);
+    expect(JSON.parse(headless[headless.indexOf("--settings") + 1]!)).toEqual({ disableAllHooks: true });
     // The old flags put the same rules on the line: well over a shell's 1024-byte limit.
     expect(Buffer.byteLength(typedLaunchLine("claude", headless))).toBeGreaterThan(1024);
   }
