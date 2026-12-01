@@ -90,6 +90,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   models: { boolean: ["json"], positionals: [] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
+  "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },
   // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 

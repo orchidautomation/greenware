@@ -154,6 +154,23 @@ gw blueprint show <id> [--json]
 
 Every play in the factory that used a blueprint, across clients: the version Decompose matched (its source and a content hash, with `(since edited)` when the blueprint has changed since), how the play turned out and when, and the first line of its plan's `## Blueprint` section, where the plan names any deviations. Outcomes: `done`, `manual at <stage>`, `blocked at <stage>`, `abandoned at <stage>` (stopped), `retired`, `waiting at <stage>` (a gate) and `in progress at <stage>`; `(Gate B approved)` marks a play that was approved for publishing but did not finish. A play recorded before versions were tracked shows `version unknown`. Read from the plays' own files; nothing else is stored. `--json`: `{id, blueprint: {id, title, source, dir, overrides, hash} | null, plays:[{play, client, version: {source, hash} | null, current, outcome, stage, gateBApproved, statusMessage, createdAt, updatedAt, deviation}]}`.
 
+### gw blueprint promote
+
+```bash
+gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
+```
+
+Drafts a blueprint from a workflow play that passed Gate B, so other clients' plays can reuse its shape. By default the draft revises the blueprint the play used; `--as <id>` names a new one. The draft is built from the play's breakdown, plan (audiences, nodes, gates, cost, function reuse), graph, contract statements, intake questions and declared deviations. Every client-specific value is replaced by code, not by an agent:
+
+- Clay ids (`audseg_`, `wf_`, `t_`, `f_`, `ws_`, …) → `{{audience id 1}}`, `{{table id 2}}`, …
+- the play's answers → `{{Q1}}`, … (the intake question that supplies the value)
+- emails → `{{email}}`, and the name in a `first.last@` address (or the client's CLAUDE.md) → `{{person}}`, as are the people who approved the play's gates
+- the client's name, id and Clay workspace name → `{{client}}`; its domain → `{{client domain}}`; the play id → `{{play}}`
+
+A final check runs the same detectors over the draft and refuses to save if anything is left. Answers too short to replace safely (a bare "No") are listed for you to check. Names written out with no address anywhere can't be found by code: read the draft before you accept it.
+
+Without `--accept` it prints the draft and each replacement (with the original value, at your terminal only) and writes nothing. `--accept` needs a terminal and saves `<factory>/blueprints/<id>/blueprint.draft.md` plus `scrub-report.md` (placeholders, where they come from and how often, never the originals). A draft is inert: `gw blueprints` and Decompose read only `blueprint.md`, so edit the `{{fill in: …}}` lines and rename it when it reads right. An existing draft is never overwritten. A play that hasn't passed Gate B, was rejected there, or whose verified artifacts changed after approval is refused with the reason.
+
 ## Clients
 
 ### gw client add

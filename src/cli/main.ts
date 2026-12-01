@@ -157,6 +157,12 @@ Usage:
                                     (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
   gw blueprint show <id> [--json]   every play that used a blueprint, across clients: version, outcome, date
                                     and the deviations its plan declared
+  gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
+                                    draft a blueprint from a play that passed Gate B, with the client's ids, names,
+                                    domain, emails and answers replaced by {{placeholders}}; prints the draft and what
+                                    was replaced. --accept (at a terminal) saves <factory>/blueprints/<id>/blueprint.draft.md
+                                    and scrub-report.md; rename the draft to blueprint.md once it reads right.
+                                    Revises the blueprint the play used; --as <id> names a new one
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
   gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
@@ -599,6 +605,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "blueprint": {
+      if (p.command === "blueprint promote") {
+        const { blueprintPromote } = await import("./blueprint-promote.ts");
+        return blueprintPromote(f, p, existingPlay(f, need(p.positional[0], "play")), io);
+      }
+      if (p.command !== "blueprint show") throw unknownSubcommand("blueprint", p.command.split(" ")[1]);
       // `gw blueprint show <id>`: every play that used it, across clients.
       const { blueprintHash, resolveBlueprints } = await import("../core/blueprints.ts");
       const { blueprintUsage, usageLine } = await import("../core/blueprint-usage.ts");
