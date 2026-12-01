@@ -6,7 +6,7 @@
       "name": "greenware",
       "source": "./claude-plugin",
       "description": "Drive the Greenware factory from Claude Code: drop in a raw GTM idea, answer its questions, review its gates, and watch it build a verified Clay workflow.",
-      "version": "0.12.0"
+      "version": "0.12.1"
     }
   ]
 }
