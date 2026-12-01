@@ -1,15 +1,19 @@
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { decideGate } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { statusCell } from "../cli/views.ts";
 import { createPlay } from "../core/play.ts";
 import { answerQuestion } from "../core/questions.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
-import { type BoardModel, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, STAGE_HEADERS } from "./model.ts";
+import { inlineSpans } from "./markdown.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, PRIORITY_WORDS } from "./model.ts";
+import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
   /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
@@ -18,19 +22,7 @@ export interface BoardActions {
   quit(): void;
 }
 
-/** One meaning per color (ORCHID-278): amber needs you, red stopped, green done, blue working, cyan ids and commands, dim secondary. */
-const C = {
-  fg: "#d8dee9",
-  dim: "#6b7280",
-  accent: "#88c0d0",
-  good: "#a3be8c",
-  warn: "#ebcb8b",
-  bad: "#bf616a",
-  sel: "#2e3440",
-  work: "#81a1c1",
-};
-
-const STATUS_COLOR: Record<string, string> = {
+const STATUS_COLOR: Record<string, RGBA> = {
   ready: C.dim,
   running: C.work,
   waiting_human: C.warn,
@@ -40,7 +32,7 @@ const STATUS_COLOR: Record<string, string> = {
   done: C.good,
 };
 
-function cellColor(cell: string): string {
+function cellColor(cell: string) {
   if (cell === "✓") return C.good;
   if (cell === "◐") return C.work;
   if (cell === "?") return C.warn;
@@ -49,12 +41,32 @@ function cellColor(cell: string): string {
   return C.dim;
 }
 
-function toneColor(t: DetailLine["tone"]): string {
+function toneColor(t: DetailLine["tone"]) {
   return t === "heading" ? C.fg : t === "id" ? C.accent : t === "work" ? C.work : t === "dim" ? C.dim : t === "good" ? C.good : t === "bad" ? C.bad : t === "warn" ? C.warn : C.fg;
 }
 
-const NAME_W = 25;
-const CELL_W = 3;
+/** A span's color goes in its style: `<span>` ignores a bare `fg`, and its JSX typing leaves `fg` out of the style. */
+const tint = (fg: RGBA) => ({ fg }) as object;
+
+/** What the stage strip's marks mean, under the plays' header. Each mark keeps its word when the legend wraps. */
+const LEGEND = ["✓ done", "◐ working", "? asks you", "⛨ gate", "✗ stopped", "· to do"];
+
+/** One play's place in the pipeline, in words: "Gate A · 6 of 12", or just "Gate A" in `room` columns. */
+function stageWords(r: BoardRow, room: number): string {
+  const on = r.cells.filter((c) => c !== "–");
+  const at = r.play.status === "done" ? on.length : on.findIndex((c) => c !== "✓") + 1;
+  const title = stageDef(r.play.stage, r.play.deliverable).title;
+  const full = `${title} · ${Math.max(1, at)} of ${on.length}`;
+  return full.length <= room ? full : title;
+}
+
+/** Minutes in the largest unit that reads at a glance: 45m, 9h, 2d. */
+export function ago(min: number): string {
+  if (min < 60) return `${min}m`;
+  if (min < 48 * 60) return `${Math.round(min / 60)}h`;
+  return `${Math.round(min / 1440)}d`;
+}
+
 function fit(s: string, w: number): string {
   return s.length > w ? `${s.slice(0, w - 1)}…` : s.padEnd(w);
 }
@@ -80,10 +92,41 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [draft, setDraft] = createSignal("");
   const [flash, setFlash] = createSignal("");
   const dims = useTerminalDimensions();
-  /** Wide enough for the plays × stages matrix; the detail pane gets the rest. */
-  const leftWidth = () => Math.max(40, Math.min(NAME_W + 1 + STAGE_HEADERS.length * CELL_W + 4, dims().width - 44));
-  /** The play column gives up width first, so the stage strip always fits (the full ref is the detail's title). */
-  const nameW = () => Math.max(12, Math.min(NAME_W, leftWidth() - 4 - STAGE_HEADERS.length * CELL_W));
+  const renderer = useRenderer();
+  /** How the document tabs draw markdown: accents and weights only, so any terminal theme stays readable. */
+  const mdStyle = SyntaxStyle.fromStyles(
+    {
+      default: { fg: C.fg },
+      "markup.heading": { fg: C.accent, bold: true },
+      "markup.heading.1": { fg: C.accent, bold: true },
+      "markup.heading.2": { fg: C.accent, bold: true },
+      "markup.heading.3": { fg: C.fg, bold: true },
+      "markup.strong": { bold: true },
+      "markup.italic": { italic: true },
+      "markup.raw": { fg: C.accent },
+      "markup.raw.block": { fg: C.accent },
+      "markup.link": { fg: C.accent, underline: true },
+      "markup.link.label": { fg: C.accent, underline: true },
+      "markup.link.url": { fg: C.dim },
+      "markup.list": { fg: C.accent },
+      "markup.quote": { fg: C.dim, italic: true },
+      conceal: { fg: C.dim },
+    },
+    renderer.nativeScene,
+  );
+  onCleanup(() => mdStyle.destroy());
+  /**
+   * The list panel: the plays (a ref line and a stage line each) take about two fifths; the inbox's questions take
+   * the whole width on a narrow screen and over half on a wide one, since they are what you are reading there.
+   */
+  const leftWidth = () => {
+    const w = dims().width;
+    if (view() === "inbox") return w < 120 ? w : Math.floor(w * 0.55);
+    return Math.max(34, Math.min(56, Math.floor(w * 0.42)));
+  };
+  const showDetail = () => leftWidth() < dims().width;
+  /** The detail panel's inner width: two border columns and the scroll bar's. */
+  const detailWidth = () => Math.max(20, dims().width - leftWidth() - 3);
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
@@ -98,12 +141,23 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const current = () => rows()[Math.min(sel(), Math.max(0, rows().length - 1))];
   const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
   const gates = () => rows().filter((r) => r.play.status === "gate");
-  const detail = createMemo(() => {
+  /** The play the detail panel shows: the selected question's in the inbox, else the selected play. */
+  const shown = () => {
+    if (view() === "inbox") return inbox()[inboxSel()]?.play ?? null;
+    const r = view() === "gates" ? gates()[Math.min(sel(), Math.max(0, gates().length - 1))] : current();
+    return r?.play ?? null;
+  };
+  const detail = createMemo((): DetailLine[] => {
     tick();
     if (view() === "client" && props.client) return clientLines(f, props.client);
-    const r = view() === "gates" ? gates()[Math.min(sel(), Math.max(0, gates().length - 1))] : current();
-    return r ? detailLines(f, r.play, tab()) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
+    const play = shown();
+    return play ? detailLines(f, play, tab(), detailWidth()) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
   });
+  /** Keep the selection in view as j/k move it. */
+  let playList: ScrollBoxRenderable | undefined;
+  let questionList: ScrollBoxRenderable | undefined;
+  createEffect(() => playList?.scrollChildIntoView(`play-${sel()}`, { align: "nearest" }));
+  createEffect(() => questionList?.scrollChildIntoView(`question-${inboxSel()}`, { align: "nearest" }));
 
   const say = (msg: string) => {
     setFlash(msg);
@@ -218,22 +272,36 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   const header = () => {
     const m = model();
-    const wait = m.oldestWaitMin !== null ? ` (oldest ${m.oldestWaitMin}m)` : "";
+    const wait = m.oldestWaitMin !== null ? ` (oldest ${ago(m.oldestWaitMin)})` : "";
     const name = props.client ? ` greenware · ${props.client} ` : ` greenware `;
-    const stats = `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`;
+    const parts: Array<[number, string]> = [
+      [m.counts.running, `◐ ${m.counts.running} running`],
+      [m.counts.questions, `? ${m.counts.questions} question${m.counts.questions === 1 ? "" : "s"}${m.counts.questions ? wait : ""}`],
+      [m.counts.gates, `⛨ ${m.counts.gates} at a gate`],
+      [m.counts.stuck, `✗ ${m.counts.stuck} stopped`],
+      [m.counts.done, `✓ ${m.counts.done} done`],
+    ];
+    const all = parts.map((p) => p[1]).join("  ");
+    // A narrow pane drops the zero counts: what is there is what you read.
+    const stats = name.length + 1 + all.length <= dims().width ? all : parts.filter((p) => p[0]).map((p) => p[1]).join("  ") || "nothing running";
     const credits = `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
     // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
     return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
 
+  /** The first of the footers (longest first) that fits the screen; the shortest one otherwise. */
+  const fitting = (options: string[]) => options.find((o) => o.length <= dims().width) ?? options.at(-1)!;
   const footer = () => {
     const m = mode();
     if (m.kind !== "normal") return "";
     const four = props.client ? " · 4 client" : "";
-    if (view() === "inbox") return ` ⏎ answer · d accept default · j/k move · 1 board · 3 gates${four} · n new idea · q quit`;
+    if (view() === "inbox") {
+      const full = ` ⏎ answer · d accept default · j/k move · 1 board · 3 gates${four} · n new idea · q quit`;
+      return fitting([full, ` ⏎ answer · d default · j/k · 1 2 3${props.client ? " 4" : ""} views · n idea · q quit`, ` ⏎ answer · d default · j/k · q quit`]);
+    }
     if (view() === "client") return " j/k plays · ⏎ open the play · 1 board · 2 inbox · 3 gates · n new idea · q quit";
     const full = ` j/k plays · h/l tabs · a approve gate (asks to confirm) · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates${four} · q quit`;
-    return full.length <= dims().width ? full : ` j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3${props.client ? " 4" : ""} views · q quit`;
+    return fitting([full, ` j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3${props.client ? " 4" : ""} views · q quit`, ` j/k h/l · a/x gate · r retry · n idea · 1-${props.client ? 4 : 3} · q quit`]);
   };
 
   const prompt = () => {
@@ -254,18 +322,37 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       on: v === active,
     }));
 
+  /** A plain detail line, its inline `**bold**` and `code` drawn without their markers. */
+  const Line = (lp: { line: DetailLine; wrap: boolean }) => (
+    <box paddingLeft={lp.line.indent ?? 0} flexDirection="row">
+      <Show when={lp.line.bullet}>
+        <text fg={lp.line.tone === "dim" ? C.dim : C.accent} wrapMode="none">{`${lp.line.bullet} `}</text>
+      </Show>
+      <text fg={toneColor(lp.line.tone)} attributes={lp.line.tone === "heading" ? BOLD : 0} wrapMode={lp.wrap && !lp.line.nowrap ? "word" : "none"}>
+        <For each={inlineSpans(lp.line.text || " ")}>
+          {(sp) => (sp.bold ? <b>{sp.text}</b> : sp.code ? <span style={tint(C.accent)}>{sp.text}</span> : sp.text)}
+        </For>
+      </text>
+    </box>
+  );
+
+  const shownRef = () => {
+    const p = shown();
+    return p ? `${p.client}/${p.id}` : "";
+  };
+
   return (
-    <box flexDirection="column" width={dims().width} height={dims().height} backgroundColor="#1b1f27">
+    <box flexDirection="column" width={dims().width} height={dims().height}>
       <box flexDirection="row" height={1}>
-        <text fg="#1b1f27" bg={C.accent}>
-          <b>{header().text}</b>
+        <text fg={C.fg} attributes={BADGE}>
+          {header().text}
         </text>
         <text fg={C.fg} wrapMode="none"> {header().stats}</text>
         <box flexGrow={1} />
         <text fg={C.dim} wrapMode="none">{header().credits}</text>
       </box>
       <box flexDirection="row" height={1}>
-        <For each={tabBar(view())}>{(t) => <text fg={t.on ? "#1b1f27" : C.dim} bg={t.on ? C.fg : undefined}>{t.label}</text>}</For>
+        <For each={tabBar(view())}>{(t) => <text fg={t.on ? C.fg : C.dim} attributes={t.on ? BADGE : 0}>{t.label}</text>}</For>
         <box flexGrow={1} />
         <Show when={flash()}>
           <text fg={flash().startsWith("✗") ? C.bad : C.good}>{flash()} </text>
@@ -273,75 +360,108 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       </box>
 
       <box flexDirection="row" flexGrow={1}>
-        <box flexDirection="column" width={leftWidth()} border borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
+        <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
             <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
-              <For each={inbox()}>
-                {(item, i) => (
-                  <box flexDirection="column" backgroundColor={i() === inboxSel() ? C.sel : undefined}>
-                    <box flexDirection="row">
-                      <text fg={C.warn}> {item.question.id} [{item.question.priority}] </text>
-                      <text fg={C.dim}>{item.ref}</text>
-                    </box>
-                    <text fg={C.fg}> {item.question.question}</text>
-                    <text fg={C.dim}> default: {item.question.default}</text>
-                  </box>
-                )}
-              </For>
+              <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (questionList = r)}>
+                <For each={inbox()}>
+                  {(item, i) => {
+                    const on = () => i() === inboxSel();
+                    const first = () => i() === 0 || inbox()[i() - 1]!.ref !== item.ref;
+                    const count = () => inbox().filter((x) => x.ref === item.ref).length;
+                    return (
+                      <box id={`question-${i()}`} flexDirection="column">
+                        <Show when={first()}>
+                          <Show when={i() > 0}>
+                            <text fg={C.fg}> </text>
+                          </Show>
+                          <text fg={C.accent} attributes={BOLD} wrapMode="word">
+                            {` ${item.ref}`}
+                            <span style={tint(C.dim)}>{` · ${count()} question${count() === 1 ? "" : "s"}`}</span>
+                          </text>
+                        </Show>
+                        <text fg={C.fg}> </text>
+                        <text fg={on() ? C.accent : C.warn} attributes={on() ? BOLD : 0} wrapMode="none">
+                          {on() ? " ▸ " : "   "}
+                          {item.question.id}
+                          <span style={tint(C.dim)}>{` · ${PRIORITY_WORDS[item.question.priority]}`}</span>
+                        </text>
+                        <box paddingLeft={3}>
+                          <text fg={C.fg} attributes={on() ? BOLD : 0} wrapMode="word">
+                            {item.question.question}
+                          </text>
+                        </box>
+                        <box paddingLeft={3}>
+                          <text fg={C.dim} wrapMode="word">
+                            {"if you skip: "}
+                            <span style={tint(C.fg)}>{item.question.default}</span>
+                          </text>
+                        </box>
+                      </box>
+                    );
+                  }}
+                </For>
+              </scrollbox>
             </Show>
           </Show>
           <Show when={view() !== "inbox"}>
-            <text fg={C.dim} wrapMode="none">
-              {" PLAY".padEnd(nameW() + 1)}
-              {STAGE_HEADERS.map((h) => h.slice(0, 2).padEnd(CELL_W)).join("")}
-            </text>
-            <For each={view() === "gates" ? gates() : rows()}>
-              {(r, i) => (
-                <box flexDirection="column" backgroundColor={i() === sel() ? C.sel : undefined}>
-                  <box flexDirection="row">
-                    <text fg={i() === sel() ? C.accent : C.fg} wrapMode="none">
-                      {i() === sel() ? "▸" : " "}
-                      <Show when={links} fallback={fit(r.ref, nameW())}>
-                        <a href={playUrl(r.ref)}>{fit(r.ref, nameW())}</a>
-                      </Show>
-                    </text>
-                    <For each={r.cells}>{(cell) => <text fg={cellColor(cell)} wrapMode="none">{cell.padEnd(CELL_W)}</text>}</For>
-                  </box>
-                  <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
-                    {fit(
-                      `   ${stageDef(r.play.stage).title} · ${r.play.status}${r.waitingMin !== null ? ` · ${r.waitingMin}m` : ""}${r.play.attention ? ` · ${r.play.attention}` : r.play.statusMessage ? ` · ${r.play.statusMessage}` : ""}`,
-                      leftWidth() - 3,
-                    )}
+            <box paddingLeft={1} flexDirection="row" flexWrap="wrap" flexShrink={0}>
+              <For each={LEGEND}>
+                {(item) => (
+                  <text fg={C.dim} wrapMode="none" marginRight={1}>
+                    {item}
                   </text>
-                </box>
-              )}
-            </For>
-            <Show when={!rows().length}>
-              <text fg={C.dim}> No plays yet. Press n and type a raw idea.</text>
-            </Show>
+                )}
+              </For>
+            </box>
+            <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (playList = r)}>
+              <For each={view() === "gates" ? gates() : rows()}>
+                {(r, i) => {
+                  const on = () => i() === sel();
+                  const ref = () => fit(r.ref, leftWidth() - 5);
+                  return (
+                    <box id={`play-${i()}`} flexDirection="column" paddingTop={1}>
+                      <text fg={on() ? C.accent : C.fg} attributes={on() ? BOLD : 0} wrapMode="none">
+                        {on() ? "▸ " : "  "}
+                        <Show when={links} fallback={ref()}>
+                          <a href={playUrl(r.ref)}>{ref()}</a>
+                        </Show>
+                      </text>
+                      <text fg={C.fg} wrapMode="none">
+                        {"  "}
+                        <For each={r.cells}>{(cell) => <span style={tint(cellColor(cell))}>{cell === " " ? "·" : cell}</span>}</For>
+                        <span style={tint(C.fg)}>{` ${stageWords(r, leftWidth() - 5 - r.cells.length)}`}</span>
+                      </text>
+                      <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
+                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play)}`, leftWidth() - 2)}
+                      </text>
+                    </box>
+                  );
+                }}
+              </For>
+              <Show when={!rows().length}>
+                <text fg={C.dim}> No plays yet. Press n and type a raw idea.</text>
+              </Show>
+            </scrollbox>
           </Show>
         </box>
 
-        <box flexDirection="column" flexGrow={1} border borderColor={C.dim} title={view() === "client" && props.client ? ` ${props.client} ` : current() ? ` ${current()!.ref} ` : " Detail "}>
-          <box flexDirection="row" height={1} visible={view() !== "client"}>
-            <For each={tabsShown()}>{(t) => <text fg={t === tab() ? "#1b1f27" : C.dim} bg={t === tab() ? C.accent : undefined} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
+        <Show when={showDetail()}>
+          <box flexDirection="column" flexGrow={1} border borderStyle="rounded" borderColor={C.dim} title={` ${fit(view() === "client" && props.client ? props.client : shownRef() || "Detail", dims().width - leftWidth() - 6).trimEnd()} `}>
+            <box flexDirection="row" height={1} visible={view() !== "client"}>
+              <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
+            </box>
+            <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
+              <For each={detail()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+            </scrollbox>
           </box>
-          <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-            <For each={detail()}>
-              {(line) => (
-                <text fg={toneColor(line.tone)} wrapMode={view() !== "client" && (tab() === "Graph" || tab() === "Log") ? "none" : "word"}>
-                  {line.text || " "}
-                </text>
-              )}
-            </For>
-          </scrollbox>
-        </box>
+        </Show>
       </box>
 
       <Show when={mode().kind === "approve"}>
         <text fg={C.warn} wrapMode="word">{` ${(mode() as Extract<Mode, { kind: "approve" }>).summary}`}</text>
       </Show>
-      <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate>{footer()}</text>}>
+      <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate flexShrink={0 /* a long inbox must not squeeze the footer off the screen */}>{footer()}</text>}>
         <box flexDirection="row" height={1}>
           <text fg={C.warn}>{prompt()} </text>
           <Show when={mode().kind === "approve"} fallback={<input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />}>

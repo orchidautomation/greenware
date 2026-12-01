@@ -76,9 +76,17 @@ When a stage fails, its pane stays open and its title changes to `stopped · Pla
 
 Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
 
-The board, in the client's `board` tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on.
+The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own background, so it matches your Herdr and terminal theme. Each play shows its ref, then a progress strip with one mark per stage and the current stage by name, then how long it has waited and why:
 
-Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
+```txt
+▸ acme/la-01
+  ✓✓✓✓✓⛨······ Gate A · 6 of 12
+  0m · at Gate A · review and decide
+```
+
+A stage you've passed shows `✓`. The current stage shows the play's state: `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. A `·` is a stage still to do. The legend above the list repeats this. The inbox (`2`) groups the questions under each play, with what each holds up and its default.
+
+In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
 A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
 

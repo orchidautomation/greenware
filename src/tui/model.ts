@@ -1,15 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderMermaidASCII } from "beautiful-mermaid";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
-import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
+import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
+import { graphFit } from "./graph.ts";
+import { fitTables } from "./markdown.ts";
 import { nowLines } from "./now.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
@@ -32,8 +33,6 @@ export interface BoardModel {
   /** A fan-out play is in the sum: its figure is a per-item floor, so the total is "at least". */
   creditsAtLeast: boolean;
 }
-
-export const STAGE_HEADERS = PIPELINE.map((s) => STAGE_SHORT[s.id]);
 
 function waitingSince(f: Factory, play: PlayState): string | null {
   if (!["waiting_human", "gate", "manual", "blocked"].includes(play.status) && !play.attention) return null;
@@ -104,14 +103,10 @@ function read(dir: string, file: string): string | null {
   return existsSync(p) ? readFileSync(p, "utf8") : null;
 }
 
-/** Render a Mermaid file as box-drawing ASCII; fall back to the source if it can't be laid out. */
-export function graphAscii(source: string): string {
-  try {
-    // Plain text always: the board colors lines itself, and auto color mode leaks ANSI codes in real terminals.
-    return renderMermaidASCII(source, { colorMode: "none", paddingX: 3, paddingY: 1 });
-  } catch {
-    return source;
-  }
+/** A Mermaid file as box-drawing text fitted to `width` columns, or as an outline when no drawing fits (graph.ts). */
+export function graphAscii(source: string, width = Number.POSITIVE_INFINITY): string {
+  const g = graphFit(source, width);
+  return g.mode === "drawn" ? g.lines.join("\n") : g.lines.map((l) => (l.node ? l.text : `    ${l.text}`)).join("\n");
 }
 
 /**
@@ -122,31 +117,58 @@ export function graphAscii(source: string): string {
 export interface DetailLine {
   text: string;
   tone?: "heading" | "dim" | "good" | "bad" | "warn" | "work" | "id";
+  /** A markdown document the board renders as one block (headings, lists, tables), in place of `text`. */
+  md?: string;
+  /** Drawn text (a graph, the log) that must not wrap: it already fits, or is meant to be read line by line. */
+  nowrap?: boolean;
+  /** Columns the line (and its wrapped continuation) is indented by. */
+  indent?: number;
+  /** A mark before the line; wrapped lines hang under the text, not the mark. */
+  bullet?: string;
 }
 
-function markdownLines(md: string): DetailLine[] {
-  return md.split("\n").map((l) => (/^#{1,3} /.test(l) ? { text: l.replace(/^#+ /, ""), tone: "heading" as const } : { text: l }));
+/** A markdown document as one detail block, its tables fitted to `width` (markdown.ts). */
+function markdownBlock(md: string, width: number): DetailLine {
+  return { text: "", md: fitTables(md.trim(), width) };
 }
 
-export function detailLines(f: Factory, play: PlayState, tab: DetailTab): DetailLine[] {
+/**
+ * The detail panel's lines for one tab. `width` is the panel's inner width in columns: documents fit their tables
+ * to it and the graph fits its drawing to it.
+ */
+export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80): DetailLine[] {
   const dir = playDir(f, play);
   switch (tab) {
     case "Now":
       return nowLines(f, play);
     case "Spec": {
       const md = read(dir, "spec.md") ?? read(dir, "breakdown.md");
-      return md ? markdownLines(md) : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
+      return md ? [markdownBlock(md, width)] : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
     }
     case "Plan": {
       const md = read(dir, "plan.md");
-      return md ? markdownLines(md) : [{ text: "No plan yet. It appears after the Plan stage.", tone: "dim" }];
+      return md ? [markdownBlock(md, width)] : [{ text: "No plan yet. It appears after the Plan stage.", tone: "dim" }];
     }
     case "Graph": {
       const built = read(dir, "workflow.built.mmd");
       const planned = read(dir, "workflow.mmd");
       const src = built ?? planned;
       if (!src) return [{ text: "No graph yet. Plan draws one; Build replaces it with the real draft.", tone: "dim" }];
-      return [{ text: built ? "Built draft (from clay workflows diagram)" : "Planned graph", tone: "heading" }, ...graphAscii(src).split("\n").map((text) => ({ text }))];
+      const g = graphFit(src, width);
+      const title: DetailLine = { text: built ? "Built draft (from clay workflows diagram)" : "Planned graph", tone: "heading" };
+      if (g.mode === "drawn") return [title, ...g.lines.map((text) => ({ text, nowrap: true }))];
+      return [
+        title,
+        { text: "Shown as an outline: the drawing doesn't fit this pane. Each step, then where it goes.", tone: "dim" },
+        { text: "" },
+        ...g.lines.flatMap((l, i): DetailLine[] => {
+          const [mark, ...rest] = l.text.split(" ");
+          if (l.node) return [...(i > 0 ? [{ text: "" }] : []), { text: rest.join(" "), bullet: mark }];
+          if (l.text === "(end)") return [{ text: "(end)", tone: "dim", indent: 2 }];
+          const arrow = l.text.indexOf("→ ");
+          return [{ text: arrow > 0 ? `${l.text.slice(0, arrow)}→ ${l.text.slice(arrow + 2)}` : l.text.replace(/^→ /, ""), tone: "dim", indent: 2, bullet: arrow > 0 ? "↳" : "→" }];
+        }),
+      ];
     }
     case "Contract": {
       if (play.deliverable === "segment") {
@@ -188,7 +210,7 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
                   ? `${String(d.from)} → ${String(d.to)}${d.message ? `  ${String(d.message)}` : ""}`
                   : JSON.stringify(d).slice(0, 100);
           const tone = e.type === "clay.call" && d.exitCode !== 0 ? "bad" : e.type === "status.changed" ? undefined : "dim";
-          return { text: `${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone };
+          return { text: `${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone, nowrap: true };
         });
     case "Cost": {
       const lines: DetailLine[] = [
@@ -209,7 +231,7 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab): Detail
       }
       const plan = read(dir, "plan.md");
       const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
-      if (m) lines.push({ text: "" }, { text: "Plan's cost model", tone: "heading" }, ...markdownLines(m[1]!.trim()));
+      if (m) lines.push({ text: "" }, { text: "Plan's cost model", tone: "heading" }, markdownBlock(m[1]!, width));
       return lines;
     }
   }
@@ -220,6 +242,13 @@ export interface InboxItem {
   play: PlayState;
   question: Question;
 }
+
+/** A question's priority in words (prompts/stages/clarify.md): what an unanswered one holds up. */
+export const PRIORITY_WORDS: Record<Question["priority"], string> = {
+  P0: "blocks the plan",
+  P1: "blocks the build",
+  P2: "has a safe default",
+};
 
 export function inboxItems(f: Factory, client?: string): InboxItem[] {
   return listPlays(f, client)

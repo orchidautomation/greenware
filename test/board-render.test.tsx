@@ -1,0 +1,254 @@
+/**
+ * The board reads as a finished app (ORCHID-287): it keeps the terminal's own background, renders the document
+ * tabs as markdown, fits the graph to the pane, names the stages and spaces out the inbox. Rendered with OpenTUI's
+ * test renderer at 80×24 and 200×50.
+ */
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { copyFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { BaseRenderable } from "@opentui/core";
+import { testRender } from "@opentui/solid";
+import { advance } from "../src/core/engine.ts";
+import { createPlay, type PlayRef, playDir, loadPlay } from "../src/core/play.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { App } from "../src/tui/App.tsx";
+import { graphFit, parseFlowchart } from "../src/tui/graph.ts";
+import { fitTables, inlineSpans } from "../src/tui/markdown.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+setDefaultTimeout(60_000);
+
+let t: TempFactory;
+let setup: Awaited<ReturnType<typeof testRender>> | undefined;
+afterEach(() => {
+  setup?.renderer.destroy();
+  setup = undefined;
+  t?.cleanup();
+});
+
+const FIXTURES = join(import.meta.dir, "..", "fixtures", "board");
+const GRAPH = readFileSync(join(FIXTURES, "workflow.mmd"), "utf8");
+
+/** A play at Decompose with the fixture plan, spec and 20-node graph in its folder. */
+function playWithDocs(id = "la-01"): PlayRef {
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
+  const dir = playDir(t.f, loadPlay(t.f, ref));
+  for (const file of ["plan.md", "spec.md", "workflow.mmd"]) copyFileSync(join(FIXTURES, file), join(dir, file));
+  return ref;
+}
+
+async function board(width: number, height: number, keys: string[] = []): Promise<string> {
+  setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width, height });
+  for (let i = 0; i < 3; i++) await setup.renderOnce();
+  for (const k of keys) {
+    setup.mockInput.pressKey(k);
+    for (let i = 0; i < 3; i++) await setup.renderOnce();
+  }
+  return setup.captureCharFrame();
+}
+
+/** The tab key presses from Now: l moves one tab right. */
+const TAB = { Spec: ["l"], Plan: ["l", "l"], Graph: ["l", "l", "l"], Cost: ["h"] } as const;
+
+function walk(node: BaseRenderable, out: BaseRenderable[] = []): BaseRenderable[] {
+  out.push(node);
+  for (const child of (node as unknown as { getChildren(): BaseRenderable[] }).getChildren?.() ?? []) walk(child, out);
+  return out;
+}
+
+describe("the terminal's own background shows through", () => {
+  for (const [w, h] of [
+    [80, 24],
+    [200, 50],
+  ] as const) {
+    test(`no box paints a background, and text sets none either (${w}×${h})`, async () => {
+      t = tempFactory();
+      playWithDocs();
+      await board(w, h);
+      const nodes = walk(setup!.renderer.root);
+      expect(nodes.length).toBeGreaterThan(10);
+      const painted = nodes.filter((n) => {
+        const bg = (n as { backgroundColor?: { a: number } }).backgroundColor;
+        const textBg = (n as { bg?: { a: number } }).bg;
+        return (bg && bg.a > 0) || (textBg && textBg.a > 0);
+      });
+      expect(painted.map((n) => n.id)).toEqual([]);
+    });
+  }
+});
+
+describe("colors come from the terminal's own palette, so a light theme reads as well as a dark one", () => {
+  for (const [w, h, keys] of [
+    [80, 24, []],
+    [200, 50, [...TAB.Plan]],
+    [80, 24, ["2"]],
+  ] as const) {
+    test(`no visible text in a fixed RGB color; the strip's marks in palette colors (${w}×${h} ${keys.join("") || "board"})`, async () => {
+      t = tempFactory();
+      playWithDocs("la-02");
+      const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
+      await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") }); // waits at Clarify
+      await board(w, h, [...keys]);
+      type Span = { text: string; fg: { intent: string; slot: number }; bg: { a: number; intent: string } };
+      const spans = (setup!.captureSpans().lines as Array<{ spans: Span[] }>).flatMap((l) => l.spans);
+      const fixed = spans.filter((sp) => sp.text.trim() && sp.fg.intent === "rgb").map((sp) => sp.text.trim());
+      expect(fixed).toEqual([]);
+      if (!keys.length) {
+        const done = spans.find((sp) => sp.text === "✓")!; // the strip's first mark (the legend's is "✓ done")
+        expect([done.fg.intent, done.fg.slot]).toEqual(["indexed", 2]); // green: done
+      }
+    });
+  }
+});
+
+describe("document tabs render markdown, not its markers", () => {
+  const noMarkers = (frame: string) => {
+    expect(frame).not.toContain("**");
+    expect(frame).not.toContain("`");
+    expect(frame).not.toMatch(/\|\s*-{3}/);
+  };
+
+  test("Plan at 200×50: bold and code lose their markers, and the table draws as aligned columns", async () => {
+    t = tempFactory();
+    playWithDocs();
+    const frame = await board(200, 50, [...TAB.Plan]);
+    noMarkers(frame);
+    expect(frame).toContain("Workflow: [GREENWARE] acme: lookalikes v1. One open ruling in needs-ruling.md.");
+    expect(frame).toContain("1. N1 Trigger: Find leads (cpj_criteria, companies), limit 25.");
+    // One row of the table: its three cells, each starting under its header's column.
+    const lines = frame.split("\n");
+    const header = lines.find((l) => /│Standard\s+│Implemented by\s+│Notes/.test(l))!;
+    const row = lines.find((l) => l.includes("│budget.play"))!;
+    expect(header).toBeDefined();
+    expect(row).toBeDefined();
+    expect(row.indexOf("│Batch limit")).toBe(header.indexOf("│Implemented by"));
+    expect(row.indexOf("│A8.")).toBe(header.indexOf("│Notes"));
+  });
+
+  test("Plan at 80×24: a table too wide for the pane reads as key: value rows", async () => {
+    t = tempFactory();
+    playWithDocs();
+    const frame = await board(80, 24, [...TAB.Plan]);
+    noMarkers(frame);
+    expect(frame).toContain("budget.play");
+    expect(frame).toMatch(/Implemented by: Batch limit 25/);
+    expect(frame).toMatch(/Notes: A8\. The cap is 60 data/);
+  });
+
+  test("Spec and Cost show no markdown markers either", async () => {
+    t = tempFactory();
+    playWithDocs();
+    const spec = await board(80, 24, [...TAB.Spec]);
+    noMarkers(spec);
+    expect(spec).toContain("Goal: lookalikes of the last 45 days");
+    setup!.renderer.destroy();
+    const cost = await board(200, 50, [...TAB.Cost]);
+    noMarkers(cost);
+    expect(cost).toContain("Plan's cost model");
+    expect(cost).toMatch(/│Find leads search\s+│25 hits\s+│25 × S/);
+  });
+
+  test("fitTables keeps a table that fits and turns one that doesn't into rows; fenced code is left alone", () => {
+    const md = "| A | B | C |\n|---|---|---|\n| x | y | z |";
+    expect(fitTables(md, 200)).toBe(md);
+    expect(fitTables(md, 30)).toBe("**x**\n\n- B: y\n- C: z\n");
+    const fenced = "```\n| A | B |\n|---|---|\n```";
+    expect(fitTables(fenced, 10)).toBe(fenced);
+  });
+
+  test("inline spans: bold and code without their markers, plain text kept", () => {
+    expect(inlineSpans("run `gw answer` **now**, please")).toEqual([{ text: "run " }, { text: "gw answer", code: true }, { text: " " }, { text: "now", bold: true }, { text: ", please" }]);
+    expect(inlineSpans("")).toEqual([{ text: "" }]);
+  });
+});
+
+describe("the graph fits the pane", () => {
+  const labels = parseFlowchart(GRAPH).nodes.map((n) => n.label);
+
+  test("the 20-node fixture parses to 20 labelled nodes", () => {
+    expect(labels).toHaveLength(20);
+    expect(labels).toContain("GREENWARE result to results.csv");
+  });
+
+  test("Graph at 80 columns: every node label and branch label in full, no line past the pane", async () => {
+    t = tempFactory();
+    playWithDocs();
+    // 80 columns wide; tall enough to hold the whole outline at once.
+    const frame = await board(80, 120, [...TAB.Graph]);
+    // The detail pane's text, rows joined: a long label wraps onto the next row (at a space or after punctuation).
+    const pane = frame
+      .split("\n")
+      .filter((l) => l.includes("││"))
+      .map((l) => l.slice(l.indexOf("││") + 2).replace(/[│█▀▄]+\s*$/, ""))
+      .slice(1) // the tab bar, whose "…" marks tabs left out
+      .join("");
+    const squash = (s: string) => s.replace(/\s+/g, "");
+    expect(pane).toContain("Shown as an outline");
+    expect(pane).not.toContain("…");
+    for (const label of labels) expect(squash(pane)).toContain(squash(label));
+    expect(squash(pane)).toContain(squash("default: suppressed / held → GREENWARE result to results.csv"));
+    for (const line of frame.split("\n")) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  });
+
+  test("graphFit draws only what fits: as written when wide enough, else top-down or the outline", () => {
+    const small = "flowchart LR\n  A[Start] --> B{Fit >= 70}\n  B -- yes --> C[Contacts by persona]\n  B -- default --> D[Rejected]";
+    const wide = graphFit(small, 200);
+    expect(wide.mode).toBe("drawn");
+    const narrow = graphFit(small, 40);
+    expect(narrow.mode).toBe("drawn");
+    if (narrow.mode === "drawn") {
+      for (const l of narrow.lines) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(40);
+      expect(narrow.lines.join("\n")).toContain("Fit >= 70");
+    }
+    const big = graphFit(GRAPH, 44);
+    expect(big.mode).toBe("outline");
+    if (big.mode === "outline") expect(big.lines.filter((l) => l.node).map((l) => l.text.slice(2))).toEqual(expect.arrayContaining(labels));
+  });
+});
+
+describe("plays say which stage they're at and which are done", () => {
+  test("no 2-letter stage columns; a legend, a progress strip and the stage's full name", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
+    await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") }); // waits at Clarify
+    for (const [w, h] of [
+      [80, 24],
+      [200, 50],
+    ] as const) {
+      const frame = await board(w, h);
+      expect(frame).not.toMatch(/\bDE\s+CL\s+RE\b/);
+      expect(frame).toContain("✓ done");
+      expect(frame).toContain("· to do");
+      expect(frame).toMatch(/✓\?·+ Clarify · 2 of 12/);
+      expect(frame).toContain("waiting on you");
+      setup!.renderer.destroy();
+    }
+  });
+});
+
+describe("the inbox groups questions by play", () => {
+  test("each play ref once, its questions under it, a blank line before each question, priority in words", async () => {
+    t = tempFactory();
+    for (const id of ["la-01", "la-02", "la-03", "la-04"]) {
+      const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
+      await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+    }
+    for (const [w, h] of [
+      [80, 24],
+      [200, 50],
+    ] as const) {
+      const frame = await board(w, h, ["2"]);
+      const lines = frame.split("\n");
+      const panel = (l: string) => l.replace(/^│/, "").replace(/│.*$/, "").replace(/[█▀▄]+$/, "").trim();
+      expect(lines.filter((l) => panel(l).startsWith("acme/la-01")).length).toBe(1);
+      const qs = lines.map((l, i) => [panel(l), i] as const).filter(([l]) => /^(▸ )?Q\d+ · /.test(l));
+      expect(qs.length).toBeGreaterThanOrEqual(2);
+      for (const [, i] of qs) expect(panel(lines[i - 1]!)).toBe("");
+      expect(frame).toMatch(/Q1 · (blocks the plan|blocks the build|has a safe default)/);
+      expect(frame).toContain("if you skip: ");
+      expect(lines.filter((l) => l.trim()).at(-1)).toContain("⏎ answer"); // the footer stays on screen
+      if (w === 200) expect(lines.filter((l) => panel(l).startsWith("acme/la-02")).length).toBe(1);
+      setup!.renderer.destroy();
+    }
+  });
+});

@@ -156,6 +156,14 @@ Greenware reopens play tabs at Herdr start-up only in the session you ran `gw he
 
 The workspace was created by Greenware 0.13 or earlier, and Greenware reuses a client's workspace while it exists. Close the `gw:<client>` workspace in Herdr; the next time one of the client's plays opens (or `gw herdr open <client>/<play>`), Greenware creates it again with a first tab named `board` running `gw board --client <client>`.
 
+### The board's Graph tab says "Shown as an outline"
+
+The plan's graph doesn't fit the pane left to right, and drawn top to bottom it either doesn't fit either or has too many branches joining into one step to draw cleanly (more than 16 steps or more than two joins). The outline lists each step, then where it goes, with each branch's label, so nothing is cut off. A pane wide enough for the left-to-right drawing shows the drawing. The graph's source is the play's `workflow.mmd` (`workflow.built.mmd` after Build).
+
+### The board's text is hard to read on a light theme
+
+The board paints no background and uses your terminal's own foreground and ANSI palette, so it follows your theme. If dim text or a color is hard to read, the terminal theme's "bright black" or that ANSI color is too close to its background: adjust it in the terminal's theme. The marks and words (`✓`, `?`, `blocks the plan`) carry the meaning without color.
+
 ### Ctrl-click on a play ref does nothing
 
 Play refs are links (`gw://play/<client>/<play>`) only while color is on: in a terminal with `NO_COLOR` unset. Piped output never has them. Inside Herdr the link opens through the Greenware plugin's link handler, so run `gw herdr setup` if it isn't installed. A terminal that doesn't support OSC 8 links shows the plain ref.

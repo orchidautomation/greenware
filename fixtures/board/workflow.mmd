@@ -1,0 +1,26 @@
+flowchart LR
+  T([Find leads: US companies, limit 15 per pass]) --> N2[[Code: normalize key]]
+  N2 --> SUP[[Suppress customers and competitors]]
+  SUP --> N7[[Code: suppression verdict]]
+  N7 --> N8{Suppression gate}
+  N8 -- clear --> N9[[Code: hard ICP rules]]
+  N8 -- default: suppressed / held --> R
+  N9 --> N9b{Hard-rule gate}
+  N9b -- pass --> N12
+  N9b -- gap --> FG(Fill-gap: Employee Count, Industry)
+  N9b -- default: excluded --> R
+  FG --> N11c{Post-fill rules pass?}
+  N11c -- pass --> N12(Classify vertical)
+  N11c -- default: excluded --> R
+  N12 --> N13[[Code: fit score and tier]]
+  N13 --> N14[[Code: cooldown check]]
+  N14 --> N15{Included, T1, cooldown ok?}
+  N15 -- T1 --> N16(Find People at Company)
+  N15 -- default --> R
+  N16 --> N17[[Code: person filter]]
+  N17 --> N17b{Ambiguous titles?}
+  N17b -- yes --> N18(Classify persona)
+  N17b -- default --> N19
+  N18 --> N19[[Code: pick top 3]]
+  N19 --> N20[[Code: stamp last play]]
+  N20 --> R[[GREENWARE result to results.csv]]
