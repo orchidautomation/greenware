@@ -1,16 +1,13 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { STATUS_GLYPH, stageCells } from "../cli/board.ts";
-import { termWidth, truncate, wrap } from "../cli/format.ts";
-import { eventSummary, humanNext, statusCell } from "../cli/views.ts";
+import { headline, termWidth, truncate, wrap } from "../cli/format.ts";
+import { humanNext, statusCell } from "../cli/views.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import type { Factory } from "../core/factory.ts";
-import { readJson } from "../core/fsutil.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, loadReading, type PlayRef, playDir, readEvents, readingLines, refString } from "../core/play.ts";
-import { assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
-import { Contract, type PlayState } from "../core/schemas.ts";
+import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { pendingRulings } from "../core/gates.ts";
@@ -18,13 +15,6 @@ import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
-
-/** One line, cut to the pane width, so long assertions don't wrap into the next row. */
-function fit(text: string, width: number): string {
-  const one = text.replace(/\s+/g, " ").trim();
-  const w = Math.max(30, width);
-  return one.length > w ? `${one.slice(0, w - 1)}…` : one;
-}
 
 export interface Attention {
   state: AgentStatus;
@@ -83,88 +73,171 @@ function recoverIfStale(f: Factory, ref: PlayRef): void {
 
 const C = { dim: "\x1b[2m", bold: "\x1b[1m", reset: "\x1b[0m", yellow: "\x1b[33m", green: "\x1b[32m", red: "\x1b[31m", cyan: "\x1b[36m" };
 
-/** Plain terminal rendering of one play (the viewer pane). The OpenTUI board replaces this in S3. */
-export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean; driving?: boolean } = {}): string {
+/**
+ * One event as a person would say it, or null for engine bookkeeping (tool calls, agent results, notes,
+ * running/ready flips) that only `gw logs` needs.
+ */
+export function activitySentence(e: { type: string; stage?: string | null; data: unknown }): string | null {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const title = e.stage ? stageDef(e.stage as Parameters<typeof stageDef>[0]).title : "";
+  switch (e.type) {
+    case "play.created":
+      return "Play created";
+    case "stage.started":
+      return Number(d.attempt) > 1 ? `${title} started again (attempt ${d.attempt})` : `${title} started`;
+    case "stage.retry":
+      return `${title} is trying again with the checks' errors`;
+    case "stage.ended": {
+      const outcome = String(d.outcome ?? "");
+      if (outcome === "success") return `${title} finished`;
+      if (outcome === "needs_clarification") return `${title} finished: it has questions for you`;
+      if (outcome === "flawed") return `${title}'s output didn't pass the checks`;
+      if (outcome === "interrupted") return `${title} was interrupted`;
+      return `${title} ended: ${outcome.replace(/_/g, " ")}`;
+    }
+    case "status.changed": {
+      const to = String(d.to ?? "");
+      if (!["waiting_human", "gate", "manual", "blocked", "done", "stopped"].includes(to)) return null;
+      const said = d.message ? headline(String(d.message), 70) : "";
+      const word = { waiting_human: "waiting on you", gate: "at a gate", manual: "needs you", blocked: "blocked", done: "done", stopped: "stopped" }[to];
+      if (said) return !title || said.startsWith(title) ? said : `${title}: ${said}`;
+      return `${title ? `${title} ` : ""}${word}`;
+    }
+    case "gate.decided":
+      return `Gate ${String(d.gate ?? "?")} ${String(d.decision ?? "decided")}`;
+    case "clay.call": {
+      const args = Array.isArray(d.args) ? (d.args as unknown[]).map(String).slice(0, 3).join(" ") : "";
+      return args ? `Clay: ${args}` : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** An event's time on the person's clock (HH:MM), not UTC. */
+function localTime(ts: string): string {
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? ts.slice(11, 16) : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** What the person should know right now, in one or two sentences. */
+function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
+  const title = stageDef(play.stage).title;
+  switch (play.status) {
+    case "running":
+      return [`${title} is running. Nothing needed from you.`];
+    case "ready":
+      return [`${title} is next. Nothing needed from you.`];
+    case "waiting_human":
+      if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
+      return [`${open} question${open === 1 ? "" : "s"} only you can answer.`, ...(maestro ? ["The maestro on the left asks them one at a time."] : [])];
+    case "gate": {
+      const g = stageDef(play.stage).gate;
+      return [`Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, ...(maestro ? ["The maestro on the left walks you through it."] : [])];
+    }
+    case "manual":
+    case "blocked":
+      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, "The full reason is in gw show."];
+    case "done":
+      return ["Done."];
+    case "stopped":
+      return [`Stopped${play.statusMessage ? `: ${headline(play.statusMessage, 100)}` : ""}.`];
+    case "retired":
+      return ["Retired."];
+  }
+}
+
+/**
+ * The play's live view (the viewer pane). A glanceable status, not a transcript: where the play is, what it
+ * needs now, the open questions one line each, and recent activity in plain words, fitted to the pane.
+ * Full text lives in gw questions and gw show. The OpenTUI board replaces this in S3.
+ */
+export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean; driving?: boolean; width?: number; height?: number } = {}): string {
   const c = opts.color === false ? Object.fromEntries(Object.keys(C).map((k) => [k, ""])) as typeof C : C;
-  const dir = playDir(f, play);
-  const lines: string[] = [];
-  lines.push(`${c.bold}greenware · ${refString(play)}${c.reset}  ${c.dim}${opts.driving ? "driving" : "viewing"}${c.reset}`);
-  lines.push(`${c.dim}${play.idea}${c.reset}`, "");
-  lines.push(PIPELINE.map((s) => STAGE_SHORT[s.id].padEnd(3)).join(" "));
-  lines.push(stageCells(play).map((x) => x.padEnd(3)).join(" ").trimEnd());
-  lines.push("");
+  const width = opts.width ?? termWidth();
+  const height = opts.height ?? (process.stdout.rows || 40);
+  const ref = refString(play);
+  const one = (text: string, indent = "") => `${indent}${truncate(text, width - indent.length)}`;
+  const top: string[] = [];
+  top.push(`${c.bold}${one(ref)}${c.reset}`);
+  top.push(`${c.dim}${one(play.idea)}${c.reset}`, "");
+  top.push(PIPELINE.map((s) => STAGE_SHORT[s.id].padEnd(3)).join(" "));
+  top.push(stageCells(play).map((x) => x.padEnd(3)).join(" ").trimEnd());
   const glyph = STATUS_GLYPH[play.status];
   const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
-  // One fitted status line (the summary), and the engine's full words wrapped under it.
-  const width = termWidth();
-  lines.push(`${tone}${truncate(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play)}`, width)}${c.reset}`);
-  if (play.statusMessage && play.status !== "gate" && (play.statusMessage.length > 60 || ["manual", "blocked"].includes(play.status))) for (const l of wrap(play.statusMessage, width, "  ")) lines.push(`${c.dim}${l}${c.reset}`);
-  if (play.attention) lines.push(`${c.yellow}! ${play.attention}${c.reset}`);
-  const facts = `blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}/${f.config.maxBuildLoops}`;
-  lines.push(...wrap(facts, width).map((l) => `${c.dim}${l}${c.reset}`), "");
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play)}`)}${c.reset}`);
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, `credits ${creditsShort(creditEstimate(f, play))}`, `spent ${Math.round(play.spend.actualCredits * 10) / 10}`].filter(Boolean).join(" · ");
+  top.push(`${c.dim}${one(facts)}${c.reset}`);
 
-  const open = openQuestions(loadQuestions(f, play));
-  if (open.length) {
-    const reading = loadReading(f, play);
-    if (reading) {
-      lines.push(`${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).flatMap((l) => wrap(l, width, "  ")));
-      lines.push(`  ${c.dim}wrong? gw answer ${refString(play)} reading "what it should be"${c.reset}`, "");
-    }
-    lines.push(`${c.bold}Questions for you${c.reset}`);
-    for (const q of open) {
-      const [first, ...rest] = wrap(`[${q.priority}] ${q.question}`, width, `  ${" ".repeat(q.id.length + 1)}`);
-      lines.push(`  ${c.cyan}${q.id}${c.reset} ${first!.trimStart()}`, ...rest, ...wrap(`default: ${q.default}`, width, "     ").map((l) => `${c.dim}${l}${c.reset}`));
-    }
-    lines.push(`  ${c.dim}answer: gw answer ${refString(play)} ${open[0]!.id} "<your answer>"${c.reset}`, `  ${c.dim}accept defaults: gw answer ${refString(play)} --defaults${c.reset}`, "");
-  }
-  const assumed = assumedAnswers(loadQuestions(f, play));
+  const questions = loadQuestions(f, play);
+  const open = openQuestions(questions);
+  const maestro = Boolean(opts.driving && f.config.herdr.maestro);
+  const assumed = assumedAnswers(questions);
+  const byAgent = assumed.filter((x) => x.answeredBy === "agent").length;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
   const change = changeAssumed(play);
-  if (assumed.length && change) {
-    lines.push(`${c.bold}Assumed answers${c.reset} ${c.dim}(defaults and the agent's own answers)${c.reset}`);
-    for (const x of assumed) lines.push(...wrap(assumedLine(x), width, "  "));
-    lines.push(`  ${c.dim}change one: ${change}${c.reset}`, "");
+  const now: string[] = ["", `${c.bold}Now${c.reset}`];
+  for (const l of nowLines(play, open.length, maestro)) now.push(...wrap(l, width, "  "));
+  if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
+  const step = humanNext(play, nextStep(f, play));
+  if (step) now.push(`  ${c.dim}next:${c.reset} ${truncate(step.command, width - 8)}`);
+
+  // Each section with the command that shows all of it, for the overflow line when the pane cuts it short.
+  const sections: Array<{ lines: string[]; more: string; unit: string }> = [];
+  if (open.length) {
+    const q: string[] = ["", `${c.bold}Questions${c.reset} ${c.dim}${open.length} open${assumed.length ? ` · ${assumedCount}` : ""}${c.reset}`];
+    for (const x of open) q.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.question, width - x.id.length - 3)}`);
+    q.push(`  ${c.dim}${truncate(`all of them, with defaults: gw questions ${ref}`, width - 2)}${c.reset}`);
+    if (assumed.length && change) q.push(...wrap(`change an assumed one: ${change}`, width, "  ").map((l) => `${c.dim}${l}${c.reset}`));
+    sections.push({ lines: q, more: `gw questions ${ref}`, unit: "line" });
+    const reading = loadReading(f, play);
+    if (reading) sections.push({ lines: ["", `${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).map((l) => one(l.trim(), "  "))], more: `gw show ${ref}`, unit: "line" });
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) {
-    lines.push(`${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`);
-    for (const x of stopped) lines.push(`  ${c.cyan}${x.id}${c.reset} ${fit(x.text, (process.stdout.columns ?? 120) - x.id.length - 4)}`);
-    const fix = noBuildLoopLeft(f, play) ? "" : `   ·   have Build fix them: gw accept ${refString(play)} --fix all|<ids> --comment "<ruling>"`;
-    lines.push(`  ${c.dim}accept: gw accept ${refString(play)} --comment "<ruling>"${fix}${c.reset}`, "");
+    const r = ["", `${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`];
+    for (const x of stopped) r.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.text, width - x.id.length - 3)}`);
+    r.push(`  ${c.dim}${truncate(`accept: gw accept ${ref} --comment "<ruling>"${noBuildLoopLeft(f, play) ? "" : ` · or --fix all`}`, width - 2)}${c.reset}`);
+    sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   if (play.status === "gate") {
-    const g = stageDef(play.stage).gate;
-    const review = gateReviewFiles(f, play, g!).join(" · ");
-    lines.push(`${c.bold}Gate ${g}: review${c.reset}  ${dir}/${review}`);
-    if (g === "B" && play.statusMessage) lines.push(`  ${play.statusMessage}`);
-    // The engine's own records: cost (data + action), what approving creates (A) or each verdict from verification.json and audit.json (B).
-    const tone = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
-    for (const l of gateReviewLines(f, play, g!)) lines.push(`  ${l.tone ? tone[l.tone] : ""}${fit(l.text, (process.stdout.columns ?? 120) - 4)}${l.tone ? c.reset : ""}`);
-    const cp = join(dir, "contract.json");
-    if (g === "A" && existsSync(cp)) {
-      try {
-        const mark = { pending: " ", claimed: "·", passed: `${c.green}✓${c.reset}`, failed: `${c.red}✗${c.reset}`, unverified: `${c.yellow}?${c.reset}` } as const;
-        for (const a of readJson(cp, Contract).assertions) lines.push(`  ${mark[a.status]} ${a.id} ${c.dim}${a.kind.padEnd(13)}${c.reset} ${fit(a.statement, (process.stdout.columns ?? 120) - 24)}`);
-      } catch {
-        /* contract is validated by the engine; tolerate mid-write reads */
-      }
-    }
-    const pending = g === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-    if (pending.needsRuling) {
-      lines.push(`${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
-      for (const l of pending.needsRuling.split("\n").filter((x) => x.trim()).slice(0, 12)) lines.push(`  ${fit(l, (process.stdout.columns ?? 120) - 4)}`);
-    }
-    for (const b of pending.blocked) lines.push(`  ${c.red}✗${c.reset} ${b.key}: ${fit(`${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, (process.stdout.columns ?? 120) - b.key.length - 8)}`);
-    const ruled = pending.needsRuling || pending.blocked.length || pending.unreadable ? ` --comment "<your rulings>"` : "";
-    lines.push(`  ${c.dim}gw approve ${refString(play)} --gate ${g}${ruled}   ·   gw reject … --comment "what to change"${c.reset}`, "");
+    const g = stageDef(play.stage).gate!;
+    const tones = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
+    const r = ["", `${c.bold}Gate ${g}${c.reset} ${c.dim}${truncate(`review ${gateReviewFiles(f, play, g).join(", ")}`, width - 8)}${c.reset}`];
+    for (const l of gateReviewLines(f, play, g)) r.push(`${l.tone ? tones[l.tone] : ""}${one(l.text, "  ")}${l.tone ? c.reset : ""}`);
+    const pending = g === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] as Array<{ key: string; need: string }> };
+    if (pending.needsRuling) r.push(`  ${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
+    for (const b of pending.blocked) r.push(`  ${c.red}✗${c.reset} ${truncate(`${b.key}: ${b.need}`, width - 4)}`);
+    // Approving builds on the assumed answers: say how many, and how to change one, without listing them.
+    if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one: ${change}`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`));
+    sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
-  lines.push(`${c.bold}Activity${c.reset}`);
-  for (const e of readEvents(f, play).slice(-10)) {
-    const head = `  ${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} `;
-    lines.push(`  ${c.dim}${e.ts.slice(11, 19)}${c.reset} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${truncate(eventSummary(e), Math.max(10, width - head.length))}`);
+  const activity: string[] = [];
+  for (const e of readEvents(f, play)) {
+    const said = activitySentence(e);
+    if (said) activity.push(`  ${c.dim}${localTime(e.ts)}${c.reset} ${truncate(said, width - 8)}`);
   }
-  const step = humanNext(play, nextStep(f, play));
-  if (step) lines.push("", `${c.dim}next:${c.reset} ${step.command}${step.hint && step.command.length + step.hint.length + 11 <= width ? `${c.dim}   # ${step.hint}${c.reset}` : ""}`);
-  return lines.join("\n");
+
+  // Fit the pane: status, Now and the activity header always show; sections give way from the bottom,
+  // questions are cut with a count, and activity keeps the most recent lines that fit.
+  const fixed = top.length + now.length + 2;
+  let room = Math.max(0, height - fixed - 3);
+  const middle: string[] = [];
+  for (const sec of sections) {
+    if (room <= 0) break;
+    if (sec.lines.length <= room) {
+      middle.push(...sec.lines);
+      room -= sec.lines.length;
+    } else {
+      const keep = Math.max(0, room - 1);
+      const cut = sec.lines.length - keep;
+      middle.push(...sec.lines.slice(0, keep), `  ${c.dim}${truncate(`… ${cut} more · ${sec.more}`, width - 2)}${c.reset}`);
+      room = 0;
+    }
+  }
+  const recent = activity.slice(-Math.max(2, Math.min(6, room + 2)));
+  return [...top, ...now, ...middle, "", `${c.bold}Activity${c.reset}`, ...recent].join("\n");
 }
 
 export interface WatchOptions {
