@@ -1,0 +1,21 @@
+src/core/inbox.ts
+  s_f9a8619794ec9b::t_e4c64a439f1c79 1-72
+src/core/briefs.ts
+  s_f9a8619794ec9b::t_8e63b01bd07fce 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "fdde4433fa9fd8579f6eedaee0a3fca5ca0fd4da",
+  "prompts": {},
+  "sessions": {
+    "s_f9a8619794ec9b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "511eb1d7-9e89-49df-8f38-118656dea6bf",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
