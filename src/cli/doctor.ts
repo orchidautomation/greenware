@@ -103,6 +103,32 @@ export function factoryTrustCheck(f: Factory): Check {
 }
 
 /**
+ * Whether the factory is versioned the way a team needs it: a git repo, with a remote, and (for the draft PR
+ * at Gate A) a signed-in gh. Notes, never failures, because git is optional, with one exception: a factory on
+ * a public GitHub repo is a failure, since client context, standards and play artifacts would be public.
+ * `run` is injectable for tests.
+ */
+export function factoryGitCheck(f: Factory, run: (cmd: string, args: string[]) => { status: number | null; stdout: string } = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 8_000, cwd: f.root });
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? "" };
+}): Check {
+  const name = "factory git";
+  const root = f.root;
+  if (run("git", ["--version"]).status !== 0) return { name, ok: null, detail: "git isn't installed, so the factory has no history", fix: "install git (macOS: xcode-select --install), then run gw doctor again" };
+  if (run("git", ["-C", root, "rev-parse", "--is-inside-work-tree"]).stdout.trim() !== "true") {
+    return { name, ok: null, detail: `${root} isn't a git repo: plays and client context have no history and can't be shared`, fix: `cd ${root} && git init && git add -A && git commit -m "factory: initial", then gh repo create <org>/<name>-factory --private --source . --push` };
+  }
+  const remote = run("git", ["-C", root, "remote", "get-url", "origin"]).stdout.trim();
+  if (!remote) return { name, ok: null, detail: "a git repo with no remote: teammates can't pull it", fix: `cd ${root} && gh repo create <org>/<name>-factory --private --source . --push` };
+  const gh = run("gh", ["auth", "status"]).status === 0;
+  if (gh && /github\.com/.test(remote)) {
+    const visibility = run("gh", ["repo", "view", "--json", "visibility", "-q", ".visibility"]).stdout.trim().toUpperCase();
+    if (visibility === "PUBLIC") return { name, ok: false, detail: `${remote} is PUBLIC: client context, standards and play artifacts are visible to anyone`, fix: "gh repo edit --visibility private --accept-visibility-change-consequences (run in the factory)" };
+  }
+  return { name, ok: true, detail: `${remote}${gh ? "" : " · gh isn't signed in, so draft PRs at Gate A need: gh auth login"}` };
+}
+
+/**
  * Plays whose Gate A already applied a held, review or output audience that filters on a shared ledger field.
  * Any other play's write to that field removes records from the list, and the engine can't rewrite an approved
  * workflow, so the play has to replan to use its own status field. A warning, never a failure.
@@ -201,6 +227,7 @@ export function runDoctor(): Check[] {
   if (f.config.clay === "live" && !clay) clayCheck.ok = false;
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
+  checks.push(factoryGitCheck(f));
   checks.push(...sharedStatusFilterChecks(f));
   checks.push(...playScopedPrecedentChecks(f));
   const clients = listClients(f);
