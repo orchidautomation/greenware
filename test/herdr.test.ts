@@ -241,6 +241,8 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const args = maestroArgs(t.f, play);
     const val = (flag: string) => args[args.indexOf(flag) + 1]!;
     expect(val("--permission-mode")).toBe("default"); // never inherits a bypass default
+    // Another plugin's hooks never reach the maestro (ORCHID-277): their injected commands needed approval.
+    expect(JSON.parse(readFileSync(val("--settings"), "utf8")).disableAllHooks).toBe(true);
     const perms = (JSON.parse(readFileSync(val("--settings"), "utf8")) as { permissions: { allow: string[]; deny: string[]; ask: string[] } }).permissions;
     const allowed = perms.allow;
     expect(allowed).toEqual(expect.arrayContaining(["Bash(gw answer *)", "Bash(gw show *)", "Read"]));

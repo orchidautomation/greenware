@@ -45,12 +45,12 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(clarifyRuns(ref)).toBe(1);
   expect(assumedAnswers(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"]);
   expect(play.statusMessage).toContain("10 assumed answers to check (gw show acme/many-01)");
-  // The view wraps long lines to the terminal: compare its text with the wrapping undone.
-  const view = renderPlay(t.f, play, { color: false }).replace(/\n +/g, " ");
-  expect(view).toContain("Assumed answers (defaults and the agent's own answers)");
-  expect(view).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
-  expect(view).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
+  // The live view counts them and says how to change one; the full list is in gw show and the gates popup.
+  // It wraps long lines to the pane: compare its text with the wrapping undone.
+  const view = renderPlay(t.f, play, { color: false, width: 100, height: 60 }).replace(/\n +/g, " ");
+  expect(view).toContain("10 assumed answers (");
   expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
+  expect(view).not.toContain("Q9 [P2] Should company names");
   expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw reject acme/many-01 --gate A --to research --comment "Q9: <your answer>"');
 });
 
@@ -125,7 +125,7 @@ test("maxClarifyRounds 1 keeps Clarify to a single round", async () => {
 
 test("while Clarify waits, the person can replace an assumed default or an agent answer with gw answer", async () => {
   const ref = await waiting();
-  expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false })).toContain('change one: gw answer acme/many-01 Qn "<your answer>"');
+  expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 100, height: 60 }).replace(/\n +/g, " ")).toContain('change an assumed one: gw answer acme/many-01 Qn "<your answer>"');
   answerQuestion(t.f, ref, "Q9", "Keep the CRM's own name");
   answerQuestion(t.f, ref, "Q10", "Stage = Closed Won or Renewal Won");
   const q = loadQuestions(t.f, ref)!;

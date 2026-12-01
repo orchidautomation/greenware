@@ -68,7 +68,7 @@ test("help covers every command and form an agent may type", () => {
 
 const longest = (text: string) => Math.max(...text.split("\n").map((l) => l.length));
 
-test("gw --help: one line per command, grouped by task, fits 80 columns and ends with next:", () => {
+test("gw --help: every command with the arguments to type, grouped by task, fits 80 columns and ends with next:", () => {
   const r = gw("--help");
   expect(r.code).toBe(0);
   const lines = r.out.trimEnd().split("\n");
@@ -81,9 +81,13 @@ test("gw --help: one line per command, grouped by task, fits 80 columns and ends
   // Every command gw accepts is listed, each once, with its summary.
   for (const name of commandNames(HELP).filter((n) => !n.startsWith("-"))) expect(r.out, name).toMatch(new RegExp(`^  gw ${name}\\b`, "m"));
   expect(r.out).toContain("  gw --version|-V ");
-  expect(r.out).toMatch(/^ {2}gw status +the board: every play and what it's waiting on$/m);
+  // Each command shows what to type after it, so `gw client precedent` alone is never a guess.
+  expect(r.out).toMatch(/^ {2}gw status \[<client>\] +the board: every play and what it's/m);
+  expect(r.out).toMatch(/^ {2}gw client precedent <id> /m);
+  expect(r.out).toMatch(/^ {2}gw show <client>\/<play> /m);
+  expect(r.out).not.toMatch(/\[[^\]\n]*$/m); // no optional part left open
   expect(lines.filter((l) => /^ {2}gw answer /.test(l))).toHaveLength(1);
-  expect(r.out).not.toContain("…"); // every summary fits whole at 80 columns
+  expect(r.out).not.toContain("…"); // summaries wrap, never cut
   expect(gw().out).toBe(r.out);
 });
 

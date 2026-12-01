@@ -115,12 +115,12 @@ gw version [--check] [--json]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.12.2`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.12.3`.
 
 ```txt
 $ gw version --check
-✓ Up to date (the newest release is 0.12.2).
-gw 0.12.2 · installed release · ~/.greenware/app
+✓ Up to date (the newest release is 0.12.3).
+gw 0.12.3 · installed release · ~/.greenware/app
 ```
 
 ### gw help
@@ -385,9 +385,12 @@ State, the idea and how the agent read it, the blueprint, the folder, which arti
 
 ```bash
 gw questions <client>/<play> [--json]
+gw questions <client>/<play> --asking <Qn>
 ```
 
 How the agent read your idea, and every question with its priority, status, default, why it matters, and answer. `--json`: `{ref, reading, open:[ids], questions:[{id, priority, status, question, why, default, answer, answeredBy}], next}`.
+
+`--asking Qn` marks the open question being asked right now, so the play's Herdr view points at it (`→ Qn`). The maestro runs it before each question it asks; answering still goes through `gw answer`.
 
 ### gw answer
 

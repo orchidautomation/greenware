@@ -1,7 +1,7 @@
 ---
 name: greenware-guide
-description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", "how do I run it headless", "how do we reuse our best plays across clients" (blueprints), or seems unsure which gw command fits; also for git practices around a factory.
-allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Read
+description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", "how do I run it headless", "how do we reuse our best plays across clients" (blueprints), or seems unsure which gw command fits. Also when someone asks about a client ("tell me about acme", "what are acme's defaults", "who do we never contact at acme", "which Clay functions do we use for acme and why"), about how the team works, or about git and GitHub for a factory (one repo or many, branches, PRs, what to commit).
+allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Bash(gw client standards *), Bash(gw client decisions *), Bash(gw client precedent *), Read
 ---
 
 # Using Greenware end to end
@@ -61,9 +61,35 @@ A blueprint is a proven play shape (graph, questions, defaults) that Decompose m
 - Turn a play that passed Gate B into a blueprint: `gw blueprint promote <client>/<play>` (add `--as <id>` for a new one instead of revising the one the play used) prints a draft with the client's ids, names, domain, emails and answers replaced by `{{placeholders}}`, and lists what it replaced. Show the user the draft and the "check by hand" lines. Saving it is theirs: they run `gw blueprint promote <client>/<play> --accept` in their own terminal (it's refused without one), then rename `blueprint.draft.md` to `blueprint.md` once it reads right.
 What stays per client (standards, decisions, precedent) and what the team shares (blueprints), plus how teammates join one factory: https://docs.greenware.sh/guides/agency-playbook.
 
+## Answering questions about a client
+Client files are written for agents, so read them and summarize in plain words: a person asking "what are acme's defaults" wants the gist, not the files. Lead with what matters for their question, name anything still unconfirmed (rules marked "(confirm)"), and give an id or path only when they ask or need it.
+
+| They ask about | Read |
+|---|---|
+| Who the client is, its ICP, personas, systems, sequencer | `clients/<id>/CLAUDE.md` |
+| Always-on rules: who counts as a customer, who's never contacted, ICP bounds, budget, naming, outreach hand-off | `clients/<id>/standards.md`, or `gw client standards <id>` (each rule's "Rule:" line is the plain version) |
+| Decisions in force (sequencer, read-backs, alert channel) | `gw client decisions <id>` |
+| What earlier plays settled for this client | `gw client precedent <id>` |
+| Which Clay functions to reuse, when, when not, and their cost | `clients/<id>/functions.md` ("Use when", "Not when") |
+| What's in their Clay workspace, and what Greenware created there | `clients/<id>/workspace.json`, `clients/<id>/resources.json` |
+| Research and recommended first plays | `clients/<id>/research/brief.md` |
+| Is onboarding done, and what's missing | `gw client status <id>` |
+| Their plays, and where each stands | `gw status <id>`, `gw show <client>/<play>` |
+| The agency's own play shapes | `gw blueprints`, `gw blueprint show <id>`, `<factory>/blueprints/` |
+
+A teammate new to a client should read the client's `CLAUDE.md` and `standards.md` and run `gw client status <id>` and `gw status <id>`. Offer that as the starting point.
+
 ## Watching
 `gw watch <client>/<play>` shows one play live, and `gw board` shows all of them (both need a terminal). In Herdr, `gw herdr setup` gives live panes, popups and sidebar status.
 
-## Git
+## Git and GitHub
 - **Tool repo (greenware):** a branch per change, draft PRs, the owner merges. Never commit client data.
-- **Factory folder:** keep it in its own *private* repo if you want history. `gw init` writes a .gitignore that excludes Clay logins, holdouts, ledgers, the `.greenware/` secret and context snapshots, and onboarding work folders. Commit client context, standards, decisions, function shortlists, registries and play artifacts (spec, contract, plan, verification, deliverables): they're the audit trail. One commit per milestone ("sendoso: champion-job-change published").
+- **One private repo for the factory: all of an agency's clients together.** Blueprints (the agency's best plays) live in the factory and are shared by every client, and `gw blueprint show` tracks them across clients only within one factory. Split a client into its own factory and repo only for a hard reason: a contract requiring data isolation, a client who should own the repo, or teammates who must not see that client. GitHub can't restrict access per folder. Size isn't a reason: plays are small text folders.
+- **What git carries, and what it doesn't.** `gw init` writes a .gitignore that keeps out Clay logins (`clients/*/.clay/`), holdouts, suppression lists, ledgers, the `.greenware/` secret and context snapshots, and onboarding work folders. Commit client context, standards, decisions, function shortlists, registries and play artifacts: they're the audit trail. Merge any `*.proposed.*` file into the real one before committing. `git check-ignore -v <path>` shows whether a path is kept out.
+- **A teammate joining:** clone the repo, copy `.greenware/secret` across by a secure channel (never through git) before running any gw command, then `gw client login <id>` for each client they work on. Clay logins stay per machine.
+- **A branch per play:** `play/<client>/<play-id>`. Pull `main` before `gw idea`, then commit on the play branch at milestones: the idea, Gate A approved, published ("acme: champion-job-change Gate A approved").
+- **A draft PR at Gate A:** push the branch and open a draft PR (`gh pr create --draft`) when the play reaches Gate A. The plan, cost and contract are what a teammate reviews before the person approves. Merge after Gate B and publish, so `main` always shows what's approved and live.
+- **Client-level changes get their own small PR** (`client/<id>/<change>`): standards, decisions, your edits to `CLAUDE.md` or `functions.md`. Every later play reads them.
+- **Blueprint changes always go through a PR** with a second reader, because they change every client's next play.
+- **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
+- `gw doctor` says whether the factory is a git repo, has a remote, and whether `gh` is signed in.
