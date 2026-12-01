@@ -1,0 +1,30 @@
+docs/concepts.mdx
+  ai_agent 151
+docs/install.mdx
+  s_08c7e9944f3bec::t_514a6793fd0a35 18-19,54,58,72,79,83-85,88-89,92,108-112,129
+  s_08c7e9944f3bec::t_d859b02db3ef25 114
+docs/guides/onboarding.mdx
+  s_08c7e9944f3bec::t_d7e18b566aaa17 8
+  s_08c7e9944f3bec::t_514a6793fd0a35 10,119-121
+docs/reference/troubleshooting.mdx
+  s_08c7e9944f3bec::t_1d164a70c31dc2 36-43,206-221,223-228
+  s_08c7e9944f3bec::t_d859b02db3ef25 222
+README.md
+  s_08c7e9944f3bec::t_d859b02db3ef25 50-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "148c6513a3d57e904a8334897918f79eb107d0c1",
+  "prompts": {},
+  "sessions": {
+    "s_08c7e9944f3bec": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1df754da-085f-40ce-90d5-7f37ac84d989",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
