@@ -217,8 +217,8 @@ test("gw answer: --standing needs a typed answer; default words are accepted by 
   const refText = `${ref.client}/${ref.id}`;
   expect(gw("answer", refText, "Q1", "default", "--standing", "--no-run").code).toBe(2);
   const typed = gw("answer", refText, "Q1", "US only", "--standing", "--no-run");
-  expect(typed.out).toContain("Recorded Q1 (standing");
-  expect(gw("answer", refText, "Q2", "skip", "--no-run").out).toContain("Recorded Q2 (its default)");
+  expect(typed.out).toContain("Answered Q1 for acme/many-01 (standing");
+  expect(gw("answer", refText, "Q2", "skip", "--no-run").out).toContain(`Answered Q2 for ${refText} (its default)`);
   expect(gw("questions", refText).out).toContain("(standing)");
 });
 

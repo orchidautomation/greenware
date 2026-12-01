@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fields, headline, nextCommand, nextLine, playStatusWord, table, truncate, truncateMiddle, visibleLength, wrap, wrapCommand, wrapHanging } from "../src/cli/format.ts";
+import { fields, headline, nextCommand, nextLine, playStatusWord, table, truncate, truncateMiddle, visibleLength, wrap, wrapCommand, wrapHanging, wrapReflow } from "../src/cli/format.ts";
 
 // Tests run without a TTY, so no color codes appear.
 
@@ -77,4 +77,10 @@ test("nextCommand wraps a long gw command at its flags and a step in words at it
     if (was === undefined) delete process.env.COLUMNS;
     else process.env.COLUMNS = was;
   }
+});
+
+test("wrap re-flows only what overflows, keeping each line's indent plus the hanging indent", () => {
+  expect(wrapReflow("  makes:    workflow", 40)).toEqual(["  makes:    workflow"]);
+  expect(wrapReflow("Q1 [P0] Which hard ICP filters must every lookalike pass?", 30, 2)).toEqual(["Q1 [P0] Which hard ICP filters", "  must every lookalike pass?"]);
+  for (const l of wrapReflow(`full review, in /var/folders/${"x".repeat(80)}/plays: spec.md`, 30, 2)) expect(l.length).toBeLessThanOrEqual(30);
 });

@@ -95,7 +95,7 @@ test("exit codes: a play that lands blocked exits 3 (gw run still runs every rea
 
   const healthy = gw("retry", ref);
   expect(healthy.code).toBe(0);
-  expect(healthy.out).toContain("Clarify · waiting_human");
+  expect(healthy.out).toContain("is waiting on you in Clarify");
 }, 60_000);
 
 test("a play another live process runs is busy: exit 4, with the lease in the --json error", () => {
@@ -190,7 +190,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(ran.out).not.toContain("--defaults");
   const one = gw("answer", ref, "Q1", "-");
   expect(one.code).toBe(0);
-  expect(one.out).toContain("Recorded Q1 (its default). Still open: Q2");
+  expect(one.out).toContain("✓ Answered Q1 for acme/p-01 (its default)\nStill open: Q2.");
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
@@ -296,7 +296,7 @@ test("a slow detached run: started + log, wait times out with 124 while it runs,
 
   const stop = gwEnv(env, "stop", ref, "--force", "--comment", "test over");
   expect(stop.code).toBe(0);
-  expect(stop.out).toContain("stopped · Stopped by");
+  expect(stop.out).toContain("is stopped at");
   await until(() => claude.pids().every((p) => !alive(p)) && !alive(r.detached.pid));
 }, 60_000);
 
@@ -332,7 +332,7 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
   // `gw retry` resumes it, as the message says.
   const retry = gw("retry", ref);
   expect(retry.code).toBe(0);
-  expect(retry.out).toContain("Clarify · waiting_human");
+  expect(retry.out).toContain("is waiting on you in Clarify");
 }, 60_000);
 
 test("gw wait on a ready play nobody runs returns 0 with the run command, instead of hanging", () => {
