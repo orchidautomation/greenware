@@ -1,0 +1,27 @@
+src/core/promote.ts
+  s_9583163cd388fa::t_128f3ccb8ba9dd 318
+  s_9583163cd388fa::t_425519e1a46e2b 1-16,18-148,159-168,177-317,319-376
+  s_9583163cd388fa::t_d5e54ff57ac9a0 17,149-158,169-176
+src/cli/main.ts
+  s_9583163cd388fa::t_24a42b2c4c310f 160-165,605-633
+  s_d99a13b0bef4fc::t_84d088c6045065 156-157,419-420,589-590,592,594-600,602-604
+docs/reference/cli.mdx
+  s_d99a13b0bef4fc::t_0ee8508c369981 107,141-155
+  s_9583163cd388fa::t_e67508f875e0d8 157-173
+src/cli/blueprint-promote.ts
+  s_9583163cd388fa::t_e583810d5a8efb 1-41
+src/cli/args.ts
+  s_d99a13b0bef4fc::t_84d088c6045065 91
+  s_9583163cd388fa::t_24a42b2c4c310f 93,109
+test/promote.test.ts
+  s_9583163cd388fa::t_128f3ccb8ba9dd 159
+  s_9583163cd388fa::t_d5e54ff57ac9a0 41-42,88,107,175
+  s_9583163cd388fa::t_96c40f90c5b333 1-25,27-40,43-87,89-106,108-158,160-174,176-210
+  s_9583163cd388fa::t_db3a45b5447435 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "0fc96c837398d348dacb1e9545f81c644de63a9e",
+  "prompts": {}
+}
