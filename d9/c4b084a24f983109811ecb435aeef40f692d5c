@@ -1,0 +1,59 @@
+src/herdr/herdr-config.ts
+  s_6199f31e450beb::t_28c5cde17b4b1e 1-219,225-226,228,231,236-240,242,245-254,256-262,265-272,275-278,280-288,290,292-326,328-386
+  s_6199f31e450beb::t_531720c0e321d8 220-224,227,229-230,232-235,289
+  s_6199f31e450beb::t_a009321453a6af 241,243-244,255,263-264,273-274,279,291
+  s_6199f31e450beb::t_61bd53f6d14d0a 327
+src/cli/args.ts
+  s_6199f31e450beb::t_7cfed0e741ea3d 98,101
+test/herdr-chrome.test.ts
+  s_6199f31e450beb::t_5fe2fbcb77d7da 279
+  s_6199f31e450beb::t_c72d6c91aa7082 16-19,194-195,247-248
+  s_6199f31e450beb::t_c5e4a058a336e6 71
+  s_6199f31e450beb::t_dc2ad50fb5661c 1-15,20-70,72-193,196-246,249-278,280-322
+src/herdr/watch.ts
+  s_6199f31e450beb::t_a2a67f20f563c9 16-17,163-164,267,292-294,300,321,325
+src/herdr/cli.ts
+  s_6199f31e450beb::t_5efc85116f7bb8 213-218,221-222,225-240
+src/herdr/socket.ts
+  s_6199f31e450beb::t_9e2e393d3781d6 53-80
+src/cli/main.ts
+  s_6199f31e450beb::t_7cfed0e741ea3d 255-258,261-262,1136
+herdr-plugin/herdr-plugin.toml
+  s_6199f31e450beb::t_f4574722d591e3 54-66
+src/herdr/chrome.ts
+  s_6199f31e450beb::t_ed3137d97452e6 51,88
+  s_6199f31e450beb::t_6c901bd5cc61a4 178-180
+  s_6199f31e450beb::t_802696ff46a03d 1-50,52-87,89-177,181-182
+src/herdr/reporter.ts
+  s_6199f31e450beb::t_ae3f9829e9bbb5 1-113
+docs/guides/herdr.mdx
+  s_6199f31e450beb::t_148e16338e8b6f 16,34,36,68-85,178-180,182
+src/herdr/commands.ts
+  s_6199f31e450beb::t_ecaead6853649d 270
+  s_6199f31e450beb::t_32b53b1e0ce30f 66,98-99,267
+  s_6199f31e450beb::t_a009321453a6af 7,167-171,184-187
+  s_6199f31e450beb::t_aae30816ae35b6 11-13,34,38-41,43,95-97,109-166,172-183,188-229,257,263-266,268-269,271-274,278-283,351
+docs/reference/cli.mdx
+  s_6199f31e450beb::t_8e2f05f4f05aa2 623,625
+examples/herdr/chrome.toml
+  s_6199f31e450beb::t_f4574722d591e3 1-24
+test/herdr.test.ts
+  s_6199f31e450beb::t_71e50c3ae8ec7e 9
+  s_6199f31e450beb::t_42f447d2c0eca6 143,146,148-151,153-154,157-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d9c4b084a24f983109811ecb435aeef40f692d5c",
+  "prompts": {},
+  "sessions": {
+    "s_6199f31e450beb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "98894f96-34e2-434f-b560-6bab0bbe3049",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
