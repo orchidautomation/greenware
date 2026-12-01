@@ -26,6 +26,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, subcommands, UsageError } from "./args.ts";
 import { renderBoard } from "./board.ts";
+import { done, landedText, refused, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, isErrorEvent, logEventJson, logEventLine, playLine, questionsJson, runLines, showJson, statusItem } from "./views.ts";
@@ -695,32 +696,40 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
+      const name = refString(ref);
       let recorded: string[] = [];
       let said: string;
-      if (p.bool("defaults")) {
-        if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
-        if (p.positional.length > 1) {
-          throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+      let then: string | null = null;
+      try {
+        if (p.bool("defaults")) {
+          if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
+          if (p.positional.length > 1) {
+            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+          }
+          recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
+          acceptAllDefaults(f, ref);
+          said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
+        } else if (p.positional[1]?.toLowerCase() === "reading") {
+          const { correctReading } = await import("../core/gates.ts");
+          correctReading(f, ref, need(p.text() || undefined, "the correction"));
+          said = done(`Recorded your correction of how the agent read ${name}`);
+          then = "Decompose reads the idea again with it.";
+        } else {
+          const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
+          const text = p.text();
+          const byDefault = takesDefault(text);
+          if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
+          recorded = [id];
+          said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
-        recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-        acceptAllDefaults(f, ref);
-        said = recorded.length ? `Took the defaults for ${recorded.join(", ")}.` : "No open questions.";
-      } else if (p.positional[1]?.toLowerCase() === "reading") {
-        const { correctReading } = await import("../core/gates.ts");
-        correctReading(f, ref, need(p.text() || undefined, "the correction"));
-        said = "Recorded your correction of the reading; Decompose reads the idea again with it.";
-      } else {
-        const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
-        const text = p.text();
-        const byDefault = takesDefault(text);
-        if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-        answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
-        recorded = [id];
-        said = `Recorded ${id}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: Gate B records it as client precedent)" : ""}.`;
+      } catch (e) {
+        return refused(f, io, ref, e);
       }
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-      const line = `${said} ${open.length ? `Still open: ${open.join(", ")}` : "All questions answered."}`;
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open } }, { ...go, lines: [line] });
+      if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
+      const lines = then ? [said, then] : [said];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
@@ -745,23 +754,38 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
-      decideGate(f, ref, {
-        gate: gateArg(p.str("gate")),
-        decision: cmd === "approve" ? "approved" : "rejected",
-        comment: p.str("comment"),
-        waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
-        approveReplan: cmd === "reject" && p.bool("approve"),
-        to: cmd === "reject" ? p.str("to") : undefined,
-        rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
-        waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
-        acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
-        acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
-        ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
-        allowTables: cmd === "approve" ? p.list("allow-table") : [],
-        maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
-      });
-      if (asked && !io.json) for (const line of answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage)) io.print(line);
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
+      const gate = gateArg(p.str("gate"));
+      try {
+        decideGate(f, ref, {
+          gate,
+          decision: cmd === "approve" ? "approved" : "rejected",
+          comment: p.str("comment"),
+          waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
+          approveReplan: cmd === "reject" && p.bool("approve"),
+          to: cmd === "reject" ? p.str("to") : undefined,
+          rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
+          waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
+          acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+          acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
+          ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
+          allowTables: cmd === "approve" ? p.list("allow-table") : [],
+          maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
+        });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const name = refString(ref);
+      let said: string;
+      if (cmd === "approve") {
+        const cost = gate === "A" ? creditEstimate(f, ref) : null;
+        const credits = cost?.total != null ? ` (cost ${cost.atLeast ? "at least " : "~"}${cost.total} credits a run)` : "";
+        said = done(`Approved Gate ${gate} for ${name}${credits}`);
+      } else {
+        const to = p.str("to") ?? (gate === "A" ? "plan" : "build");
+        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(to as StageId).title} with your comment`);
+      }
+      const changes = asked ? answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage) : [];
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...changes] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -770,11 +794,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const { acceptFindings } = await import("../core/engine.ts");
       const fix = p.str("fix");
-      acceptFindings(f, ref, {
-        comment: need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"'),
-        fix: fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? "all" : fix.split(","),
-      });
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0 }, go);
+      const comment = need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"');
+      const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
+      try {
+        acceptFindings(f, ref, { comment, fix: fixes });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const said = fixes === undefined ? done(`Accepted the findings on ${refString(ref)}`) : done(`Recorded your ruling on ${refString(ref)}: Build fixes ${fixes === "all" ? "every finding" : fixes.map((x) => x.trim().toUpperCase()).join(", ")}`);
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -782,8 +810,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const { reopenGate } = await import("../core/gates.ts");
-      reopenGate(f, ref, { gate: gateArg(p.str("gate")), comment: need(p.str("comment"), '--comment "<rulings>"'), approve: p.bool("approve") });
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0 }, go);
+      const gate = gateArg(p.str("gate"));
+      const comment = need(p.str("comment"), '--comment "<rulings>"');
+      try {
+        reopenGate(f, ref, { gate, comment, approve: p.bool("approve") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -792,15 +827,28 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
       const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
-      if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
-      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0 }, { detach: p.bool("detach"), herdrOpen: true });
+      try {
+        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const what = before.status === "stopped" && !from ? "Resumed" : "Retrying";
+      const said = done(`${what} ${refString(ref)}${from ? ` from ${stageDef(from).title}` : before.status === "stopped" ? "" : ` at ${stageDef(loadPlay(f, ref).stage).title}`}${p.bool("fresh-budget") ? " with a fresh loop budget" : ""}`);
+      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
     }
     case "stop": {
       const ref = refArg(need(p.positional[0], "play"), f);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const play = stopPlay(f, ref, { comment: need(p.str("comment"), '--comment "<why>"'), force: p.bool("force") });
-      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0 }));
+      const comment = need(p.str("comment"), '--comment "<why>"');
+      let play: PlayState;
+      try {
+        play = stopPlay(f, ref, { comment, force: p.bool("force") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      if (!io.json) io.print(stoppedLine(play));
+      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
     }
     case "board": {
       if (p.bool("plain") || !process.stdout.isTTY) {

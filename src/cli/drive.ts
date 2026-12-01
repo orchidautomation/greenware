@@ -55,6 +55,8 @@ export interface Landing {
   detached?: { pid: number; log: string };
   /** Extra JSON fields and the text lines printed before the play line. */
   extra?: Record<string, unknown>;
+  /** The command's own text after it ran (src/cli/decide.ts), in place of the play line and next step. JSON is unaffected. */
+  text?: (play: PlayState, next: Next, detached?: { pid: number; log: string }) => string[];
 }
 
 /** Where a play landed after a command: the play line and next step (text), or the result object (--json). */
@@ -67,14 +69,14 @@ export function landing(f: Factory, l: Landing): Result {
     const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
     return {
       code: 0,
-      text: [`started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
+      text: l.text ? l.text(play, next, l.detached) : [`started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
       json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...l.extra, next },
     };
   }
   const next = nextStep(f, play, run);
   return {
     code: playExitCode(f, play, run),
-    text: [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
+    text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
     json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, next },
   };
 }

@@ -77,3 +77,54 @@ export function fields(pairs: Array<[string, string | null | undefined]>): strin
   const w = Math.max(0, ...shown.map(([k]) => k.length)) + 1;
   return shown.map(([k, v]) => `${dim(`${k}:`.padEnd(w))} ${v}`).join("\n");
 }
+
+/**
+ * Word-wrap plain text to `width` columns, for prose that must be read whole (a question, a reviewer's line)
+ * rather than cut. Each input line keeps its own leading spaces, and its continuation lines get those plus
+ * `indent` more. A word longer than a line (a path) is split.
+ */
+export function wrap(s: string, width = termWidth(), indent = 0): string[] {
+  const out: string[] = [];
+  for (const raw of s.split("\n")) {
+    if (raw.length <= width) {
+      out.push(raw.trimEnd()); // fits: kept as written, aligned columns included
+      continue;
+    }
+    const lead = /^\s*/.exec(raw)![0];
+    // Split at the last space before each word, so runs of spaces (aligned labels) stay with the word before.
+    const words = raw.trim().split(/ (?=\S)/).filter(Boolean);
+    if (!words.length) {
+      out.push("");
+      continue;
+    }
+    const first = lead;
+    const rest = lead + " ".repeat(indent);
+    let line = first;
+    let fresh = true;
+    const room = (pre: string) => Math.max(10, width - pre.length);
+    for (let w of words) {
+      for (;;) {
+        const sep = fresh ? "" : " ";
+        if (line.length + sep.length + w.length <= width) {
+          line += sep + w;
+          fresh = false;
+          break;
+        }
+        if (!fresh) {
+          out.push(line.trimEnd());
+          line = rest;
+          fresh = true;
+          continue;
+        }
+        // An empty line and a word still too long: split the word.
+        const take = room(line);
+        out.push(line + w.slice(0, take));
+        w = w.slice(take);
+        line = rest;
+        if (!w) break;
+      }
+    }
+    if (!fresh) out.push(line.trimEnd());
+  }
+  return out;
+}

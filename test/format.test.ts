@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fields, headline, nextLine, table, truncate, visibleLength } from "../src/cli/format.ts";
+import { fields, headline, nextLine, table, truncate, visibleLength, wrap } from "../src/cli/format.ts";
 
 // Tests run without a TTY, so no color codes appear.
 
@@ -23,4 +23,10 @@ test("table fits the width by truncating the flex column, and never pads the las
 test("nextLine and fields", () => {
   expect(nextLine("gw retry acme/la-01")).toBe("next: gw retry acme/la-01");
   expect(fields([["play", "acme/la-01"], ["blueprint", null], ["stage", "Plan"]])).toBe("play:  acme/la-01\nstage: Plan");
+});
+
+test("wrap re-flows only what overflows, keeping each line's indent plus the hanging indent", () => {
+  expect(wrap("  makes:    workflow", 40)).toEqual(["  makes:    workflow"]);
+  expect(wrap("Q1 [P0] Which hard ICP filters must every lookalike pass?", 30, 2)).toEqual(["Q1 [P0] Which hard ICP filters", "  must every lookalike pass?"]);
+  for (const l of wrap(`full review, in /var/folders/${"x".repeat(80)}/plays: spec.md`, 30, 2)) expect(l.length).toBeLessThanOrEqual(30);
 });
