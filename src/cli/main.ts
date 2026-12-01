@@ -88,6 +88,11 @@ Run and watch
   gw export <client>/<play> [--status completed] [--table t_ID]
       the play's results as deliverables/results.csv
       (its [GREENWARE] result node, from Clay's run export)
+  gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
+        [--refresh] [--json]
+      one reader's brief of the play, opening with its data flow
+      --flow: only the flow picture; --refresh: rewrite it (all three without
+      --for) from the play's current files. Before publish: drawn from the plan
 
 Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
@@ -888,6 +893,11 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
+    case "brief": {
+      // One reader's brief of a play (ORCHID-279).
+      const { cmdBrief } = await import("./brief.ts");
+      return cmdBrief(f, io, existingPlay(f, need(p.positional[0], "play")), { role: p.str("for"), refresh: p.bool("refresh"), flow: p.bool("flow") });
+    }
     case "export": {
       const { exportResults } = await import("../core/results.ts");
       const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });

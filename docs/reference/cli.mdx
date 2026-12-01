@@ -508,6 +508,16 @@ gw logs <client>/<play> [-n 40] [--errors] [--json]
 
 The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
+### gw brief
+
+```bash
+gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow] [--refresh] [--json]
+```
+
+Prints one reader's brief of a play from `deliverables/briefs/<role>.md`, which Document writes at publish: `decision-maker` (the outcome, cost, safeguards and how success is measured, on one page), `crm-admin` (every object and field read or written, sync, permissions, rollback) and `reps` (what lands in their queue and what to do with it). Each opens with an ASCII flow at that reader's level. `--flow` prints only the flow.
+
+Each brief records what it was written from: the published version, the client's standards and decisions, and the plan. When one of them changes, `gw brief` says the brief is out of date (and `gw inbox` lists it). `--refresh` rewrites it from the play's current files, without an agent, and records the new inputs; without `--for` it rewrites all three. A play that isn't published yet has no briefs: `gw brief` draws one from its plan and says so, and `--refresh` is refused. `--json`: `{play, role, published, path, stale, changed, flow, text}`.
+
 ### gw export
 
 ```bash

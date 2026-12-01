@@ -1,7 +1,7 @@
 ---
 name: greenware-guide
-description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", "how do I run it headless", "how do we reuse our best plays across clients" (blueprints), or seems unsure which gw command fits. Also when someone asks about a client ("tell me about acme", "what are acme's defaults", "who do we never contact at acme", "which Clay functions do we use for acme and why"), about how the team works, or about git and GitHub for a factory (one repo or many, branches, PRs, what to commit).
-allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Bash(gw client standards *), Bash(gw client decisions *), Bash(gw client precedent *), Read
+description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", "how do I run it headless", "how do we reuse our best plays across clients" (blueprints), or seems unsure which gw command fits. Also to explain a play to someone at the client ("explain acme's lookalikes play to their Salesforce admin", "what do the reps need to know", "draw the data flow for this play"). Also when someone asks about a client ("tell me about acme", "what are acme's defaults", "who do we never contact at acme", "which Clay functions do we use for acme and why"), about how the team works, or about git and GitHub for a factory (one repo or many, branches, PRs, what to commit).
+allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Bash(gw client standards *), Bash(gw client decisions *), Bash(gw client precedent *), Bash(gw brief *), Read
 ---
 
 # Using Greenware end to end
@@ -78,6 +78,21 @@ Client files are written for agents, so read them and summarize in plain words: 
 | The agency's own play shapes | `gw blueprints`, `gw blueprint show <id>`, `<factory>/blueprints/` |
 
 A teammate new to a client should read the client's `CLAUDE.md` and `standards.md` and run `gw client status <id>` and `gw status <id>`. Offer that as the starting point.
+
+## Explaining a play to someone, or drawing its data flow
+Each published workflow play has three briefs, one per reader, each opening with an ASCII flow at that reader's level. Print the one that fits who's asking about:
+
+| Who | `--for` | What it covers |
+|---|---|---|
+| The exec, buyer or decision maker | `decision-maker` | the outcome, who benefits, cost per month, risks and safeguards, how success is measured (4-5 box flow) |
+| The Salesforce or HubSpot admin, RevOps systems | `crm-admin` | every object and field read or written, created vs updated, sync, permissions, pause and rollback (objects-and-fields flow) |
+| BDRs, SDRs, AEs | `reps` | what lands in their queue, what to do with it, what never to do (just their part) |
+
+- "Explain <play> to <role>": `gw brief <client>/<play> --for <role>`, then present it in your own words at that reader's level; keep the flow block as printed. Use `--json` to read `text`, `flow`, `published` and `stale`.
+- "Draw the data flow": `gw brief <client>/<play> --for decision-maker --flow` (the abstracted picture); `--for crm-admin --flow` when they want objects and fields. Show it in a code block, unchanged. The full graph is `deliverables/workflow.mmd`.
+- **Not published yet** (`published: false`): gw draws the brief from the plan. Say so plainly ("this is drawn from the plan; it isn't live yet, so details can change at Gate A or B").
+- **Out of date** (`stale: true`): say what changed (`changed`) and offer `gw brief <client>/<play> --refresh`, which rewrites the three briefs from the current files. Run it only when the user says yes.
+- Don't paste holdout or customer records into an explanation, and leave out internal ids unless the reader needs them (the admin does need exact field names).
 
 ## Watching
 `gw watch <client>/<play>` shows one play live, and `gw board` shows all of them (both need a terminal). In Herdr, `gw herdr setup` gives live panes, popups and sidebar status.

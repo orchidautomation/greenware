@@ -84,6 +84,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },
+  brief: { value: ["for"], boolean: ["refresh", "flow", "json"], positionals: ["<client>/<play>"] },
   "test-data": { value: ["rows", "trigger", "approve"], boolean: ["confirm"], positionals: ["<client>/<play>", "<add|delete|run>"] },
   board: { boolean: ["plain"], positionals: [] },
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
