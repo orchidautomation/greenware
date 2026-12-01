@@ -1,0 +1,23 @@
+src/herdr/commands.ts
+  s_889572c72c7b05::t_ab055eeac82cb2 75-78,80-82
+  s_889572c72c7b05::t_1deb6b4012a8ce 189-193
+test/herdr-setup.test.ts
+  s_889572c72c7b05::t_1deb6b4012a8ce 5,45-66
+  s_889572c72c7b05::t_4864115b5702ac 1-4,6-44,67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "570649cb97cccb1b354367efd1af1519440f8c1d",
+  "prompts": {},
+  "sessions": {
+    "s_889572c72c7b05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64428fe7-960b-475d-b5fc-df822d0df440",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
