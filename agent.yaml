@@ -1,5 +1,12 @@
 schema: orchid.agent/v2
-# No Linear routing yet: plans live in .agent-artifacts/plan.md (gitignored).
+# Linear routing for maintainers' agents (orchid-linear reads this). The repository is
+# public, so Linear issues are not mirrored to GitHub issues.
+linear:
+  team: ORCHID
+  project: Greenware
+  githubIssues:
+    repository: orchidautomation/greenware
+    mode: disabled
 # Commands are argv arrays, executed from the repository root, not shell strings.
 quality:
   setup: [bun, install]
