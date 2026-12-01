@@ -15,12 +15,20 @@ import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
-import type { PlayState } from "../core/schemas.ts";
+import type { PlayState, StageId } from "../core/schemas.ts";
+import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 
-/** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). */
+/** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
-const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
-const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+/** Print prose wrapped to the pane, continuation lines indented; `style` paints each line. */
+const say = (text: string, style: (s: string) => string = (x) => x, indent = 2) => {
+  for (const l of wrapReflow(text, termWidth(), indent)) console.log(style(l));
+};
+/** A play's header line: the ref in bold, then as much of the idea as fits, dimmed. */
+const header = (title: string, idea: string) => {
+  const room = termWidth() - title.length - 2;
+  console.log(room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth())));
+};
 
 export interface Asker {
   /** Ask one question; resolves to the typed line, or null at end of input. */
@@ -54,6 +62,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
   const plays = listPlays(f).filter((p) => p.status === "waiting_human");
   if (!plays.length) {
     console.log("Inbox zero: no play is waiting on a question.");
+    console.log(nextLine("gw status"));
     await Bun.sleep(1200);
     return 0;
   }
@@ -64,27 +73,29 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
       const reading = loadReading(f, play);
       if (reading) {
-        console.log(`\n${bold(refString(play))}  ${dim(play.idea)}`);
-        console.log(bold("How the agent read your idea"));
-        for (const l of readingLines(reading)) console.log(`  ${l}`);
+        console.log("");
+        header(refString(play), play.idea);
+        say("How the agent read your idea", bold, 0);
+        for (const l of readingLines(reading)) say(`  ${l}`);
         const fix = await r.question("right? (enter = yes, or type what's wrong) › ");
         if (fix === null) return 0;
         if (fix.trim()) {
           try {
             correctReading(f, play, fix.trim());
-            console.log(dim("Recorded: Decompose reads the idea again with your correction, then Clarify asks what is still open."));
+            say(`${green("✓")} Recorded your correction for ${refString(play)}. Decompose reads the idea again with it, then Clarify asks what is still open.`);
           } catch (e) {
             if (!(e instanceof FactoryError)) throw e;
-            console.log(e.message);
+            say(`Not recorded: ${e.message}`, red);
           }
           continue;
         }
       }
       for (const q of openQuestions(loadQuestions(f, play))) {
-        console.log(`\n${bold(refString(play))}  ${dim(play.idea)}`);
-        console.log(`${bold(q.id)} [${q.priority}] ${q.question}`);
-        console.log(dim(`why: ${q.why}`));
-        console.log(dim(`default: ${q.default}`));
+        console.log("");
+        header(refString(play), play.idea);
+        say(`${q.id} [${q.priority}] ${q.question}`, bold);
+        say(`why: ${q.why}`, dim, 5);
+        say(`default: ${q.default}`, dim, 9);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
@@ -93,15 +104,16 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
         const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
         if (now && now.status !== "open") {
-          console.log(dim(`${q.id} was answered meanwhile (${now.answer ?? now.status}); left as it is.`));
+          say(`${q.id} was answered meanwhile (${now.answer ?? now.status}); left as it is.`, dim);
           continue;
         }
         try {
           answerQuestion(f, play, q.id, a ? a : null);
           answered++;
+          console.log(`${green("✓")} Answered ${q.id}${a ? "" : " (its default)"}`);
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
-          console.log(e.message);
+          say(`Not recorded: ${e.message}`, red);
           break; // this play has moved on; its other questions are no longer asked here
         }
       }
@@ -109,7 +121,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
   } finally {
     r.close();
   }
-  console.log(`\n${answered} answered. Drivers pick the plays up automatically.`);
+  console.log("");
+  say(`${answered ? `${green("✓")} Answered ${answered} question${answered === 1 ? "" : "s"}.` : "Nothing answered."} The plays carry on by themselves.`);
   await Bun.sleep(800);
   return 0;
 }
@@ -133,6 +146,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
   const plays = listPlays(f).filter((p) => p.status === "gate");
   if (!plays.length) {
     console.log("No play is waiting at a gate.");
+    console.log(nextLine("gw status"));
     await Bun.sleep(1200);
     return 0;
   }
@@ -148,51 +162,68 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
       const decide = (d: Parameters<typeof decideGate>[2]) => {
         if (shown === null || reviewedHash(f, play, gate) !== shown) {
-          console.log(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`);
+          say(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`, red);
           return;
         }
         try {
           decideGate(f, play, d);
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
-          console.log(e.message);
+          say(`Nothing decided: ${e.message}`, red);
+          return;
+        }
+        if (d.decision === "approved") {
+          const cost = gate === "A" ? creditEstimate(f, play) : null;
+          const credits = cost?.total != null ? ` (cost ${cost.atLeast ? "at least " : "~"}${cost.total} credits a run)` : "";
+          say(`${green("✓")} Approved Gate ${gate} for ${refString(play)}${credits}`);
+        } else {
+          say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef((d.to ?? (gate === "A" ? "plan" : "build")) as StageId, play.deliverable).title} with your comment`);
         }
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
-      console.log(`\n${bold(`Gate ${gate} · ${refString(play)}`)}  ${dim(play.idea)}`);
+      console.log("");
+      header(`Gate ${gate} · ${refString(play)}`, play.idea);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
       if (play.deliverable !== "workflow") {
-        console.log(play.statusMessage ?? "");
-        console.log(clayTarget(f, play));
-        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) console.log(l.tone === "bad" ? bold(l.text) : l.tone === "dim" ? dim(l.text) : l.text);
-        for (const file of gateArtifacts(play.deliverable, gate)) console.log(`${bold(file)}\n${read(file)}`);
+        say(play.statusMessage ?? "");
+        say(clayTarget(f, play));
+        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        for (const file of gateArtifacts(play.deliverable, gate)) {
+          console.log(bold(file));
+          say(read(file), undefined, 0);
+        }
       } else if (gate === "A") {
-        console.log(`${bold("Goal")}\n${section(read("spec.md"), "## Goal", 6)}`);
-        console.log(bold("Cost, and what approving creates (the engine's figures)"));
-        for (const l of gateReviewLines(f, play, "A")) console.log(`  ${l.text}`);
-        console.log(`${bold("Planner's cost notes")}\n${section(read("plan.md"), "## Cost estimate", 8)}`);
+        say("Goal", bold, 0);
+        say(section(read("spec.md"), "## Goal", 6), undefined, 0);
+        say("Cost, and what approving creates (the engine's figures)", bold, 0);
+        for (const l of gateReviewLines(f, play, "A")) say(`  ${l.text}`);
+        say("Planner's cost notes", bold, 0);
+        say(section(read("plan.md"), "## Cost estimate", 8), undefined, 0);
         const assumed = assumedAnswers(loadQuestions(f, play));
         if (assumed.length) {
-          console.log(bold("Assumed answers (defaults and the agent's own answers)"));
-          for (const x of assumed) console.log(`  ${assumedLine(x)}`);
-          console.log(dim(`  change one: ${changeAssumed(play)}`));
+          say("Assumed answers (defaults and the agent's own answers)", bold, 0);
+          for (const x of assumed) say(`  ${assumedLine(x)}`);
+          say(`  change one: ${changeAssumed(play)}`, dim);
         }
-        if (pending.needsRuling) console.log(`${bold("The planner needs your ruling")}\n${pending.needsRuling.split("\n").slice(0, 24).join("\n")}`);
+        if (pending.needsRuling) {
+          say("The planner needs your ruling", bold, 0);
+          say(pending.needsRuling.split("\n").slice(0, 24).join("\n"), undefined, 0);
+        }
         if (pending.blocked.length) {
-          console.log(bold("Blocked requirements (only you can answer)"));
-          for (const b of pending.blocked) console.log(`  ${b.key}: ${b.need}${b.recommendation ? dim(`  recommended: ${b.recommendation}`) : ""}`);
+          say("Blocked requirements (only you can answer)", bold, 0);
+          for (const b of pending.blocked) say(`  ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
         }
-        console.log(dim(`full review: ${gateReviewFiles(f, play, "A").map((x) => `${dir}/${x}`).join(" · ")}`));
+        say(`full review, in ${dir}: ${gateReviewFiles(f, play, "A").join(", ")}`, dim);
       } else {
-        console.log(play.statusMessage ?? "");
+        say(play.statusMessage ?? "");
         // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
-        for (const l of gateReviewLines(f, play, "B")) console.log(l.tone === "bad" ? bold(l.text) : l.tone === "dim" ? dim(l.text) : l.text);
-        console.log(dim(`full review: ${gateReviewFiles(f, play, "B").map((x) => `${dir}/${x}`).join(" · ")}`));
+        for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        say(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
       }
       // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
       const creditWarning = gateCreditWarning(f, play, gate);
-      if (creditWarning) console.log(bold(creditWarning));
+      if (creditWarning) say(creditWarning, bold);
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
@@ -214,7 +245,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
             continue;
           }
           if (live.length) {
-            for (const s of live) console.log(`Still published next to this play's workflow: ${describeSibling(s)}`);
+            for (const s of live) say(`Still published next to this play's workflow: ${describeSibling(s)}`);
             const keep = ((await r.question("Greenware can't unpublish. Unpublish in Clay and approve again, or type keep to approve with these still live (blank = wait) › ")) ?? "").trim().toLowerCase();
             if (keep !== "keep") continue;
             ackLive = live.map((s) => s.id);
@@ -224,13 +255,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         if (gate === "A" && play.deliverable === "workflow" && creditEstimate(f, play)?.atLeast) {
           const typed = ((await r.question("The plan fans out, so its estimate is a floor. Most items one input fans out to (blank = none; Verify's test runs on this graph then stay refused) › ")) ?? "").trim();
           if (typed && !/^[1-9]\d*$/.test(typed)) {
-            console.log("That is not a whole number of at least 1, so nothing was approved.");
+            say("That is not a whole number of at least 1, so nothing was approved.", red);
             continue;
           }
           if (typed) maxFanout = Number(typed);
         }
         if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
-          console.log("Table use was not approved; leaving Gate A open.");
+          say("Table use was not approved; leaving Gate A open.");
           continue;
         }
         if (hasPendingRulings(pending)) {
@@ -238,12 +269,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
           if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
-          else console.log("No ruling, so nothing was approved.");
+          else say("No ruling, so nothing was approved.");
         } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();
-        if (!comment) console.log("No comment, so nothing was rejected.");
+        if (!comment) say("No comment, so nothing was rejected.");
         else {
           const auto = gate === "A" && ((await r.question("approve a first-pass replan within this exact ruling? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
           const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
@@ -261,7 +292,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
 export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker } = {}): Promise<number> {
   const clients = listClients(f);
   if (!clients.length) {
-    console.log("No clients yet. Run: gw client add <id> --workspace-id <clay-workspace-id>");
+    console.log("No clients yet, so there is nowhere to start a play.");
+    console.log(nextLine("gw client add <id> --domain <company.com>"));
     await Bun.sleep(2000);
     return 1;
   }
@@ -280,7 +312,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
           client = chosen;
           break;
         }
-        console.log(`No client ${pick}. Pick 1-${clients.length} or type a client id.`);
+        say(`No client ${pick}. Pick 1-${clients.length} or type a client id.`);
       }
     }
     console.log(dim(`client: ${client}`));
@@ -290,12 +322,12 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
     try {
       play = createPlay(f, client, idea);
     } catch (e) {
-      console.log((e as Error).message);
+      say(`Not created: ${(e as Error).message}`, red);
       await Bun.sleep(4000);
       return 1;
     }
     open(play);
-    console.log(`Created ${refString(play)}. It is running in its own tab.`);
+    say(`${green("✓")} Created ${refString(play)}. It runs in its own tab.`);
     await Bun.sleep(900);
     return 0;
   } finally {

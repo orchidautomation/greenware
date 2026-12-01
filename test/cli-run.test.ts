@@ -95,7 +95,7 @@ test("exit codes: a play that lands blocked exits 3 (gw run still runs every rea
 
   const healthy = gw("retry", ref);
   expect(healthy.code).toBe(0);
-  expect(healthy.out).toContain("Clarify · waiting_human");
+  expect(healthy.out).toContain("is waiting on you in Clarify");
 }, 60_000);
 
 test("a play another live process runs is busy: exit 4, with the lease in the --json error", () => {
@@ -176,7 +176,10 @@ test("show, questions, logs, client status, client list and models speak --json"
   expect(golden.next.needsHuman).toBe(true);
   expect(cs.next).toMatchObject({ command: "gw client research acme --domain <company.com>", needsHuman: false }); // the first required item
 
-  expect(json(gw("client", "list", "--json").out)).toEqual([{ id: "acme", name: "acme", domain: null, workspaceId: "ws_demo", workspaceName: null }]);
+  // The original fields, unchanged, plus ready, next and plays (added for the client list table).
+  expect(json(gw("client", "list", "--json").out)).toEqual([
+    { id: "acme", name: "acme", domain: null, workspaceId: "ws_demo", workspaceName: null, ready: false, next: "gw client research acme --domain <company.com>", plays: { waiting_human: 1 } },
+  ]);
   const models = json(gw("models", "--json").out);
   expect(models.find((m: { agent: string }) => m.agent === "plan").model.value).toBeTruthy();
 }, 60_000);
@@ -187,7 +190,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(ran.out).not.toContain("--defaults");
   const one = gw("answer", ref, "Q1", "-");
   expect(one.code).toBe(0);
-  expect(one.out).toContain("Recorded Q1 (its default). Still open: Q2");
+  expect(one.out).toContain("✓ Answered Q1 for acme/p-01 (its default)\nStill open: Q2.");
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
@@ -198,7 +201,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");
   const text = gw("show", ref).out;
-  expect(text).toContain("next: Gate A is the user's decision");
+  expect(text).toContain("why this next step: Gate A is the user's decision");
   expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
 }, 60_000);
 
@@ -214,12 +217,12 @@ test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A
   expect(answered.to).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(answered.to.message).toContain("10 assumed answers to check");
   expect(answered.ran.map((x: { stage: string }) => x.stage)).toEqual(["research", "spec", "plan"]);
-  const text = gwEnv(env, "show", ref).out;
+  const text = gwEnv(env, "show", ref).out.replace(/\n +/g, " "); // show wraps long lines to the terminal
   expect(text).toContain("assumed answers (defaults and the agent's own answers; you typed none of these):");
-  expect(text).toContain("  Q3 [P0] Where do approved lookalikes go? assumed: A CSV export for the AE team (default)");
-  expect(text).toContain("  Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
-  expect(text).toContain("  Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
-  expect(text).toContain(`  change one: gw reject ${ref} --gate A --to research --comment "Qn: <your answer>"`);
+  expect(text).toContain("Q3 [P0] Where do approved lookalikes go? assumed: A CSV export for the AE team (default)");
+  expect(text).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
+  expect(text).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
+  expect(text).toContain(`change one: gw reject ${ref} --gate A --to research --comment "Qn: <your answer>"`);
   const shown = json(gwEnv(env, "show", ref, "--json").out);
   expect(shown.assumed).toHaveLength(10);
   expect(shown.assumed.find((x: { id: string }) => x.id === "Q10")).toEqual({
@@ -293,7 +296,7 @@ test("a slow detached run: started + log, wait times out with 124 while it runs,
 
   const stop = gwEnv(env, "stop", ref, "--force", "--comment", "test over");
   expect(stop.code).toBe(0);
-  expect(stop.out).toContain("stopped · Stopped by");
+  expect(stop.out).toContain("is stopped at");
   await until(() => claude.pids().every((p) => !alive(p)) && !alive(r.detached.pid));
 }, 60_000);
 
@@ -329,7 +332,7 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
   // `gw retry` resumes it, as the message says.
   const retry = gw("retry", ref);
   expect(retry.code).toBe(0);
-  expect(retry.out).toContain("Clarify · waiting_human");
+  expect(retry.out).toContain("is waiting on you in Clarify");
 }, 60_000);
 
 test("gw wait on a ready play nobody runs returns 0 with the run command, instead of hanging", () => {

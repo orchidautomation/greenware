@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { commandHelp, commandNames, suggestCommand } from "../src/cli/help.ts";
+import { commandHelp, commandNames, helpOverview, suggestCommand } from "../src/cli/help.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -11,7 +11,7 @@ const source = readFileSync(MAIN, "utf8");
 const HELP = source.match(/const HELP = `([\s\S]*?)`;/)![1]!;
 
 function gw(...args: string[]) {
-  const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: "/nonexistent-factory" } });
+  const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: "/nonexistent-factory", COLUMNS: "80" } });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
@@ -24,7 +24,7 @@ test("every command gw handles has a usage line (gw rejects anything that doesn'
 
 test("gw help <command> prints just that command, with its continuation lines", () => {
   expect(commandHelp(HELP, ["status"])).toBe(
-    "  gw status [<client>] [--json [--full]] [--watch]\n                                    the board; --json: one compact item per play with its next step; --full:\n                                    every play's full state; --watch redraws every 2s (terminal only)",
+    "  gw status [<client>] [--json [--full]] [--watch]\n      the board: every play and what it's waiting on\n      --json: one compact item per play with its next step; --full: every play's\n      full state; --watch redraws every 2s (terminal only)",
   );
   const login = commandHelp(HELP, ["client", "login"])!;
   expect(login.split("\n")[0]).toStartWith("  gw client login <id>");
@@ -65,3 +65,46 @@ test("help covers every command and form an agent may type", () => {
   expect(gw("help", "upgrade").out).toContain("gw upgrade");
   expect(suggestCommand(HELP, "stauts")).toBe("status"); // swapped letters are one edit
 }, 30_000);
+
+const longest = (text: string) => Math.max(...text.split("\n").map((l) => l.length));
+
+test("gw --help: one line per command, grouped by task, fits 80 columns and ends with next:", () => {
+  const r = gw("--help");
+  expect(r.code).toBe(0);
+  const lines = r.out.trimEnd().split("\n");
+  expect(lines[0]).toStartWith("gw ");
+  expect(lines[0]).toContain("Greenware, from raw idea to verified Clay workflow");
+  expect(longest(r.out)).toBeLessThanOrEqual(80);
+  expect(lines.at(-1)).toBe("next: gw help <command>   # its flags and details; gw help all for everything");
+  const groups = lines.filter((l) => /^[A-Z]/.test(l));
+  expect(groups).toEqual(["Get started", "Run and watch", "Decide", "Clients", "Blueprints", "Clay", "Herdr", "Maintenance"]);
+  // Every command gw accepts is listed, each once, with its summary.
+  for (const name of commandNames(HELP).filter((n) => !n.startsWith("-"))) expect(r.out, name).toMatch(new RegExp(`^  gw ${name}\\b`, "m"));
+  expect(r.out).toContain("  gw --version|-V ");
+  expect(r.out).toMatch(/^ {2}gw status +the board: every play and what it's waiting on$/m);
+  expect(lines.filter((l) => /^ {2}gw answer /.test(l))).toHaveLength(1);
+  expect(r.out).not.toContain("…"); // every summary fits whole at 80 columns
+  expect(gw().out).toBe(r.out);
+});
+
+test("gw help all and gw help <command> fit 80 columns", () => {
+  const all = gw("help", "all");
+  expect(all.code).toBe(0);
+  expect(all.out).toContain("Exit codes");
+  expect(longest(all.out)).toBeLessThanOrEqual(80);
+  expect(longest(HELP)).toBeLessThanOrEqual(80);
+  // A narrower terminal truncates the summaries rather than wrapping a row.
+  expect(helpOverview(HELP, 70).split("\n").filter((l) => l.startsWith("  gw ")).every((l) => l.length <= 70)).toBe(true);
+});
+
+test("a usage error is one line, then next: with where the command's usage is; --json keeps the message", () => {
+  const missing = gw("blueprint");
+  expect(missing.code).toBe(2);
+  expect(missing.err).toBe("gw: Missing blueprint subcommand.\nnext: gw help blueprint\n");
+  const flag = gw("approve", "acme/p", "--commnet", "x");
+  expect(flag.err).toBe("gw: unknown flag --commnet for gw approve (did you mean --comment?)\nnext: gw help approve\n");
+  expect(gw("init", "/nonexistent-factory/x", "--runner", "bogus").err).toBe('gw: --runner must be one of headless, herdr, scripted; got "bogus"\nnext: gw help init\n');
+  expect(gw("stauts").err.split("\n")[1]).toBe("next: gw --help");
+  const json = gw("blueprint", "--json");
+  expect(JSON.parse(json.out).error.message).toContain("Missing blueprint subcommand. Usage:\n  gw blueprint show");
+});

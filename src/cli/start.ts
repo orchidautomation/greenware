@@ -8,12 +8,13 @@ import type { Asker } from "../herdr/interactive.ts";
 import { CLAY_VERSION, clayVersion, ensureClayCli, launcherDir } from "./claycli.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
+import { bold, dim, green, nextLine, red } from "./format.ts";
 import { ttyAsker } from "./tty.ts";
 
 type Log = (line: string) => void;
 
-const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
-const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+const done = (s: string) => `  ${green("✓")} ${s}`;
+const failed = (s: string) => `  ${red("✗")} ${s}`;
 
 function has(bin: string): boolean {
   try {
@@ -55,7 +56,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
   };
   try {
     log(bold("Greenware setup"));
-    log(dim("Each step is skipped once it's done; run `gw start` again any time to pick up where you left off.\n"));
+    log(dim("Each step is skipped once it's done: run gw start again to pick up here.\n"));
 
     // 1. Tools
     log(bold("1. Tools"));
@@ -64,29 +65,36 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     const config = existing ? loadFactory(existing).config : undefined;
     const twinFactory = config?.clay === "twin";
     const claude = (deps.hasClaude ?? (() => has("claude")))();
-    if (claude) log("  ✓ Claude Code");
-    else if (config?.runner === "scripted") log(dim("  · Claude Code not installed (not needed: this factory replays recorded agents)"));
-    else log("  ✗ Claude Code isn't installed. Agents run on it: install it from https://code.claude.com and sign in, then run gw start again.");
+    if (claude) log(done("Claude Code"));
+    else if (config?.runner === "scripted") log(dim("  · No Claude Code (not needed: this factory replays recorded agents)"));
+    else {
+      log(failed("Claude Code isn't installed, and agents run on it"));
+      log(dim("    Install it from https://code.claude.com and sign in, then gw start again."));
+    }
     let clay = (deps.hasClay ?? (() => clayVersion() === CLAY_VERSION))();
-    if (clay) log("  ✓ Clay CLI");
-    else if (twinFactory) log(dim("  · Clay CLI not installed (not needed: this factory runs on the Clay twin)"));
-    else if (await yes("  The pinned Clay CLI is needed for real Clay workspaces. Install it now?")) {
-      if (deps.installClay) {
-        log(`  ✓ Clay CLI → ${deps.installClay()}`);
-        process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
-      } else {
-        ensureClayCli((l) => log(`  ${l}`));
+    if (clay) log(done("Clay CLI"));
+    else if (twinFactory) log(dim("  · No Clay CLI (not needed: this factory runs on the Clay twin)"));
+    else {
+      log(dim("  The pinned Clay CLI is needed for real Clay workspaces."));
+      if (await yes("  Install it now?")) {
+        if (deps.installClay) {
+          log(done(`Clay CLI → ${deps.installClay()}`));
+          process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
+        } else {
+          ensureClayCli((l) => log(`  ${l}`));
+        }
+        clay = true;
       }
-      clay = true;
     }
     const herdr = (deps.hasHerdr ?? (() => has("herdr")))();
-    log(herdr ? "  ✓ Herdr (plays open as tabs with live agent panes)" : dim("  · Herdr not installed (optional: https://herdr.dev). Plays run in this terminal instead."));
+    log(herdr ? done("Herdr: plays open as tabs with live agent panes") : dim("  · No Herdr (optional, https://herdr.dev): plays run in this terminal"));
 
     // 2. Demo
     let root = findFactoryRoot();
     if (!root) {
       log(bold("\n2. See it work"));
-      if (await yes("  Run the 1-minute demo on a simulated Clay workspace first? (no account, no cost)")) {
+      log(dim("  A whole play on a simulated Clay workspace: no account, no cost."));
+      if (await yes("  Run the 1-minute demo first?")) {
         log("");
         await (deps.demo ?? (() => runDemo((l) => log(`  ${l}`))))();
       }
@@ -94,18 +102,19 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
 
     // 3. Factory
     log(bold("\n3. Your factory"));
-    if (root) log(`  ✓ ${root}`);
+    if (root) log(done(root));
     else {
-      log(dim("  One folder holds your clients and plays. Keep it in its own private git repo if you want history."));
+      log(dim("  One folder holds your clients and plays (a private git repo keeps history)."));
       const fallback = deps.defaultDir ?? join(process.env.HOME ?? "~", "factory");
       const dir = resolve((await ask(`  Where should it live? [${fallback}]`)).replace(/^~(?=$|\/)/, process.env.HOME ?? "~") || fallback);
       mkdirSync(dir, { recursive: true });
       const made = !existsSync(join(dir, "factory.yaml"));
       root = made ? initFactory(dir, { runner: herdr ? "herdr" : "headless", clay: "live" }).root : dir;
-      log(`  ✓ ${root}`);
+      log(done(root));
       if (made) {
-        log(dim(`  It runs real agents (runner: ${herdr ? "herdr" : "headless"}) against real Clay workspaces (clay: live), so the next step signs in to Clay.`));
-        log(dim("  No Clay account yet? Stop here and try a twin factory: gw init ~/twin-factory --runner scripted --clay twin"));
+        log(dim(`  It runs real agents (runner: ${herdr ? "herdr" : "headless"}) on real Clay workspaces (clay: live),`));
+        log(dim("  so the next step signs in to Clay. No Clay account yet? Stop here and try"));
+        log(dim("  a twin factory: gw init ~/twin-factory --runner scripted --clay twin"));
       }
     }
     rememberFactory(root);
@@ -123,7 +132,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     const unready = listClients(f).find((id) => !clientReadiness(f, id).ready);
     let id = unready ?? listClients(f)[0];
     if (unready) log(`  Continuing with ${unready}.`);
-    else if (id) log(`  ✓ ${id} is ready.`);
+    else if (id) log(done(`${id} is ready`));
     else {
       const domainIn = await ask("  The client's company domain (e.g. acme.com; blank to stop here)");
       if (!domainIn) return finish(log, "gw client add <id> --domain <company.com>");
@@ -131,48 +140,50 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
       id = (await ask(`  A short id for it [${suggested}]`)) || suggested;
       addClient(f, { id, name: suggested.charAt(0).toUpperCase() + suggested.slice(1), domain });
-      log(`  ✓ Added ${id}`);
+      log(done(`Added ${id}`));
     }
     const cid: string = id!;
     const missing = (key: string) => clientReadiness(f, cid).items.find((i) => i.key === key)?.state !== "done";
     if (missing("login")) {
       if (!clay && f.config.clay !== "twin") {
-        log("  The Clay CLI is needed to sign in. Install it (run gw start again), then continue.");
-        return finish(log);
+        log(failed("The Clay CLI is needed to sign in"));
+        return finish(log, "gw doctor --fix", cid, "installs the pinned Clay CLI; then gw start again");
       }
-      if (!(await yes(`  Sign in to ${cid}'s Clay workspace now?`))) return finish(log, `gw client login ${cid}`);
+      if (!(await yes(`  Sign in to ${cid}'s Clay workspace now?`))) return finish(log, `gw client login ${cid}`, cid);
       try {
         await (deps.login ?? ((ff, i) => clientLogin(ff, i, { log: (l) => log(`  ${l}`), ask: (q) => r.question(`  ${q}`) })))(f, cid);
       } catch (e) {
-        log(`  ${(e as Error).message}`);
-        return finish(log, `gw client login ${cid}`);
+        log(failed((e as Error).message));
+        return finish(log, `gw client login ${cid}`, cid);
       }
     }
     if (missing("context") || missing("workspace") || missing("functions")) {
       // Scripted research replays fixtures, so only real agents need Claude Code.
-      if (!claude && f.config.runner !== "scripted") return finish(log, `install Claude Code, then gw client research ${cid}`);
-      if (!(await yes(`  Research ${loadClient(f, cid).domain ?? cid} and its Clay workspace now? Agents read the website and the workspace (read-only); about 5–10 minutes`))) {
-        return finish(log, `gw client research ${cid}`);
+      if (!claude && f.config.runner !== "scripted") return finish(log, `gw client research ${cid}`, cid, "once Claude Code is installed");
+      log(dim("  Agents read the website and the Clay workspace (read-only), 5–10 minutes."));
+      if (!(await yes(`  Research ${loadClient(f, cid).domain ?? cid} and its workspace now?`))) {
+        return finish(log, `gw client research ${cid}`, cid);
       }
       await (deps.research ?? ((ff, i) => researchClient(ff, i, { log: (l) => log(`  ${l}`) })))(f, cid);
     }
     const proposed = proposedStandards(f, cid);
     if (proposed.length) {
-      log("\n  Research proposed these standards: rules every play for this client must follow.");
+      log("\n  Research proposed these standards, rules every play for this client follows:");
       for (const s of proposed) log(`   · ${s}`);
-      log(dim("  Items marked (confirm) are inferences; change any later with gw client standard."));
+      log(dim("  (confirm) marks an inference; change any later with gw client standard."));
       if (await yes("  Accept them?")) {
         acceptProposedStandards(f, cid);
-        log("  ✓ Standards accepted");
-      } else return finish(log, `review clients/${cid}/standards.proposed.json, then gw client standards ${cid} --accept`);
+        log(done("Standards accepted"));
+      } else return finish(log, `gw client standards ${cid} --accept`, cid, `after reviewing clients/${cid}/standards.proposed.json`);
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {
+      const todo = readiness.items.filter((x) => x.required && x.state !== "done");
       log(`\n  ${cid} needs a few more things before its first play:`);
-      for (const i of readiness.items.filter((x) => x.required && x.state !== "done")) log(`   ✗ ${i.title}${i.next ? `: ${i.next}` : ""}`);
-      return finish(log);
+      for (const i of todo) log(`  ${failed(i.title)}${i.next ? dim(`  ${i.next}`) : ""}`);
+      return finish(log, todo.find((i) => i.next?.startsWith("gw "))?.next ?? `gw client status ${cid}`, cid);
     }
-    log(`  ✓ ${cid} is ready for plays`);
+    log(done(`${cid} is ready for plays`));
     factoryOnboarded(f);
 
     // 5. First play
@@ -183,10 +194,10 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       ideas.forEach((idea, n) => log(`   ${n + 1}. ${idea}`));
     }
     const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`);
-    if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`);
+    if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`, cid);
     const idea = /^\d+$/.test(pick) && ideas[Number(pick) - 1] ? ideas[Number(pick) - 1]! : pick;
     (deps.startPlay ?? startPlay)(f, cid, idea);
-    return finish(log);
+    return finish(log, `gw status ${cid}`, cid, "where the play is and what it's waiting on");
   } finally {
     r.close();
   }
@@ -197,14 +208,20 @@ function startPlay(f: Factory, client: string, idea: string): void {
   spawnSync(process.execPath, [join(PACKAGE_ROOT, "src", "cli", "main.ts"), "idea", client, idea], { stdio: "inherit", env: { ...process.env, GW_HOME: f.root } });
 }
 
-function finish(log: Log, next?: string): number {
-  if (next) log(`\n${bold("Next:")} ${next}   ${dim("(or run gw start again)")}`);
+/** The close of every run: the everyday commands (with the client filled in when there is one), then what to run next. */
+function finish(log: Log, next: string, client?: string, why = "or run gw start again"): number {
+  const c = client ?? "<client>";
+  const everyday: [string, string][] = [
+    ["gw status", "every play and what it's waiting on"],
+    [`gw questions ${c}/<play>`, "answer what a play needs from you"],
+    [`gw approve ${c}/<play> --gate A`, "approve a plan (Gate B: publishing)"],
+    [`gw idea ${c} "<ask>"`, "start another play"],
+  ];
+  const w = Math.max(...everyday.map(([cmd]) => cmd.length));
   log(`\n${bold("Everyday commands")}`);
-  log("  gw status                  every play and what it's waiting on");
-  log("  gw questions <play>        answer what a play needs from you (or the maestro asks you, in Herdr)");
-  log("  gw approve <play> --gate A approve a plan; Gate B approves publishing");
-  log("  gw idea <client> \"<ask>\"   start another play");
-  log(dim("  In Herdr: prefix+m board · prefix+u questions · prefix+y gates · prefix+i new idea"));
-  log(dim("  Or skip the commands: open Claude Code and ask \"what's waiting on me?\""));
+  for (const [cmd, what] of everyday) log(`  ${cmd.padEnd(w)}  ${dim(what)}`);
+  log(dim("  In Herdr: prefix+m board · u questions · y gates · i new idea"));
+  log(dim('  Or open Claude Code and ask "what\'s waiting on me?"'));
+  log(`\n${nextLine(next, why)}`);
   return 0;
 }

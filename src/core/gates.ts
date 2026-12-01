@@ -225,6 +225,16 @@ function gateAStages(kind: Deliverable): StageId[] {
  * under it, so two decisions at once can't both write (the second gets PlayBusyError, or finds the gate already
  * decided), and a slow approval can't overwrite a rejection.
  */
+/** Where a play is, in the board's words, for a refusal a person reads ("at Gate A", "waiting on answers in Clarify"). Wording only. */
+function whereNow(state: PlayState): string {
+  const title = stageDef(state.stage, state.deliverable).title;
+  if (state.status === "gate") return `at ${title}`;
+  if (state.status === "waiting_human") return `waiting on answers in ${title}`;
+  if (state.status === "running") return `running ${title}`;
+  if (state.status === "done" || state.status === "retired") return state.status;
+  return `${state.status} at ${title}`;
+}
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
 }
@@ -234,7 +244,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
-    throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate} (stage ${state.stage}, status ${state.status})`);
+    throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.`);
   }
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
@@ -490,10 +500,10 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
   // A v0.9.0 contract (no pathNode) is stopped before any spend, but a play already at Gate B or ready to run can still be sent back to Spec.
   const legacy = d.gate === "A" && assertionsWithoutPathNode(f, state);
   if (state.status !== "blocked" && state.status !== "manual" && !(legacy && (state.status === "gate" || state.status === "ready"))) {
-    throw new FactoryError(`${ref.client}/${ref.id} is ${state.status}; reopen a gate only on a blocked or manual play (or reject it while it waits at the gate)`);
+    throw new FactoryError(`${ref.client}/${ref.id} is ${whereNow(state)}; reopen is for blocked or manual plays (at a gate, reject).`);
   }
   if (!order.includes(gateStage) || order.indexOf(state.stage) <= order.indexOf(gateStage)) {
-    throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} (stage ${state.stage})`);
+    throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} yet: it's ${whereNow(state)}.`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
   requireSubstance(d.comment, "A reopen comment");

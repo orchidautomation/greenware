@@ -73,6 +73,13 @@ test("gw start: a first run goes from nothing to a ready client and a first play
   expect(loadClient(f, "acme")).toMatchObject({ domain: "acme.com", clayWorkspaceId: "ws_demo" });
   expect(clientReadiness({ ...f, config: { ...f.config } } as Factory, "acme").ready).toBe(true); // standards accepted
   expect(started).toEqual(["acme: lookalikes off last 45 days of closed-won"]);
+  // Clear steps that fit the terminal (the factory's own path aside), ending with the command to run next.
+  const lines = log.flatMap((l) => l.split("\n"));
+  expect(lines[0]).toBe("Greenware setup");
+  expect(lines.filter((l) => l.length > 80 && !l.includes(home))).toEqual([]);
+  expect(lines).toContain("  ✓ acme is ready for plays");
+  expect(lines.at(-1)).toBe("next: gw status acme   # where the play is and what it's waiting on");
+  expect(lines.join("\n")).not.toContain("\x1b[");
 });
 
 test("gw start: run again, it skips what's done and stops cleanly where the person declines", async () => {
@@ -91,7 +98,7 @@ test("gw start: run again, it skips what's done and stops cleanly where the pers
   await runStart({ asker, log: (l) => log.push(l), hasClaude: () => true, hasClay: () => true, hasHerdr: () => false });
   expect(asker.asked.some((q) => q.includes("demo"))).toBe(false); // the factory exists: no demo, no folder question
   expect(log.join("\n")).toContain("Continuing with globex");
-  expect(log.join("\n")).toContain("Next:\x1b[0m gw client research globex");
+  expect(log.at(-1)?.trim()).toBe("next: gw client research globex   # or run gw start again");
 });
 
 test("gw start records completed live setup after checking the pinned Clay login", async () => {
@@ -170,15 +177,29 @@ test("gw start: a new factory says it is live and how to try the twin; a blank d
   const out = log.join("\n");
   expect(out).toContain("clay: live");
   expect(out).toContain("gw init ~/twin-factory --runner scripted --clay twin");
-  expect(out).toContain("Next:\x1b[0m gw client add <id> --domain <company.com>");
+  expect(log.at(-1)?.trim()).toBe("next: gw client add <id> --domain <company.com>   # or run gw start again");
 });
 
 test("gw demo: a whole play on the twin, in the state folder, ends done", async () => {
+  const log: string[] = [];
   const lines: string[] = [];
-  const r = await runDemo((l) => lines.push(l));
+  const columns = process.env.COLUMNS;
+  process.env.COLUMNS = "80";
+  const r = await runDemo((l) => {
+    lines.push(l);
+    log.push(...l.split("\n"));
+  }).finally(() => {
+    if (columns === undefined) delete process.env.COLUMNS;
+    else process.env.COLUMNS = columns;
+  });
+  expect(log[0]).toBe("Demo: one play on a simulated Clay workspace (no account, no cost)");
+  expect(log.filter((l) => l.startsWith("✓ ")).map((l) => l.slice(2, 11).trim())).toEqual(["Idea", "Clarify", "Gate A", "Gate B", "Done"]);
+  // Every line fits 78 columns (gw start indents it two more), except the folder it names.
+  expect(log.filter((l) => l.length > 78 && !l.includes(r.dir))).toEqual([]);
   expect(r.play.status).toBe("done");
   // gw start indents every line it relays, so the closing line must not carry its own leading newline
-  expect(lines.find((l) => l.includes("Everything the play wrote is in"))?.startsWith("Everything")).toBe(true);
+  expect(lines.find((l) => l.includes("Everything the play wrote"))?.startsWith("Everything")).toBe(true);
+  expect(lines.filter((l) => l.startsWith("\n"))).toEqual([]);
   expect(r.dir.startsWith(join(stateDir(), "demo"))).toBe(true);
   expect(existsSync(join(r.dir, "contract.json"))).toBe(true);
 }, 60_000);

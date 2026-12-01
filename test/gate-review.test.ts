@@ -27,6 +27,9 @@ afterEach(() => t?.cleanup());
 const scripted = new ScriptedRunner("lookalikes");
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 
+/** `gw show` wraps long lines to the terminal: its text with the wrapping undone. */
+const flat = (s: string) => s.replace(/\n +/g, " ");
+
 function gw(...args: string[]) {
   const r = Bun.spawnSync(["bun", MAIN, ...args], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
@@ -60,14 +63,14 @@ test("the estimate shows data, action and total credits, and marks fan-out as at
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   const play = loadPlay(t.f, ref);
   expect(showJson(t.f, play).credits).toMatchObject({ data: 7, action: 11, estimated: 18, atLeast: false });
-  let text = gw("show", "acme/gates").out;
+  let text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("~18/run (7 data + 11 action) estimated");
   expect(text).not.toContain("~7/run");
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
   expect(showJson(t.f, play).credits).toMatchObject({ estimated: 18, atLeast: true });
-  text = gw("show", "acme/gates").out;
+  text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("at least ~18/run (7 data + 11 action; per-item floor, the graph fans out)");
   expect(text).toContain("Verify test runs are refused");
   expect(gateCreditWarning(t.f, play, "B")).toContain("per-item floor");
@@ -85,7 +88,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   }
   writeFileSync(join(playDir(t.f, ref), "golive.md"), "# Go-live edits\n- node Send: dry_run true → false\n");
   expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
-  const text = gw("show", "acme/gates").out;
+  const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("Approving Gate A creates");
   expect(text).toContain("hard ceiling 500 credits");
 });
@@ -102,7 +105,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   expect(report.assertions[0]!.statement).toBeTruthy();
   expect(report.audit?.verdict).toBe(JSON.parse(readFileSync(join(dir, "audit.json"), "utf8")).verdict);
   expect(report.mismatches).toEqual([]);
-  const text = gw("show", "acme/gates").out;
+  const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("Verification (verification.json):");
   expect(text).toContain("Audit (audit.json):");
   expect(text).toContain(first.evidence.slice(0, 40));
@@ -112,7 +115,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   writeFileSync(join(dir, "verification.md"), readFileSync(join(dir, "verification.md"), "utf8") + "\n| " + first.id + " | " + other + " | all good |\n");
   const flagged = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
   expect(flagged.mismatches.join("\n")).toContain("verification.md says " + first.id + " " + other + ", but verification.json (the engine's record) says " + first.status);
-  expect(gw("show", "acme/gates").out).toContain("(the engine's record) says " + first.status);
+  expect(flat(gw("show", "acme/gates").out)).toContain("(the engine's record) says " + first.status);
 
   const lines: string[] = [];
   const log = console.log;
@@ -134,7 +137,7 @@ test("an audit that says pass with a blocker is shown as a problem, not as a cle
   writeFileSync(p, JSON.stringify({ verdict: "pass", findings: [{ area: "safety", severity: "blocker", finding: "writes to prod CRM", fix: "dry run" }] }));
   const report = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
   expect(report.problems.join("\n")).toContain("audit.json says pass but lists a blocker");
-  expect(gw("show", "acme/gates").out).toContain("F1 blocker [safety] writes to prod CRM");
+  expect(flat(gw("show", "acme/gates").out)).toContain("F1 blocker [safety] writes to prod CRM");
 }, 30_000);
 
 test("the maestro offers accept or --fix only where the engine takes them (GREE-14 #16, GREE-17 #9)", async () => {
@@ -165,7 +168,7 @@ test("a live client that was never onboarded is named at gw idea and at Gate A (
   const text = live("idea", "acme", "lookalikes off closed-won", "--id", "p-live", "--no-run");
   expect(text.code).toBe(0);
   expect(text.out).toContain("Created acme/p-live");
-  expect(text.out).toContain("Warning: client acme is not onboarded");
+  expect(text.out).toContain("! acme isn't onboarded");
   expect(text.out).toContain("Client context (CLAUDE.md)");
   const json = JSON.parse(live("idea", "acme", "another lookalikes ask", "--id", "p-json", "--no-run", "--json").out);
   expect(json.warnings[0]).toContain("not onboarded");
@@ -191,5 +194,5 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   expect(summary).toMatch(/spec\.md: Q4, the person's answer: Route by territory: AMER to Dana, EMEA to Sam\n/);
   expect(summary).not.toMatch(/Q4, the person's answer[^\n]*doesn't repeat/);
   // Every view renders the same lines.
-  expect(gw("show", "acme/answers").out).toContain("doesn't repeat your answer: check it applies it");
+  expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);

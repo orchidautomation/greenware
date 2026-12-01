@@ -5,7 +5,7 @@ sidebar:
   icon: terminal
 ---
 
-`gw --help` prints the same list. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as one line, `gw: <message>`, with no stack trace (`GW_DEBUG=1` shows it for an internal error).
+`gw --help` lists every command, grouped by task, one line each; `gw help <command>` shows a command's flags and `gw help all` the full reference. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as one line, `gw: <message>`, with no stack trace (`GW_DEBUG=1` shows it for an internal error); a usage error adds `next: gw help <command>`.
 
 Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead.
 
@@ -115,12 +115,12 @@ gw version [--check] [--json]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.12.0`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.12.1`.
 
 ```txt
 $ gw version --check
-gw 0.12.0 · installed release · ~/.greenware/app
-Up to date (the newest release is 0.12.0).
+✓ Up to date (the newest release is 0.12.1).
+gw 0.12.1 · installed release · ~/.greenware/app
 ```
 
 ### gw help
@@ -128,9 +128,10 @@ Up to date (the newest release is 0.12.0).
 ```bash
 gw help <command>
 gw <command> --help
+gw help all
 ```
 
-Prints just that command's usage, for example `gw help client login`. A mistyped command suggests the right one (`gw stauts` → "Did you mean `gw status`?").
+Prints just that command's usage, for example `gw help client login`; `gw help all` prints every command's usage, the exit codes and the environment variables. A mistyped command suggests the right one (`gw stauts` → "Did you mean `gw status`?").
 
 ### gw models
 
@@ -313,8 +314,20 @@ Saves a suppression list of domains or emails for plays on a plan without Audien
 gw client list [--json]
 ```
 
+One row per client: its name and domain, its Clay workspace, whether it's ready for plays or still onboarding, and its plays by status. Each client still onboarding gets a `next:` line with its next onboarding step (`gw client status <id>` has the whole checklist). `--json` has the same rows, with `ready`, `next` and `plays` (counts by play status).
+
 ```txt
-acme	workspace=ws_demo
+3 clients: 0 ready for plays, 3 still onboarding
+
+CLIENT   NAME                CLAY WORKSPACE         STATUS      PLAYS
+acme     acme.com            acme (twin) · ws_demo  onboarding  1 waiting on you
+globex                       not pinned             onboarding  none
+initech  Initech Corporati…  ws_demo                onboarding  none
+
+A client's full onboarding checklist: gw client status acme
+next: gw client standard acme reach.company.exclude --rule "…"
+next: gw client research globex --domain <company.com>
+next: gw client research initech
 ```
 
 ## Plays

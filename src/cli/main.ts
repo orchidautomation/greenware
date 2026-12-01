@@ -25,166 +25,282 @@ import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, subcommands, UsageError } from "./args.ts";
-import { renderBoard } from "./board.ts";
+import { renderBoard, renderStatus } from "./board.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { done, landedText, refused, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, isErrorEvent, logEventJson, logEventLine, playLine, questionsJson, runLines, showJson, statusItem } from "./views.ts";
-import { closest, commandHelp, commandNames, suggestCommand } from "./help.ts";
+import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
+import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
-Usage:
-  gw doctor [--fix]                 check Bun, Claude Code, the pinned Clay CLI and logins, Herdr, and the factory
-  gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main (alias: gw upgrade)
-  gw update --check [--json]        is a newer release out? (installs nothing; same as gw version --check)
-  gw upgrade [vX.Y.Z]               same as gw update
-  gw version [--check] [--json]     this gw's version and which copy it is; --check also asks GitHub for the newest release
-  gw --version|-V                   just the version number
-  gw help <command>                 just that command's usage (also: gw <command> --help)
-  gw start [--check]                guided setup: tools, a demo, your factory, your first client and play
-                                    --check only checks if setup has already happened (exit 0 if so, 1 if not)
-  gw demo                           a full play on a simulated Clay (no account, no cost, about a minute)
-  gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin] [--remember]
-                                    gw remembers it (uses it from any folder) unless another factory is remembered
-                                    already; --remember replaces that one (gw init <existing> --remember just switches)
-  gw client add <id> [--name <name>] [--domain <company.com>] [--workspace-id <id>] [--clay-config-home <path>]
-  gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
-                                    onboard: read the workspace (read-only) and research the company,
-                                    then write CLAUDE.md (or CLAUDE.proposed.md) and research/brief.md
-  gw client login <id> [--workspace <id>] [--yes]
-                                    sign the client in to its Clay workspace and pin it (--workspace picks one of
-                                    several signed in; at a terminal, --yes pins one whose name doesn't look like
-                                    the client's without asking; it is refused without a terminal)
-  gw client pin <id>                pin the workspace the client's Clay login resolves to
-  gw client functions <id> [--model <m>] [--force]
-                                    shortlist the workspace's Clay functions: which to reuse for
-                                    which job, which to avoid (clients/<id>/functions.md)
-  gw client status <id> [--json]    onboarding checklist: what's done, what's missing, the next command
-  gw client refresh <id>            re-read workspace facts (audiences, counts, field ids) into workspace.json
-  gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
-                                    set an always-on client standard (versioned; every plan must map it)
-  gw client standards <id> [--accept]   the client's standards; --accept adopts onboarding's proposals
-  gw client decide <id> <key> "<value>" [--note "..."]
-                                    record a client decision (latest per key wins; agents read decisions.md)
-  gw client decisions <id>          the decisions in force
-  gw client precedent <id> [--forget <key>]... [--json]
-                                    what earlier plays established for the client (answers.md): verified requirements
-                                    and answers marked --standing, recorded when a play's Gate B is approved; --forget removes one
-  gw client gold <id> <name> --audience <audience-id> | --csv <file> [--limit <n>] [--keep-contact]
-                                    export a saved audience (or, without Audiences, a CRM CSV) into clients/<id>/gold/<name>.jsonl
-  gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
-                                    save a suppression list (domains or emails) for plays on a plan without Audiences;
-                                    a person confirms it at the terminal (--yes is refused without one)
-                                    (holdouts only Verify reads; email and phone fields removed)
-  gw client list [--json]
+Get started
+  gw start [--check]
+      guided setup: tools, a demo, factory, first client
+      and first play. --check only checks whether setup has happened (exit 0 if
+      so, 1 if not)
+  gw demo
+      a full play on a simulated Clay, no account needed
+      (no cost, about a minute)
+  gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin]
+        [--remember]
+      create a factory (the folder for clients and plays)
+      gw remembers it (uses it from any folder) unless another factory is
+      remembered already; --remember replaces that one (gw init <existing>
+      --remember just switches)
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+      start a play from a raw GTM idea
+
+Run and watch
   gw run [<client>/<play>] [--detach] [--json]
-                                    advance every ready play (or one; --detach needs one)
+      advance every ready play, or one
+      (--detach needs one)
   gw status [<client>] [--json [--full]] [--watch]
-                                    the board; --json: one compact item per play with its next step; --full:
-                                    every play's full state; --watch redraws every 2s (terminal only)
-  gw show <client>/<play> [--json]  state, artifacts, questions, gate, the run, the last errors, the next step
+      the board: every play and what it's waiting on
+      --json: one compact item per play with its next step; --full: every play's
+      full state; --watch redraws every 2s (terminal only)
+  gw show <client>/<play> [--json]
+      one play in full, with its next step
+      (state, artifacts, questions, gate, the run, the last errors)
   gw questions <client>/<play> [--json]
-  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults [--no-run | --detach] [--json]
-                                    "-", "default" or "skip" take the question's default; an answer can be changed while Clarify
-                                    waits (the old one stays in questions.json); --standing: holds for every later play of the client
-                                    a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
-  gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
-                                    correct how the agent read your idea (while Clarify waits on you, or at Gate A):
-                                    Decompose runs again, so the deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
-                                    when the planner asked for rulings (needs-ruling.md) or a requirement is
-                                    blocked, --comment "<your rulings>" is required and goes to Build
-                                    --max-fanout <N> (workflow A): the most items one input fans out to; prices a
-                                    fan-out graph's Verify test runs at floor × N against the credit ceiling
-  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
-                                    back to Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
-                                    the stage: A decompose|research|spec|plan (native routes: decompose|spec), B
-                                    plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment replace
-                                    the assumed answers they name. --rows <ids> (B, to build or verify): test rows
-                                    Verify must re-run, checked against the draft's test dataset; ids typed in the
-                                    comment are only words.
-                                    --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and covers
-                                    that replan only, never a prose ruling or a validation retry
-  gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
-                                    rule on what Verify or Audit stopped on: accept the findings and continue,
-                                    or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
-                                    back to Build with your comment as the ruling (one build loop of
-                                    maxBuildLoops; refused when none is left); the rest are accepted. A plain accept is
-                                    refused too while Build-fixable failures remain and no loop is left: gw retry
-                                    <play> --from build starts a fresh budget. Recorded in your name and tied to the
-                                    snapshot it was made on; Gate B shows which were accepted, which were sent
-                                    to Build, and which a later passing run confirmed fixed
-  gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
-                                    void a passed gate from a stopped play: back to the revision stage
-                                    with your rulings as feedback. --approve (workflow A): your ruling approves
-                                    an in-scope replan only, never a validation retry
-  gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--detach] [--json]
-                                    re-run a blocked or manual play (--from build after Gate A), resume a stopped
-                                    one where it was, or recover an interrupted run. A plain retry keeps the build
-                                    loop count; --from <stage> or --fresh-budget starts a fresh maxBuildLoops
-                                    budget. A stop that waits for your ruling (gw accept) takes only --from.
-                                    --clear-rows drops the test rows a Gate B rejection required
-  gw stop <client>/<play> --comment "why" [--force] [--json]
-                                    take a play off the active board (gw retry resumes it); --force stops a live run
+      what a play needs you to answer
   gw wait <client>/<play> [--timeout <seconds>] [--json]
-                                    block until the play stops moving (default 540 s), then print where it
-                                    landed; exit 124 when the run is still going: wait again
+      block until the play stops moving
+      then print where it landed (default 540 s); exit 124 when the run is still
+      going: wait again
   gw logs <client>/<play> [-n 40] [--errors] [--json]
-                                    the last events (--errors: only failures; --json: one event per line)
+      a play's last events
+      (--errors: only failures; --json: one event per line)
+  gw watch <client>/<play> [--drive]
+      render one play live in this terminal
+      --drive also runs its engine (Herdr viewer pane). Terminal only: an agent
+      or script polls gw show <client>/<play> (or gw status --json)
+  gw board [--plain]
+      the full-screen board of every play
+      (plays × stages, inbox, gates, graph, contract, log, cost)
   gw export <client>/<play> [--status completed] [--table t_ID]
-                                    the play's results as deliverables/results.csv (its [GREENWARE] result node, from Clay's run export)
-  gw board [--plain]                the board (OpenTUI): plays × stages, inbox, gates, graph, contract, log, cost
-  gw watch <client>/<play> [--drive] render one play; --drive also runs its engine (Herdr viewer pane). Terminal only:
-                                    an agent or script polls gw show <client>/<play> (or gw status --json)
-  gw clay [--client <id>] <args...> clayx: guarded Clay CLI (stage permissions, workspace check, ledger);
-                                    --client (or GW_CLIENT) picks the client when the factory has several
-  gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
-                                    manage the play's own unpublished draft; delete requires --confirm
-                                    replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
-                                    (a held test run is approved here, never by Verify; it is priced against maxCreditsPerPlay)
-  gw action <client>/<play> --confirm [--acknowledge-unowned <id>] -- <clay command and arguments>
-                                    run a supported gated action as a person in the play's pinned workspace,
-                                    on resources that play owns (--acknowledge-unowned <id> for an id no
-                                    play owns); new signals start paused and new schedules are paused
-                                    right after creation. The action is recorded in your name
-  gw retire <client>/<play> [--confirm]
-                                    preview owned resources. After unpublishing in Clay, confirm to
-                                    archive audiences and hide private fields; shared fields stay in use
-  gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
-  gw blueprints [--json]            the blueprints Decompose can match: the shipped ones plus the factory's own
-                                    (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
-  gw blueprint show <id> [--json]   every play that used a blueprint, across clients: version, outcome, date
-                                    and the deviations its plan declared
+      the play's results as deliverables/results.csv
+      (its [GREENWARE] result node, from Clay's run export)
+
+Decide
+  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
+        [--no-run | --detach] [--json]
+      answer a play's questions
+      "-", "default" or "skip" take the question's default; an answer can be
+      changed while Clarify waits (the old one stays in questions.json);
+      --standing: holds for every later play of the client. A dash-leading
+      answer goes after --:
+      gw answer <ref> Q2 -- "-5 only"
+  gw answer <client>/<play> reading "<what it should be>"
+        [--no-run | --detach] [--json]
+      correct how the agent read your idea
+      (while Clarify waits on you, or at Gate A): Decompose runs again, so the
+      deliverable, blueprint and destinations are recomputed
+  gw approve <client>/<play> --gate A|B [--comment "..."]
+        [--allow-table source:t_ID | destination:t_ID]
+        [--waive-field-budget <token>] [--waive-gold "<reason>" |
+        --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
+        [--json]
+      approve a gate (A: plan and budget, B: publishing)
+      When the planner asked for rulings (needs-ruling.md) or a requirement is
+      blocked, --comment "<your rulings>" is required and goes to Build.
+      --max-fanout <N> (workflow A): the most items one input fans out to;
+      prices a fan-out graph's Verify test runs at floor × N against the credit
+      ceiling
+  gw reject <client>/<play> --gate A|B --comment "what to change"
+        [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
+        [--json]
+      send a gate back with what to change
+      To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
+      the stage: A decompose|research|spec|plan (native routes: decompose|spec),
+      B plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
+      replace the assumed answers they name. --rows <ids> (B, to build or
+      verify): test rows Verify must re-run, checked against the draft's test
+      dataset; ids typed in the comment are only words. --approve (workflow A)
+      takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
+      only, never a prose ruling or a validation retry
+  gw accept <client>/<play> --comment "..." [--fix all|<ids>]
+        [--no-run | --detach] [--json]
+      rule on what Verify or Audit stopped on
+      Accept the findings and continue, or --fix all (or ids like A3 or F1,F2,
+      from gw show) to send those findings back to Build with your comment as
+      the ruling (one build loop of maxBuildLoops; refused when none is left);
+      the rest are accepted. A plain accept is refused too while Build-fixable
+      failures remain and no loop is left: gw retry <play> --from build starts a
+      fresh budget. Recorded in your name and tied to the snapshot it was made
+      on; Gate B shows which were accepted, which were sent to Build, and which
+      a later passing run confirmed fixed
+  gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
+        [--no-run | --detach] [--json]
+      void a passed gate from a stopped play
+      Back to the revision stage with your rulings as feedback. --approve
+      (workflow A): your ruling approves an in-scope replan only, never a
+      validation retry
+  gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
+        [--detach] [--json]
+      re-run a blocked or manual play, or resume one
+      (--from build after Gate A); resumes a stopped one where it was, or
+      recovers an interrupted run. A plain retry keeps the build loop count;
+      --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
+      stop that waits for your ruling (gw accept) takes only --from.
+      --clear-rows drops the test rows a Gate B rejection required
+  gw stop <client>/<play> --comment "why" [--force] [--json]
+      take a play off the active board
+      (gw retry resumes it); --force stops a live run
+
+Clients
+  gw client add <id> [--name <name>] [--domain <company.com>]
+        [--workspace-id <id>] [--clay-config-home <path>]
+      add a client to the factory
+  gw client research <id> [--domain <company.com>] [--model <m>]
+        [--skip-functions]
+      onboard: research the company and its workspace
+      (read-only), then write CLAUDE.md (or CLAUDE.proposed.md) and
+      research/brief.md
+  gw client login <id> [--workspace <id>] [--yes]
+      sign the client in to Clay and pin its workspace
+      (--workspace picks one of several signed in; at a terminal, --yes pins one
+      whose name doesn't look like the client's without asking; it is refused
+      without a terminal)
+  gw client pin <id>
+      pin the workspace the client's Clay login uses
+  gw client functions <id> [--model <m>] [--force]
+      shortlist the workspace's Clay functions
+      which to reuse for which job, which to avoid (clients/<id>/functions.md)
+  gw client status <id> [--json]
+      the onboarding checklist and the next command
+      (what's done, what's missing)
+  gw client refresh <id>
+      re-read workspace facts into workspace.json
+      (audiences, counts, field ids)
+  gw client standard <id> <key> --rule "..." [--impl "..."]
+        [--golden "companies:123=excluded as customer;people:456=…"]
+      set an always-on client standard
+      (versioned; every plan must map it)
+  gw client standards <id> [--accept]
+      the client's standards
+      --accept adopts onboarding's proposals
+  gw client decide <id> <key> "<value>" [--note "..."]
+      record a client decision
+      (latest per key wins; agents read decisions.md)
+  gw client decisions <id>
+      the decisions in force
+  gw client precedent <id> [--forget <key>]... [--json]
+      what earlier plays established for the client
+      (answers.md): verified requirements and answers marked --standing,
+      recorded when a play's Gate B is approved; --forget removes one
+  gw client gold <id> <name> --audience <audience-id> | --csv <file>
+        [--limit <n>] [--keep-contact]
+      export holdouts for Verify from an audience or CSV
+      A saved audience (or, without Audiences, a CRM CSV) into
+      clients/<id>/gold/<name>.jsonl (holdouts only Verify reads; email and
+      phone fields removed)
+  gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
+      save a suppression list (domains or emails)
+      for plays on a plan without Audiences; a person confirms it at the
+      terminal (--yes is refused without one)
+  gw client list [--json]
+      every client and whether it's ready for plays
+
+Blueprints
+  gw blueprints [--json]
+      the blueprints Decompose can match
+      the shipped ones plus the factory's own
+      (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id
+      replaces it)
+  gw blueprint show <id> [--json]
+      every play that used a blueprint, across clients
+      version, outcome, date and the deviations its plan declared
   gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
-                                    draft a blueprint from a play that passed Gate B, with the client's ids, names,
-                                    domain, emails and answers replaced by {{placeholders}}; prints the draft and what
-                                    was replaced. --accept (at a terminal) saves <factory>/blueprints/<id>/blueprint.draft.md
-                                    and scrub-report.md; rename the draft to blueprint.md once it reads right.
-                                    Revises the blueprint the play used; --as <id> names a new one
+      draft a blueprint from a play that passed Gate B
+      with the client's ids, names, domain, emails and answers replaced by
+      {{placeholders}}; prints the draft and what was replaced. --accept (at a
+      terminal) saves <factory>/blueprints/<id>/blueprint.draft.md and
+      scrub-report.md; rename the draft to blueprint.md once it reads right.
+      Revises the blueprint the play used; --as <id> names a new one
 
-Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
-  gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
-  gw herdr open <client>/<play>     open (or re-open) a play's tab
-  gw herdr inbox|gates|idea|client  the popups behind the plugin's actions (terminal only; elsewhere use
-                                    gw answer, gw approve, gw idea)
-  gw herdr view                     internal: the plugin's startup hook (installs the Factory view, reopens play tabs)
+Clay
+  gw clay [--client <id>] <args...>
+      the guarded Clay CLI
+      (stage permissions, workspace check, ledger); --client (or GW_CLIENT)
+      picks the client when the factory has several
+  gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>]
+        [--confirm]
+      manage the play's own unpublished draft
+      delete requires --confirm. Replace --rows/--trigger with --approve
+      <aar_id> to approve a pending Clay request (a held test run is approved
+      here, never by Verify; it is priced against maxCreditsPerPlay)
+  gw action <client>/<play> --confirm [--acknowledge-unowned <id>]
+        -- <clay command and arguments>
+      run a gated Clay action as a person
+      a supported action, in the play's pinned workspace, on resources that play
+      owns (--acknowledge-unowned <id> for an id no play owns); new signals
+      start paused and new schedules are paused right after creation. The action
+      is recorded in your name
+  gw retire <client>/<play> [--confirm]
+      retire a play's Clay resources
+      Previews owned resources. After unpublishing in Clay, confirm to archive
+      audiences and hide private fields; shared fields stay in use
+
+Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
+a live Claude Code pane)
+  gw herdr setup
+      check Herdr, link the plugin, install the view
+      (the Greenware plugin and the Factory view)
+  gw herdr open <client>/<play>
+      open (or re-open) a play's tab
+  gw herdr inbox|gates|idea|client
+      the popups behind the plugin's actions
+      (terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr view
+      internal: the plugin's startup hook
+      (installs the Factory view, reopens play tabs)
   gw herdr open-pane <idea|inbox|gates|board|client>
-                                    internal: the plugin's actions open their pane with it
-  gw herdr doctor                   what Greenware sees in Herdr
+      internal: the plugin's actions open panes with it
+  gw herdr doctor
+      what Greenware sees in Herdr
 
---detach (idea, run <play>, answer, approve, reject, accept, reopen, retry): make the change, start
-  gw run <client>/<play> in the background (log: .greenware/logs/<client>--<play>.log) and return; then
-  gw wait <client>/<play>. --json: one line of JSON on stdout (gw logs: one per event), progress on stderr;
-  an error is {"ok":false,"error":{"code","message"}} with the same exit code.
+Maintenance
+  gw doctor [--fix]
+      check Bun, Claude Code, Clay, Herdr and the factory
+      (the pinned Clay CLI and the clients' Clay logins too)
+  gw models [--json]
+      the model and effort each agent runs with
+      and which factory.yaml key set it
+  gw update [vX.Y.Z]
+      update this gw to the newest release
+      (or a clean checkout to origin/main; alias: gw upgrade)
+  gw update --check [--json]
+      is a newer release out? (installs nothing; same as gw version --check)
+  gw upgrade [vX.Y.Z]
+      same as gw update
+  gw version [--check] [--json]
+      this gw's version and which copy it is
+      --check also asks GitHub for the newest release
+  gw --version|-V
+      just the version number
+  gw help [<command>|all]
+      one command's usage (also: gw <command> --help)
+      all: the full reference, with exit codes and environment
 
-Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at questions or a gate, done) ·
-  1 failed or refused · 2 usage error · 3 the play is blocked, manual or its run was interrupted ·
-  4 busy: another process is running the play · 124 gw wait timed out (the run is still going).
+--detach (idea, run <play>, answer, approve, reject, accept, reopen, retry):
+  make the change, start gw run <client>/<play> in the background (log:
+  .greenware/logs/<client>--<play>.log) and return; then gw wait
+  <client>/<play>. --json: one line of JSON on stdout (gw logs: one per
+  event), progress on stderr; an error is {"ok":false,"error":{"code",
+  "message"}} with the same exit code.
+
+Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at
+  questions or a gate, done) · 1 failed or refused · 2 usage error · 3 the
+  play is blocked, manual or its run was interrupted · 4 busy: another process
+  is running the play · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
-  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made in stage agents, pipes or --json).
+  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
+  in stage agents, pipes or --json).
 `;
 
 const RUNNERS = ["headless", "herdr", "scripted"] as const satisfies readonly FactoryConfig["runner"][];
@@ -277,52 +393,80 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     io.emit(showJson(f, play));
     return 0;
   }
+  // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
+  const width = termWidth();
   const say = io.print;
+  const block = (text: string, indent = "  ") => wrap(text, width, indent).join("\n");
   const run = inspectRun(f, play);
-  say(playLine(play));
+  const next = nextStep(f, play, run);
+  say(bold(showHeadline(play, width)));
+  say("");
+  const priced = creditEstimate(f, play);
+  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
+  say(
+    fields(
+      [
+        ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
+        ["idea", play.idea],
+        ["blueprint", play.blueprint ?? "(none yet)"],
+        ["credits", `${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
+        ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
+        ["folder", playDir(f, ref)],
+        ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"],
+      ],
+      width,
+    ),
+  );
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
-  if (creditWarning && !play.statusMessage?.includes(creditWarning)) say(creditWarning);
-  for (const l of runLines(play, run)) say(l);
-  say(`idea: ${play.idea}`);
-  say(`blueprint: ${play.blueprint ?? "(none yet)"}`);
-  say(`folder: ${playDir(f, ref)}`);
+  if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
   const reading = loadReading(f, ref);
-  if (reading) say(`reading:\n${readingLines(reading).map((l) => `  ${l}`).join("\n")}`);
-  say(`artifacts: ${ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"}`);
+  if (reading) {
+    const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+    say(`\n${bold("reading:")}\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+  }
   const open = openQuestions(loadQuestions(f, ref));
-  if (open.length) say(`open questions: ${open.map((q) => q.id).join(", ")}`);
+  if (open.length) say(`\n${yellow(`open questions: ${open.map((q) => q.id).join(", ")}`)}  ${dim(`(gw questions ${refString(ref)})`)}`);
   const assumed = assumedAnswers(loadQuestions(f, ref));
   const change = changeAssumed(play);
   if (assumed.length && change) {
-    say("assumed answers (defaults and the agent's own answers; you typed none of these):");
-    for (const x of assumed) say(`  ${assumedLine(x)}`);
-    say(`  change one: ${change}`);
+    say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
+    for (const x of assumed) say(block(assumedLine(x), "  "));
+    say(dim(`  change one: ${change}`));
   }
   if (play.stage === "gate_a") {
-    say(`gate A approved: ${isGateApproved(f, ref, "A")}`);
-    for (const l of gateReviewLines(f, play, "A")) say(l.text);
+    say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
+    for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
-    if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
-    if (pending.unreadable) say(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`);
-    for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
+    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  ")).join("\n")}`);
+    if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
+    for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, "  "));
     const cuts = loadCutCounts(playDir(f, ref));
-    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => `  ${cutLine(c)}`).join("\n")}`);
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
   }
-  for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
+  const stopped = stoppedOn(f, play);
+  if (stopped.length) say("");
+  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}`, ""));
   if (play.stage === "gate_b") {
-    say(`gate B approved: ${isGateApproved(f, ref, "B")}`);
-    for (const l of gateReviewLines(f, play, "B")) say(l.text);
+    say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
+    for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   }
+  // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
+  const detail: string[] = [];
+  // The credit warning already printed above; the rest of the engine's message is here whole.
+  const message = (play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "").replace(/\s*·\s*$/, "").trim();
+  if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
-    say(`last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
-    for (const e of last.errors) say(`  error: ${e}`);
+    detail.push(`  last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
+    for (const e of last.errors) detail.push(...wrap(`error: ${e}`, width, "    "));
   }
-  const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
-  say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`);
-  for (const l of nextLines(f, play, nextStep(f, play, run))) say(l);
+  if (next.reason) detail.push(...wrap(`why this next step: ${next.reason}`, width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(`or: ${forPerson(a.command)} (${a.reason})`, width, "  "));
+  if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
+  if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
+  const step = humanNext(play, next, "show");
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
 }
 
@@ -348,8 +492,9 @@ function makeIo(argv: string[]): Io {
 async function main(argv: string[], io: Io): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    if (cmd === "help" && rest.length) return printCommandHelp(rest);
-    console.log(HELP);
+    if (cmd === "help" && rest.length === 1 && rest[0] === "all") console.log(HELP.trimEnd());
+    else if (cmd === "help" && rest.length) return printCommandHelp(rest);
+    else console.log(helpOverview(HELP));
     return 0;
   }
   // `gw <command> --help`; `gw clay --help` is the Clay CLI's own help. Words after `--` are arguments, not flags.
@@ -441,8 +586,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       return findFactoryRoot() && factoryOnboarded(loadFactory()) ? 0 : 1;
     }
     if (!process.stdin.isTTY) {
-      console.log("gw start asks you a few questions, so run it in a terminal. The same steps by hand:");
-      console.log("  gw demo · gw init ~/factory · gw client add <id> --domain <company.com> · gw client login <id> · gw client research <id> · gw client standards <id> --accept · gw idea <id> \"<ask>\"");
+      const { dim, nextLine } = await import("./format.ts");
+      console.log("gw start asks you a few questions, so it needs a terminal.");
+      console.log(dim("The same steps by hand:"));
+      for (const step of ["gw demo", "gw init ~/factory", "gw client add <id> --domain <company.com>", "gw client login <id>", "gw client research <id>", "gw client standards <id> --accept", 'gw idea <id> "<ask>"']) console.log(`  ${step}`);
+      console.log(nextLine("gw start", "in your own terminal"));
       return 0;
     }
     const { runStart } = await import("./start.ts");
@@ -451,8 +599,9 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "demo") {
     const { runDemo } = await import("./demo.ts");
     await runDemo();
-    console.log("\nTry it yourself, one command at a time, still on the twin: https://docs.greenware.sh/install#step-by-step-in-twin-mode");
-    console.log("Ready for a real client? gw start");
+    const { dim, nextLine } = await import("./format.ts");
+    console.log(`\n${dim("Try it yourself, one command at a time, still on the twin: https://docs.greenware.sh/install#step-by-step-in-twin-mode")}`);
+    console.log(nextLine("gw start", "set up your own factory and first client"));
     return 0;
   }
   if (cmd === "update" || cmd === "upgrade" || cmd === "version") {
@@ -481,20 +630,23 @@ async function main(argv: string[], io: Io): Promise<number> {
     const root = resolve(p.positional[0] ?? process.env.GW_HOME ?? process.cwd());
     const remembered = rememberedFactory();
     // `gw init <existing factory> --remember`: switch the remembered factory without re-initializing.
+    const { dim, green, nextLine } = await import("./format.ts");
     if (p.bool("remember") && existsSync(join(root, "factory.yaml")) && runner === undefined && clay === undefined) {
       rememberFactory(root);
-      console.log(`gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(`${green("✓")} gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(nextLine("gw status"));
       return 0;
     }
     mkdirSync(root, { recursive: true });
     const f = initFactory(root, { runner: runner as FactoryConfig["runner"] | undefined, clay: clay as FactoryConfig["clay"] | undefined });
-    console.log(`Initialized a Greenware factory in ${f.root} (runner=${f.config.runner}, clay=${f.config.clay})`);
+    console.log(`${green("✓")} Created a factory in ${f.root}`);
+    console.log(dim(`  runner=${f.config.runner} · clay=${f.config.clay}`));
     // Never silently replace the factory a person already works in (a test or a second factory would hijack it).
     if (!remembered || remembered === f.root || p.bool("remember")) {
       rememberFactory(f.root);
-      console.log("gw now uses it from any folder.");
+      console.log(dim("  gw now uses it from any folder."));
     } else {
-      console.log(`Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
+      console.log(`  Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
     }
     // Herdr stage panes stop at Claude Code's folder-trust prompt in a folder nobody trusted: ask now, while a person is here.
     const { offerPaneTrust } = await import("../runner/claude-trust.ts");
@@ -507,7 +659,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         r.close();
       }
     } else await offerPaneTrust(f.root, f.config.runner, null, console.log);
-    console.log("Next: gw client add <id> --domain <company.com>   (or run `gw start` for a guided setup)");
+    console.log(nextLine("gw client add <id> --domain <company.com>", "or gw start for a guided setup"));
     return 0;
   }
 
@@ -523,7 +675,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
       const notOnboarded = readinessWarning(f, client);
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines: [`Created ${refString(play)}`, ...(notOnboarded ? [notOnboarded] : [])] });
+      const { dim, green, termWidth, truncate, yellow } = await import("./format.ts");
+      const { clientReadiness } = await import("../core/readiness.ts");
+      // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
+      const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
+      const warn = [
+        yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
+        dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
+        dim(`  gw client status ${client} lists what to do`),
+      ];
+      const lines = [`${green("✓")} Created ${refString(play)}`, ...(notOnboarded ? warn : [])];
+      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines });
     }
     case "run": {
       const detach = p.bool("detach");
@@ -583,8 +745,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit(allAgentSettings(f));
         return 0;
       }
-      const { renderAgentSettings } = await import("../core/agents.ts");
-      console.log(renderAgentSettings(f));
+      const { allAgentSettings } = await import("../core/agents.ts");
+      const { dim, table } = await import("./format.ts");
+      const all = allAgentSettings(f);
+      // Where a setting came from is secondary: "default" says nothing was set, anything else names the factory.yaml key.
+      const from = (source: string) => dim(source === "default" ? "default" : source.replace(/ \(tier\)$/, ""));
+      console.log(`The model and effort each of the ${all.length} agents runs with, and where it's set.`);
+      console.log("");
+      console.log(table(["AGENT", "TIER", "MODEL", "FROM", "EFFORT", "FROM"], all.map((a) => [a.agent, a.tier, a.model.value, from(a.model.source), a.effort.value, from(a.effort.source)]), { flex: 5 }));
+      console.log("");
+      console.log(dim("Change one in factory.yaml: models.<agent|tier>, agents.effort.<agent|tier>"));
       return 0;
     }
     case "blueprints": {
@@ -596,13 +766,21 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set.map((b) => ({ ...b, uses: uses.get(b.id) ?? 0 })) });
         return 0;
       }
-      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${uses.get(b.id) ?? 0} play${uses.get(b.id) === 1 ? "" : "s"}`, b.title] as const);
-      const w0 = Math.max(0, ...rows.map((r) => r[0].length));
-      const w1 = Math.max(0, ...rows.map((r) => r[1].length));
-      const w2 = Math.max(0, ...rows.map((r) => r[2].length));
-      for (const [id, source, count, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${count.padEnd(w2)}  ${title}`);
-      if (!set.length) console.log("No blueprints.");
-      console.log(`\nAdd your own: ${factoryBlueprintsDir(f.root)}/<id>/blueprint.md (gw update never touches it).`);
+      const { dim, nextLine, table } = await import("./format.ts");
+      if (!set.length) {
+        console.log("No blueprints: Decompose has nothing to match a play against.");
+        console.log(nextLine(`mkdir -p ${factoryBlueprintsDir(f.root)}/<id>`, "then write its blueprint.md"));
+        return 0;
+      }
+      const own = set.filter((b) => b.source !== "package").length;
+      const count = (id: string) => uses.get(id) ?? 0;
+      console.log(`${set.length} blueprints Decompose can match (${set.length - own} shipped, ${own} your own)`);
+      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${count(b.id)} play${count(b.id) === 1 ? "" : "s"}`, b.title]);
+      console.log(table(["id", "source", "used by", "title"], rows));
+      console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
+      const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
+      if (count(most.id)) console.log(nextLine(`gw blueprint show ${most.id}`, "the plays that used it"));
+      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
       return 0;
     }
     case "blueprint": {
@@ -620,18 +798,28 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (!blueprint && !plays.length) {
         const known = resolveBlueprints(f.root).map((b) => b.id);
         const s = closest(id, known);
-        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} Known: ${known.join(", ") || "none"} (gw blueprints).`);
+        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} See \`gw blueprints\`.`);
       }
       if (io.json) {
         io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir) }, plays });
         return 0;
       }
+      const { dim, nextLine, table, termWidth, truncate } = await import("./format.ts");
       console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
-      if (!plays.length) console.log("No play has used it yet.");
-      for (const u of plays) {
-        console.log(`  ${usageLine(u)}`);
-        if (u.deviation) console.log(`    plan: ${u.deviation}`);
+      if (!plays.length) {
+        console.log("No play has used it yet.");
+        const client = listClients(f)[0] ?? "<client>";
+        console.log(nextLine(`gw idea ${client} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+        return 0;
       }
+      // One row per play (the owner's usageLine, in columns); the plan's declared deviations under it, dimmed.
+      const lines = table(["play", "version", "outcome", "updated"], plays.map((u) => usageLine(u).split("  "))).split("\n");
+      console.log(lines[0]);
+      plays.forEach((u, i) => {
+        console.log(lines[i + 1]);
+        if (u.deviation) console.log(dim(`  plan: ${truncate(u.deviation, termWidth() - 8)}`));
+      });
+      console.log(nextLine(`gw show ${plays[0]!.play}`));
       return 0;
     }
     case "status": {
@@ -641,7 +829,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
           const plays = listPlays(f, client);
-          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderBoard(plays) : "No plays yet."}\n\n\x1b[2mrefreshing every 2s · ctrl+c to close\x1b[0m\n`);
+          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderStatus(f, plays) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
           await Bun.sleep(2000);
         }
       }
@@ -652,7 +840,13 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of unverified) console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
       else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
-      else console.log(plays.length ? renderBoard(plays) : "No plays yet. Try: gw idea <client> \"<raw idea>\"");
+      else if (plays.length) console.log(renderStatus(f, plays));
+      else {
+        // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
+        const clients = client !== undefined ? [client] : listClients(f);
+        console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
+        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`, "starts a play from an idea") : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
+      }
       return problems.length || unverified.length ? 1 : 0;
     }
     case "show":
@@ -670,25 +864,39 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit(questionsJson(f, play));
         return 0;
       }
+      // OUTPUT-STYLE: how many wait on you first, then the reading and each question (wrapped), then next:.
+      const width = termWidth();
       const q = loadQuestions(f, ref);
+      const r = refString(ref);
       if (!q) {
-        io.print("No questions yet.");
-        for (const l of nextLines(f, play, nextStep(f, play))) io.print(l);
+        io.print(`No questions yet for ${r}.`);
+        const step = humanNext(play, nextStep(f, play));
+        if (step) io.print(fittedNext(step, width));
         return 0;
       }
+      const open = openQuestions(q);
+      io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
       const reading = loadReading(f, ref);
       if (reading) {
-        io.print(`How the agent read your idea:\n${readingLines(reading).map((l) => `  ${l}`).join("\n")}`);
-        io.print(`  wrong? gw answer ${refString(ref)} reading "what it should be"\n`);
+        const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+        io.print(`\nHow the agent read your idea:\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+        io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
       }
       for (const x of q.questions) {
-        io.print(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
-        io.print(`    why:     ${x.why}`);
-        io.print(`    default: ${x.default}`);
-        if (x.answer) io.print(`    answer:  ${x.answer}${x.standing ? "  (standing)" : ""}`);
-        for (const h of x.history ?? []) io.print(`    replaced: ${h.answer} (${h.answeredBy})`);
+        const head = `${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`;
+        io.print("");
+        io.print(wrap(head, width - 4, "").map((l, i) => (i === 0 && x.status === "open" ? yellow(l) : i === 0 ? l : `    ${l}`)).join("\n"));
+        io.print(fields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
+        for (const h of x.history ?? []) io.print(dim(wrap(`replaced: ${h.answer} (${h.answeredBy})`, width, "    ").join("\n")));
       }
-      for (const l of nextLines(f, play, nextStep(f, play))) io.print(l);
+      io.print("");
+      if (open.length) {
+        io.print(dim(`  or take every default: gw answer ${r} --defaults`));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? `then ${open.slice(1).map((x) => x.id).join(", ")}` : undefined }, width));
+      } else {
+        const step = humanNext(play, nextStep(f, play));
+        if (step) io.print(fittedNext(step, width));
+      }
       return 0;
     }
     case "answer": {
@@ -696,32 +904,40 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
+      const name = refString(ref);
       let recorded: string[] = [];
       let said: string;
-      if (p.bool("defaults")) {
-        if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
-        if (p.positional.length > 1) {
-          throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+      let then: string | null = null;
+      try {
+        if (p.bool("defaults")) {
+          if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
+          if (p.positional.length > 1) {
+            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+          }
+          recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
+          acceptAllDefaults(f, ref);
+          said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
+        } else if (p.positional[1]?.toLowerCase() === "reading") {
+          const { correctReading } = await import("../core/gates.ts");
+          correctReading(f, ref, need(p.text() || undefined, "the correction"));
+          said = done(`Recorded your correction of how the agent read ${name}`);
+          then = "Decompose reads the idea again with it.";
+        } else {
+          const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
+          const text = p.text();
+          const byDefault = takesDefault(text);
+          if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
+          recorded = [id];
+          said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
-        recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-        acceptAllDefaults(f, ref);
-        said = recorded.length ? `Took the defaults for ${recorded.join(", ")}.` : "No open questions.";
-      } else if (p.positional[1]?.toLowerCase() === "reading") {
-        const { correctReading } = await import("../core/gates.ts");
-        correctReading(f, ref, need(p.text() || undefined, "the correction"));
-        said = "Recorded your correction of the reading; Decompose reads the idea again with it.";
-      } else {
-        const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
-        const text = p.text();
-        const byDefault = takesDefault(text);
-        if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-        answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
-        recorded = [id];
-        said = `Recorded ${id}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: Gate B records it as client precedent)" : ""}.`;
+      } catch (e) {
+        return refused(f, io, ref, e);
       }
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
-      const line = `${said} ${open.length ? `Still open: ${open.join(", ")}` : "All questions answered."}`;
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open } }, { ...go, lines: [line] });
+      if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
+      const lines = then ? [said, then] : [said];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
@@ -746,23 +962,38 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
-      decideGate(f, ref, {
-        gate: gateArg(p.str("gate")),
-        decision: cmd === "approve" ? "approved" : "rejected",
-        comment: p.str("comment"),
-        waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
-        approveReplan: cmd === "reject" && p.bool("approve"),
-        to: cmd === "reject" ? p.str("to") : undefined,
-        rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
-        waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
-        acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
-        acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
-        ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
-        allowTables: cmd === "approve" ? p.list("allow-table") : [],
-        maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
-      });
-      if (asked && !io.json) for (const line of answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage)) io.print(line);
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0 }, go);
+      const gate = gateArg(p.str("gate"));
+      try {
+        decideGate(f, ref, {
+          gate,
+          decision: cmd === "approve" ? "approved" : "rejected",
+          comment: p.str("comment"),
+          waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
+          approveReplan: cmd === "reject" && p.bool("approve"),
+          to: cmd === "reject" ? p.str("to") : undefined,
+          rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
+          waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
+          acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
+          acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
+          ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
+          allowTables: cmd === "approve" ? p.list("allow-table") : [],
+          maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
+        });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const name = refString(ref);
+      let said: string;
+      if (cmd === "approve") {
+        const cost = gate === "A" ? creditEstimate(f, ref) : null;
+        const credits = cost?.total != null ? ` (cost ${cost.atLeast ? "at least " : "~"}${cost.total} credits a run)` : "";
+        said = done(`Approved Gate ${gate} for ${name}${credits}`);
+      } else {
+        const to = p.str("to") ?? (gate === "A" ? "plan" : "build");
+        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(to as StageId).title} with your comment`);
+      }
+      const changes = asked ? answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage) : [];
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...changes] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -771,11 +1002,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const { acceptFindings } = await import("../core/engine.ts");
       const fix = p.str("fix");
-      acceptFindings(f, ref, {
-        comment: need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"'),
-        fix: fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? "all" : fix.split(","),
-      });
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0 }, go);
+      const comment = need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"');
+      const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
+      try {
+        acceptFindings(f, ref, { comment, fix: fixes });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const said = fixes === undefined ? done(`Accepted the findings on ${refString(ref)}`) : done(`Recorded your ruling on ${refString(ref)}: Build fixes ${fixes === "all" ? "every finding" : fixes.map((x) => x.trim().toUpperCase()).join(", ")}`);
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -783,8 +1018,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const { reopenGate } = await import("../core/gates.ts");
-      reopenGate(f, ref, { gate: gateArg(p.str("gate")), comment: need(p.str("comment"), '--comment "<rulings>"'), approve: p.bool("approve") });
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0 }, go);
+      const gate = gateArg(p.str("gate"));
+      const comment = need(p.str("comment"), '--comment "<rulings>"');
+      try {
+        reopenGate(f, ref, { gate, comment, approve: p.bool("approve") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -793,15 +1035,28 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
       const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
-      if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
-      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0 }, { detach: p.bool("detach"), herdrOpen: true });
+      try {
+        if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const what = before.status === "stopped" && !from ? "Resumed" : "Retrying";
+      const said = done(`${what} ${refString(ref)}${from ? ` from ${stageDef(from).title}` : before.status === "stopped" ? "" : ` at ${stageDef(loadPlay(f, ref).stage).title}`}${p.bool("fresh-budget") ? " with a fresh loop budget" : ""}`);
+      return carryOn(f, io, { command: "retry", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
     }
     case "stop": {
       const ref = refArg(need(p.positional[0], "play"), f);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const play = stopPlay(f, ref, { comment: need(p.str("comment"), '--comment "<why>"'), force: p.bool("force") });
-      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0 }));
+      const comment = need(p.str("comment"), '--comment "<why>"');
+      let play: PlayState;
+      try {
+        play = stopPlay(f, ref, { comment, force: p.bool("force") });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      if (!io.json) io.print(stoppedLine(play));
+      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
     }
     case "board": {
       if (p.bool("plain") || !process.stdout.isTTY) {
@@ -838,10 +1093,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const n = p.int("n") ?? 40;
       const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e));
       // --json is JSONL: one whole event per line, long fields capped rather than the line cut.
-      for (const e of events.slice(-n)) {
-        if (io.json) io.emit(logEventJson(e));
-        else io.print(logEventLine(e));
+      if (io.json) {
+        for (const e of events.slice(-n)) io.emit(logEventJson(e));
+        return 0;
       }
+      // Text: a line per event fitted to the terminal; an error's full text wraps under it.
+      // --errors with none prints nothing (like grep), so `gw logs <ref> --errors` stays scriptable.
+      if (!events.length && !p.bool("errors")) io.print(`Nothing in ${refString(ref)}'s log yet.`);
+      for (const e of events.slice(-n)) for (const l of logEventLines(e)) io.print(l);
       return 0;
     }
     default:
@@ -857,6 +1116,14 @@ function yesNeedsTerminal(command: string): string {
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io): Promise<number> {
   const sub = p.command.slice("client ".length);
   const id = p.positional[0];
+  const { dim, green, nextCommand, playStatusWord, red, table, termWidth, wrap, wrapCommand, yellow } = await import("./format.ts");
+  const { relative } = await import("node:path");
+  /** A file under the factory, relative to where the person is when that's shorter. */
+  const shortPath = (path: string) => (relative(process.cwd(), path).startsWith("..") ? path : relative(process.cwd(), path));
+  /** A step for a person to read: factory paths in it shortened the same way (--json keeps them absolute). */
+  const forPerson = (step: string) => step.replace(new RegExp(`${f.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\S+`, "g"), shortPath);
+  /** Secondary prose, dimmed and wrapped to the terminal. */
+  const note = (text: string) => console.log(dim(wrapHanging(text, termWidth()).join("\n")));
   if (sub === "add") {
     const c = addClient(f, {
       id: clientIdArg(need(id, "client id")),
@@ -865,26 +1132,53 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       clayWorkspaceId: p.str("workspace-id") ?? null,
       clayConfigHome: p.str("clay-config-home"),
     });
-    console.log(`Added client ${c.id}.`);
-    console.log(c.clayWorkspaceId ? `Next: gw client research ${c.id}${c.domain ? "" : " --domain <company.com>"}` : `Next: gw client login ${c.id}   (signs in to its Clay workspace and pins it)`);
+    console.log(`${green("✓")} Added client ${c.id}.`);
+    console.log(c.clayWorkspaceId ? nextCommand(`gw client research ${c.id}${c.domain ? "" : " --domain <company.com>"}`) : nextCommand(`gw client login ${c.id}`, "signs in to its Clay workspace and pins it"));
     return 0;
   }
   if (sub === "list") {
-    const clients = listClients(f);
+    const { clientReadiness } = await import("../core/readiness.ts");
+    const { PlayStatus } = await import("../core/schemas.ts");
+    // One row per client: who it is, where it runs, whether it's onboarded (or its next onboarding step), and its plays.
+    const rows = listClients(f).map((c) => {
+      const cfg = loadClient(f, c);
+      const r = clientReadiness(f, c);
+      const plays: Record<string, number> = {};
+      for (const pl of listPlays(f, c)) plays[pl.status] = (plays[pl.status] ?? 0) + 1;
+      const next = r.ready ? null : (r.items.find((i) => i.required && i.state !== "done" && i.next)?.next ?? `gw client status ${c}`);
+      return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null, ready: r.ready, next, plays };
+    });
     if (io.json) {
-      io.emit(
-        clients.map((c) => {
-          const cfg = loadClient(f, c);
-          return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null };
-        }),
-      );
+      io.emit(rows);
       return 0;
     }
-    if (!clients.length) console.log("No clients yet. Add one: gw client add <id> --domain <company.com>");
-    for (const c of clients) {
-      const cfg = loadClient(f, c);
-      console.log(`${c}\tworkspace=${cfg.clayWorkspaceId ?? "(unpinned)"}`);
+    if (!rows.length) {
+      console.log("No clients yet.");
+      console.log(nextCommand("gw client add <id> --domain <company.com>", "or gw start"));
+      return 0;
     }
+    const onboarding = rows.filter((r) => !r.ready);
+    const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+    console.log(
+      onboarding.length
+        ? `${count(rows.length, "client")}: ${rows.length - onboarding.length} ready for plays, ${onboarding.length} still onboarding`
+        : `${count(rows.length, "client")}, all ready for plays`,
+    );
+    console.log("");
+    const cells = rows.map((r) => [
+      r.id,
+      r.name === r.id ? (r.domain ?? "") : `${r.name}${r.domain ? ` (${r.domain})` : ""}`,
+      r.workspaceId ? `${r.workspaceName ? `${r.workspaceName} · ` : ""}${dim(r.workspaceId)}` : red("not pinned"),
+      r.ready ? green("ready") : yellow("onboarding"),
+      PlayStatus.options.filter((st) => r.plays[st]).map((st) => `${r.plays[st]} ${playStatusWord(st)}`).join(", ") || dim("none"),
+    ]);
+    console.log(table(["CLIENT", "NAME", "CLAY WORKSPACE", "STATUS", "PLAYS"], cells, { flex: 1 }));
+    console.log("");
+    if (onboarding.length) {
+      console.log(dim(`A client's full onboarding checklist: gw client status ${onboarding[0]!.id}`));
+      for (const r of onboarding) console.log(nextCommand(forPerson(r.next!)));
+    }
+    else console.log(nextCommand(`gw idea ${rows.length === 1 ? rows[0]!.id : "<client>"} "<the ask>"`));
     return 0;
   }
   // Every other subcommand acts on an existing client: an unknown id fails here, before anything prints.
@@ -892,12 +1186,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   loadClient(f, cid);
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
-    console.log(`${client.id} → workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}`);
+    console.log(`${green("✓")} ${client.id} → Clay workspace ${workspace.name ? `${workspace.name} · ` : ""}${workspace.id}`);
     return 0;
   }
   if (sub === "research") {
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
-    console.log(`Next: gw client status ${cid}   (accept the proposed standards, then start a play)`);
+    console.log(nextCommand(`gw client status ${cid}`, "accept the proposed standards, then start a play"));
     return 0;
   }
   if (sub === "login") {
@@ -909,7 +1203,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     } finally {
       asker?.close();
     }
-    console.log(`Next: gw client research ${cid}`);
+    console.log(nextCommand(`gw client research ${cid}`));
     return 0;
   }
   if (sub === "status") {
@@ -935,12 +1229,24 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       });
       return 0;
     }
-    const mark = { done: "✓", pending: "~", missing: "✗" } as const;
-    for (const i of r.items) {
-      console.log(`${mark[i.state]} ${i.title}${i.required ? "" : " (optional)"}: ${i.detail}`);
-      if (i.next) console.log(`    next: ${i.next}`);
+    const left = r.items.filter((i) => i.required && i.state !== "done");
+    console.log(r.ready ? `${green("✓")} ${cid} is ready for plays.` : `${cid} isn't ready for plays yet: ${left.length} required ${left.length === 1 ? "step" : "steps"} left.`);
+    const mark = { done: green("✓"), pending: yellow("~"), missing: red("✗") } as const;
+    const shown = new Set<string>(first?.next ? [first.next] : []);
+    for (const required of [true, false]) {
+      const items = r.items.filter((i) => i.required === required);
+      const lines = table(["", required ? "REQUIRED" : "OPTIONAL", ""], items.map((i) => [mark[i.state], i.label, i.detail])).split("\n");
+      console.log("");
+      console.log(lines[0]);
+      items.forEach((i, n) => {
+        console.log(lines[n + 1]);
+        // The command under each unfinished step, once: several steps often share one (gw client research).
+        if (i.next && i.state !== "done" && !shown.has(i.next)) for (const [k, l] of wrapCommand(forPerson(i.next), termWidth() - 5, "  ").entries()) console.log(dim(`${k ? "     " : "   → "}${l}`));
+        if (i.next) shown.add(i.next);
+      });
     }
-    console.log(r.ready ? `\n${cid} is ready for plays: gw idea ${cid} "<raw ask>"` : `\n${cid} is not ready yet: finish the ✗/~ items marked required.`);
+    console.log("");
+    console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
     return 0;
   }
   if (sub === "refresh") {
@@ -966,20 +1272,36 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       implementation: p.str("impl"),
       golden: golden.length ? golden : undefined,
     });
-    console.log(`${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
+    console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     return 0;
   }
   if (sub === "standards") {
     const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
+    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[] }>) =>
+      table(["STANDARD", "VER", "RULE", "GOLDEN"], all.map((x) => [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none")]), { flex: 2 });
+    const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid);
-      for (const s of adopted) console.log(`${s.key} v${s.version}\t${s.rule}`);
-      console.log(`Adopted ${adopted.length} standards. Add golden records with: gw client standard ${cid} <key> --rule "…" --golden "companies:<id>=<expected>"`);
+      console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
+      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>"), "add golden test records"));
       return 0;
     }
     const all = loadStandards(f, cid);
-    if (!all.length) console.log("No standards yet. Add one: gw client standard <id> <key> --rule \"...\" [--impl \"...\"] [--golden \"companies:123=excluded as customer\"]");
-    for (const s of all) console.log(`${s.key} v${s.version}\t${s.rule}${s.golden.length ? `\t(${s.golden.length} golden)` : ""}`);
+    if (!all.length) {
+      console.log(`${cid} has no standards yet.`);
+      note(`Onboarding proposes them (gw client research ${cid}); or set one yourself:`);
+      console.log(nextCommand(`gw client standard ${cid} customer.definition --rule "…"`));
+      return 0;
+    }
+    console.log(`${cid} has ${all.length} ${all.length === 1 ? "standard" : "standards"}; every plan must map each one.`);
+    console.log(`\n${standardsTable(all)}\n`);
+    note(`Full rules and implementations: ${shortPath(join(f.root, "clients", cid, "standards.md"))}`);
+    const { CORE_STANDARDS } = await import("../core/readiness.ts");
+    const missing = CORE_STANDARDS.find((k) => !all.some((x) => x.key === k));
+    const bare = all.find((x) => !x.golden.length);
+    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`, "a core standard"));
+    else if (bare) console.log(nextCommand(golden(bare.key), "add golden test records"));
     return 0;
   }
   if (sub === "decide") {
@@ -991,24 +1313,53 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "decisions") {
     const { currentDecisions } = await import("../core/decisions.ts");
     const all = currentDecisions(f, cid);
-    if (!all.length) console.log("No decisions yet. Record one: gw client decide <id> <key> \"<value>\"");
-    for (const d of all) console.log(`${d.key}\t${d.value}${d.note ? `\t(${d.note})` : ""}\t${d.by} ${d.at.slice(0, 10)}`);
+    if (!all.length) {
+      console.log(`${cid} has no decisions yet.`);
+      console.log(nextCommand(`gw client decide ${cid} outreach.sequencer "<tool>"`));
+      return 0;
+    }
+    console.log(`${cid} has ${all.length} ${all.length === 1 ? "decision" : "decisions"}; every stage reads them from decisions.md.`);
+    console.log("");
+    console.log(table(["DECISION", "VALUE", "BY", "ON"], all.map((d) => [d.key, d.note ? `${d.value} (${d.note})` : d.value, dim(d.by), dim(d.at.slice(0, 10))]), { flex: 1 }));
+    console.log("");
+    note(`Full text: ${shortPath(join(f.root, "clients", cid, "decisions.md"))}`);
+    note(`Change one: gw client decide ${cid} <key> "<value>"`);
     return 0;
   }
   if (sub === "precedent") {
     const { forgetPrecedent, isPlayScopedEntry, readAnswers } = await import("../core/requirements.ts");
-    for (const key of p.list("forget")) console.log(`Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
+    for (const key of p.list("forget")) console.log(`${green("✓")} Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
     const { answers, skipped } = readAnswers(f, cid);
     if (io.json) {
       io.emit({ client: cid, precedent: answers.map((a) => ({ ...a, playScoped: isPlayScopedEntry(a) })), skipped });
       return 0;
     }
-    if (!answers.length) console.log(`No precedent yet. It is recorded when a play's Gate B is approved: its verified client-level requirements, and the answers marked standing (gw answer <play> <Qn> "…" --standing).`);
-    for (const a of answers) console.log(`${a.key}\t${a.answer}\t(${a.source}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? "  [play-scoped]" : ""}`);
+    if (p.list("forget").length && !answers.length) return 0;
+    if (!answers.length) {
+      console.log(`${cid} has no precedent yet.`);
+      note("It's recorded when a play's Gate B is approved: its verified client-level requirements, and answers marked standing.");
+      console.log(nextCommand(`gw status ${cid}`, "its plays"));
+      return 0;
+    }
     const legacy = answers.filter(isPlayScopedEntry);
-    if (legacy.length) console.log(`\n${legacy.length} play-scoped ${legacy.length === 1 ? "entry was" : "entries were"} recorded before precedent was limited to client-level facts: ${legacy.map((a) => a.key).join(", ")}. Greenware keeps them and marks them in answers.md; remove one that isn't a client default with --forget <key>.`);
-    for (const l of skipped) console.log(`skipped unreadable line ${l}`);
-    if (answers.length) console.log(`Forget one: gw client precedent ${cid} --forget <key>`);
+    console.log(`${cid} has ${answers.length} precedent ${answers.length === 1 ? "entry" : "entries"}${legacy.length ? ` (${legacy.length} play-scoped)` : ""}: the client's defaults for Clarify.`);
+    console.log("");
+    console.log(
+      table(
+        ["KEY", "ANSWER", "FROM PLAY", ""],
+        answers.map((a) => [a.key, a.answer, dim(a.play), isPlayScopedEntry(a) ? yellow("[play-scoped]") : ""]),
+        { flex: 1 },
+      ),
+    );
+    for (const l of skipped) console.log(red(`skipped unreadable line ${l}`));
+    console.log("");
+    if (legacy.length) {
+      note(`[play-scoped] entries were recorded for one play, before precedent was limited to client facts. Forget each one that isn't a client default (--forget <key>).`);
+      console.log(nextCommand(`gw client precedent ${cid} --forget ${legacy[0]!.key}`));
+    } else {
+      note(`Sources and evidence: ${shortPath(join(f.root, "clients", cid, "answers.md"))}`);
+      note(`Forget one: gw client precedent ${cid} --forget <key>`);
+    }
     return 0;
   }
   if (sub === "functions") {
@@ -1107,7 +1458,10 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
 /** One line on stderr (and with --json the same error as JSON on stdout); returns the exit code. */
 function reportError(e: unknown, io: Io): number {
   const c = classify(e);
-  console.error(`gw: ${c.message}`);
+  if (c.exit === 2 && !io.json) {
+    const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
+    console.error([`gw: ${line}`, ...rest].join("\n"));
+  } else console.error(`gw: ${c.message}`);
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
   if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details } });
   return c.exit;

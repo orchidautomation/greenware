@@ -220,14 +220,17 @@ test("gw version --check --json and gw upgrade --check report current vs latest 
   expect(JSON.parse(r.out)).toMatchObject({ version: VERSION, latest: NEWER, updateAvailable: true, upgrade: "gw upgrade" });
   const u = gw(["upgrade", "--check"], { GW_UPDATE_URL: url });
   expect(u.code).toBe(0);
-  expect(u.out).toContain(`Greenware ${NEWER} is available. Update: gw upgrade`);
+  const lines = u.out.trimEnd().split("\n");
+  expect(lines[0]).toBe(`Greenware ${NEWER} is available (you have ${VERSION}).`);
+  expect(lines.at(-1)).toBe("next: gw upgrade");
   expect(JSON.parse(readFileSync(join(dir, "update-check.json"), "utf8"))).toMatchObject({ latest: NEWER });
 });
 
 test("gw version --check says when it couldn't reach GitHub, and exits 1", () => {
   const r = gw(["version", "--check"], { GW_UPDATE_URL: `file://${join(dir, "missing.json")}` });
   expect(r.code).toBe(1);
-  expect(r.out).toContain("Couldn't check for a newer release");
+  expect(r.out).toStartWith("Couldn't check for a newer release");
+  expect(r.out.trimEnd().split("\n").at(-1)).toBe("next: gw version --check   # try again once GitHub is reachable");
 });
 
 test("gw --version stays the bare version; gw version names the copy", () => {
