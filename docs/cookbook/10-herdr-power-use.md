@@ -23,11 +23,11 @@ You need a factory with a client first (`gw start`). `gw herdr setup` switches `
 
 | Greenware | Herdr |
 |---|---|
-| Client | A workspace named `gw:<client>`. Its first tab is a client overview with a live board |
+| Client | A workspace named `gw:<client>`. Its first tab, `board`, is the client's board (`gw board --client <client>`) |
 | Play | A tab named after the play id |
 | Maestro | The tab's left pane: a Claude Code session you talk to about this play |
 | Viewer | Top right: renders the play, reports its state to Herdr, and **drives the engine** (`gw watch <play> --drive`) |
-| Stage | A live Claude Code pane under the viewer, open only while its stage runs |
+| Working | A live Claude Code pane under the viewer, open only while its stage runs (a failed stage's pane stays, titled `stopped`, until you retry or move on) |
 
 The viewer is the play's driver. Close it and the play stops advancing. `gw herdr open <client>/<play>` brings the tab back, and the plugin's **Greenware: reopen every active play** action reopens all of them. When Herdr starts, the plugin's startup hook restores every active play's tab by itself.
 
@@ -35,10 +35,10 @@ The viewer is the play's driver. Close it and the play stops advancing. `gw herd
 
 | Key | Action | Opens |
 |---|---|---|
-| `prefix+i` | Greenware: new idea | A popup to type the raw ask and pick the client |
-| `prefix+u` | Greenware: answer questions | The inbox popup: every open question across plays, default one key away |
-| `prefix+y` | Greenware: review gates | The gates popup: what's waiting at A and B, with the plan or verification summary |
-| `prefix+m` | Greenware: board | The board in a tab, refreshing every 2 seconds |
+| `prefix+i` | Greenware: new idea | A popup to type the raw ask; it picks the client from where you are, or asks |
+| `prefix+u` | Greenware: answer questions | The inbox popup: in a play's tab that play's questions, in a client's workspace that client's, elsewhere every play's; default one key away |
+| `prefix+y` | Greenware: review gates | The gates popup: what's waiting at A and B (in a play's tab, that play's review directly), with the plan or verification summary |
+| `prefix+m` | Greenware: board | In a client's workspace its board tab; elsewhere the factory board in a tab, refreshing every 2 seconds |
 
 Gates sit on `y` because `prefix+g` is Herdr's goto, and the inbox on `u` because `prefix+a` is herdr-projects' popup. The gates popup shows the same cost and credit-ceiling warning as the board before you approve, and asks for gold data (or a reason to waive it) when a holdout check needs it. Onboarding a client from its domain is a plugin action too (**Greenware: onboard a client from its domain**). It has no key by default.
 

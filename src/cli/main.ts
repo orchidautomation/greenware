@@ -25,7 +25,7 @@ import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
-import { renderBoard, renderStatus } from "./board.ts";
+import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
@@ -94,9 +94,10 @@ Run and watch
       render one play live in this terminal
       --drive also runs its engine (Herdr viewer pane). Terminal only: an agent
       or script polls gw show <client>/<play> (or gw status --json)
-  gw board [--plain]
-      the full-screen board of every play
-      (plays × stages, inbox, gates, graph, contract, log, cost)
+  gw board [--client <id>] [--plain]
+      the full-screen board of every play: pick one to see what it needs now
+      (plays × stages, inbox, gates, graph, contract, log, cost); --client: one
+      client's board (its plays, what needs you, its workflows, onboarding)
   gw export <client>/<play> [--status completed] [--table t_ID]
       the play's results as deliverables/results.csv
       (its [GREENWARE] result node, from Clay's run export)
@@ -279,9 +280,12 @@ a live Claude Code pane)
       open (or re-open) a play's tab
   gw herdr focus <client>/<play>
       bring a play's tab to the front (what Ctrl-click on a gw:// link runs)
-  gw herdr inbox|gates|idea|client
-      the popups behind the plugin's actions
-      (terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr inbox|gates|idea [<client>|<client>/<play>]
+      the popups behind the plugin's keys, for one play or client
+      (none named: where the key was pressed, else every play;
+      terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr client
+      the onboard-a-client popup (terminal only)
   gw herdr view
       internal: the plugin's startup hook
       (installs the Factory view, reopens play tabs)
@@ -950,7 +954,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
           const plays = listPlays(f, client);
-          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderStatus(f, plays) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
+          // Play refs are gw:// links while color is on: Ctrl-click focuses the play's Herdr tab.
+          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderStatus(f, plays, { links: linksOn() }) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
           await Bun.sleep(2000);
         }
       }
@@ -1193,8 +1198,19 @@ async function main(argv: string[], io: Io): Promise<number> {
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
     }
     case "board": {
+      // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its
+      // published workflows' last check and its onboarding gaps.
+      const client = p.str("client");
+      if (client !== undefined) loadClient(f, client);
       if (p.bool("plain") || !process.stdout.isTTY) {
-        console.log(renderBoard(listPlays(f)));
+        const plays = listPlays(f, client);
+        if (client === undefined) {
+          console.log(renderBoard(plays));
+          return 0;
+        }
+        const { clientLines } = await import("../tui/now.ts");
+        console.log(plays.length ? renderBoard(plays) : `No plays for ${client} yet.`);
+        console.log(`\n${renderPanel(clientLines(f, client))}`);
         return 0;
       }
       const { spawnSync } = await import("node:child_process");
@@ -1202,7 +1218,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const preload = Bun.resolveSync("@opentui/solid/preload", PACKAGE_ROOT);
       const r = spawnSync(process.execPath, ["--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
         stdio: "inherit",
-        env: { ...process.env, GW_HOME: f.root },
+        env: { ...process.env, GW_HOME: f.root, ...(client !== undefined ? { GW_BOARD_CLIENT: client } : {}) },
       });
       return r.status ?? 0;
     }

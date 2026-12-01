@@ -15,6 +15,7 @@ import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
+import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
 
 export interface Attention {
@@ -302,6 +303,14 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
+    }
+    // The driver keeps the tab's layout: a failed stage's pane goes once the play has moved past it.
+    if (driving && o.herdr && play.herdr.stagePaneId && !advancing) {
+      try {
+        tidyStagePane(f, o.herdr, ref);
+      } catch {
+        /* Herdr unreachable: the pane stays until the next tick or the next stage */
+      }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
     if (mayAdvance && driving && play.status === "ready" && !advancing) {

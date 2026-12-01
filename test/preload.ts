@@ -6,6 +6,9 @@ import { join } from "node:path";
 process.env.GREENWARE_STATE_DIR = mkdtempSync(join(tmpdir(), "gw-state-"));
 // …nor Claude Code's global config (~/.claude.json, where folder trust lives).
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "gw-claude-"));
+// …nor the user's Herdr config folder (~/.config/herdr: the plugin's factory-root and factory-session, config.toml).
+// Tests that need one set their own XDG_CONFIG_HOME or HOME.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "gw-xdg-"));
 // …nor the user's live Herdr. Inside a Herdr pane HERDR_BIN_PATH names the running binary and HERDR_SOCKET_PATH its
 // session, and outside one `herdr` on PATH reaches the default session: code that defaults to them (gw herdr setup
 // links the plugin and records factory-root) would act on the live session. Tests see no Herdr at all, as in CI;

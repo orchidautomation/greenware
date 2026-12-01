@@ -1,0 +1,35 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the board renders within 100×30: the Now panel's state and its next line show, nothing runs off 1`] = `
+" greenware  ◐ 0 running  ? 0 questions  ⛨ 1 gates  ✗ 0 stuck  ✓ 0 done                              
+ 1 Board  2 Inbox (0)  3 Gates (1)                                                                  
+┌─ Plays ──────────────────────────────────────────────┐┌─ acme/la-01 ─────────────────────────────┐
+│ PLAY            DE CL RE SP PL A  BL VE AU B  PU DO  ││ Now  Spec  Plan  Graph  Contract …       │
+│▸acme/la-01      ✓  ✓  ✓  ✓  ✓  ⛨                     ││⛨ Gate A: review the plan and its cost,   │
+│   Gate A · gate · 0m · Gate A: review spec, contrac… ││then approve or reject.                   │
+│                                                      ││                                          │
+│                                                      ││Clay: twin (simulated; nothing reaches a  │
+│                                                      ││real workspace) · workspace ws_demo (not  │
+│                                                      ││confirmed by a person)                    │
+│                                                      ││cost: ~40/run planned · 1300/month planned│
+│                                                      ││· hard ceiling 500 credits for the whole  │
+│                                                      ││play                                      │
+│                                                      ││Approving Gate A creates, in the client's │
+│                                                      ││Clay workspace (prereqs.json):            │
+│                                                      ││  6 fields: [GREENWARE] Play, [GREENWARE] │
+│                                                      ││Play Status, [GREENWARE] la-01: Status, [ │
+│                                                      ││GREENWARE] Play At, [GREENWARE] Play Mode,│
+│                                                      ││[GREENWARE] Play Receipt                  │
+│                                                      ││  1 saved audience: [GREENWARE] la-01:    │
+│                                                      ││qualified (output)                        │
+│                                                      ││Approving builds on 5 assumed answers.    │
+│                                                      ││                                          │
+│                                                      ││Press a to approve (you type approve to   │
+│                                                      ││confirm), x to reject with a comment.     │
+│                                                      ││next: gw approve acme/la-01 --gate A      │
+│                                                      ││                                          │
+│                                                      ││                                          │
+└──────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
+ j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
+"
+`;

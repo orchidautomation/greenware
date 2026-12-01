@@ -9,6 +9,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { type PlayRef, playDir, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { agentName, type Herdr, HerdrError } from "./cli.ts";
+import { PLAY_LAYOUT } from "./layout.ts";
 
 /**
  * The maestro: one Claude Code pane per play tab that the user talks to. It explains the play, puts
@@ -163,9 +164,9 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
-  // The maestro takes the left 45% (the conversation the user lives in); the viewer moves to the right,
+  // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
   // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
-  const paneId = h.paneSplit(viewerPaneId, { direction: "right", ratio: 0.45, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
+  const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
   try {
     h.paneSwap(viewerPaneId, paneId);
   } catch {

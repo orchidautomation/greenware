@@ -118,11 +118,15 @@ export class Herdr {
     return this.lastSeq;
   }
 
-  workspaceCreate(o: { label: string; cwd: string; env?: Record<string, string> }): { workspaceId: string; rootPaneId: string } {
+  workspaceCreate(o: { label: string; cwd: string; env?: Record<string, string> }): { workspaceId: string; rootPaneId: string; rootTabId: string } {
     const args = ["workspace", "create", "--cwd", o.cwd, "--label", o.label, "--no-focus"];
     for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
     const r = this.call(args) as { workspace: { workspace_id: string }; root_pane: PaneInfo };
-    return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id };
+    return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id, rootTabId: r.root_pane.tab_id };
+  }
+
+  tabRename(tabId: string, label: string): void {
+    this.call(["tab", "rename", tabId, label]);
   }
 
   /** The workspace's label, or null when this session has no workspace with that id. */
@@ -141,6 +145,26 @@ export class Herdr {
     for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
     const r = this.call(args) as { tab: { tab_id: string }; root_pane: PaneInfo };
     return { tabId: r.tab.tab_id, rootPaneId: r.root_pane.pane_id };
+  }
+
+  /** The tab's label, or null when this session has no tab with that id. */
+  tabLabel(id: string): string | null {
+    try {
+      const r = this.call(["tab", "get", id]) as { tab?: { label?: string } };
+      return r.tab?.label ?? null;
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
+  /** Close a tab and every pane in it (a tab already gone is fine). */
+  tabClose(id: string): void {
+    try {
+      this.call(["tab", "close", id]);
+    } catch (e) {
+      if (!(e instanceof HerdrError)) throw e;
+    }
   }
 
   paneExists(id: string): boolean {

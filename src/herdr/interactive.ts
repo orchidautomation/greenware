@@ -19,6 +19,7 @@ import type { PlayState, StageId } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
+import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
@@ -59,23 +60,42 @@ export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.
   };
 }
 
+/** What a scope covers, for a person: "" (everything), "acme", "acme/la-01". */
+const scopeName = (s: KeyScope) => (s.kind === "factory" ? "" : s.kind === "client" ? s.client : s.play);
+
+/** The inbox items and plays a scope covers: one play's, one client's, or every one. */
+function scopedItems(f: Factory, scope: KeyScope) {
+  const client = scopeClient(scope);
+  const mine = (ref: string | undefined) => scope.kind !== "play" || ref === scope.play;
+  return {
+    items: listInbox(f, { client }).filter((x) => mine(x.play)),
+    plays: listPlays(f, client).filter((p) => mine(refString(p))),
+  };
+}
+
 /**
- * The triage inbox (prefix+a): everything that needs a person, worst first, each with its next command (the same
- * list as gw inbox and the tab-bar counter), then every open question across plays, answered here. Enter accepts a
- * question's default, "s" skips.
+ * The triage inbox (prefix+u): everything that needs a person, worst first, each with its next command (the same
+ * list as gw inbox and the tab-bar counter), then every open question, answered here. Enter accepts a question's
+ * default, "s" skips. A scope (the key pressed in a play's tab or a client's workspace) narrows both to that play
+ * or client; without one it covers the whole factory.
  */
-export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Promise<number> {
-  const items = listInbox(f);
-  const plays = listPlays(f).filter((p) => p.status === "waiting_human");
-  const footer = inboxFooter(f, undefined, termWidth());
+export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyScope } = {}): Promise<number> {
+  const scope = opts.scope ?? FACTORY;
+  const where = scopeName(scope);
+  const scoped = scopedItems(f, scope);
+  const items = scoped.items;
+  const plays = scoped.plays.filter((p) => p.status === "waiting_human");
+  // One play's tab shows that play alone; the client's unchecked or failing checks belong to the client's inbox.
+  const footer = scope.kind === "play" ? [] : inboxFooter(f, scopeClient(scope), termWidth());
   if (!items.length) {
-    console.log("Nothing needs you.");
+    console.log(where ? `Nothing in ${where} needs you.` : "Nothing needs you.");
     for (const l of footer) console.log(l);
-    console.log(nextLine(footer.some((l) => l.includes("not checked yet")) ? "gw check --all" : "gw status"));
+    const client = scopeClient(scope);
+    console.log(nextLine(footer.some((l) => l.includes("not checked yet")) ? (client ? `gw check ${client}` : "gw check --all") : scope.kind === "play" ? `gw show ${where}` : client ? `gw status ${client}` : "gw status"));
     await Bun.sleep(1200);
     return 0;
   }
-  console.log(bold(`${items.length} thing${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} you, worst first`));
+  console.log(bold(`${items.length} thing${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} you${where ? ` in ${where}` : ""}, worst first`));
   for (const l of inboxItemLines(items, termWidth())) console.log(l);
   for (const l of footer) console.log(l);
   if (!plays.length) {
@@ -164,13 +184,25 @@ function section(text: string, heading: string, maxLines = 12): string {
   return (m?.[1] ?? "").trim().split("\n").slice(0, maxLines).join("\n");
 }
 
-/** Review and decide every play waiting at a gate. */
-export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Promise<number> {
-  const plays = listPlays(f).filter((p) => p.status === "gate");
+/**
+ * Review and decide every play waiting at a gate, or only those in a scope: the key pressed in a play's tab opens
+ * that play's review directly. Opening the popup decides nothing; a decision is always typed here.
+ */
+export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyScope } = {}): Promise<number> {
+  const scope = opts.scope ?? FACTORY;
+  const scoped = scopedItems(f, scope);
+  const plays = scoped.plays.filter((p) => p.status === "gate");
   if (!plays.length) {
-    console.log("No play is waiting at a gate.");
-    console.log(nextLine("gw status"));
-    await Bun.sleep(1200);
+    if (scope.kind === "play") {
+      // The key was pressed in this play's tab: say what it does need instead, with the command for it.
+      console.log(`${scope.play} isn't waiting at a gate.`);
+      if (scoped.items.length) for (const l of inboxItemLines(scoped.items, termWidth())) console.log(l);
+      else console.log(nextLine(`gw show ${scope.play}`, "nothing needs you there"));
+    } else {
+      console.log(scope.kind === "client" ? `No ${scope.client} play is waiting at a gate.` : "No play is waiting at a gate.");
+      console.log(nextLine(scope.kind === "client" ? `gw status ${scope.client}` : "gw status"));
+    }
+    await Bun.sleep(scope.kind === "play" ? 2500 : 1200);
     return 0;
   }
   const r = opts.asker ?? rl();
@@ -247,8 +279,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
-      const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
-      if (d === "a") {
+      // One key never approves: approving takes the whole word, as on the board.
+      const d = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
+      if (d === "a") say("Type approve in full to approve. Nothing was approved.");
+      if (d === "approve") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
         const gaps = gate === "A" && checksEvidence ? missingGold(f, play) : [];
         const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
@@ -311,8 +345,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
   return 0;
 }
 
-/** Capture a raw idea: pick a client, type the idea, the play opens in its own tab. */
-export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker } = {}): Promise<number> {
+/**
+ * Capture a raw idea: pick a client, type the idea, the play opens in its own tab. With a client (the key pressed
+ * in that client's workspace or one of its play tabs), the idea is for that client and no pick is asked.
+ */
+export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker; client?: string } = {}): Promise<number> {
   const clients = listClients(f);
   if (!clients.length) {
     console.log("No clients yet, so there is nowhere to start a play.");
@@ -322,8 +359,9 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
   }
   const r = opts.asker ?? rl();
   try {
-    let client = clients[0]!;
-    if (clients.length > 1) {
+    const given = opts.client && clients.includes(opts.client) ? opts.client : undefined;
+    let client = given ?? clients[0]!;
+    if (clients.length > 1 && !given) {
       clients.forEach((c, i) => console.log(`  ${i + 1}. ${c}`));
       // The client decides whose Clay workspace the play builds in: a pick that names no client is asked again,
       // never read as the first client. Blank or a closed popup creates nothing.

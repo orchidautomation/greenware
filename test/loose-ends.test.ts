@@ -153,7 +153,7 @@ test("a rejection and a stop comment refuse (accept and reopen are covered with 
 
 test("the Herdr gates popup shows the refusal of a bare reason and leaves the play at its gate", async () => {
   const ref = await toGateB();
-  const answers = ["a", "ok"];
+  const answers = ["approve", "ok"];
   const asker = { question: async () => answers.shift() ?? null, close: () => {} };
   const logged: string[] = [];
   const log = console.log;

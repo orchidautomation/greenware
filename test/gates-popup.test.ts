@@ -47,7 +47,7 @@ test("a gates popup left open does not approve a plan that changed while the per
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
   try {
     // Replanned from the CLI or the maestro while the popup sat open: what the popup showed is no longer the plan.
-    await popupWithWalkAway(["a"], () => appendFileSync(join(playDir(t.f, ref), "plan.md"), "\n- Route every lead to one AE instead of by territory.\n"));
+    await popupWithWalkAway(["approve"], () => appendFileSync(join(playDir(t.f, ref), "plan.md"), "\n- Route every lead to one AE instead of by territory.\n"));
   } finally {
     console.log = log;
   }
@@ -61,11 +61,26 @@ test("a gates popup approves the plan it showed when nothing changed", async () 
   const log = console.log;
   console.log = () => {};
   try {
-    await popupWithWalkAway(["a"], () => {});
+    await popupWithWalkAway(["approve"], () => {});
   } finally {
     console.log = log;
   }
   expect(loadApproval(t.f, ref, "A")).not.toBeNull();
+}, 30_000);
+
+test("one key never approves in the gates popup: a bare a asks for the whole word and leaves the gate open", async () => {
+  const ref = await atGateA();
+  const log = console.log;
+  const lines: string[] = [];
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    await popupWithWalkAway(["a"], () => {});
+  } finally {
+    console.log = log;
+  }
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+  expect(lines.join("\n")).toContain("Type approve in full");
 }, 30_000);
 
 test("the gates popup shows the credit-ceiling warning the board shows, before the person approves", async () => {

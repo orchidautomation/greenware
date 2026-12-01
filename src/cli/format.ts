@@ -14,10 +14,10 @@ export const green = paint("32");
 export const yellow = paint("33");
 export const cyan = paint("36");
 
-/** Visible length, ignoring ANSI styling. */
+/** Visible length, ignoring ANSI styling and OSC 8 hyperlink wrappers. */
 export function visibleLength(s: string): number {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes are what we strip
-  return s.replace(/\x1b\[[0-9;]*m/g, "").length;
+  return s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "").length;
 }
 
 /** The width to lay out for: the terminal's, else $COLUMNS, else 100 (pipes, CI). Never below 40. */

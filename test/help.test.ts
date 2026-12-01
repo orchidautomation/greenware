@@ -52,8 +52,9 @@ test("the real CLI: help, --help, typos without a factory, and gw clay --help le
 });
 
 test("help covers every command and form an agent may type", () => {
-  // `herdr inbox|gates|idea|client` is one entry that each name finds.
-  for (const w of ["inbox", "gates", "idea", "client"]) expect(commandHelp(HELP, ["herdr", w])).toStartWith("  gw herdr inbox|gates|idea|client");
+  // `herdr inbox|gates|idea` is one entry that each name finds; the client popup has its own.
+  for (const w of ["inbox", "gates", "idea"]) expect(commandHelp(HELP, ["herdr", w])).toStartWith("  gw herdr inbox|gates|idea [<client>|<client>/<play>]");
+  expect(commandHelp(HELP, ["herdr", "client"])).toStartWith("  gw herdr client");
   expect(commandHelp(HELP, ["herdr", "view"])).toContain("internal");
   expect(commandHelp(HELP, ["herdr", "open-pane"])).toContain("internal");
   expect(commandHelp(HELP, ["upgrade"])).toContain("same as gw update");

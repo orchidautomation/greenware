@@ -115,12 +115,12 @@ gw version [--check] [--json]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.13.0`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.14.0`.
 
 ```txt
 $ gw version --check
-✓ Up to date (the newest release is 0.13.0).
-gw 0.13.0 · installed release · ~/.greenware/app
+✓ Up to date (the newest release is 0.14.0).
+gw 0.14.0 · installed release · ~/.greenware/app
 ```
 
 ### gw help
@@ -402,7 +402,7 @@ Checks each published workflow in Clay and caches what it finds for `gw inbox`: 
 gw status [<client>] [--json [--full]] [--watch]
 ```
 
-The board as text: plays × stages and what each is waiting on. `--watch` redraws every 2 seconds (it needs a terminal).
+The board as text: plays × stages and what each is waiting on. `--watch` redraws every 2 seconds (it needs a terminal). While color is on (a terminal, `NO_COLOR` unset), each play ref is a terminal hyperlink to `gw://play/<client>/<play>`: in Herdr, Ctrl-click focuses the play's tab. Piped output and `NO_COLOR` get plain text.
 
 `--json` prints a JSON array with one compact item per play, for example:
 
@@ -561,10 +561,10 @@ For an approved existing table destination, `--table t_ID` writes `deliverables/
 ### gw board
 
 ```bash
-gw board [--plain]
+gw board [--client <id>] [--plain]
 ```
 
-The full-screen board (OpenTUI): plays × stages, inbox, gates, and per-play Spec, Plan, Graph, Contract, Log and Cost tabs. `--plain`, or a non-terminal output, prints the text board once. See [the board](/guides/running-plays#the-board).
+The full-screen board (OpenTUI): plays × stages, inbox, gates, and per-play tabs. The first tab, **Now**, shows what the selected play's state needs and its next action; then Spec, Plan, Graph, Contract, Review, Log and Cost. `--client <id>` is that client's board: only its plays and questions, opening on a **Client** panel (what needs you, its published workflows' last check, its onboarding gaps). It's what the first tab of a Herdr `gw:<client>` workspace runs. `--plain`, or a non-terminal output, prints the text board once (with `--client`, followed by the client panel). An unknown client is an error (exit `1`). See [the board](/guides/running-plays#the-board).
 
 ### gw watch
 
@@ -669,13 +669,13 @@ With `runner: herdr`, every client is a workspace, every play a tab and every st
 | `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr, link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
 | `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
 | `gw herdr focus <client>/<play>` | Bring a play's tab to the front; what Ctrl-click on a `gw://play/<client>/<play>` link runs |
-| `gw herdr inbox` | The questions popup |
-| `gw herdr gates` | The gates popup |
-| `gw herdr idea` | The new-idea popup |
+| `gw herdr inbox [<client>\|<client>/<play>]` | The questions popup (`prefix+u`): what needs you and the open questions, for one play, one client, or (nothing named) every play |
+| `gw herdr gates [<client>\|<client>/<play>]` | The gates popup (`prefix+y`): review and decide the plays waiting at a gate, for one play, one client, or every play. Opening it decides nothing; you type the decision |
+| `gw herdr idea [<client>\|<client>/<play>]` | The new-idea popup (`prefix+i`); with a client (or one of its plays) it doesn't ask which client |
 | `gw herdr client` | The onboard-a-client popup |
 | `gw herdr doctor` | What Greenware sees in Herdr: binary, session, server, socket, plugin, each play's tab |
 
-`gw herdr view` and `gw herdr open-pane` are hooks the plugin itself calls.
+`gw herdr view` and `gw herdr open-pane` are hooks the plugin itself calls. `open-pane` reads where the key was pressed from the context Herdr hands the action: in a play's tab the popups cover that play, in a client's `gw:<client>` workspace that client, anywhere else every play (see [Keys and actions](/guides/herdr#keys-and-actions)).
 
 ## Environment
 

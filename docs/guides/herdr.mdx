@@ -9,7 +9,7 @@ sidebar:
 
 | Greenware | In Herdr |
 | --- | --- |
-| Client | A workspace, `gw:<client>`, whose first tab shows a live board |
+| Client | A workspace, `gw:<client>`, whose first tab, `board`, is that client's board |
 | Play | A tab: the maestro on the left; on the right, the viewer on top (it renders the play, reports to Herdr and runs the engine) and the working stage agent under it |
 | Maestro | A Claude Code session you talk to about the play. See [the maestro](/concepts#the-maestro) |
 | Stage | A live Claude Code pane under the viewer, open only while its stage runs. Watch it, or type in it to steer that stage |
@@ -56,13 +56,29 @@ If Herdr isn't running, the play is created and waits; it appears in its tab, re
 
 ## What you see
 
-Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is the client's live board. Each play gets a tab named after its id:
+Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is named `board` and runs `gw board --client <client>`: that client's plays, what needs you, its published workflows' last check and its onboarding gaps (see [one client's board](/guides/running-plays#one-clients-board)). Each play gets a tab named after its id, and every play tab has the same layout, with one job per pane:
 
+```
+┌ maestro ───────────────────┬ acme/la-01 · Plan · working ────┐
+│ the conversation: you type │ the viewer: the play's status    │
+│ here                       │                                  │
+│                            ├ working · Plan (attempt 1) ──────┤
+│                            │ the stage's Claude Code agent,   │
+│                            │ only while the stage runs        │
+└────────────────────────────┴──────────────────────────────────┘
+```
+
+- **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in. With `herdr.maestro: false` there is no maestro, and the viewer takes the left.
 - **Viewer** (right, top): the play's stage strip, how the agent read your idea, its open questions with their defaults, the gate summary when it's at a gate, and recent activity. It also drives the play: close it and the play stops advancing until `gw herdr open <client>/<play>` brings it back.
-- **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in.
-- **Stage pane** (right, under the viewer): the stage's Claude Code agent, only while a stage runs.
+- **Working pane** (right, under the viewer; right of it without a maestro): the stage's Claude Code agent. There is at most one. It opens when a stage starts, titled `working · Plan (attempt 1)`, and closes when the stage finishes, so the viewer gets the column back. You never need it for a decision, but you can watch it or type into it to steer.
 
-The board, in the client tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on. See [the board](/guides/running-plays#the-board) for the rest.
+When a stage fails, its pane stays open and its title changes to `stopped · Plan (attempt 1)`, so you can see what the agent did. It closes when you move on: `gw retry` opens the next attempt in the same place, and accepting, rejecting or answering past it closes it at the next gate or question. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
+
+Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
+
+The board, in the client's `board` tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on.
+
+Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
 A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
 
@@ -78,7 +94,7 @@ Herdr's own sidebar, tab bar, toasts and window title tell you whether anything 
 | Tab bar (right) | `gw: 1 stopped · 2 waiting` (from `gw inbox --line`, every 15 seconds); nothing when nothing needs you |
 | Toasts | New questions, Gate A, Gate B, stopped, done: once each, when it happens (opening Herdr doesn't replay them) |
 | Window title | `Greenware · acme/la-01 · Gate A` while a play's viewer has focus |
-| Links | The play's name at the top of its viewer is a `gw://play/acme/la-01` link: Ctrl-click brings that play's tab to the front (`gw herdr focus acme/la-01` does the same) |
+| Links | The play's name at the top of its viewer, and every play ref on the boards and in `gw status --watch`, is a `gw://play/acme/la-01` link: Ctrl-click brings that play's tab to the front (`gw herdr focus acme/la-01` does the same) |
 
 The rows, the counter and toasts live in Herdr's `config.toml`, so `gw herdr setup` asks first. It shows what it would add, saves `config.toml.bak-greenware-<time>` next to it, and writes only if `herdr config check` accepts the result; other plugins' rows (herdr-projects, usagebar) stay as they are. Without a terminal, add `--chrome` (rows and counter) and `--toasts`. `gw herdr setup --undo-chrome` takes the rows and the counter back out. Herdr's toast delivery is `off` by default, which is why toasts are a separate question.
 
@@ -86,16 +102,38 @@ To add them by hand, copy [`examples/herdr/chrome.toml`](https://github.com/orch
 
 ## Keys and actions
 
-| Key | Action |
-| --- | --- |
-| `prefix+i` | New idea (popup): pick the client (skipped when there's only one), type the raw ask, and its tab opens |
-| `prefix+u` | Answer questions (inbox popup): each play's reading of your idea, then each open question. Enter accepts the default, `s` skips |
-| `prefix+y` | Review gates (popup): each play at Gate A or B with its cost, what approving creates and any warning, then `a`pprove, `r`eject or `s`kip |
-| `prefix+m` | Board, in its own tab, refreshing every 2 seconds |
+Greenware's keys act on where you press them: in a play's tab they're about that play, in a client's workspace (`gw:acme`) about that client, and anywhere else (another project's workspace, a plain tab) about the whole factory.
 
-Approving in the gates popup asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
+| Key | In a play's tab | In a client's workspace | Anywhere else |
+| --- | --- | --- | --- |
+| `prefix+u` answer questions (inbox popup) | What this play needs, then its reading of your idea and its open questions | The same for that client's plays | Every play |
+| `prefix+y` review gates (popup) | This play's gate review, opened directly. Not at a gate: it says what the play needs instead, with the command | That client's plays at a gate | Every play at a gate |
+| `prefix+i` new idea (popup) | A new idea for this play's client; no client to pick | A new idea for that client | Pick the client (skipped when there's only one) |
+| `prefix+m` board | That client's board (the workspace's first tab) | That client's board | The factory board in its own tab, refreshing every 2 seconds |
 
-The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab; neither has a key. The popups are plain `gw` commands underneath: `gw herdr idea`, `gw herdr inbox`, `gw herdr gates`, `gw herdr client`. `gw answer` and `gw approve` do the same from any terminal.
+In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with its cost, what approving creates and any warning, then asks `type approve · [r]eject · [s]kip`. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
+
+For example, `prefix+u` in the tab of `acme/lookalikes`, while it waits in Clarify:
+
+```
+1 thing needs you in acme/lookalikes, worst first
+waiting  acme/lookalikes  Clarify: 2 questions waiting
+  next: gw questions acme/lookalikes
+
+Questions: 1 play is waiting on your answers.
+```
+
+and `prefix+y` in the tab of a play that isn't at a gate:
+
+```
+globex/inbound-routing isn't waiting at a gate.
+waiting  globex/inbound-routing  Clarify: 2 questions waiting
+  next: gw questions globex/inbound-routing
+```
+
+A tab counts as a play's only while Herdr reports it in that client's `gw:<client>` workspace under the play's id, the tab Greenware opened for it. Rename the tab or press a key in a tab Greenware didn't open, and the key covers the client (or the factory) instead.
+
+The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab; neither has a key. The popups are plain `gw` commands underneath, and take the play or client to cover: `gw herdr inbox acme/lookalikes`, `gw herdr gates acme`, `gw herdr idea acme`, `gw herdr client`. `gw answer` and `gw approve` do the same from any terminal.
 
 ### Key conflicts
 

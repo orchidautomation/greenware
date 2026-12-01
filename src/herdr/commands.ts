@@ -12,7 +12,7 @@ import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
 import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
 import { clientPopup, gatesPopup, ideaPopup, inboxPopup } from "./interactive.ts";
-import { GREENWARE_KEYS, keysSnippet, shadowedGreenwareKeys, takenKeys } from "./keys.ts";
+import { envScope, FACTORY, GREENWARE_KEYS, keyContext, type KeyContext, type KeyScope, keyScope, keysSnippet, parseScope, SCOPE_ENV, scopeClient, scopeText, shadowedGreenwareKeys, takenKeys } from "./keys.ts";
 
 export const PLUGIN_ID = "greenware";
 export const PLUGIN_DIR = join(PACKAGE_ROOT, "herdr-plugin");
@@ -267,6 +267,48 @@ export function keyLines(cfg: string, text: string): string[] {
   });
 }
 
+/**
+ * Bring up a client's board: the first tab of its gw:<client> workspace (it runs gw status <client> --watch).
+ * Returns false when that tab can't be found (closed, or Herdr won't list the tabs); the caller then opens the
+ * factory board instead.
+ */
+export function focusClientBoard(f: Factory, h: ReturnType<typeof herdrFor>, client: string, ctx: KeyContext | null): boolean {
+  // The workspace the key was pressed in, when it is this client's (its label says so): Herdr ids are per session.
+  const ws = ctx?.workspaceLabel === `gw:${client}` ? ctx.workspaceId : undefined;
+  if (!ws) return false;
+  let tabs: Array<{ tab_id?: string; number?: number; label?: string }>;
+  try {
+    tabs = ((h.call(["tab", "list", "--workspace", ws]) as { tabs?: typeof tabs }).tabs ?? []).slice();
+  } catch {
+    return false;
+  }
+  const playIds = new Set(listPlays(f, client).map((p) => p.id));
+  const board = tabs.sort((a, b) => (a.number ?? 0) - (b.number ?? 0)).find((t) => t.tab_id && !playIds.has(t.label ?? ""));
+  if (!board?.tab_id) return false;
+  h.focusTab(ws, board.tab_id);
+  return true;
+}
+
+/**
+ * Where a Greenware key was pressed, as a scope (a play's tab, a client's workspace, or the factory), from the
+ * context Herdr hands the action. A factory that can't be read here still opens the factory-wide popup.
+ */
+export function pressedScope(f: Factory, ctx: KeyContext | null = keyContext()): KeyScope {
+  try {
+    return keyScope(f, ctx);
+  } catch {
+    return FACTORY;
+  }
+}
+
+/** A popup's scope: what was typed after it (gw herdr inbox acme/la-01), else what open-pane handed it. */
+function popupScope(f: Factory, arg: string | undefined): KeyScope {
+  if (arg) return parseScope(f, arg);
+  const { scope, note } = envScope(f);
+  if (note) console.log(dim(note));
+  return scope;
+}
+
 /** The popups read a person's keystrokes; without a terminal they would return at once having done nothing. */
 function needTerminal(sub: string): void {
   if (!process.stdin.isTTY) throw new UsageError(`herdr ${sub} needs a terminal; use gw answer / gw approve / gw idea`);
@@ -332,18 +374,26 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
       return 0;
     }
     case "open-pane": {
+      // A key acts on where it was pressed: a play's tab, a client's workspace, or (anywhere else) the factory.
       const entry = arg ?? "board";
-      h.call(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", entry]);
+      const ctx = keyContext();
+      let scope = pressedScope(f, ctx);
+      // The idea and board keys act on the client; a new idea is never "for this play".
+      if ((entry === "idea" || entry === "board") && scope.kind === "play") scope = { kind: "client", client: scope.client };
+      if (entry === "client") scope = FACTORY;
+      if (entry === "board" && scope.kind === "client" && focusClientBoard(f, h, scope.client, ctx)) return 0;
+      const env = scope.kind === "factory" || entry === "board" ? [] : ["--env", `${SCOPE_ENV}=${scopeText(scope)}`];
+      h.call(["plugin", "pane", "open", "--plugin", PLUGIN_ID, "--entrypoint", entry, ...env]);
       return 0;
     }
     case "inbox":
-      return inboxPopup(f);
+      return inboxPopup(f, { scope: popupScope(f, arg) });
     case "gates":
-      return gatesPopup(f);
+      return gatesPopup(f, { scope: popupScope(f, arg) });
     case "idea":
       return ideaPopup(f, (play) => {
         if (usingHerdr(f)) openPlay(f, play);
-      });
+      }, { client: scopeClient(popupScope(f, arg)) });
     case "client":
       return clientPopup(f);
     case "doctor": {

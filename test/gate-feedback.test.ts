@@ -36,9 +36,9 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "fix", to: "verify" })).toThrow("--to");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
-  await popup("a", "");
+  await popup("approve", "");
   expect(loadApproval(t.f, ref, "A")).toBeNull();
-  await popup("a", "Labels arrive next month");
+  await popup("approve", "Labels arrive next month");
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Labels arrive next month");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
@@ -50,9 +50,9 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
   expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("report");
   writeFileSync(report, raw);
-  await popup("a", "");
+  await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("a", "Limited pilot with manual labels");
+  await popup("approve", "Limited pilot with manual labels");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
