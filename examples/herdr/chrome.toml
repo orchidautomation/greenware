@@ -1,0 +1,24 @@
+# Greenware's chrome in Herdr's config.toml (what `gw herdr setup` adds when you say yes, or with --chrome --toasts).
+# Add each row to the END of the rows you already have: Herdr shows a row only where its tokens have values,
+# so these rows stay empty under other agents and other workspaces. Herdr 0.9.1 accepts `rows_by_agent` only for
+# built-in agents, which is why these go into the shared rows. Check with `herdr config check`, then
+# `herdr server reload-config`. `gw herdr setup --undo-chrome` takes the rows and the counter back out.
+#
+# Colors mean one thing each: amber needs you, red stopped, green done, blue working.
+
+[ui.sidebar.agents]
+# Under each play: "acme · la-01  Clarify  3 questions".
+rows = [["state_icon", "machine", "workspace", "tab"], ["agent"], [{ token = "$gw_name", bold = true }, { token = "$gw_stage", dim = true }, { token = "$gw_state", fg = "#89b4fa", rules = [{ contains = "Gate", fg = "#f9e2af" }, { contains = "question", fg = "#f9e2af" }, { contains = "needs you", fg = "#f9e2af" }, { contains = "suppression", fg = "#f9e2af" }, { equals = "stopped", fg = "#f38ba8" }, { equals = "blocked", fg = "#f38ba8" }, { equals = "done", fg = "#a6e3a1" }, { equals = "retired", dim = true }] }]]
+
+[ui.sidebar.spaces]
+# Under each client workspace: "2 waiting · 5 plays".
+rows = [["state_icon", "workspace"], ["branch", "git_status"], [{ token = "$gw_client", fg = "#89b4fa", rules = [{ contains = "waiting", fg = "#f9e2af" }] }]]
+
+[ui]
+# "gw: 1 stopped · 2 waiting" at the right of the tab bar, nothing when nothing needs you. gw herdr setup writes
+# the script into Herdr's per-plugin config folder (herdr plugin config-dir greenware).
+tab_bar_right = [{ type = "command", command = "/Users/you/.config/herdr/plugins/config/greenware/gw-tab-bar", interval_seconds = 15, timeout_seconds = 5 }]
+
+[ui.toast]
+# Herdr's default is "off", which hides Greenware's toasts (new questions, Gate A, Gate B, stopped, done).
+delivery = "herdr"

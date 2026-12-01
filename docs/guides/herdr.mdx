@@ -13,7 +13,7 @@ sidebar:
 | Play | A tab: the maestro on the left; on the right, the viewer on top (it renders the play, reports to Herdr and runs the engine) and the working stage agent under it |
 | Maestro | A Claude Code session you talk to about the play. See [the maestro](/concepts#the-maestro) |
 | Stage | A live Claude Code pane under the viewer, open only while its stage runs. Watch it, or type in it to steer that stage |
-| Questions, gates, failures | The play shows as **blocked** in Herdr's Agents sidebar with the reason, plus a notification. Herdr's phone and Telegram plugins put them on your phone |
+| Questions, gates, failures | The play's sidebar row says so in words (`Gate A`, `3 questions`, `stopped`) and in color, a toast pops up, and the tab-bar counter goes up. Herdr's phone and Telegram plugins put them on your phone |
 | Decisions | The maestro, the plugin's popups (idea, inbox, gates), the board, or `gw answer` / `gw approve` |
 
 ## Set up
@@ -31,8 +31,9 @@ cd ~/factory && gw herdr setup
 
 - links the Greenware plugin (when Herdr is running),
 - points the plugin's popups, keys and startup hook at this factory (see [Which factory the popups open](#which-factory-the-popups-open)),
-- installs the **Factory view** in Herdr's Agents sidebar,
+- installs two views in Herdr's Agents sidebar: **factory** (every play) and **this client** (the plays in the workspace you're in),
 - sets `runner: herdr` in `factory.yaml`,
+- asks before adding Greenware's sidebar rows and tab-bar counter to Herdr's `config.toml`, and before turning on toasts (see [Herdr's chrome](#herdrs-chrome)),
 - prints the key bindings if your Herdr config has none, and names any Greenware key another binding disables,
 - reports whether Claude Code trusts the factory folder, and at a terminal offers to trust it.
 
@@ -63,6 +64,24 @@ Each client gets a workspace named `gw:<client>` the first time one of its plays
 The board, in the client tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on. See [the board](/guides/running-plays#the-board) for the rest.
 
 A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
+
+## Herdr's chrome
+
+Herdr's own sidebar, tab bar, toasts and window title tell you whether anything needs you, without opening a play. One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working.
+
+| Where | What it shows |
+| --- | --- |
+| Sidebar, under each play | `acme · la-01  Clarify  3 questions`: the play, its stage and its state, colored by what it says. Herdr's own state word reads `Gate A` or `3 questions` instead of "blocked" |
+| Sidebar, under each client workspace | `2 waiting · 5 plays` |
+| Pane titles | The viewer: `acme/la-01 · Gate A · needs you`. The maestro: `maestro · asking Q3 of 8`, `maestro · Gate A review` |
+| Tab bar (right) | `gw: 1 stopped · 2 waiting` (from `gw inbox --line`, every 15 seconds); nothing when nothing needs you |
+| Toasts | New questions, Gate A, Gate B, stopped, done: once each, when it happens (opening Herdr doesn't replay them) |
+| Window title | `Greenware · acme/la-01 · Gate A` while a play's viewer has focus |
+| Links | The play's name at the top of its viewer is a `gw://play/acme/la-01` link: Ctrl-click brings that play's tab to the front (`gw herdr focus acme/la-01` does the same) |
+
+The rows, the counter and toasts live in Herdr's `config.toml`, so `gw herdr setup` asks first. It shows what it would add, saves `config.toml.bak-greenware-<time>` next to it, and writes only if `herdr config check` accepts the result; other plugins' rows (herdr-projects, usagebar) stay as they are. Without a terminal, add `--chrome` (rows and counter) and `--toasts`. `gw herdr setup --undo-chrome` takes the rows and the counter back out. Herdr's toast delivery is `off` by default, which is why toasts are a separate question.
+
+To add them by hand, copy [`examples/herdr/chrome.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/chrome.toml): add each row to the end of the rows you already have, then `herdr server reload-config`. Herdr 0.9.1 accepts per-agent rows only for its built-in agents, so Greenware's rows sit in the shared rows; they stay empty under other agents and workspaces.
 
 ## Keys and actions
 
@@ -156,8 +175,11 @@ Each stage reads a snapshot of its context from `.greenware/context/` inside its
 ## Commands
 
 ```bash
-gw herdr setup                  # link the plugin, install the Factory view, set runner: herdr
+gw herdr setup                  # link the plugin, install the views, set runner: herdr; asks about rows and toasts
+gw herdr setup --chrome --toasts   # add the sidebar rows, tab-bar counter and toasts without asking
+gw herdr setup --undo-chrome    # take the rows and counter back out
 gw herdr open acme/lookalikes-01   # open (or re-open) a play's tab
+gw herdr focus acme/lookalikes-01  # bring a play's tab to the front
 gw herdr doctor                 # what Greenware sees in Herdr, and which factory the popups open
 gw run                          # make sure every active play has a live tab
 ```

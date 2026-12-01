@@ -51,6 +51,19 @@ title = "Greenware: reopen every active play"
 contexts = ["workspace"]
 command = ["sh", "bin/gw-plugin", "run"]
 
+# Ctrl-click on a gw://play/<client>/<play> link (the play view's title) brings that play's tab to the front.
+[[actions]]
+id = "focus-play"
+title = "Greenware: open a play link"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "focus"]
+
+[[link_handlers]]
+id = "play"
+title = "Open this play in Greenware"
+pattern = "^gw://"
+action = "focus-play"
+
 [[panes]]
 id = "idea"
 title = "New idea"

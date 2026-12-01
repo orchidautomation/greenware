@@ -271,11 +271,14 @@ Clay
 
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
 a live Claude Code pane)
-  gw herdr setup
-      check Herdr, link the plugin, install the view
-      (the Greenware plugin and the Factory view)
+  gw herdr setup [--chrome] [--toasts] [--undo-chrome]
+      check Herdr, link the plugin, install the views; asks before adding
+      sidebar rows, a tab-bar counter and toasts to Herdr's config
+      (--chrome/--toasts: add without asking; --undo-chrome: take them out)
   gw herdr open <client>/<play>
       open (or re-open) a play's tab
+  gw herdr focus <client>/<play>
+      bring a play's tab to the front (what Ctrl-click on a gw:// link runs)
   gw herdr inbox|gates|idea|client
       the popups behind the plugin's actions
       (terminal only; elsewhere use gw answer, gw approve, gw idea)
@@ -1218,7 +1221,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "herdr":
-      return herdrCommand(f, p.command.slice("herdr ".length), p.positional);
+      return herdrCommand(f, p.command.slice("herdr ".length), p.positional, { chrome: p.bool("chrome"), toasts: p.bool("toasts"), undoChrome: p.bool("undo-chrome") });
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;

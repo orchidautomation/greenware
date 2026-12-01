@@ -50,3 +50,31 @@ export function factoryViewParams(source: string): Record<string, unknown> {
     ],
   };
 }
+
+/**
+ * The "this client" view next to the factory view: Greenware plays in the focused workspace (a client's
+ * gw:<client> workspace), the ones needing a person first. Herdr keys views by source and label.
+ */
+export function clientViewParams(source: string): Record<string, unknown> {
+  return {
+    source,
+    label: "this client",
+    filter: {
+      op: "all",
+      filters: [
+        { op: "eq", field: "agent", value: "greenware" },
+        { op: "eq", field: "workspace_id", value: { context: "current_workspace_id" } },
+      ],
+    },
+    sort: [
+      { field: "attention", order: "desc" },
+      { field: "state_change_seq", order: "desc" },
+    ],
+  };
+}
+
+/** Set (or with null, clear) the title Herdr writes to the terminal window. False when no client is attached. */
+export async function setWindowTitle(socketPath: string, title: string | null): Promise<boolean> {
+  const r = (await socketRequest(socketPath, title === null ? "client.window_title.clear" : "client.window_title.set", title === null ? {} : { title })) as { changed?: boolean };
+  return Boolean(r?.changed);
+}

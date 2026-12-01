@@ -97,9 +97,10 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 
-  "herdr setup": { positionals: [] },
+  "herdr setup": { boolean: ["chrome", "toasts", "undo-chrome"], positionals: [] },
   "herdr view": { positionals: [] },
   "herdr open": { positionals: ["<client>/<play>"] },
+  "herdr focus": { positionals: ["<client>/<play>"] },
   "herdr open-pane": { positionals: ["<idea|inbox|gates|board|client>"] },
   "herdr inbox": { positionals: [] },
   "herdr gates": { positionals: [] },
