@@ -59,11 +59,14 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
 
     // 1. Tools
     log(bold("1. Tools"));
-    const claude = (deps.hasClaude ?? (() => has("claude")))();
-    log(claude ? "  ✓ Claude Code" : "  ✗ Claude Code isn't installed. Agents run on it: install it from https://code.claude.com and sign in, then run gw start again.");
-    // A twin factory never calls the Clay CLI, so don't offer a download it won't use.
+    // A twin factory never calls the Clay CLI, and the scripted runner never calls Claude Code.
     const existing = findFactoryRoot();
-    const twinFactory = existing ? loadFactory(existing).config.clay === "twin" : false;
+    const config = existing ? loadFactory(existing).config : undefined;
+    const twinFactory = config?.clay === "twin";
+    const claude = (deps.hasClaude ?? (() => has("claude")))();
+    if (claude) log("  ✓ Claude Code");
+    else if (config?.runner === "scripted") log(dim("  · Claude Code not installed (not needed: this factory replays recorded agents)"));
+    else log("  ✗ Claude Code isn't installed. Agents run on it: install it from https://code.claude.com and sign in, then run gw start again.");
     let clay = (deps.hasClay ?? (() => clayVersion() === CLAY_VERSION))();
     if (clay) log("  ✓ Clay CLI");
     else if (twinFactory) log(dim("  · Clay CLI not installed (not needed: this factory runs on the Clay twin)"));

@@ -157,6 +157,7 @@ test("gw start: in a twin factory it skips the Clay CLI offer and researches wit
   });
   expect(asker.asked.some((q) => q.includes("Install it now"))).toBe(false);
   expect(log.join("\n")).toContain("not needed: this factory runs on the Clay twin");
+  expect(log.join("\n")).toContain("not needed: this factory replays recorded agents");
   expect(researched).toBe(1);
   expect(log.join("\n")).not.toContain("install Claude Code, then");
 });
