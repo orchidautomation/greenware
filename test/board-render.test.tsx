@@ -229,7 +229,7 @@ describe("plays say which stage they're at and which are done", () => {
 describe("the inbox groups questions by play", () => {
   test("each play ref once, its questions under it, a blank line before each question, priority in words", async () => {
     t = tempFactory();
-    for (const id of ["la-01", "la-02"]) {
+    for (const id of ["la-01", "la-02", "la-03", "la-04"]) {
       const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
       await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
     }
@@ -246,6 +246,7 @@ describe("the inbox groups questions by play", () => {
       for (const [, i] of qs) expect(panel(lines[i - 1]!)).toBe("");
       expect(frame).toMatch(/Q1 · (blocks the plan|blocks the build|has a safe default)/);
       expect(frame).toContain("if you skip: ");
+      expect(lines.filter((l) => l.trim()).at(-1)).toContain("⏎ answer"); // the footer stays on screen
       if (w === 200) expect(lines.filter((l) => panel(l).startsWith("acme/la-02")).length).toBe(1);
       setup!.renderer.destroy();
     }

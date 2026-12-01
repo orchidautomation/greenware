@@ -461,7 +461,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       <Show when={mode().kind === "approve"}>
         <text fg={C.warn} wrapMode="word">{` ${(mode() as Extract<Mode, { kind: "approve" }>).summary}`}</text>
       </Show>
-      <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate>{footer()}</text>}>
+      <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate flexShrink={0 /* a long inbox must not squeeze the footer off the screen */}>{footer()}</text>}>
         <box flexDirection="row" height={1}>
           <text fg={C.warn}>{prompt()} </text>
           <Show when={mode().kind === "approve"} fallback={<input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />}>
