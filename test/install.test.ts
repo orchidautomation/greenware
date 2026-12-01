@@ -122,7 +122,11 @@ esac
     const blueprintsBefore = tree(join(factory, "blueprints"));
 
     const upgraded = await terminal([join(bin, "gw"), "upgrade"], env, home);
-    expect(upgraded).toContain("Done. `gw version` shows the new one");
+    // gw upgrade runs in a terminal here, so its output is colored: compare the plain text.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes are what we strip
+    const plain = upgraded.replace(/\x1b\[[0-9;]*m/g, "");
+    expect(plain).toContain("✓ Updated Greenware");
+    expect(plain).toContain("next: gw version   # shows the new one");
     expect(upgraded).not.toContain("gw start");
     expect(upgraded).not.toContain("set up Greenware");
     expect(readFileSync(join(state, "factory"), "utf8").trim()).toBe(factory);
