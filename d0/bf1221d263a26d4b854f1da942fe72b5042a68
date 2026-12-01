@@ -1,0 +1,71 @@
+claude-plugin/skills/greenware-guide/SKILL.md
+  s_97892f6f258b84::t_4ef20132a26a78 3-4,82-95
+fixtures/scripted/lookalikes/document/deliverables/briefs/decision-maker.md
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-34
+src/core/validate.ts
+  s_97892f6f258b84::t_2005cbddc7b1db 615-616
+  s_97892f6f258b84::t_d8a7069e2ff914 9
+src/core/briefs.ts
+  s_97892f6f258b84::t_7616e9a5d4a4b8 281-282,303-304
+  s_97892f6f258b84::t_c8cbabacbd6601 169-170,200-203,310,312-313,394
+  s_97892f6f258b84::t_44863b512dbf8c 7-10,12-15,17-18,20,37-168,171-199,204-280,283-289,301,305-309,311,314-359,361-375,381-393,395-422,424-522,525-527
+  s_97892f6f258b84::t_d6d9ab105f1c25 290-300,302,360,423
+  s_97892f6f258b84::t_8293236c885664 376-380
+fixtures/scripted/no-audiences/document/deliverables/briefs/crm-admin.md
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-29
+src/cli/args.ts
+  s_97892f6f258b84::t_e9a14324871903 87
+fixtures/scripted/lookalikes/document/deliverables/briefs/reps.md
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-30
+fixtures/scripted/lookalikes/document/script.ts
+  s_97892f6f258b84::t_05952c5489aefe 19
+  s_97892f6f258b84::t_4fb31690accd6d 1-2,10-18
+  s_97892f6f258b84::t_9cf31ad0546ccd 3-9,20
+fixtures/scripted/no-audiences/document/deliverables/briefs/reps.md
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-30
+test/briefs.test.ts
+  s_97892f6f258b84::t_954ad006c005b4 1-11,14-23,25,27-33,37-71,90-113,115-241
+  ai_agent 114
+  s_97892f6f258b84::t_c8cbabacbd6601 12-13,24,26,34-36,72-89
+src/cli/brief.ts
+  s_97892f6f258b84::t_c8cbabacbd6601 99
+  s_97892f6f258b84::t_9e6262e65ae69b 69
+  s_97892f6f258b84::t_4c87c6bf1eb7f2 1-20,22-68,70-87,94-98,100-105
+  s_97892f6f258b84::t_8293236c885664 21,88-93
+docs/reference/cli.mdx
+  s_97892f6f258b84::t_e9a14324871903 505-514
+src/core/engine.ts
+  s_97892f6f258b84::t_be83c91f7b2b4d 19
+  s_97892f6f258b84::t_4f67c83f00ecb3 836-837
+src/cli/main.ts
+  s_97892f6f258b84::t_e9a14324871903 91-95
+  s_97892f6f258b84::t_57ff038ee4edbf 894-898
+fixtures/scripted/lookalikes/document/deliverables/briefs/crm-admin.md
+  s_97892f6f258b84::t_ab7d3ef5406a27 4,7-9,12-13
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-3,5-6,10-11,14-41
+fixtures/scripted/no-audiences/document/deliverables/briefs/decision-maker.md
+  s_97892f6f258b84::t_9cf31ad0546ccd 1-9,11-12,14-34
+  s_97892f6f258b84::t_4c5de787c6884c 10,13
+fixtures/scripted/no-audiences/document/script.ts
+  s_97892f6f258b84::t_05952c5489aefe 1-2,10-19
+  s_97892f6f258b84::t_9cf31ad0546ccd 3-9,20
+prompts/stages/document.md
+  s_97892f6f258b84::t_64deef20c27543 5,17-19,21
+  s_97892f6f258b84::t_17bc08771e0856 15-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d0bf1221d263a26d4b854f1da942fe72b5042a68",
+  "prompts": {},
+  "sessions": {
+    "s_97892f6f258b84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "37e0bf6b-768c-4a76-a06c-d6a6b4d3b719",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
