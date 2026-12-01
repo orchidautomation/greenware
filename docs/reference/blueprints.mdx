@@ -1,0 +1,159 @@
+---
+title: "Blueprints"
+description: "The 16 plays Greenware ships as blueprints: what each one does, the ideas it matches, when to pick another, and how it runs on a workspace without Audiences."
+sidebar:
+  icon: layers
+---
+
+A blueprint is a proven play shape: its trigger, node graph, intake questions, gates, cost levers and starting contract. You never pick one by hand. Decompose reads your idea, matches it to a blueprint and shows the match in the reading (`makes: workflow (blueprint lookalikes)`). If the match is wrong, correct the reading: `gw answer <client>/<play> reading "<what it should be>"`.
+
+```bash
+gw blueprints                  # every blueprint Decompose can match, with how many plays used each
+gw blueprint show lookalikes   # every play that used it, across clients: version, outcome, date
+```
+
+Each blueprint's full text is `blueprints/<id>/blueprint.md` in the Greenware repo. Your factory can add its own blueprints, or replace a shipped one, in `<factory>/blueprints/<id>/blueprint.md`; `gw update` never touches that folder. `gw blueprint promote <client>/<play>` drafts one from a play that passed Gate B, with the client's specifics removed.
+
+**No-Audiences path** says how the play runs when the client's Clay plan can't query Audiences (see [Workspaces without Audiences](/guides/no-audiences)): where runs start, which suppression lists it expects from `gw client suppression`, and where results go. Every one of them puts results in `deliverables/results.csv`, read with `gw export`.
+
+## Sourcing new accounts
+
+### `lookalikes`: closed-won lookalikes
+
+On a schedule, takes recent closed-won accounts, finds similar companies, filters them on ICP, finds decision-makers, and lets the owning AE approve or deny each one before any outreach.
+
+- **Matches:** "lookalikes off closed-won", "find more companies like our best customers", "clone our last 45 days of wins", "competitors of our customers".
+- **Pick another when:** there are no winning seeds (`tam-build`), you want a one-time "find 50 companies like X" (a one-off search), or you're scoring existing accounts (`scoring`).
+- **No-Audiences path:** a CSV of the closed-won export (or a CRM webhook) starts it; `customers` and `open-opps` suppression lists; each candidate's review card and decision in the export. AE approval happens outside Clay, so the approval re-entry is a second CSV or webhook of approved domains.
+- **Recipes:** [Closed-won lookalikes routed to AEs](/cookbook/closed-won-lookalikes), and its no-Audiences variant in [A workspace without Audiences](/cookbook/no-audiences).
+
+### `tam-build`: TAM build via Search
+
+Turns an ICP definition into a living, scored account universe that refreshes as new companies match, and finds contacts only for the top tier.
+
+- **Matches:** "build our TAM", "account universe for territory planning", "find all companies that…", "source accounts continuously".
+- **Pick another when:** the sourcing is seeded by recent wins (`lookalikes`), you're re-scoring accounts already in the CRM (`scoring`), or you want a list once (a one-off search).
+- **No-Audiences path:** a `search:` over the ICP query (Find leads, where enabled) or a CSV of a search export; `customers` and `open-opps` lists, plus `existing-accounts` when the CRM already holds part of the market; segment, fit, tier and reasons per account in the export.
+
+### `signal-outbound`: signal-based outbound
+
+Detects account-level buying events (hiring, funding, a new exec, a tech change), stacks them with fit and recency, and acts only when an account crosses a heat threshold. The output is a drafted, owner-assigned touch, not a raw alert.
+
+- **Matches:** "reach out when accounts are hiring SDRs", "accounts that just raised", "new VP at a target account", "signal stacking", "why-now outbound".
+- **Pick another when:** you're following known people as they change jobs (`champion-tracking`), the signal is a visit to your own site (`web-intent`), or you want a standing tier for every account (`scoring`).
+- **No-Audiences path:** a webhook from a signal or intent provider, or a daily schedule with a provider action that returns the day's events; `customers`, `open-opps` and `recently-contacted` lists; heat, signals and draft in the export. Stacking across days needs the earlier events, so carry them in the payload or re-fetch the window each run.
+- **Recipe:** [Stacked signals with a heat threshold](/cookbook/stacked-signals).
+
+### `champion-tracking`: champion and job-change tracking
+
+When a champion or senior user leaves a paying customer and lands at an ICP prospect, confirms the move, qualifies the new account, drafts honest outreach and puts it in the owner's queue within days. Optionally flags churn risk at the old account.
+
+- **Matches:** "track champions who change jobs", "alumni play", "follow our users to their new company".
+- **Pick another when:** you learned the person left from a reply (`reply-handling`), the change turned up in a CRM refresh (`crm-hygiene`), or the event is account-level, like hiring or funding (`signal-outbound`).
+- **No-Audiences path:** a CSV champion list (one row per champion with LinkedIn URL and usage tier) on a weekly schedule with a current-employer provider action, or a job-change provider webhook; `customers`, `open-opps` and `in-sequence` lists; move, fit, owner and draft in the export. There is no hold audience: the held rows are the export, and a person releases them.
+- **Recipe:** [Champion job change, held then released](/cookbook/champion-job-change).
+
+### `social-engagers`: competitor social-engager listening
+
+Watches the LinkedIn posts of competitors and category influencers, pulls the people who engage, keeps only ICP personas at ICP accounts that aren't customers, and runs relevant outreach that isn't creepy.
+
+- **Matches:** "people engaging with a competitor's posts", "scrape commenters on a competitor's LinkedIn", "social listening", "Trigify to Clay".
+- **Pick another when:** you mean mentions of your own brand (Clay has no signal for that) or website visitors (`web-intent`).
+- **No-Audiences path:** a daily schedule with the scraper action, an engagement-tool webhook or a CSV export; `customers`, `open-opps`, `competitor-employees` and `seen-engagers` lists; persona, fit, post URL and draft in the export.
+
+## Inbound and intent
+
+### `inbound-routing`: inbound lead enrichment and routing
+
+Turns each form fill or signup into a resolved, scored and owned lead within minutes, and gives every lead a next step, disqualified ones included.
+
+- **Matches:** "route demo requests to the right AE", "speed to lead", "MQL routing", "round robin inbound", "handle personal Gmail signups".
+- **Pick another when:** signups are judged on product usage (`pql-expansion`), you re-score the whole base periodically (`scoring`), or the leads are replies to outbound (`reply-handling`).
+- **No-Audiences path:** a webhook (one lead per POST), or a CSV form export for a backfill; `customers`, `open-opps` and `dnc` lists; tier, owner and route per lead in the export. A connected CRM, Slack or sequencer action can still receive the routed lead after Gate B.
+- **Recipe:** [Inbound demo routing via webhook](/cookbook/inbound-demo-routing).
+
+### `web-intent`: website visitor to outreach
+
+Turns de-anonymized company visits into action: alerts the owner for known accounts, runs fit-gated persona outreach for unknown ICP accounts, and sends returning closed-lost accounts back to their original rep.
+
+- **Matches:** "website visitors to outbound", "who's visiting our pricing page", "alert the AE when a target account hits the site", "RB2B / Warmly to Clay".
+- **Pick another when:** the only trigger is a closed-lost account's revisit (`closed-lost`), or the events are outside your own site (`signal-outbound`).
+- **No-Audiences path:** a webhook from the visitor tool (one company visit per POST) or a daily CSV export; `customers` and `open-opps` lists, with the 30-day dedupe kept in the run (or a `recently-alerted` list); route, behavior score and draft in the export.
+
+### `pql-expansion`: product-usage PQL and expansion routing
+
+Watches first-party product signals (pacing, seats, activation milestones), runs automated nudges for low-ACV accounts, and promotes high-potential accounts to a seller with the full usage story.
+
+- **Matches:** "PQL routing", "product usage to AE", "seats added", "plan pacing over 80%", "hybrid PLG/SLG handoff".
+- **Pick another when:** the lead is a form fill with no usage data (`inbound-routing`), or you want a fit × engagement tier across the TAM (`scoring`).
+- **No-Audiences path:** a webhook from the product or warehouse (one account event per POST), or a daily usage CSV on a schedule; `abuse-flagged` and `open-opps` lists; motion, signal, route and usage story per account in the export.
+
+## Pipeline you already have
+
+### `closed-lost`: closed-lost re-engagement
+
+Keeps a transcript-derived loss record on every closed-lost deal (true reason, competitor, committee, product gap, timing) and re-engages when a timing condition fires: the gap shipped, a competitor's renewal, a champion moved, a new round, a revisit.
+
+- **Matches:** "re-engage closed-lost", "revive dead opps", "win/loss from call transcripts", "feature shipped, tell the people who wanted it".
+- **Pick another when:** the account is visiting your site whatever its status (`web-intent`), or you want new accounts like the ones you won (`lookalikes`).
+- **No-Audiences path:** a CRM webhook when a deal closes lost (or a closed-lost CSV) for the analysis, and a weekly schedule over a CSV of deals lost 3–18 months ago for the re-engagement; `customers`, `open-opps` and `recently-contacted` lists; loss record and any timing match in the export.
+
+### `reply-handling`: reply handling and re-routing
+
+Classifies every outbound reply and routes it. Interested goes to the owner; not now is snoozed and re-sequenced with the prospect's own words; wrong person finds the right one on the same domain; unsubscribe is suppressed everywhere.
+
+- **Matches:** "handle replies automatically", "route replies to the owner", "not now, follow up in N months", "wrong person, find the right one", "unsubscribe everywhere".
+- **Pick another when:** you learned of the job change through a signal (`champion-tracking`), or you're writing the first-touch sequence (`multi-campaign`).
+- **No-Audiences path:** a webhook (one reply per POST); `unsubscribed` and `customers` lists; category, route, snooze date and referral in the export. With no snooze segment, the snooze date goes to the CRM or sequencer, and the re-sequence starts from a daily schedule plus a CRM query or a CSV of snoozed leads due today.
+
+### `meeting-prep`: meeting prep and account research brief
+
+Before every booked meeting, assembles a one-screen brief for the owner (attendees, account history, fresh public facts, stakeholders, likely objections, suggested questions) and delivers it at a fixed lead time.
+
+- **Matches:** "meeting prep", "pre-call brief", "account summary before calls in Slack", "who am I meeting with".
+- **Pick another when:** you want standing account research with no meeting attached (an Account Research Agent in Audiences, not a workflow), or a periodic score (`scoring`).
+- **No-Audiences path:** a webhook from the booking tool (the default anyway), or a daily schedule plus a calendar or CRM action; an `internal-domains` list drops internal attendees; one brief per meeting in the export, plus the Slack message or CRM note after Gate B.
+
+### `multi-campaign`: multi-campaign outbound from one workflow
+
+Takes one broad list, verifies and enriches it once, sorts each prospect into exactly one of N campaign buckets, and enrolls each bucket in its own sequence with copy written for that segment.
+
+- **Matches:** "one list, many sequences", "per-industry sequences", "route by industry to different campaigns", "catch-all campaign".
+- **Pick another when:** you're routing inbound leads (`inbound-routing`), or one buying signal triggers a single campaign (`signal-outbound`).
+- **No-Audiences path:** a CSV prospect list (the default anyway) or a `search:`; `customers`, `open-opps` and `in-sequence` lists; bucket, route and enroll result per prospect in the export.
+
+## Data quality and scoring
+
+### `scoring`: account and lead scoring
+
+Keeps a fit score and an engagement score, each with written reasons, on every account (and on contacts at strong accounts), combines them into a tier, writes it back, and alerts the owner when an account is promoted.
+
+- **Matches:** "score our TAM", "ICP score and tier", "tier 1/2/3 accounts", "which accounts should sales work first".
+- **Pick another when:** inbound leads need scoring as they arrive (`inbound-routing`, which calls the same fit function), or you're building the account list (`tam-build`).
+- **No-Audiences path:** a CSV account export on a schedule, or a webhook per account from the warehouse; usually no suppression (scoring writes nothing outbound), though a `do-not-score` list can drop partners or test accounts; fit, engagement, tier and reasons in the export.
+
+### `crm-hygiene`: CRM hygiene and enrichment refresh
+
+Maintains a self-draining queue of stale or incomplete CRM records: normalizes and dedupes them, verifies volatile fields (employer, title), and writes back only values that are newer and trusted, stamping the refresh date.
+
+- **Matches:** "clean our CRM", "dedupe accounts", "refresh every 90 days", "backfill domains and LinkedIn URLs", "who left their company".
+- **Pick another when:** you're scoring or tiering (`scoring`), or following champions to their new company (`champion-tracking`).
+- **No-Audiences path:** a CSV CRM export of stale records on a schedule, or a webhook from a CRM report; `protected-records` and `restricted-countries` lists; a before/after diff per field in the export. The queue drains only when the CRM stamp is written back.
+
+### `abm-ad-sync`: ABM orchestration and ad audience sync
+
+Keeps tier-1 account and buying-committee audiences in the ad platforms, matched and with live exclusions, and coordinates ads with direct touches (mailer, SDR follow-up).
+
+- **Matches:** "sync tier 1 to LinkedIn ads", "ads exclusion list from the CRM", "improve match rate", "direct mail + ads + SDR follow-up".
+- **Pick another when:** you're deciding which accounts are tier 1 (`scoring`, which feeds this), or building the list (`tam-build`).
+- **No-Audiences path:** none for the ad sync, which syncs an Audiences segment and has no CSV or webhook equivalent; Decompose says so and offers a person-run upload from the export. The mailer half still runs from a shipping-partner webhook, with `customers` and `open-opps` lists.
+
+## Reusable components
+
+### `waterfall-function`: enrichment waterfall as a Function
+
+Not a standalone play. Takes person or company identifiers and returns a validated email (and optionally a phone) with the provider and status: cheapest provider first, the client's own keys, validation and a catch-all policy. Every outbound play calls it instead of re-implementing it.
+
+- **Matches:** "email waterfall", "find work emails", "use our own Apollo keys", "standardize enrichment across clients".
+- **Pick another when:** you want a whole outbound play (build that, and have it call this function), or a one-time lookup on a list (a routine).
+- **No-Audiences path:** none needed. A function reads only its inputs and writes nothing to Audiences. To test it, feed it a CSV of known-good contacts through a routine and read the run export.

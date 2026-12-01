@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { FactoryError } from "./fsutil.ts";
 import type { Assertion, Verification } from "./schemas.ts";
 
@@ -48,8 +48,10 @@ function hasJsonlRecords(text: string): boolean {
   });
 }
 
+const goldUnavailable = (name: string) => `provide gold/${name} as a readable regular file in this client's gold/ directory (not a link)`;
+
 function checkGoldFile(dir: string, name: string): string | null {
-  const unavailable = `provide gold/${name} as a readable regular file in this client's gold/ directory (not a link)`;
+  const unavailable = goldUnavailable(name);
   let fd: number | undefined;
   try {
     if (!lstatSync(dir).isDirectory()) return "gold/ must be a local directory, not a link";
@@ -89,7 +91,9 @@ export function holdoutGoldGaps(clientPath: string, assertions: readonly Pick<As
         checked.set(name, jsonl === null ? null : own);
       }
       const issue = checked.get(name);
-      if (issue) issues.add(issue);
+      // A missing file is the common case at Gate A: name the command that writes it (gw client gold writes <name>.jsonl).
+      const stem = name.replace(/\.(?:csv|jsonl)$/, "");
+      if (issue) issues.add(issue === goldUnavailable(name) ? `${issue}; import it with gw client gold ${basename(clientPath)} ${stem} --csv <file> (or --audience <id>)` : issue);
     }
     if (issues.size) gaps.push(`${id}: ${[...issues].join("; ")}`);
   }
