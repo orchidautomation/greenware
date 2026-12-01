@@ -1,0 +1,70 @@
+test/board-state.test.tsx
+  s_ef549874906016::t_a34dd972af03c1 14,36,84,150,161
+  s_ef549874906016::t_356a2287cb16e4 20,168-176
+  s_ef549874906016::t_975d4784420393 1-13,15-19,21-35,37-83,85-149,151-160,162-167,177-318
+docs/guides/herdr.mdx
+  s_ef549874906016::t_a37d0972af8664 12,59,65-67
+  s_ef549874906016::t_4b2517a81ae018 83
+test/__snapshots__/board-state.test.tsx.snap
+  ai_agent 1-35
+src/herdr/layout.ts
+  s_ef549874906016::t_143993b757ecb8 29-36,48-50
+docs/guides/agency-playbook.mdx
+  s_ef549874906016::t_a37d0972af8664 197-207
+src/cli/args.ts
+  s_ef549874906016::t_fe514bf82c9307 89
+src/tui/App.tsx
+  s_ef549874906016::t_91c62c2c727626 12,85-88,222-226,295,304-305,327
+  s_ef549874906016::t_e435801fad1e29 10-11,21,30,35,37,45,47,53,62,65-70,72-73,75,78,91,99,103,181-183,190,232-234,252-255,276,302-303,306-307,325-326,329-336
+  s_ef549874906016::t_356a2287cb16e4 235-236
+src/tui/model.ts
+  s_ef549874906016::t_4fd8e88b906a33 72,117-121,124,134-135
+  s_ef549874906016::t_c32d14198a5545 4,13,44-49,224-225
+  s_ef549874906016::t_91c62c2c727626 75-101
+src/cli/format.ts
+  s_ef549874906016::t_37745814a2e1d6 17,20
+docs/reference/cli.mdx
+  s_ef549874906016::t_9b31a85a9f75fb 405,564
+  s_ef549874906016::t_5e88d8c363cd8d 567
+claude-plugin/skills/greenware/SKILL.md
+  s_ef549874906016::t_a37d0972af8664 22
+docs/cookbook/10-herdr-power-use.md
+  s_ef549874906016::t_a37d0972af8664 26
+src/cli/board.ts
+  s_ef549874906016::t_fe514bf82c9307 92-94
+  s_ef549874906016::t_f9e6cb0e416cad 95-96
+  s_ef549874906016::t_37745814a2e1d6 6-7,46-64,69-72,75-91,97-99,108-111,120
+src/cli/main.ts
+  s_ef549874906016::t_5e88d8c363cd8d 100
+  s_ef549874906016::t_fe514bf82c9307 28,954-955,1198-1201,1203-1210,1218
+  s_ef549874906016::t_9b31a85a9f75fb 97-99
+src/herdr/cli.ts
+  s_ef549874906016::t_143993b757ecb8 121,125-129
+src/tui/main.tsx
+  s_ef549874906016::t_fe514bf82c9307 48-49
+docs/guides/running-plays.mdx
+  s_ef549874906016::t_a37d0972af8664 297,337,339,342,345-414
+src/tui/now.ts
+  s_ef549874906016::t_1d1704d6eab46b 1-213,216-239,245-247
+  s_ef549874906016::t_f9e6cb0e416cad 214-215,240-244
+docs/reference/troubleshooting.mdx
+  s_ef549874906016::t_a37d0972af8664 151-158
+docs/cookbook/08-agency-many-clients.md
+  s_ef549874906016::t_a37d0972af8664 66,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cea30b0df34cecf160dab846e3468fd991896898",
+  "prompts": {},
+  "sessions": {
+    "s_ef549874906016": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ff06fa28-f0e1-4df1-a59c-627921071ddb",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
