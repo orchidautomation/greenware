@@ -1221,7 +1221,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "herdr":
-      return herdrCommand(f, p.command.slice("herdr ".length), p.positional, { chrome: p.bool("chrome"), toasts: p.bool("toasts"), undoChrome: p.bool("undo-chrome") });
+      const sub = p.command.slice("herdr ".length);
+      return herdrCommand(f, sub, p.positional, sub === "setup" ? { chrome: p.bool("chrome"), toasts: p.bool("toasts"), undoChrome: p.bool("undo-chrome") } : {});
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;
