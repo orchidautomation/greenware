@@ -66,6 +66,8 @@ Run and watch
       (state, artifacts, questions, gate, the run, the last errors)
   gw questions <client>/<play> [--json]
       what a play needs you to answer
+  gw questions <client>/<play> --asking <Qn>
+      mark the question being asked, for the play's view (the maestro does it)
   gw wait <client>/<play> [--timeout <seconds>] [--json]
       block until the play stops moving
       then print where it landed (default 540 s); exit 124 when the run is still
@@ -859,6 +861,14 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "questions": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
+      const asking = p.str("asking");
+      if (asking !== undefined) {
+        // The maestro marks the question it's about to ask, so the play's view can point at it.
+        const { markAsking } = await import("../core/questions.ts");
+        markAsking(f, ref, asking.toUpperCase());
+        io.print(`Asking ${asking.toUpperCase()} now (the play's view marks it).`);
+        return 0;
+      }
       const play = loadPlay(f, ref);
       if (io.json) {
         io.emit(questionsJson(f, play));

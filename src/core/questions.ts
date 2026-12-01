@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
@@ -14,6 +14,35 @@ export function questionsPath(f: Factory, ref: PlayRef): string {
 export function loadQuestions(f: Factory, ref: PlayRef): QuestionsFile | null {
   const p = questionsPath(f, ref);
   return existsSync(p) ? readJson(p, QuestionsFile) : null;
+}
+
+const askingPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenware", "asking.json");
+
+/**
+ * Which open question the person is being asked right now (the maestro says so before it asks), for the play's
+ * view to mark. A display hint only: answering still goes through gw answer, and nothing else reads it.
+ */
+export function markAsking(f: Factory, ref: PlayRef, id: string): void {
+  const q = openQuestions(loadQuestions(f, ref)).find((x) => x.id === id);
+  if (!q) throw new FactoryError(`${id} isn't an open question for ${refString(ref)} (gw questions ${refString(ref)})`);
+  writeJson(askingPath(f, ref), { id, at: nowIso() });
+}
+
+/** The open question being asked now, or null (none marked, or already answered). */
+export function askingNow(f: Factory, ref: PlayRef, q: QuestionsFile | null): string | null {
+  const p = askingPath(f, ref);
+  if (!existsSync(p)) return null;
+  try {
+    const id = String((JSON.parse(readFileSync(p, "utf8")) as { id?: unknown }).id ?? "");
+    return openQuestions(q).some((x) => x.id === id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The questions the person answered themselves, in this play. */
+export function personAnswers(q: QuestionsFile | null): Question[] {
+  return (q?.questions ?? []).filter((x) => x.status === "answered" && x.answeredBy === "human");
 }
 
 export function openQuestions(q: QuestionsFile | null): Question[] {

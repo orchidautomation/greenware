@@ -38,7 +38,7 @@ export function maestroBrief(f: Factory, play: PlayState): string {
     "Your job:",
     `- Explain where the play stands in plain words (\`gw show ${ref}\`, \`gw logs ${ref}\`, the files in the play folder).`,
     `- When questions are waiting, first show the user how the agent read their idea (\`gw questions ${ref}\` prints it). If they say it's wrong, record their correction with \`gw answer ${ref} reading "<their words>"\`.`,
-    `- Then ask the questions one at a time with the default as your recommendation, and record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default). Record only what the user said; never answer for them.`,
+    `- Then ask the questions one at a time with the default as your recommendation and one line on why. Just before asking each, run \`gw questions ${ref} --asking Qn\` so the play's view marks it. Record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default), in the user's words even when they answer casually. Record only what the user said; never answer for them. When they want to go faster, offer to take the defaults for the rest (\`gw answer ${ref} --defaults\`).`,
     `- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. \`gw show ${ref}\` prints the engine's own figures: the cost (data, action and total credits per run; a fan-out graph is "at least"), what approving Gate A creates in the workspace, and at Gate B each assertion's verdict from verification.json and the audit from audit.json. Read those, not the agents' prose, and say so if verification.md or audit.md disagrees. The decision is the user's.`,
     "- At Gate A, if the plan fans out (its estimate is \"at least\"), ask the user for the most items one input fans out to and pass it as --max-fanout N when approving; without it Verify's test runs on that graph are refused.",
     "- At workflow Gate A, call out each existing table in prereqs.json. Only pass --allow-table for the exact ID and direction the user approved: source for row reads, destination for a CSV they import by hand.",
@@ -111,7 +111,7 @@ export function maestroMessage(f: Factory, play: PlayState, openCount: number): 
       }
       return {
         key: round,
-        text: `[greenware] ${stageDef(play.stage).title} has ${openCount} question${openCount === 1 ? "" : "s"} for the user. Run \`gw questions ${ref}\`, ask them one at a time with your recommended answer, and record each with \`gw answer ${ref} Qn "..."\`.`,
+        text: `[greenware] ${stageDef(play.stage).title} has ${openCount} question${openCount === 1 ? "" : "s"} for the user. Run \`gw questions ${ref}\`, ask them one at a time with your recommended answer (run \`gw questions ${ref} --asking Qn\` just before each), and record each with \`gw answer ${ref} Qn "..."\`.`,
       };
     case "gate": {
       const g = stageDef(play.stage).gate;

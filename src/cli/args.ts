@@ -72,7 +72,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
-  questions: { boolean: ["json"], positionals: ["<client>/<play>"] },
+  questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
   answer: { boolean: ["defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
   approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified", "accept-failed"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to", "rows"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },

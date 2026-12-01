@@ -6,7 +6,7 @@ import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededEr
 import type { Factory } from "../core/factory.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
@@ -186,8 +186,16 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   // Each section with the command that shows all of it, for the overflow line when the pane cuts it short.
   const sections: Array<{ lines: string[]; more: string; unit: string }> = [];
   if (open.length) {
-    const q: string[] = ["", `${c.bold}Questions${c.reset} ${c.dim}${open.length} open${assumed.length ? ` · ${assumedCount}` : ""}${c.reset}`];
-    for (const x of open) q.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.question, width - x.id.length - 3)}`);
+    const answered = personAnswers(questions);
+    const asking = askingNow(f, play, questions);
+    const q: string[] = ["", `${c.bold}Questions${c.reset} ${c.dim}${open.length} open${answered.length ? ` · ${answered.length} answered` : ""}${assumed.length ? ` · ${assumedCount}` : ""}${c.reset}`];
+    // In id order: what you answered (your words), the one being asked now, then the rest.
+    const byId = [...answered, ...open].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    for (const x of byId) {
+      if (x.status === "answered") q.push(`  ${c.green}✓ ${x.id}${c.reset} ${c.dim}${truncate(x.answer ?? "", width - x.id.length - 5)}${c.reset}`);
+      else if (x.id === asking) q.push(`${c.yellow}→ ${x.id} ${truncate(x.question, width - x.id.length - 3)}${c.reset}`);
+      else q.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.question, width - x.id.length - 3)}`);
+    }
     q.push(`  ${c.dim}${truncate(`all of them, with defaults: gw questions ${ref}`, width - 2)}${c.reset}`);
     if (assumed.length && change) q.push(...wrap(`change an assumed one: ${change}`, width, "  ").map((l) => `${c.dim}${l}${c.reset}`));
     sections.push({ lines: q, more: `gw questions ${ref}`, unit: "line" });

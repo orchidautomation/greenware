@@ -385,9 +385,12 @@ State, the idea and how the agent read it, the blueprint, the folder, which arti
 
 ```bash
 gw questions <client>/<play> [--json]
+gw questions <client>/<play> --asking <Qn>
 ```
 
 How the agent read your idea, and every question with its priority, status, default, why it matters, and answer. `--json`: `{ref, reading, open:[ids], questions:[{id, priority, status, question, why, default, answer, answeredBy}], next}`.
+
+`--asking Qn` marks the open question being asked right now, so the play's Herdr view points at it (`→ Qn`). The maestro runs it before each question it asks; answering still goes through `gw answer`.
 
 ### gw answer
 

@@ -60,3 +60,20 @@ test("activity sentences skip bookkeeping and say what happened", () => {
   expect(activitySentence({ type: "status.changed", stage: "gate_a", data: { from: "running", to: "gate", message: "Gate A" } })).toBe("Gate A");
   expect(activitySentence({ type: "stage.started", stage: "plan", data: { attempt: 2 } })).toBe("Plan started again (attempt 2)");
 });
+
+test("the question being asked is marked, and answered ones show the person's words", async () => {
+  const play = await clarifyWaiting();
+  const { answerQuestion, markAsking } = await import("../src/core/questions.ts");
+  answerQuestion(t.f, play, "Q2", "the last 90 days, not 45");
+  markAsking(t.f, play, "Q3");
+  const view = renderPlay(t.f, loadPlay(t.f, play), { color: false, driving: true, width: 100, height: 60 });
+  expect(view).toContain("Questions 7 open · 1 answered");
+  expect(view).toContain("  ✓ Q2 the last 90 days, not 45");
+  expect(view).toContain("→ Q3 ");
+  // Once Q3 is answered, nothing points at it any more.
+  answerQuestion(t.f, play, "Q3", "yes");
+  const after = renderPlay(t.f, loadPlay(t.f, play), { color: false, driving: true, width: 100, height: 60 });
+  expect(after).not.toContain("→ ");
+  expect(after).toContain("  ✓ Q3 yes");
+  expect(() => markAsking(t.f, play, "Q3")).toThrow("isn't an open question");
+});
