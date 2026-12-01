@@ -86,7 +86,7 @@ Decompose classifies the deliverable and the engine records it in the signed pla
 | Audit | `audit.json`, `audit.md` | mid | read |
 | **Gate B** | your approval | | none |
 | Publish | `published.json`, `ops.md` | engine step, no agent | read, gated (publish) |
-| Document | `deliverables/README.md` | mid | read |
+| Document | `deliverables/README.md`, `deliverables/briefs/` (decision maker, CRM admin, reps) | mid | read |
 
 Each stage's output is checked by deterministic code (`src/core/validate.ts`), never by an LLM. An invalid artifact makes the attempt `flawed` (a Clay read the engine itself couldn't complete, such as a rate limit or a network error during the segment count or the evidence check, makes it `blocked` instead, and `gw retry` re-runs only the check): the stage runs once more with the validation errors, and if that fails too the play goes to `manual`. There is no fallback that hides a failed stage.
 
@@ -133,6 +133,10 @@ Anything Verify couldn't verify is shown to you at Gate B.
 - **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs a deterministic or holdout assertion whose statement starts with `std:<key>` and names each of that standard's golden records. "n/a" counts only at the start of the row's implementation cell, with a reason. A one-off search has no contract, so its Standards row quotes the part of the query that applies the standard. `gw client standard`, `gw client standards`.
 - **Decisions** are settled choices (`outreach.sequencer = instantly`). The latest per key wins and every stage reads `decisions.md`. `gw client decide`.
 - **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. Spec sees a gold index (`gold-index.json`: names, entity types and record counts, never rows), and a `gold/<name>.csv` reference is met by the `.jsonl` that `gw client gold` wrote. `gw client gold`.
+
+## Inbox
+
+One list, across every client, of what needs a person, worst first, each with its next command: plays waiting on you or stopped, and published workflows that are broken, off, edited in Clay (drift), overspending or quiet, plus briefs gone stale. `gw check` reads the published workflows (read-only, no credits) and caches the results; `gw inbox` reads the cache. See [After publish: the inbox](/guides/running-plays#after-publish-the-inbox).
 
 ## clayx
 

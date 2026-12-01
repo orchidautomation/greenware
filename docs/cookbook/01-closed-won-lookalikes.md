@@ -95,7 +95,9 @@ flowchart LR
 
 **The cost.** The plan states its assumptions. Check them against your volume:
 
-> ~25 candidates × seeds/week; similarity ~1 credit/candidate, contacts ~2 credits/qualified account (≈30% qualify). For 8 seeds/week: ~200 + ~120 = ~320 credits/run, ~1,300/month. Assumptions; `estimate-credits` prices the real draft at Build.
+> One run is one seed (a closed-won deal): ~25 candidates × ~1 credit similarity, plus ~2 credits of contacts for each of the ≈30% that qualify: ~25 + ~15 = ~40 credits/run. At 8 seeds a week, ~1,300/month. Assumptions; `estimate-credits` prices the real draft at Build.
+
+A plan's `credits/run` always means one workflow run for one input record, the unit `estimate-credits` prices and one Verify test row costs. The batch (8 seeds a week) is in the monthly figure.
 
 **The contract.** Four assertions, each with the tool Verify will use:
 
@@ -111,7 +113,7 @@ A2 is the one that matters. It asks a question you can't fake: if you had run th
 **The gate's warnings.** Read the status line `gw show` prints before you approve. On the twin it carried two:
 
 - `live counts: source audseg_closedwon45d: 3 records (plan expected ~40 seeds)`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
-- `Warning: the plan estimates 320 credits/run and Verify must test at least 3 real rows per assertion (about 960 credits), above this factory's hard ceiling of 500 credits per play`: on a live workspace, Verify would be refused partway. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask for a cheaper design. The twin spends simulated credits (45 here), so it doesn't hit the ceiling.
+- `cost: ~40/run planned · 1300/month planned · hard ceiling 500`: Verify tests at least 3 real rows per assertion, about 120 credits here, well inside the ceiling. When a plan's per-run figure times 3 would cross `maxCreditsPerPlay`, the line becomes a warning that Verify would be refused partway: raise the ceiling in `factory.yaml`, or reject and ask for a cheaper design.
 
 Approve:
 

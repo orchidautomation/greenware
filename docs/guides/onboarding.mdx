@@ -142,6 +142,14 @@ On a plan without Audiences, export from your CRM instead:
 gw client gold acme closed_won_12m --csv closed-won.csv
 ```
 
+A client with no history to hold out (new to Clay, no CRM yet) records that once instead of waiving at every gate:
+
+```bash
+gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
+```
+
+Gates then stop asking for `--waive-gold` and `--accept-unverified` for missing holdouts, and still show the decision when you approve. `gw client decide acme verify.holdouts required` takes it back. See [Golden records and holdouts](/cookbook/06-golden-records-and-holdouts).
+
 The export drops email and phone fields unless you pass `--keep-contact`. `--limit <n>` caps the records (default 1,000, at most 10,000). Plays name the holdout they need in their spec.
 
 ### Suppression lists

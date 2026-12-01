@@ -127,6 +127,8 @@ herdr server reload-config    # applies it to the running Herdr
 
 One Herdr install points its Greenware popups, keys, board and startup hook at one factory: the last one you ran `gw herdr setup` in. That holds across every Herdr session, because the plugin's config folder (`herdr plugin config-dir greenware`) is shared. A play's tab is different: it keeps running its own factory wherever it was opened.
 
+The startup hook is narrower: it reopens your plays' tabs only in the Herdr session you ran `gw herdr setup` in. In any other session (a named test session, say) it does nothing and says how to switch, so it never opens a second set of tabs or rewrites the ids your real session uses. A setup from before v0.13.0 recorded no session; run `gw herdr setup` again to record it.
+
 So with two factories, running `gw herdr setup` in the second moves the popups away from the first. Setup says so:
 
 ```
