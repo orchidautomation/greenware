@@ -143,6 +143,11 @@ The draft isn't the blueprint until you rename it. Before you do:
    ```bash
    cd ~/factory/blueprints/lookalikes
    git diff --no-index blueprint.md blueprint.draft.md
+   git diff --no-index blueprint.md blueprint.draft.md | grep '^-## '   # just the sections the draft dropped
+   ```
+
+   ```txt
+   -## Agency house rule
    ```
 
 4. **Delete the `> Draft by gw blueprint promote …` banner.**
@@ -219,10 +224,10 @@ gw approve kestrel/lookalikes-02 --gate B --accept-unverified "twin rehearsal"
 
 Two things differ from live Clay:
 
-- **Every twin client pins the same workspace (`ws_demo`).** From the second published play on, Gate B refuses with `other workflows of this client would stay live next to this one` and names the earlier ones. Add `--ack-live <wf_ID>` for every id it names. On live Clay, each client has its own workspace, so this happens only when you rebuild a client's own workflow.
+- **Every twin client pins the same workspace (`ws_demo`).** From the second published play on, Gate B refuses because the earlier workflows `would stay live next to this one`, and names them. Add `--ack-live <wf_ID>` for every id it names. On live Clay, each client has its own workspace, so this happens only when you rebuild a client's own workflow.
 - **The scripted runner always matches `lookalikes`** and doesn't propose standards, so `gw client standards <id> --accept` says there's nothing to accept. Run headless (`GW_RUNNER=headless`) to see real matching and proposals.
 
-`gw init ~/factory-rehearsal` makes the rehearsal the factory gw uses from any folder. Afterwards, run `gw init ~/factory --remember` to switch back.
+`gw init ~/factory-rehearsal` makes the rehearsal the factory gw uses from any folder, unless gw already remembers one. Afterwards, switch back with `gw init <your factory folder> --remember`. Name a folder that already holds your factory, because `gw init` on a folder without a `factory.yaml` makes a new, empty factory there.
 
 ## Verification
 
