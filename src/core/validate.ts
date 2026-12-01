@@ -6,6 +6,7 @@ import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
+import { validateBriefs } from "./briefs.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
@@ -611,6 +612,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const mmd = join(dir, "deliverables", "workflow.mmd");
       if (!existsSync(mmd)) errors.push("deliverables/workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b/m.test(readFileSync(mmd, "utf8").replace(/^\s*%%.*$/gm, ""))) errors.push("deliverables/workflow.mmd must be a Mermaid flowchart (start with flowchart LR or graph TD)");
+      // The role briefs (ORCHID-279): sections, a flow picture, and every field the plan writes in the admin's.
+      errors.push(...validateBriefs(dir));
       break;
     }
     default:

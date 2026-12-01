@@ -99,14 +99,14 @@ test("the maximum is the person's, bound to the approval's signature, and applie
 test("Gate A shows the floor and, once stated, floor × the maximum next to the ceiling", async () => {
   const d = await fanOutPlay();
   const before = showJson(t.f, loadPlay(t.f, d.play));
-  expect(before.credits).toMatchObject({ planned: 320, atLeast: true, maxFanout: null, worstCase: null });
-  expect(before.gate?.summary.join("\n")).toContain("at least ~320/run planned");
+  expect(before.credits).toMatchObject({ planned: 40, atLeast: true, maxFanout: null, worstCase: null });
+  expect(before.gate?.summary.join("\n")).toContain("at least ~40/run planned");
   expect(before.gate?.summary.join("\n")).toContain("--max-fanout <N>");
   decideGate(t.f, d.play, { gate: "A", decision: "approved", maxFanout: 4 });
   const credits = showJson(t.f, loadPlay(t.f, d.play)).credits;
-  expect(credits).toMatchObject({ planned: 320, atLeast: true, maxFanout: 4, worstCase: 1280 });
+  expect(credits).toMatchObject({ planned: 40, atLeast: true, maxFanout: 4, worstCase: 160 });
   const shown = Bun.spawnSync(["bun", MAIN, "show", refString(d.play)], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } }).stdout.toString();
-  expect(shown).toContain("at least ~320/run planned");
+  expect(shown).toContain("at least ~40/run planned");
 });
 
 test("gw approve --max-fanout records the number and refuses a non-number", async () => {

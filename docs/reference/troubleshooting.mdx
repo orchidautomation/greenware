@@ -144,6 +144,8 @@ Herdr updated itself while its server kept running, so the binary path panes inh
 
 ### A play doesn't open in Herdr
 
+Greenware reopens play tabs at Herdr start-up only in the session you ran `gw herdr setup` in. In another session the startup hook prints "Greenware opens its plays in the Herdr session gw herdr setup set up (…), not this one" and does nothing; run `gw herdr setup` there to move it.
+
 `gw idea` prints "Herdr isn't running" when it can't reach the server; the play waits and opens when Herdr starts. `gw run` (or `gw herdr open <client>/<play>`) reopens tabs. `gw herdr doctor` shows the server, the plugin and each play's tab.
 
 ## Plays
@@ -209,7 +211,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 gw: Gate A needs gold data: A2: provide gold/closed_won.csv as a readable regular file in this client's gold/ directory (not a link). Supply the data or approve with --waive-gold "<reason>".
 ```
 
-The contract has a holdout assertion and the client has no holdout to score it. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve with `--waive-gold "<reason>"` to leave that assertion unverified. The twin walkthrough always waives it, since the twin has no holdout data.
+The contract has a holdout assertion and the client has no holdout to score it. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve with `--waive-gold "<reason>"` to leave that assertion unverified. A client that has no holdouts at all records that once, `gw client decide <client> verify.holdouts "none: <reason>"`, and its gates stop asking. The twin walkthrough always waives it, since the twin has no holdout data.
 
 ### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
 
@@ -217,7 +219,15 @@ A holdout you waived at Gate A stays unverified, so Gate B won't publish on a ba
 
 ### Gate A warns the plan is "above this factory's hard ceiling"
 
-The plan's credits per run, times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
+The plan's credits per run (one run for one input record), times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. A plan written before v0.13.0 may have priced a whole batch as one run; if its per-run figure is really a week's volume, ask Plan to restate it per record. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
+
+### `gw inbox` says "not checked yet" or "couldn't check"
+
+`gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
+
+### `gw brief` says a brief is stale
+
+The published workflow, the plan, or the client's standards or decisions changed after the brief was written; `gw brief` names which. `gw brief <client>/<play> --for <role> --refresh` rewrites it from the current inputs.
 
 ### The twin sample play is missing its closed-won audience
 

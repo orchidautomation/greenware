@@ -80,7 +80,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   const ref = await gateA();
   const play = loadPlay(t.f, ref);
   const json = showJson(t.f, play);
-  expect(json.gate?.summary.join("\n")).toContain("~320/run planned");
+  expect(json.gate?.summary.join("\n")).toContain("~40/run planned");
   expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
   for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
     expect(json.gate?.review).toContain(file);

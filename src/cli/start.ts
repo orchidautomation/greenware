@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
-import { clientReadiness, factoryOnboarded } from "../core/readiness.ts";
+import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { CLAY_VERSION, clayVersion, ensureClayCli, launcherDir } from "./claycli.ts";
@@ -184,6 +184,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       return finish(log, todo.find((i) => i.next?.startsWith("gw "))?.next ?? `gw client status ${cid}`, cid);
     }
     log(done(`${cid} is ready for plays`));
+    for (const l of holdoutsOffer(f, cid)) log(dim(`  ${l}`));
     factoryOnboarded(f);
 
     // 5. First play

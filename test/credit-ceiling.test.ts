@@ -215,3 +215,18 @@ test("Gate A puts the plan estimate next to the cap and flags estimate × minRea
   savePlay(t.f, { ...loadPlay(t.f, play), deliverable: "segment" });
   expect(gateCreditWarning(t.f, play, "A")).toBeNull();
 });
+
+test("the default scripted play (the one gw demo runs) reaches Gate A under the default ceiling: its estimate is per input record (ORCHID-242)", async () => {
+  t = tempFactory({ gold: true });
+  const play = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "unit" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(t.f, play, { runner });
+  acceptAllDefaults(t.f, play);
+  await advance(t.f, play, { runner });
+  expect(loadPlay(t.f, play).stage).toBe("gate_a");
+  t.f.config.maxCreditsPerPlay = 500;
+  t.f.config.minRealRowsPerAssertion = 3;
+  // 40 credits for one seed × 3 real rows = 120, inside 500. A batch figure (8 seeds, 320/run) would have warned.
+  expect(showJson(t.f, loadPlay(t.f, play)).credits).toMatchObject({ planned: 40 });
+  expect(gateCreditWarning(t.f, play, "A")).toBeNull();
+}, 30_000);

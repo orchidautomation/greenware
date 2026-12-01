@@ -61,6 +61,21 @@ Run and watch
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
       full state; --watch redraws every 2s (terminal only)
+  gw inbox [--client <id>] [--all] [--json] [--line]
+      everything that needs a person, worst first
+      each item with its next command: plays waiting on you or stopped, and
+      published workflows the last gw check found failing, off, edited in Clay,
+      overspending or not running. --all also lists hidden items; --line: one
+      summary for Herdr's tab bar
+  gw inbox ack|snooze <key> --reason "<why>" [--for 3d]
+      hide an item until its facts change
+      (a new failure, another snapshot, more spend); snooze also ends after
+      --for (h, d or w; default 1d). Keys: gw inbox --json
+  gw check --all | <client> [--json]
+      check published workflows in Clay, read-only
+      failing runs, unpublished or paused, edited since Gate B, over the
+      estimate, a schedule that stopped; cached for gw inbox. No credits spent;
+      every call goes to the client's ledger. Exit 1 when one couldn't be read
   gw show <client>/<play> [--json]
       one play in full, with its next step
       (state, artifacts, questions, gate, the run, the last errors)
@@ -85,6 +100,11 @@ Run and watch
   gw export <client>/<play> [--status completed] [--table t_ID]
       the play's results as deliverables/results.csv
       (its [GREENWARE] result node, from Clay's run export)
+  gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
+        [--refresh] [--json]
+      one reader's brief of the play, opening with its data flow
+      --flow: only the flow picture; --refresh: rewrite it (all three without
+      --for) from the play's current files. Before publish: drawn from the plan
 
 Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
@@ -188,6 +208,8 @@ Clients
   gw client decide <id> <key> "<value>" [--note "..."]
       record a client decision
       (latest per key wins; agents read decisions.md)
+      verify.holdouts "none: <reason>": the client has no holdouts,
+      so gates stop asking for a waiver ("required" revokes it)
   gw client decisions <id>
       the decisions in force
   gw client precedent <id> [--forget <key>]... [--json]
@@ -249,11 +271,14 @@ Clay
 
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
 a live Claude Code pane)
-  gw herdr setup
-      check Herdr, link the plugin, install the view
-      (the Greenware plugin and the Factory view)
+  gw herdr setup [--chrome] [--toasts] [--undo-chrome]
+      check Herdr, link the plugin, install the views; asks before adding
+      sidebar rows, a tab-bar counter and toasts to Herdr's config
+      (--chrome/--toasts: add without asking; --undo-chrome: take them out)
   gw herdr open <client>/<play>
       open (or re-open) a play's tab
+  gw herdr focus <client>/<play>
+      bring a play's tab to the front (what Ctrl-click on a gw:// link runs)
   gw herdr inbox|gates|idea|client
       the popups behind the plugin's actions
       (terminal only; elsewhere use gw answer, gw approve, gw idea)
@@ -744,6 +769,97 @@ async function main(argv: string[], io: Io): Promise<number> {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       return waitFor(f, io, ref, p.int("timeout") ?? 540);
     }
+    case "inbox": {
+      // The triage inbox (ORCHID-280): one list across clients, worst first. Never calls Clay: published workflows
+      // come from the last gw check.
+      const { inboxLine, listInbox } = await import("../core/inbox.ts");
+      const client = p.str("client");
+      if (client !== undefined) loadClient(f, client);
+      const action = p.positional[0];
+      if (action !== undefined) {
+        if (action !== "ack" && action !== "snooze") throw new UsageError(`gw inbox takes ack or snooze, not "${action}": gw inbox ack <key> --reason "<why>"`);
+        const key = need(p.positional[1], "item key (from gw inbox --json)");
+        const reason = p.str("reason");
+        if (!reason?.trim()) throw new UsageError(`--reason is required: gw inbox ${action} ${key} --reason "<why this doesn't need anyone>"`);
+        const { acknowledge, parseDuration } = await import("../core/inbox-acks.ts");
+        const all = listInbox(f, { client, includeHidden: true });
+        const item = all.find((x) => x.key === key);
+        if (!item) {
+          const keys = all.map((x) => x.key);
+          throw new FactoryError(`No inbox item ${key}.${keys.length ? ` Items now: ${keys.slice(0, 8).join(", ")}${keys.length > 8 ? ", …" : ""}` : " Nothing is in the inbox."}`);
+        }
+        const untilMs = action === "snooze" ? parseDuration(p.str("for") ?? "1d") : undefined;
+        if (action === "ack" && p.str("for") !== undefined) throw new UsageError("--for goes with snooze: gw inbox snooze <key> --for 3d --reason \"…\"");
+        const ack = acknowledge(f, item, reason, { untilMs });
+        if (io.json) {
+          io.emit({ command: `inbox ${action}`, key, ack });
+          return 0;
+        }
+        const { green, dim } = await import("./format.ts");
+        io.print(`${green("✓")} ${action === "ack" ? "Acknowledged" : `Snoozed until ${ack.until!.slice(0, 16).replace("T", " ")} UTC`}: ${item.play ?? item.client} (${item.kind})`);
+        io.print(dim("  hidden until its facts change (a new failure, another snapshot, more spend)"));
+        return 0;
+      }
+      const items = listInbox(f, { client, includeHidden: p.bool("all") });
+      if (p.bool("line")) {
+        const line = inboxLine(items.filter((x) => !x.ack));
+        if (line) io.print(line);
+        return 0;
+      }
+      if (io.json) {
+        io.emit(items);
+        return 0;
+      }
+      const { dim, nextLine, truncate } = await import("./format.ts");
+      const { inboxFooter, inboxItemLines } = await import("./inbox-view.ts");
+      const width = termWidth();
+      const footer = inboxFooter(f, client, width);
+      const shown = items.filter((x) => !x.ack).length;
+      if (!items.length) {
+        io.print("Nothing needs you.");
+        for (const l of footer) io.print(l);
+        if (footer.some((l) => l.includes("not checked yet"))) io.print(nextLine(client ? `gw check ${client}` : "gw check --all"));
+        return 0;
+      }
+      io.print(`${shown ? `${shown} thing${shown === 1 ? "" : "s"} need${shown === 1 ? "s" : ""} you` : "Nothing needs you"}${client ? ` at ${client}` : ""}, worst first`);
+      io.print("");
+      for (const l of inboxItemLines(items, width)) io.print(l);
+      io.print("");
+      for (const l of footer) io.print(l);
+      const first = items.find((x) => !x.ack);
+      if (first) io.print(dim(truncate(`hide one until it changes: gw inbox ack ${first.key} --reason "<why>"`, width)));
+      return 0;
+    }
+    case "check": {
+      // The post-publish check (ORCHID-280): read-only Clay calls, cached for gw inbox.
+      const { checkAll, checkClient } = await import("../core/check.ts");
+      const target = p.positional[0];
+      if (target !== undefined && p.bool("all")) throw new UsageError("gw check takes a client or --all, not both");
+      if (target === undefined && !p.bool("all")) throw new UsageError(`gw check needs a client or --all: gw check --all, or gw check <client> (${listClients(f).join(", ") || "no clients yet"})`);
+      if (target !== undefined) loadClient(f, target);
+      const results = target !== undefined ? [checkClient(f, target)] : checkAll(f);
+      if (io.json) {
+        io.emit(results);
+        return results.some((r) => r.plays.some((x) => x.error)) ? 1 : 0;
+      }
+      const { dim, green, nextLine, red, truncate } = await import("./format.ts");
+      const width = termWidth();
+      let failed = false;
+      for (const r of results) {
+        const found = r.plays.flatMap((x) => x.items);
+        const errors = r.plays.filter((x) => x.error);
+        failed ||= errors.length > 0;
+        const { INBOX_KINDS } = await import("../core/inbox.ts");
+        const counts = INBOX_KINDS.filter((k) => found.some((x) => x.kind === k)).map((k) => `${found.filter((x) => x.kind === k).length} ${k}`).join(", ");
+        const n = r.plays.length;
+        io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
+          : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : ", all fine"}`);
+        for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
+      }
+      io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
+      if (results.some((r) => r.plays.some((x) => x.items.length || x.error))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));
+      return failed ? 1 : 0;
+    }
     case "models": {
       if (io.json) {
         const { allAgentSettings } = await import("../core/agents.ts");
@@ -856,6 +972,11 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
+    case "brief": {
+      // One reader's brief of a play (ORCHID-279).
+      const { cmdBrief } = await import("./brief.ts");
+      return cmdBrief(f, io, existingPlay(f, need(p.positional[0], "play")), { role: p.str("for"), refresh: p.bool("refresh"), flow: p.bool("flow") });
+    }
     case "export": {
       const { exportResults } = await import("../core/results.ts");
       const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });
@@ -1100,7 +1221,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "herdr":
-      return herdrCommand(f, p.command.slice("herdr ".length), p.positional);
+      const sub = p.command.slice("herdr ".length);
+      return herdrCommand(f, sub, p.positional, sub === "setup" ? { chrome: p.bool("chrome"), toasts: p.bool("toasts"), undoChrome: p.bool("undo-chrome") } : {});
     case "logs": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       const n = p.int("n") ?? 40;

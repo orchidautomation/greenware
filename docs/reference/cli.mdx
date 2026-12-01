@@ -115,12 +115,12 @@ gw version [--check] [--json]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.12.3`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.13.0`.
 
 ```txt
 $ gw version --check
-✓ Up to date (the newest release is 0.12.3).
-gw 0.12.3 · installed release · ~/.greenware/app
+✓ Up to date (the newest release is 0.13.0).
+gw 0.13.0 · installed release · ~/.greenware/app
 ```
 
 ### gw help
@@ -274,6 +274,12 @@ Records a client decision. The latest per key wins; every stage reads `decisions
 gw client decide acme outreach.sequencer "instantly" --note "AEs already use it"
 ```
 
+`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then approves without `--waive-gold`, and Gate B without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
+
+```bash
+gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
+```
+
 ### gw client decisions
 
 ```bash
@@ -351,6 +357,44 @@ gw run [<client>/<play>] [--detach] [--json]
 ```
 
 Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
+
+### gw inbox
+
+```bash
+gw inbox [--client <id>] [--all] [--json] [--line]
+```
+
+Everything that needs a person, across every client, worst first, each with its next command. The kinds, in order:
+
+| Kind | What it means | Where it comes from |
+| --- | --- | --- |
+| `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
+| `off` | unpublished in Clay, or every trigger paused | `gw check` |
+| `drift` | edited and republished in Clay since Gate B: the published snapshot isn't the one in `published.json` | `gw check` |
+| `spend` | recent runs average 1.5× or more of the Gate A estimate | `gw check` |
+| `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
+| `stopped` | a play is manual or blocked | the play |
+| `waiting` | questions, a gate or a suppression list wait on you | the play |
+| `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
+
+`gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
+
+### gw inbox ack, gw inbox snooze
+
+```bash
+gw inbox ack <key> --reason "<why>"
+gw inbox snooze <key> --reason "<why>" [--for 3d]
+```
+
+Hides one item (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them.
+
+### gw check
+
+```bash
+gw check --all | <client> [--json]
+```
+
+Checks each published workflow in Clay and caches what it finds for `gw inbox`: failing runs, unpublished or paused, edited since Gate B, runs over the estimate, a schedule that stopped running. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows runs list`, `workflows runs get`), no credits are spent, and each call is recorded in the client's ledger. Run it from cron or launchd for a headless factory. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?}]}` per client.
 
 ### gw status
 
@@ -494,6 +538,16 @@ gw logs <client>/<play> [-n 40] [--errors] [--json]
 
 The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
+### gw brief
+
+```bash
+gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow] [--refresh] [--json]
+```
+
+Prints one reader's brief of a play from `deliverables/briefs/<role>.md`, which Document writes at publish: `decision-maker` (the outcome, cost, safeguards and how success is measured, on one page), `crm-admin` (every object and field read or written, sync, permissions, rollback) and `reps` (what lands in their queue and what to do with it). Each opens with an ASCII flow at that reader's level. `--flow` prints only the flow.
+
+Each brief records what it was written from: the published version, the client's standards and decisions, and the plan. When one of them changes, `gw brief` says the brief is out of date (and `gw inbox` lists it). `--refresh` rewrites it from the play's current files, without an agent, and records the new inputs; without `--for` it rewrites all three. A play that isn't published yet has no briefs: `gw brief` draws one from its plan and says so, and `--refresh` is refused. `--json`: `{play, role, published, path, stale, changed, flow, text}`.
+
 ### gw export
 
 ```bash
@@ -612,8 +666,9 @@ With `runner: herdr`, every client is a workspace, every play a tab and every st
 
 | Command | What it does |
 | --- | --- |
-| `gw herdr setup` | Check Herdr, link the Greenware plugin, install the Factory view, set `runner: herdr`, offer to trust the factory folder |
+| `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr, link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
 | `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
+| `gw herdr focus <client>/<play>` | Bring a play's tab to the front; what Ctrl-click on a `gw://play/<client>/<play>` link runs |
 | `gw herdr inbox` | The questions popup |
 | `gw herdr gates` | The gates popup |
 | `gw herdr idea` | The new-idea popup |

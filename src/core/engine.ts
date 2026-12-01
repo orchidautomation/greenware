@@ -16,6 +16,7 @@ import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playD
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
 import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
+import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
@@ -396,7 +397,7 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const goLive = play.goLive === "done" && play.testedDraft ? ` (go-live pass applied golive.md; the tested draft was ${play.testedDraft.snapshotId})` : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}`;
@@ -832,6 +833,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: ${errors[0]}`);
   }
 
+  // The role briefs record what they were written from, so a later change to an input shows them stale (ORCHID-279).
+  if (play.stage === "document") stampBriefs(f, play);
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";

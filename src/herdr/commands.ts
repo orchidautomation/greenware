@@ -4,10 +4,13 @@ import { diskRunner, type Factory, FactoryError, PACKAGE_ROOT, setDiskRunner } f
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { UsageError } from "../cli/args.ts";
+import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
-import { factoryViewParams, socketRequest } from "./socket.ts";
+import { refFromLink } from "./chrome.ts";
+import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
+import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
 import { clientPopup, gatesPopup, ideaPopup, inboxPopup } from "./interactive.ts";
 import { GREENWARE_KEYS, keysSnippet, shadowedGreenwareKeys, takenKeys } from "./keys.ts";
 
@@ -28,13 +31,16 @@ export function openPlay(f: Factory, play: PlayState): void {
   console.log(`${refString(p)} is running in Herdr: workspace gw:${p.client}, tab ${p.id} (${p.herdr.tabId}).`);
 }
 
+/** The Agents sidebar's two Greenware views: every play (factory) and the focused client's plays (this client). */
 async function setFactoryView(f: Factory, source: string): Promise<string> {
   const h = herdrFor(f);
   try {
-    await socketRequest(h.socketPath(), "agent.view.set", factoryViewParams(source));
-    return "Factory view installed in the Agents sidebar";
+    const socket = h.socketPath();
+    await socketRequest(socket, "agent.view.set", factoryViewParams(source));
+    await socketRequest(socket, "agent.view.set", clientViewParams(source));
+    return "Factory and this-client views installed in the Agents sidebar";
   } catch (e) {
-    return `Factory view not installed: ${(e as Error).message}`;
+    return `Factory views not installed: ${(e as Error).message}`;
   }
 }
 
@@ -52,12 +58,22 @@ function pluginConfigDir(h: ReturnType<typeof herdrFor>): string {
   return join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "plugins", "config", PLUGIN_ID);
 }
 
+/** Where `gw herdr setup` records the socket of the Herdr session it set up, next to factory-root. */
+export const SESSION_FILE = "factory-session";
+
+/** The Herdr session (its socket path) the startup hook belongs to, or null when setup recorded none. */
+export function startupSession(h: ReturnType<typeof herdrFor>): string | null {
+  const file = join(pluginConfigDir(h), SESSION_FILE);
+  const v = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  return v || null;
+}
+
 /**
  * Point Herdr at this factory: link the plugin (when Herdr is running), record the factory for plugin
  * actions, install the Factory view, and run stages as live panes. Works with Herdr stopped; the view is
  * installed by the plugin's startup hook the next time Herdr starts. Returns the lines to show.
  */
-export async function setupHerdr(f: Factory): Promise<string[]> {
+export async function setupHerdr(f: Factory, o: { chromeHint?: boolean } = {}): Promise<string[]> {
   const h = herdrFor(f);
   const running = h.available();
   const out: string[] = [];
@@ -77,6 +93,15 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   const before = existsSync(rootFile) ? readFileSync(rootFile, "utf8").trim() : "";
   writeFileSync(rootFile, f.root);
   out.push(`✓ Herdr's Greenware actions open this factory (${f.root})`);
+  // The plugin's config folder is shared by every Herdr session, so the startup hook would open this factory's
+  // plays in any session (a named test session included). Record the session this setup is for (ORCHID-237).
+  if (running) {
+    try {
+      writeFileSync(join(dir, SESSION_FILE), h.socketPath());
+    } catch {
+      /* no session to record: the startup hook then runs in every session, as before */
+    }
+  }
   if (before && before !== f.root && existsSync(before)) {
     out.push(`! Herdr's popups, keys and startup hook now open this factory instead of ${before}. Plays there keep their open tabs, but the popups no longer list them. To switch back: gw herdr setup in ${before}.`);
   }
@@ -86,8 +111,11 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
     setDiskRunner(f.root, "herdr");
     out.push("✓ Stages now run as live Claude Code panes in Herdr (runner: herdr)");
   }
-  const cfg = join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "config.toml");
-  out.push(...keyLines(cfg, existsSync(cfg) ? readFileSync(cfg, "utf8") : ""));
+  const cfg = herdrConfigPath();
+  const cfgText = existsSync(cfg) ? readFileSync(cfg, "utf8") : "";
+  out.push(...keyLines(cfg, cfgText));
+  // gw start sets Herdr up without asking about its config; gw herdr setup asks right after (setupChrome).
+  if (o.chromeHint !== false) out.push(...chromeHint(cfgText));
   if (!running) out.push("\nHerdr isn't running. Start it with `herdr`: the Greenware board and your plays appear there.");
   out.push(
     folderTrusted(f.root)
@@ -95,6 +123,127 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
       : "Claude Code asks you to trust each new play's folder in its first stage pane. Trust the whole factory once instead: gw doctor --fix.",
   );
   return out;
+}
+
+/** One line on Greenware's sidebar rows, tab-bar counter and toasts when any is missing (empty when all are there). */
+function chromeHint(text: string): string[] {
+  let st;
+  try {
+    st = chromeStatus(text);
+  } catch {
+    return [];
+  }
+  const missing = [!st.agentRow || !st.spaceRow ? "sidebar rows" : null, !st.tabBar ? "tab-bar counter" : null, st.toasts === "off" ? "toasts" : null].filter(Boolean);
+  if (!missing.length) return ["✓ Greenware's sidebar rows, tab-bar counter and toasts are in your Herdr config"];
+  return [`Greenware's ${missing.join(", ")} aren't in your Herdr config yet. gw herdr setup asks before adding them (or: gw herdr setup --chrome --toasts).`];
+}
+
+export interface ChromeSetupOptions {
+  /** Add the rows and the tab-bar counter without asking. */
+  chrome?: boolean;
+  /** Turn on toast delivery without asking. */
+  toasts?: boolean;
+  /** Take Greenware's rows and counter back out. */
+  undo?: boolean;
+  /** Ask the person a yes/no question (a terminal); without it, nothing is added unless a flag says so. */
+  ask?: (question: string) => Promise<boolean>;
+  /** Herdr's own check of a candidate config (tests pass a fake). */
+  check?: ConfigCheck;
+  configPath?: string;
+  /** Herdr's per-plugin config folder (where the tab-bar script lives). */
+  pluginDir?: string;
+}
+
+/**
+ * Greenware's chrome in the person's Herdr config: sidebar rows, the tab-bar counter and toast delivery.
+ * Nothing is written without consent (a flag or a yes), a backup is made first, and Herdr's own check
+ * must accept the result. Returns the lines to show.
+ */
+export async function setupChrome(f: Factory, o: ChromeSetupOptions = {}): Promise<string[]> {
+  const h = herdrFor(f);
+  const path = o.configPath ?? herdrConfigPath();
+  const dir = o.pluginDir ?? pluginConfigDir(h);
+  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const script = join(dir, "gw-tab-bar");
+  const out: string[] = [];
+  let edit;
+  try {
+    const st = chromeStatus(text);
+    if (o.undo) edit = chromeEdit(text, { tabBarCommand: script, remove: true });
+    else {
+      const rows = chromeEdit(text, { tabBarCommand: script });
+      let wantRows = rows.changes.length > 0 && (o.chrome ?? false);
+      if (rows.changes.length && !o.chrome && o.ask) {
+        out.push("", "Greenware can show your plays in Herdr's own chrome:", ...rows.changes.map((c) => `  · ${c}`));
+        for (const l of out.splice(0)) console.log(l);
+        wantRows = await o.ask(`Add these to ${path}? A backup is saved next to it first. [Y/n] `);
+      }
+      let wantToasts = st.toasts !== "herdr" && (o.toasts ?? false);
+      if (st.toasts !== "herdr" && !o.toasts && o.ask) {
+        wantToasts = await o.ask(`Herdr's toasts are ${st.toasts === "off" ? "off (its default)" : `set to "${st.toasts}"`}, so Greenware's alerts for questions, gates, stopped and done plays don't pop up. Turn them on ([ui.toast] delivery = "herdr")? [Y/n] `);
+      }
+      edit = chromeEdit(text, { tabBarCommand: script, rows: wantRows || (rows.changes.length === 0 && st.agentRow), toasts: wantToasts });
+      const later = [!wantRows && rows.changes.length ? "--chrome" : null, !wantToasts && st.toasts !== "herdr" ? "--toasts" : null].filter(Boolean);
+      if (later.length) {
+        out.push(`Left ${!wantRows && rows.changes.length ? "Herdr's sidebar and tab bar" : ""}${later.length === 2 ? " and " : ""}${!wantToasts && st.toasts !== "herdr" ? `toasts (${st.toasts})` : ""} as they are.`);
+        out.push(nextLine(`gw herdr setup ${later.join(" ")}`, "to add them later"));
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof HerdrConfigError)) throw e;
+    return [`! gw can't edit ${path} safely: ${e.message}.`, `Add Greenware's entries by hand (examples/herdr/chrome.toml has them):`, chromeSnippet(script)];
+  }
+  if (!edit.changes.length) {
+    if (!o.undo && chromeStatus(text).agentRow) writeTabBarScript(dir, { bun: process.execPath, main: join(PACKAGE_ROOT, "src", "cli", "main.ts") });
+    return [...out, ...(o.undo ? ["Greenware has no rows or counter in your Herdr config"] : [])];
+  }
+  try {
+    if (!o.undo) writeTabBarScript(dir, { bun: process.execPath, main: join(PACKAGE_ROOT, "src", "cli", "main.ts") });
+    const { backup } = writeHerdrConfig(path, edit.text, o.check ?? herdrConfigCheck(h.bin));
+    const what = edit.names.length > 1 ? `${edit.names.slice(0, -1).join(", ")} and ${edit.names.at(-1)}` : edit.names[0];
+    out.push(`✓ ${o.undo ? "Took Greenware's" : "Added Greenware's"} ${what} ${o.undo ? "out of" : "to"} Herdr's config`);
+    out.push(dim(`  config: ${path}`));
+    if (backup) out.push(dim(`  backup: ${backup}`));
+  } catch (e) {
+    if (!(e instanceof HerdrConfigError)) throw e;
+    return [...out, `! ${e.message}`];
+  }
+  if (h.available()) {
+    try {
+      h.call(["server", "reload-config"]);
+      out.push("✓ Herdr reloaded its config");
+    } catch (e) {
+      out.push(`Herdr didn't reload its config (${(e as Error).message}). next: herdr server reload-config`);
+    }
+  } else out.push("Herdr picks these up the next time it starts.");
+  return out;
+}
+
+/**
+ * The plugin's link handler: Ctrl-click on a gw:// link (or `gw herdr focus acme/la-01`) brings that
+ * play's tab to the front, reopening it when it is gone and the factory runs on Herdr.
+ */
+export function focusPlay(f: Factory, link: string): string {
+  const ref = refFromLink(link);
+  if (!ref) throw new UsageError(`Not a play link: ${link}. Links look like gw://play/acme/la-01.`);
+  const h = herdrFor(f);
+  let play = loadPlay(f, parseRef(ref));
+  if (usingHerdr(f)) play = ensurePlayTab(f, h, play);
+  else if (!play.herdr.tabId || !play.herdr.viewerPaneId || !h.paneExists(play.herdr.viewerPaneId)) {
+    throw new FactoryError(`${ref} has no tab open in Herdr; this factory runs runner=${f.config.runner}. Use gw show ${ref}.`);
+  }
+  h.focusTab(play.herdr.workspaceId!, play.herdr.tabId!);
+  return `${ref} is in front`;
+}
+
+/** The link Herdr handed the plugin action, from its context (HERDR_PLUGIN_CONTEXT_JSON's clicked_url). */
+export function clickedLink(env: Record<string, string | undefined> = process.env): string | null {
+  try {
+    const ctx = JSON.parse(env.HERDR_PLUGIN_CONTEXT_JSON ?? "{}") as { clicked_url?: string };
+    return ctx.clicked_url ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -124,26 +273,41 @@ function needTerminal(sub: string): void {
 }
 
 /** `gw herdr <sub> [arg]`; main.ts has already checked the arguments against the flag spec. */
-export async function herdrCommand(f: Factory, sub: string, args: string[]): Promise<number> {
+export async function herdrCommand(f: Factory, sub: string, args: string[], flags: { chrome?: boolean; toasts?: boolean; undoChrome?: boolean } = {}): Promise<number> {
   const [arg] = args;
   const h = herdrFor(f);
   if (sub === "inbox" || sub === "gates" || sub === "idea" || sub === "client") needTerminal(sub);
   switch (sub) {
     case "setup": {
-      for (const line of await setupHerdr(f)) console.log(line);
-      if (process.stdin.isTTY && !folderTrusted(f.root)) {
-        const { ttyAsker } = await import("../cli/tty.ts");
-        const r = ttyAsker();
-        try {
-          await offerTrust(f.root, (q) => r.question(q), console.log);
-        } finally {
-          r.close();
-        }
+      if (flags.undoChrome) {
+        for (const line of await setupChrome(f, { undo: true })) console.log(line);
+        return 0;
       }
+      for (const line of await setupHerdr(f, { chromeHint: false })) console.log(line);
+      const tty = process.stdin.isTTY ? (await import("../cli/tty.ts")).ttyAsker() : null;
+      try {
+        const ask = tty ? async (q: string) => !/^\s*n/i.test((await tty.question(q)) ?? "") : undefined;
+        for (const line of await setupChrome(f, { chrome: flags.chrome, toasts: flags.toasts, ask })) console.log(line);
+        if (tty && !folderTrusted(f.root)) await offerTrust(f.root, (q) => tty.question(q), console.log);
+      } finally {
+        tty?.close();
+      }
+      return 0;
+    }
+    case "focus": {
+      const link = arg ?? clickedLink();
+      if (!link) throw new UsageError("Missing the play: gw herdr focus <client>/<play> (or a gw://play/<client>/<play> link).");
+      console.log(focusPlay(f, link));
       return 0;
     }
     case "view": {
       // Startup hook: runs inside the plugin (source must be plugin:<id>) or from a terminal.
+      const owner = startupSession(h);
+      const here = process.env.HERDR_SOCKET_PATH;
+      if (owner && here && owner !== here) {
+        console.log(`Greenware opens its plays in the Herdr session gw herdr setup set up (${owner}), not this one. To use this session: gw herdr setup.`);
+        return 0;
+      }
       const source = process.env.HERDR_PLUGIN_ID ? `plugin:${process.env.HERDR_PLUGIN_ID}` : "greenware";
       console.log(await setFactoryView(f, source));
       // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening
@@ -209,6 +373,6 @@ export async function herdrCommand(f: Factory, sub: string, args: string[]): Pro
       return 0;
     }
     default:
-      throw new UsageError("Usage: gw herdr setup | view | open <client>/<play> | open-pane <idea|inbox|gates|board|client> | inbox | gates | idea | client | doctor");
+      throw new UsageError("Usage: gw herdr setup [--chrome] [--toasts] [--undo-chrome] | view | open <client>/<play> | focus <client>/<play> | open-pane <idea|inbox|gates|board|client> | inbox | gates | idea | client | doctor");
   }
 }

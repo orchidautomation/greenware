@@ -1,0 +1,115 @@
+/**
+ * The triage inbox (ORCHID-280): one list, across every client and play, of what needs a person and why,
+ * worst first, each item with the exact next command.
+ *
+ * This file is the shared contract for three parallel lanes:
+ * - the inbox lane adds the post-publish kinds (broken, off, drift, spend, quiet) from a read-only background
+ *   check, plus acknowledge/snooze, behind listInbox();
+ * - the briefs lane contributes "stale" items (briefs.ts: staleBriefs);
+ * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
+ * Keep InboxItem's fields stable: add optional fields only.
+ */
+import { staleBriefs } from "./briefs.ts";
+import { checkedItems } from "./check.ts";
+import type { Factory } from "./factory.ts";
+import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
+import { nextStep } from "./next.ts";
+import { stageDef } from "./pipeline.ts";
+import { listPlays, refString } from "./play.ts";
+import { loadQuestions, openQuestions } from "./questions.ts";
+import type { PlayState } from "./schemas.ts";
+
+/** Worst first: the order the inbox lists kinds in. */
+export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
+export type InboxKind = (typeof INBOX_KINDS)[number];
+
+export interface InboxItem {
+  /** Stable id for acknowledge/snooze: `<kind>:<client>/<play>[:<detail key>]`. */
+  key: string;
+  kind: InboxKind;
+  client: string;
+  /** The play, when the item is about one (`client/play`). */
+  play?: string;
+  /** One plain line: what's wrong or what's waiting ("Gate A: review the plan and its cost"). */
+  title: string;
+  /** The exact command to run next, when there is one. */
+  next?: string;
+  /** When the condition started (ISO), when known. */
+  since?: string;
+  /**
+   * What an acknowledgement is tied to (a run id, a snapshot id, a spend band). When it changes, an acknowledged
+   * item comes back. Absent: the title is the facts.
+   */
+  facts?: string;
+  /** A second plain line for a person (what to check, what the numbers were), when there is one. */
+  detail?: string;
+  /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
+  ack?: Ack;
+}
+
+/** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
+export function playItems(f: Factory, play: PlayState): InboxItem[] {
+  const ref = refString(play);
+  const base = { client: play.client, play: ref, since: play.updatedAt };
+  const next = nextStep(f, play).command ?? undefined;
+  const title = stageDef(play.stage).title;
+  switch (play.status) {
+    case "waiting_human": {
+      const open = openQuestions(loadQuestions(f, play)).length;
+      const what = play.stage === "plan" ? (play.statusMessage ?? "a suppression list is needed") : `${open} question${open === 1 ? "" : "s"} waiting`;
+      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `${title}: ${what}`, next }];
+    }
+    case "gate":
+      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `Gate ${stageDef(play.stage).gate}: review and decide`, next }];
+    case "manual":
+    case "blocked":
+      return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next }];
+    default:
+      return [];
+  }
+}
+
+/** Published plays whose role briefs are out of date (briefs.ts decides; empty until the briefs lane lands). */
+export function staleItems(f: Factory, play: PlayState): InboxItem[] {
+  if (play.status !== "done") return [];
+  const stale = staleBriefs(f, play);
+  if (!stale.length) return [];
+  const ref = refString(play);
+  const changed = [...new Set(stale.flatMap((s) => s.changed))];
+  const what = { publishedSnapshotId: "the published workflow", standardsVersion: "the client's standards", decisionsVersion: "the client's decisions", planHash: "the plan" };
+  return [{
+    key: `stale:${ref}`, kind: "stale", client: play.client, play: ref,
+    title: `briefs out of date (${stale.map((s) => s.role).join(", ")}): ${changed.map((c) => what[c]).join(", ")} changed`,
+    facts: stale.map((s) => `${s.role}:${[...s.changed].sort().join("+")}`).sort().join(","),
+    next: `gw brief ${ref} --refresh`,
+  }];
+}
+
+/**
+ * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
+ * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * left out unless `includeHidden`, which lists them with their `ack`.
+ */
+export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
+  const plays = listPlays(f, opts.client);
+  const all = [...plays.flatMap((p) => playItems(f, p)), ...checkedItems(f, opts.client), ...plays.flatMap((p) => staleItems(f, p))];
+  const acks = new Map<string, Record<string, Ack>>();
+  const ackOf = (x: InboxItem) => {
+    if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));
+    return activeAck(acks.get(x.client)!, x, opts.now);
+  };
+  const items = all.flatMap((x) => {
+    const ack = ackOf(x);
+    if (!ack) return [x];
+    return opts.includeHidden ? [{ ...x, ack }] : [];
+  });
+  const rank = (k: InboxKind) => INBOX_KINDS.indexOf(k);
+  return items.sort((a, b) => rank(a.kind) - rank(b.kind) || (a.since ?? "").localeCompare(b.since ?? ""));
+}
+
+/** One short line for Herdr's tab bar: "gw: 1 broken · 2 waiting", or "" when nothing needs anyone. */
+export function inboxLine(items: InboxItem[]): string {
+  if (!items.length) return "";
+  const counts = INBOX_KINDS.map((k) => [k, items.filter((x) => x.kind === k).length] as const).filter(([, n]) => n > 0);
+  return `gw: ${counts.map(([k, n]) => `${n} ${k}`).join(" · ")}`;
+}

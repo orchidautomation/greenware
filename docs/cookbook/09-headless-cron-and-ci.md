@@ -57,9 +57,13 @@ The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. 
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
+# Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
+15 * * * *  GW_HOME=$HOME/factory gw check --all --json > /dev/null
 # Weekdays 09:00: a digest of what's waiting on you.
 0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
 ```
+
+`gw check --all` only reads: it never spends credits and logs each call in the client's ledger. It exits `1` when a workflow couldn't be read, so cron's mail tells you; `gw inbox` shows what it found (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
 
 What `advance-plays.sh` takes care of:
 
@@ -138,7 +142,7 @@ The machine also needs each client's Clay login (`clients/<id>/.clay/`, gitignor
 
 Your factory repo is your audit trail, so check it on every push. [`examples/automation/factory-check.yml`](https://github.com/orchidautomation/greenware/blob/main/examples/automation/factory-check.yml) is a GitHub Actions workflow that:
 
-1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.12.3`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
+1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.13.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
 2. **Loads every factory file.** `gw status` fails if `factory.yaml` or any `state.json` doesn't parse. Then `gw client standards` and `gw client decisions` for each client. A hand edit that breaks a file fails the push, not next morning's cron.
 3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine.
 

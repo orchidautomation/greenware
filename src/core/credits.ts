@@ -61,7 +61,7 @@ export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null 
   return { source: "plan", data: null, action: null, total: plan.perRun, atLeast, perMonth: plan.perMonth, ...fanOut(plan.perRun, atLeast) };
 }
 
-/** `~18/run (7 data + 11 action)`, `at least ~18/run (… per-item floor)` or `~320/run planned`; "?" for an unknown part. */
+/** `~18/run (7 data + 11 action)`, `at least ~18/run (… per-item floor)` or `~40/run planned`; "?" for an unknown part. */
 export function creditsShort(e: CreditEstimate | null): string {
   if (!e) return "~?/run";
   const lead = `${e.atLeast ? "at least " : ""}~${e.total ?? "?"}/run`;

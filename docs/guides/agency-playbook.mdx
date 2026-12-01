@@ -200,6 +200,7 @@ When a play's Gate B is approved, its standing answers, and what Verify confirme
 - **Clay logins stay per machine.** `clients/*/.clay/` is gitignored, so each teammate runs `gw client login <id>` for the clients they work on. Every Clay call is checked against the workspace pinned in `client.yaml`, so a login to some other workspace is refused.
 - **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
 - **Commit at milestones and pull before you start.** Commit when a play starts, at each gate and at publish, and pull before running anything.
+- **One inbox for the team.** Run `gw check --all` on a schedule and everyone sees the same `gw inbox`; an acknowledgement (`gw inbox ack … --reason`) is committed in `clients/<id>/inbox-acks.json`, so one person triages and the rest see why.
 - **Blueprint changes go through review.** A blueprint change affects every client's next play, so it deserves a second reader more than any single play does.
 
 ## Rehearse it on the twin

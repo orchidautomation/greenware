@@ -210,11 +210,34 @@ export class Herdr {
     }
   }
 
-  reportPaneMetadata(paneId: string, o: { source: string; title?: string; tokens?: Record<string, string> }): void {
+  /**
+   * Display-only facts about a pane: its title, the name the sidebar shows instead of the agent's
+   * (`displayAgent`), the words shown instead of Herdr's status word (`stateLabels`, keyed by status), and
+   * tokens the sidebar rows read ($name).
+   */
+  reportPaneMetadata(paneId: string, o: { source: string; title?: string; displayAgent?: string; stateLabels?: Record<string, string>; tokens?: Record<string, string> }): void {
     const args = ["pane", "report-metadata", paneId, "--source", o.source, "--seq", String(this.seq())];
     if (o.title) args.push("--title", o.title.slice(0, 80));
+    if (o.displayAgent) args.push("--display-agent", o.displayAgent.slice(0, 40));
+    for (const [k, v] of Object.entries(o.stateLabels ?? {})) args.push("--state-label", `${k}=${v.slice(0, 40)}`);
     for (const [k, v] of Object.entries(o.tokens ?? {})) args.push("--token", `${k}=${v.slice(0, 80)}`);
     this.call(args);
+  }
+
+  /** Whether the pane has focus in its session (false when Herdr doesn't know it). */
+  paneFocused(id: string): boolean {
+    try {
+      return Boolean((this.call(["pane", "get", id]) as { pane?: { focused?: boolean } }).pane?.focused);
+    } catch (e) {
+      if (e instanceof HerdrError) return false;
+      throw e;
+    }
+  }
+
+  /** Bring a pane's workspace and tab to the front. */
+  focusTab(workspaceId: string, tabId: string): void {
+    this.call(["workspace", "focus", workspaceId]);
+    this.call(["tab", "focus", tabId]);
   }
 
   reportWorkspaceMetadata(workspaceId: string, o: { source: string; tokens: Record<string, string> }): void {

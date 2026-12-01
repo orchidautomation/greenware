@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { currentDecisions } from "./decisions.ts";
+import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
@@ -66,6 +66,27 @@ function workspaceNote(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The command that imports a client's holdouts: from a saved audience, or from a CRM export when the Clay plan has no Audiences. */
+export function holdoutsCommand(f: Factory, clientId: string): string {
+  const ws = join(clientDir(f, clientId), "workspace.json");
+  return existsSync(ws) && workspaceNote(ws) ? `gw client gold ${clientId} <name> --csv <crm-export.csv>` : `gw client gold ${clientId} <name> --audience <audience id>`;
+}
+
+/**
+ * Onboarding's offer, once a client has neither holdouts nor a decision that it has none: what they are, the exact
+ * command to import them, and the one-time decision for a client that has none. Empty when there is nothing to offer.
+ */
+export function holdoutsOffer(f: Factory, clientId: string): string[] {
+  const item = clientReadiness(f, clientId).items.find((i) => i.key === "gold");
+  if (!item || item.state === "done") return [];
+  return [
+    "Holdouts (optional): known-good records Verify backtests plays against.",
+    `Set them up once: ${holdoutsCommand(f, clientId)}`,
+    `Or, if ${clientId} has none, say so once instead of waiving at every gate:`,
+    `  gw client decide ${clientId} ${HOLDOUTS_KEY} "none: <reason>"`,
+  ];
 }
 
 function ageDays(path: string): number {
@@ -161,7 +182,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
   });
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
-  add({ key: "gold", label: "Holdouts", title: "Holdouts for backtests (Verify only)", required: false, state: gold.length ? "done" : "missing", detail: gold.length ? gold.join(", ") : "none", next: gold.length ? undefined : `gw client gold ${clientId} <name> --audience <audience id>` });
+  const noHoldouts = gold.length ? null : holdoutsDecision(f, clientId);
+  add({
+    key: "gold",
+    label: "Holdouts",
+    title: "Holdouts for backtests (Verify only)",
+    required: false,
+    state: gold.length || noHoldouts ? "done" : "missing",
+    detail: gold.length ? gold.join(", ") : noHoldouts ? `none, by client decision (${noHoldouts.by}, ${noHoldouts.at.slice(0, 10)}): ${noHoldouts.reason}` : `none (or record that ${clientId} has none: ${HOLDOUTS_KEY})`,
+    next: gold.length || noHoldouts ? undefined : holdoutsCommand(f, clientId),
+  });
 
   for (const i of items) if (i.next) i.needsHuman = !AGENT_RUNNABLE.test(i.next);
   return { ready: items.filter((i) => i.required).every((i) => i.state === "done"), items };

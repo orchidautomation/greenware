@@ -1,6 +1,6 @@
 id = "greenware"
 name = "Greenware"
-version = "0.12.3"
+version = "0.13.0"
 min_herdr_version = "0.9.0"
 description = "From raw idea to verified Clay workflow: plays as tabs, stages as live Claude Code panes, questions and gates in popups."
 platforms = ["linux", "macos"]
@@ -50,6 +50,19 @@ id = "resume"
 title = "Greenware: reopen every active play"
 contexts = ["workspace"]
 command = ["sh", "bin/gw-plugin", "run"]
+
+# Ctrl-click on a gw://play/<client>/<play> link (the play view's title) brings that play's tab to the front.
+[[actions]]
+id = "focus-play"
+title = "Greenware: open a play link"
+contexts = ["workspace"]
+command = ["sh", "bin/gw-plugin", "herdr", "focus"]
+
+[[link_handlers]]
+id = "play"
+title = "Open this play in Greenware"
+pattern = "^gw://"
+action = "focus-play"
 
 [[panes]]
 id = "idea"

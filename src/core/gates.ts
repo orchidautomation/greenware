@@ -7,6 +7,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
+import { type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
@@ -167,9 +168,26 @@ function describePending(r: PendingRulings): string {
   return parts.join(" and ");
 }
 
-export function missingGold(f: Factory, ref: PlayRef): string[] {
+/** Holdouts the contract names whose gold data the client doesn't have, whatever the client decided. */
+function goldGaps(f: Factory, ref: PlayRef): string[] {
   const contract = readJson(join(playDir(f, ref), "contract.json"), Contract);
   return holdoutGoldGaps(clientDir(f, ref.client), contract.assertions);
+}
+
+/** Gold data Gate A still needs a --waive-gold for: none while the client's standing `verify.holdouts` "none" decision is in force. */
+export function missingGold(f: Factory, ref: PlayRef): string[] {
+  return holdoutsDecision(f, ref.client) ? [] : goldGaps(f, ref);
+}
+
+/** The client's standing "no holdouts" decision when this play's holdouts lack gold data and the decision covers them, or null. */
+export function holdoutsCoveredByDecision(f: Factory, ref: PlayRef): HoldoutsDecision | null {
+  const d = holdoutsDecision(f, ref.client);
+  if (!d || !existsSync(join(playDir(f, ref), "contract.json"))) return null;
+  try {
+    return goldGaps(f, ref).length ? d : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -181,11 +199,19 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const dir = playDir(f, ref);
   const report = readJson(join(dir, "verification.json"), Verification);
   const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
-  const waived = loadApproval(f, ref, "A")?.waiveGold ? readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout") : [];
-  const waivedHoldoutIds = waived.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status !== "passed").map((a) => a.id);
+  const gateA = loadApproval(f, ref, "A");
+  // Gate A went ahead without gold data on a person's waiver or on the client's standing decision.
+  const waived = gateA?.waiveGold || gateA?.holdoutsDecision ? readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout") : [];
+  const notPassed = waived.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status !== "passed").map((a) => a.id);
+  // While the client's decision stands, those holdouts alone need no reason; revoked, they need one again. They
+  // still count toward maxUnverifiedShare, and a failed one still needs --accept-failed.
+  const standing = notPassed.length ? holdoutsDecision(f, ref.client) : null;
+  const waivedHoldoutIds = standing ? [] : notPassed;
   return {
     ...coverage,
     waivedHoldoutIds,
+    excusedHoldoutIds: standing ? notPassed : [],
+    holdoutsDecision: standing,
     exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
     requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0,
     requiresFailedAcceptance: coverage.failedIds.length > 0,
@@ -333,6 +359,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
+  let standingHoldouts: HoldoutsDecision | null = null;
   if (d.gate === "A" && d.decision === "approved" && (buildsFunction(state.deliverable) || state.deliverable === "workflow")) {
     // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
     const dir = playDir(f, ref);
@@ -344,14 +371,17 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
-    const gaps = missingGold(f, ref);
-    if (gaps.length && !d.waiveGold) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data or approve with --waive-gold "<reason>".`);
+    const gaps = goldGaps(f, ref);
+    standingHoldouts = gaps.length && !d.waiveGold ? holdoutsDecision(f, ref.client) : null;
+    if (gaps.length && !d.waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     if (state.deliverable === "workflow" && (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash)) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
-    const acceptance = gateBAcceptanceError(gateBCoverage(f, ref), d);
+    const coverage = gateBCoverage(f, ref);
+    const acceptance = gateBAcceptanceError(coverage, d);
     if (acceptance) throw new FactoryError(acceptance);
+    standingHoldouts = coverage.holdoutsDecision;
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publishing adds a workflow; it never replaces one. Anything of this client's that stays live next to it is the person's call.
@@ -383,6 +413,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     artifactHash,
     fieldBudgetWaiver,
     waiveGold: d.waiveGold?.trim(),
+    holdoutsDecision: standingHoldouts ?? undefined,
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
@@ -390,7 +421,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     maxFanout: d.maxFanout,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

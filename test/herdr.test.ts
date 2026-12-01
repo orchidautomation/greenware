@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
-import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
 import { Herdr, herdrBin } from "../src/herdr/cli.ts";
-import { herdrCommand } from "../src/herdr/commands.ts";
+import { herdrCommand, SESSION_FILE } from "../src/herdr/commands.ts";
 import { ensurePlayTab } from "../src/herdr/layout.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
@@ -140,19 +141,40 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
 });
 
 describe("AC10: the viewer reports the play to Herdr and notifies on new attention", () => {
-  test("a play at Gate A is reported blocked with a Gate A message, with a notification", async () => {
+  test("a play reaching Gate A is reported blocked with a Gate A message, with one toast", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    savePlay(t.f, { ...loadPlay(t.f, play), stage: "plan", status: "running" });
+    const { herdr, calls } = fake();
+    let renders = 0;
+    // The play moves to Gate A after the viewer's first look.
+    const render = () => void (renders++ === 0 && savePlay(t!.f, { ...loadPlay(t!.f, play), stage: "gate_a", status: "gate" }));
+    await runWatch(t.f, play, { drive: false, herdr, paneId: "w1:p1", maxTicks: 4, intervalMs: 5, render });
+    const c = calls();
+    const reports = c.filter((x) => x[0] === "pane" && x[1] === "report-agent");
+    const report = reports.at(-1)!;
+    expect(report).toEqual(expect.arrayContaining(["w1:p1", "--state", "blocked", "--agent", "greenware"]));
+    expect(report[report.indexOf("--message") + 1]).toStartWith("Gate A");
+    expect(reports).toHaveLength(2); // running, then the gate: an unchanged state is not re-reported
+    const toasts = c.filter((x) => x[0] === "notification");
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toContain(`Gate A · ${refString(play)}`);
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-metadata").at(-1)!.join(" ")).toContain("stage=A");
+  });
+
+  test("a viewer that starts on a play already at a gate reports it without a toast (a restart isn't news)", async () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes");
     savePlay(t.f, { ...loadPlay(t.f, play), stage: "gate_a", status: "gate" });
     const { herdr, calls } = fake();
     await runWatch(t.f, play, { drive: false, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
     const c = calls();
-    const report = c.find((x) => x[0] === "pane" && x[1] === "report-agent")!;
-    expect(report).toEqual(expect.arrayContaining(["w1:p1", "--state", "blocked", "--agent", "greenware"]));
-    expect(report[report.indexOf("--message") + 1]).toStartWith("Gate A");
-    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-agent")).toHaveLength(1); // unchanged state is not re-reported
-    expect(c.some((x) => x[0] === "notification")).toBe(true);
-    expect(c.find((x) => x[0] === "pane" && x[1] === "report-metadata")!.join(" ")).toContain("stage=A");
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-agent")).toHaveLength(1);
+    expect(c.some((x) => x[0] === "notification")).toBe(false);
+    // The sidebar row and pane title say the state in words.
+    const meta = c.find((x) => x[0] === "pane" && x[1] === "report-metadata")!;
+    expect(meta).toEqual(expect.arrayContaining(["--display-agent", "acme · " + play.id, "--state-label", "blocked=Gate A", "--token", "gw_state=Gate A"]));
+    expect(c.find((x) => x[0] === "pane" && x[1] === "rename")).toEqual(["pane", "rename", "w1:p1", `${refString(play)} · Gate A · needs you`]);
   });
 
   test("the credits token is rounded to one decimal, and '?' before an estimate exists", async () => {
@@ -479,6 +501,28 @@ describe("the startup hook (gw herdr view) when Herdr starts", () => {
 
   test("a runner=herdr factory gets its active plays' tabs back", async () => {
     expect((await view("herdr")).length).toBe(1);
+  });
+
+  test("another Herdr session's startup leaves the factory alone: only the session gw herdr setup set up opens its plays (ORCHID-237)", async () => {
+    const savedHome = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+    const home = mkdtempSync(join(tmpdir(), "gw-session-"));
+    process.env.HOME = home;
+    process.env.XDG_CONFIG_HOME = join(home, ".config");
+    try {
+      const cfg = join(home, ".config", "herdr", "plugins", "config", "greenware");
+      mkdirSync(cfg, { recursive: true });
+      // gw herdr setup ran in the default session; this startup runs in a named test session.
+      writeFileSync(join(cfg, SESSION_FILE), "/elsewhere/default/herdr.sock");
+      expect(await view("herdr")).toEqual([]);
+      // With no session recorded (a setup from before this check), the startup hook still opens them, as before.
+      writeFileSync(join(cfg, SESSION_FILE), "");
+      expect((await view("herdr")).length).toBe(1);
+    } finally {
+      for (const [k, v] of Object.entries(savedHome)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
 

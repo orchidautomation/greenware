@@ -13,7 +13,8 @@ import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { pendingRulings } from "../core/gates.ts";
 import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
-import { AGENT_LABEL, SOURCE } from "./layout.ts";
+import { hyperlink, playUrl } from "./chrome.ts";
+import { ChromeReporter } from "./reporter.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
 
 export interface Attention {
@@ -159,7 +160,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const ref = refString(play);
   const one = (text: string, indent = "") => `${indent}${truncate(text, width - indent.length)}`;
   const top: string[] = [];
-  top.push(`${c.bold}${one(ref)}${c.reset}`);
+  // With color (a terminal), the ref is a gw:// link: Ctrl-click focuses the play (the plugin's link handler).
+  top.push(`${c.bold}${opts.color === false ? one(ref) : hyperlink(playUrl(ref), one(ref))}${c.reset}`);
   top.push(`${c.dim}${one(play.idea)}${c.reset}`, "");
   top.push(PIPELINE.map((s) => STAGE_SHORT[s.id].padEnd(3)).join(" "));
   top.push(stageCells(play).map((x) => x.padEnd(3)).join(" ").trimEnd());
@@ -262,14 +264,13 @@ export interface WatchOptions {
 
 /**
  * The viewer/driver loop that runs in a play's root pane:
- * render the play, mirror its attention state into Herdr, notify on new attention, and (when driving)
+ * render the play, mirror it into Herdr's chrome (reporter.ts: sidebar row, titles, toasts), and (when driving)
  * advance the engine whenever the play is ready.
  */
 export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promise<void> {
   const driving = o.drive;
   if (driving) recoverIfStale(f, ref);
   let last = "";
-  let lastState: Attention | null = null;
   let advancing: Promise<unknown> | null = null;
   let maestro: MaestroHandle | null = null;
   let maestroKey: string | null | undefined; // undefined: nothing observed yet
@@ -288,27 +289,15 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       /* busy, blocked or closed by the user: the viewer still shows the state */
     }
   };
-  const tick = async (mayAdvance: boolean) => {
+  let socket: string | undefined;
+  const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
+  const tick = async (mayAdvance: boolean, n: number) => {
     const play = loadPlay(f, ref);
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
     const priced = creditEstimate(f, play);
     const att = attentionFor(play, open, priced ? creditsShort(priced) : undefined);
-    if (o.herdr && o.paneId && (att.state !== lastState?.state || att.message !== lastState?.message)) {
-      try {
-        o.herdr.reportAgent(o.paneId, { source: SOURCE, agent: AGENT_LABEL, state: att.state, message: att.message, resume: o.resume });
-        o.herdr.reportPaneMetadata(o.paneId, {
-          source: SOURCE,
-          title: refString(play),
-          tokens: { stage: STAGE_SHORT[play.stage], status: play.status, credits: creditsToken(priced?.total, priced?.atLeast) },
-        });
-        if (att.state === "blocked" && lastState?.state !== "blocked") o.herdr.notify(`Greenware · ${refString(play)}`, att.message, "request");
-        if (play.status === "done" && lastState && lastState.state !== "idle") o.herdr.notify(`Greenware · ${refString(play)}`, "Play finished", "done");
-      } catch {
-        /* Herdr hiccups must never stop the driver */
-      }
-      lastState = att;
-    }
+    chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
     const screen = renderPlay(f, play, { driving });
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
@@ -329,10 +318,11 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
-    await tick(n > 0 || !wantMaestro);
+    await tick(n > 0 || !wantMaestro, n);
     if (n === 0 && wantMaestro) {
       try {
         maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
+        if (chrome) chrome.maestroPaneId = maestro.paneId;
       } catch (e) {
         maestro = null; // the play runs without one: stages split off the viewer as before
         appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
