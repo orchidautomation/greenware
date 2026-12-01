@@ -1,0 +1,25 @@
+docs/guides/running-plays.mdx
+  s_739c61f623a5fe::t_371c2b8cc11c3b 9-51
+  s_739c61f623a5fe::t_8ba96c05170d10 63-67,70
+  s_739c61f623a5fe::t_8e49123569dbb9 208-209
+  s_739c61f623a5fe::t_20d76b6ce7dd5c 231-235
+  s_739c61f623a5fe::t_79bdbe64b045e6 289-292,295-296,302-305,308-331
+  s_739c61f623a5fe::t_a4b3c0ffa05544 355-359
+  s_739c61f623a5fe::t_ffd86669b17aab 8,332
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cc735c5427c077ea9d3141f184435a2bf7d0f8c6",
+  "prompts": {},
+  "sessions": {
+    "s_739c61f623a5fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1681d5e7-be27-4c8f-bbf6-e7541692a2b1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
