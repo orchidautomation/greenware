@@ -1,0 +1,21 @@
+src/cli/format.ts
+  s_f9a8619794ec9b::t_87c2c6c04170b7 1,3-22,24,26-79
+src/cli/OUTPUT-STYLE.md
+  s_f9a8619794ec9b::t_df873cbef2f6f4 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "b7d46ed9cb3957cf15625cf337f252286323eb97",
+  "prompts": {},
+  "sessions": {
+    "s_f9a8619794ec9b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "511eb1d7-9e89-49df-8f38-118656dea6bf",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
