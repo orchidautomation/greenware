@@ -1,0 +1,48 @@
+docs/cookbook/index.md
+  s_7490ae0b542a8d::t_ed6c34e3da08b7 12-20,45,47,61-67
+docs/cookbook/12-model-and-effort-tuning.md
+  s_7490ae0b542a8d::t_c7c66668122126 6,50,115-121,149-151
+docs/cookbook/03-stacked-signals.md
+  s_7490ae0b542a8d::t_862dd29376f1ec 141
+  s_7490ae0b542a8d::t_e2e85955a1cccd 6,17-26,43-44,112-113,139,143
+docs/reference/meta.ts
+  s_7490ae0b542a8d::t_7ec6319fe4b148 6
+docs/cookbook/07-reopen-gates-with-rulings.md
+  s_7490ae0b542a8d::t_d766d0a65c8eef 163-165,167
+  s_7490ae0b542a8d::t_0f52ffadeaa896 105,108
+  s_7490ae0b542a8d::t_62a80e103abeb7 60-61,169
+docs/cookbook/02-champion-job-change.md
+  s_7490ae0b542a8d::t_d7084d71240edf 6,17-26,56-65,171-173,175
+docs/cookbook/05-no-audiences.md
+  s_7490ae0b542a8d::t_a237ba6fa954aa 6,24-33,88-90,164-166
+docs/reference/blueprints.mdx
+  s_7490ae0b542a8d::t_57f1eb2538512d 1-159
+docs/cookbook/04-inbound-demo-routing.md
+  s_7490ae0b542a8d::t_4942ed0cf96eed 6,15-24,44-45,118,146-148,150
+docs/cookbook/06-golden-records-and-holdouts.md
+  s_7490ae0b542a8d::t_fb1ea08796be5a 111,118-119,155
+docs/cookbook/01-closed-won-lookalikes.md
+  s_7490ae0b542a8d::t_d19b1b32d9697a 6
+  s_7490ae0b542a8d::t_ca5217100144e1 15,18,38,45,48-49,52,63-64,111-115,122,129,131,134,140,142,147,150
+  s_7490ae0b542a8d::t_9a977da6317872 173
+test/blueprint-docs.test.ts
+  s_7490ae0b542a8d::t_0e3563837b0f09 1-47
+docs/guides/no-audiences.mdx
+  s_7490ae0b542a8d::t_47abf35f2aa335 42-43,95,99,103,110,123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e32c184d868a2851a5d5716308f1c35aadde3c8e",
+  "prompts": {},
+  "sessions": {
+    "s_7490ae0b542a8d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2c24ab6-6324-4a3a-b58d-cf95dfb2b2e5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
