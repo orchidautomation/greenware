@@ -29,6 +29,17 @@ Greenware is an open-source, local-first factory that takes a GTM engineer's raw
 - Artifact validation is deterministic code (`src/core/validate.ts`), never an LLM judgment.
 - Never add a fallback that hides a failed stage: an invalid artifact makes the stage `flawed` (one retry with the validation errors), then `manual`.
 
+## Documentation
+
+A change that adds or changes something a person sees or runs (a command, a flag, an output, a config key, a gate rule, a Herdr feature) isn't done until it's documented where people look for it, in the same PR:
+
+- `docs/reference/cli.mdx` for every command and flag (`test/cli-docs.test.ts` checks the help text matches).
+- The guide where someone would go to use it (`docs/guides/*`: running plays, onboarding, Herdr, the agency playbook), with a real example of what it prints. A reference entry alone is not enough.
+- `docs/concepts.mdx` for a new idea, `docs/reference/troubleshooting.mdx` for each new error or warning a person can hit, and any cookbook page whose commands, figures or output the change makes wrong.
+- The Claude Code skills in `claude-plugin/skills/` when agents should use it.
+
+Link pages by their slug (`/cookbook/headless-cron-and-ci`, no numeric prefix); in `.mdx`, put any `<placeholder>` in backticks. Validate the site before pushing: `cd docs-site && bun install && bun run validate` (CI's `build` job runs it).
+
 ## Privacy
 
 - Never commit secrets, `.env` files, client data, Clay credentials (`clients/*/.clay/`) or session files.

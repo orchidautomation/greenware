@@ -372,7 +372,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
 
-`gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all` from cron to keep it current (see [Headless, cron and CI](/cookbook/09-headless-cron-and-ci)).
+`gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all` from cron to keep it current (see [Headless, cron and CI](/cookbook/headless-cron-and-ci)).
 
 When you know about an item, acknowledge it so it stops shouting:
 
