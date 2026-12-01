@@ -26,7 +26,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, subcommands, UsageError } from "./args.ts";
 import { renderBoard, renderStatus } from "./board.ts";
-import { bold, dim, fields, nextLine, red, termWidth, wrap, yellow } from "./format.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
