@@ -1,0 +1,25 @@
+test/gates-popup.test.ts
+  s_889572c72c7b05::t_d7600baeb3e242 70-86
+src/herdr/interactive.ts
+  s_889572c72c7b05::t_f0c18467451371 12,193-195
+test/herdr-keys.test.ts
+  s_889572c72c7b05::t_4e0324eb4e7e4e 42-43,59
+src/herdr/commands.ts
+  s_889572c72c7b05::t_4e0324eb4e7e4e 103,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "ab041daeaf8f66f02a677f2981b0e976333c31a1",
+  "prompts": {},
+  "sessions": {
+    "s_889572c72c7b05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64428fe7-960b-475d-b5fc-df822d0df440",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
