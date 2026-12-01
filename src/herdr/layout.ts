@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureShim, type Factory } from "../core/factory.ts";
 import { readJson, writeJson } from "../core/fsutil.ts";
+import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
-import type { PlayState } from "../core/schemas.ts";
+import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
 import { Herdr } from "./cli.ts";
 
@@ -49,13 +50,91 @@ export function viewerCommand(f: Factory, ref: PlayRef): string {
   return `${shq(join(ensureShim(f), "gw"))} watch ${shq(refString(ref))} --drive`;
 }
 
-/** Play = Herdr tab. Its root pane is the viewer/driver; stage agents split off to its right. */
+/**
+ * A play tab's fixed layout (ORCHID-282), the same every time the tab is built:
+ *
+ *   ┌ maestro ──────────┬ board (viewer) ─────┐
+ *   │ the conversation  │ the play's status    │
+ *   │                   ├ working · Plan (1) ──┤
+ *   │                   │ the stage agent,     │
+ *   │                   │ only while it runs   │
+ *   └───────────────────┴──────────────────────┘
+ *
+ * Herdr splits only right or down, with `ratio` the share the split pane keeps (the first of the two).
+ * The maestro splits off the viewer to the right and is swapped to the left. Without a maestro the
+ * working pane opens right of the board instead.
+ */
+export const PLAY_LAYOUT = {
+  maestro: { direction: "right", ratio: 0.45 },
+  working: { direction: "down", ratio: 0.35 },
+  workingSolo: { direction: "right", ratio: 0.62 },
+} as const;
+
+/** The working pane's title: "working · Plan (attempt 1)", or "stopped · …" once its stage failed. */
+export function stagePaneTitle(state: "working" | "stopped", stage: StageId, attempt: number): string {
+  return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
+}
+
+/**
+ * Open the play's one working pane for a stage. A pane left from an earlier attempt (a failed stage the
+ * person has now retried) is closed first, so the retry takes the same slot rather than stacking a new one.
+ */
+export function openStagePane(
+  h: Herdr,
+  o: { viewerPaneId: string; previous?: string; withMaestro: boolean; cwd: string; env?: Record<string, string>; stage: StageId; attempt: number },
+): string {
+  if (o.previous) h.paneClose(o.previous); // the user may have closed it already
+  const slot = o.withMaestro ? PLAY_LAYOUT.working : PLAY_LAYOUT.workingSolo;
+  const pane = h.paneSplit(o.viewerPaneId, { ...slot, cwd: o.cwd, env: o.env });
+  titlePane(h, pane, stagePaneTitle("working", o.stage, o.attempt));
+  return pane;
+}
+
+/** Mark a failed stage's pane stopped: it stays open so the person can see what happened, until retry. */
+export function stopStagePane(h: Herdr, pane: string, stage: StageId, attempt: number): void {
+  titlePane(h, pane, stagePaneTitle("stopped", stage, attempt));
+}
+
+function titlePane(h: Herdr, pane: string, title: string): void {
+  try {
+    h.paneRename(pane, title);
+  } catch {
+    /* cosmetic */
+  }
+}
+
+/** While the play sits in one of these, a failed stage's pane is still the thing to look at. */
+const KEEP_STAGE_PANE: PlayStatus[] = ["running", "manual", "blocked", "stopped"];
+
+/**
+ * Close a working pane the play has moved past: a failed stage's pane once the person accepted, rejected or
+ * answered past it without a retry (a retry closes it itself). Returns true when it closed one.
+ */
+export function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef): boolean {
+  const play = loadPlay(f, ref);
+  const pane = play.herdr.stagePaneId;
+  if (!pane || KEEP_STAGE_PANE.includes(play.status)) return false;
+  h.paneClose(pane);
+  // Re-read: only the herdr fields change, whatever else moved meanwhile.
+  const cur = loadPlay(f, ref);
+  if (cur.herdr.stagePaneId === pane) savePlay(f, { ...cur, herdr: { ...cur.herdr, stagePaneId: undefined, stageAgent: undefined } });
+  return true;
+}
+
+/**
+ * Play = Herdr tab, built to PLAY_LAYOUT. Its root pane is the board (viewer/driver); the maestro joins on the
+ * left once the driver starts, and stage agents open in the working slot. Reopening a play whose board is
+ * gone closes its old tab (the maestro and any stage pane in it) and builds the layout again from scratch,
+ * so a reopened play looks like a new one, never like two half tabs.
+ */
 export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef): PlayState {
   let play = loadPlay(f, ref);
   const workspaceId = ensureClientWorkspace(f, h, play.client);
   if (play.herdr.tabId && play.herdr.viewerPaneId && play.herdr.workspaceId === workspaceId && h.paneExists(play.herdr.viewerPaneId)) {
     return play;
   }
+  // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
+  if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) h.tabClose(play.herdr.tabId);
   const tab = h.tabCreate({ workspaceId, label: play.id, cwd: playDir(f, play) });
   play = savePlay(f, { ...play, herdr: { workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId } });
   h.paneRun(tab.rootPaneId, viewerCommand(f, ref));

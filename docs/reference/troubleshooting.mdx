@@ -142,6 +142,10 @@ Older Greenware typed a long `claude …` line into the pane, and a fresh macOS 
 
 Herdr updated itself while its server kept running, so the binary path panes inherit pointed at a deleted file. Greenware 0.7.0 and later find the updated binary on their own; on older versions, restart Herdr.
 
+### A pane says `stopped · <stage> (attempt n)`
+
+That stage failed, and its Claude Code pane stays open so you can see what the agent did. The viewer and `gw show <client>/<play>` say why it stopped and what to run. `gw retry <client>/<play>` closes the pane and opens the next attempt in the same place; accepting, rejecting or answering past it closes it when the play reaches its next gate or question. Closing it by hand is fine too.
+
 ### A play doesn't open in Herdr
 
 Greenware reopens play tabs at Herdr start-up only in the session you ran `gw herdr setup` in. In another session the startup hook prints "Greenware opens its plays in the Herdr session gw herdr setup set up (…), not this one" and does nothing; run `gw herdr setup` there to move it.

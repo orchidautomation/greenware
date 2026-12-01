@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
-import { ensurePlayTab, herdrFor } from "../herdr/layout.ts";
+import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { NO_USER_HOOKS, SETTING_SOURCES, stagePermissions } from "./headless.ts";
@@ -123,30 +123,25 @@ export class HerdrRunner implements Runner {
     const timeout = ctx.factory.config.herdr.stageTimeoutMs;
     try {
       const play = ensurePlayTab(ctx.factory, h, ctx.play);
-      const viewer = play.herdr.viewerPaneId!;
-      if (play.herdr.stagePaneId) {
-        // One live stage pane per play. The user may have closed it already.
-        try {
-          h.paneClose(play.herdr.stagePaneId);
-        } catch {
-          /* gone */
-        }
-      }
-
-      // With a maestro (left), the right column is what's moving: the viewer on top, the stage agent under it.
-      // Without one, the stage opens right of the viewer.
-      const maestro = ctx.factory.config.herdr.maestro ? maestroPane(h, ctx.play) : null;
-      const pane = maestro
-        ? h.paneSplit(viewer, { direction: "down", ratio: 0.35, cwd: ctx.dir, env: ctx.env })
-        : h.paneSplit(viewer, { direction: "right", ratio: 0.62, cwd: ctx.dir, env: ctx.env });
+      // One working pane per play (layout.ts): the previous attempt's, if it is still up, makes way for this
+      // one in the same slot. With a maestro (left) it opens under the board; without one, right of it.
+      const pane = openStagePane(h, {
+        viewerPaneId: play.herdr.viewerPaneId!,
+        previous: play.herdr.stagePaneId,
+        withMaestro: Boolean(ctx.factory.config.herdr.maestro && maestroPane(h, ctx.play)),
+        cwd: ctx.dir,
+        env: ctx.env,
+        stage: ctx.stage,
+        attempt: ctx.attempt,
+      });
       // ≤32 chars: "gw-<play prefix>-<stage><attempt>-<4 random>", unique among live agents.
       const name = agentName(["gw", ctx.play.id.slice(0, 14), `${ctx.stage.slice(0, 3)}${ctx.attempt}`, Math.random().toString(36).slice(2, 6)]);
       ctx.updateHerdr?.({ stagePaneId: pane, stageAgent: name });
-      try {
-        h.paneRename(pane, `${ctx.stage} · attempt ${ctx.attempt}`);
-      } catch {
-        /* cosmetic */
-      }
+      // A stage that fails keeps its pane, titled stopped, until the person retries or moves on.
+      const failed = (error: string): StageRunResult => {
+        stopStagePane(h, pane, ctx.stage, ctx.attempt);
+        return { ok: false, error };
+      };
 
       const promptFile = join(ctx.dir, ".greenware", "prompts", `${ctx.stage}-${ctx.attempt}.md`);
       writeAtomic(promptFile, ctx.prompt);
@@ -174,7 +169,7 @@ export class HerdrRunner implements Runner {
       } catch (e) {
         stopWatching();
         if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
-          return { ok: false, error: `herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.` };
+          return failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
         }
         if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
         // Usually Claude Code's folder trust prompt. Accepting it in the pane trusts this play's folder only;
@@ -182,7 +177,7 @@ export class HerdrRunner implements Runner {
         ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane");
         const s = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
         if (s === ABORTED) return interrupted();
-        if (!SETTLED.includes(s)) return { ok: false, error: `stage agent did not become ready (${s})` };
+        if (!SETTLED.includes(s)) return failed(`stage agent did not become ready (${s})`);
         ctx.setAttention?.(null);
       }
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
@@ -199,13 +194,9 @@ export class HerdrRunner implements Runner {
       ctx.setAttention?.(null);
       ctx.onEvent?.("agent.result", { ok: SETTLED.includes(status), status, agent: name });
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.
-      if (!SETTLED.includes(status)) return { ok: false, error: `stage agent ended as ${status}` };
+      if (!SETTLED.includes(status)) return failed(`stage agent ended as ${status}`);
       // Stage panes live only while their stage runs: talking to a finished stage agent changes nothing.
-      try {
-        h.paneClose(pane);
-      } catch {
-        /* already closed by the user */
-      }
+      h.paneClose(pane); // a pane the user already closed is fine
       ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
       return { ok: true, sessionId: name };
     } catch (e) {

@@ -143,6 +143,26 @@ export class Herdr {
     return { tabId: r.tab.tab_id, rootPaneId: r.root_pane.pane_id };
   }
 
+  /** The tab's label, or null when this session has no tab with that id. */
+  tabLabel(id: string): string | null {
+    try {
+      const r = this.call(["tab", "get", id]) as { tab?: { label?: string } };
+      return r.tab?.label ?? null;
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
+  /** Close a tab and every pane in it (a tab already gone is fine). */
+  tabClose(id: string): void {
+    try {
+      this.call(["tab", "close", id]);
+    } catch (e) {
+      if (!(e instanceof HerdrError)) throw e;
+    }
+  }
+
   paneExists(id: string): boolean {
     try {
       this.call(["pane", "get", id]);

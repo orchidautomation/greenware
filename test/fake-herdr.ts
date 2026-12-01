@@ -2,7 +2,8 @@
 // A stand-in for the herdr CLI. Appends each call to $FAKE_HERDR_LOG and answers with canned JSON.
 // $FAKE_HERDR_SCRIPT (optional JSON) tunes behaviour: {"busyStarts": n, "promptStatus": [..], "startNotReady": bool, "onPrompt": "<shell>",
 //   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running),
-//   "workspaces": {"<id>": "<label>"} (the session's other workspaces; with it, an unknown id is not found)}
+//   "workspaces": {"<id>": "<label>"} (the session's other workspaces; with it, an unknown id is not found),
+//   "tabs": {"<id>": "<label>"} (tabs already open), "gonePanes": ["<pane id>"] (panes that no longer exist)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -19,7 +20,16 @@ const err = (code: string) => {
 };
 const next = () => ++state.n;
 const save = () => writeFileSync(statePath, JSON.stringify(state));
-const pane = (id: string) => ({ pane_id: id, tab_id: "w1:t1", workspace_id: "w1", agent_status: "unknown" });
+// Panes remember their tab (a split joins its target's), so closing a tab closes its panes and the agents in them.
+const pane = (id: string) => ({ pane_id: id, tab_id: state.paneTab?.[id] ?? "w1:t1", workspace_id: "w1", agent_status: "unknown" });
+const place = (id: string, tab: string | undefined) => {
+  if (tab) state.paneTab = { ...(state.paneTab ?? {}), [id]: tab };
+};
+const gone = (id: string) => script.gonePanes?.includes(id) || state.gone?.includes(id);
+const closePane = (id: string) => {
+  state.gone = [...(state.gone ?? []), id];
+  for (const [name, p] of Object.entries(state.agents)) if (p === id) delete state.agents[name];
+};
 const [a, b] = args;
 
 if (a === "status" && b === "server") console.log("status: running");
@@ -33,10 +43,33 @@ else if (a === "workspace" && b === "create") {
   if (script.workspaces && label === undefined) err("workspace_not_found");
   else out({ workspace: { workspace_id: args[2], label: label ?? `gw:${args[2]}` } });
 }
-else if (a === "tab" && b === "create") out({ tab: { tab_id: `w1:t${next()}` }, root_pane: pane(`w1:p${next()}`) });
+else if (a === "tab" && b === "create") {
+  const id = `w1:t${next()}`;
+  state.tabs = { ...(state.tabs ?? {}), [id]: args[args.indexOf("--label") + 1] };
+  const root = `w1:p${next()}`;
+  place(root, id);
+  out({ tab: { tab_id: id, label: state.tabs[id] }, root_pane: pane(root) });
+} else if (a === "tab" && b === "get") {
+  // Tabs this fake created keep their label; "tabs" in the script are ones already open (someone else's, or a play's from before).
+  const label = state.tabs?.[args[2]!] ?? script.tabs?.[args[2]!];
+  if (label === undefined) err("tab_not_found");
+  else out({ tab: { tab_id: args[2], label } });
+}
+else if (a === "tab" && b === "close") {
+  for (const [p, t] of Object.entries(state.paneTab ?? {})) if (t === args[2]) closePane(p);
+  delete state.tabs?.[args[2]!];
+  console.log("");
+} else if (a === "pane" && b === "close") {
+  closePane(args[2]!);
+  console.log("");
+} else if (a === "pane" && b === "get" && gone(args[2]!)) err("pane_not_found");
 else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
 else if (a === "pane" && b === "read") console.log(script.paneText ?? "$ ");
-else if (a === "pane" && b === "split") out({ pane: pane(`w1:p${next()}`) });
+else if (a === "pane" && b === "split") {
+  const id = `w1:p${next()}`;
+  place(id, state.paneTab?.[args[2]!]);
+  out({ pane: pane(id) });
+}
 else if (a === "pane" && b === "swap") out({ type: "ok" });
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];

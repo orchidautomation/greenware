@@ -27,7 +27,7 @@ You need a factory with a client first (`gw start`). `gw herdr setup` switches `
 | Play | A tab named after the play id |
 | Maestro | The tab's left pane: a Claude Code session you talk to about this play |
 | Viewer | Top right: renders the play, reports its state to Herdr, and **drives the engine** (`gw watch <play> --drive`) |
-| Stage | A live Claude Code pane under the viewer, open only while its stage runs |
+| Working | A live Claude Code pane under the viewer, open only while its stage runs (a failed stage's pane stays, titled `stopped`, until you retry or move on) |
 
 The viewer is the play's driver. Close it and the play stops advancing. `gw herdr open <client>/<play>` brings the tab back, and the plugin's **Greenware: reopen every active play** action reopens all of them. When Herdr starts, the plugin's startup hook restores every active play's tab by itself.
 

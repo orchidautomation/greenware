@@ -56,11 +56,25 @@ If Herdr isn't running, the play is created and waits; it appears in its tab, re
 
 ## What you see
 
-Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is the client's live board. Each play gets a tab named after its id:
+Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is the client's live board. Each play gets a tab named after its id, and every play tab has the same layout, with one job per pane:
 
+```
+┌ maestro ───────────────────┬ acme/la-01 · Plan · working ────┐
+│ the conversation: you type │ the viewer: the play's status    │
+│ here                       │                                  │
+│                            ├ working · Plan (attempt 1) ──────┤
+│                            │ the stage's Claude Code agent,   │
+│                            │ only while the stage runs        │
+└────────────────────────────┴──────────────────────────────────┘
+```
+
+- **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in. With `herdr.maestro: false` there is no maestro, and the viewer takes the left.
 - **Viewer** (right, top): the play's stage strip, how the agent read your idea, its open questions with their defaults, the gate summary when it's at a gate, and recent activity. It also drives the play: close it and the play stops advancing until `gw herdr open <client>/<play>` brings it back.
-- **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in.
-- **Stage pane** (right, under the viewer): the stage's Claude Code agent, only while a stage runs.
+- **Working pane** (right, under the viewer; right of it without a maestro): the stage's Claude Code agent. There is at most one. It opens when a stage starts, titled `working · Plan (attempt 1)`, and closes when the stage finishes, so the viewer gets the column back. You never need it for a decision, but you can watch it or type into it to steer.
+
+When a stage fails, its pane stays open and its title changes to `stopped · Plan (attempt 1)`, so you can see what the agent did. It closes when you move on: `gw retry` opens the next attempt in the same place, and accepting, rejecting or answering past it closes it at the next gate or question. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
+
+Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
 
 The board, in the client tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on. See [the board](/guides/running-plays#the-board) for the rest.
 
