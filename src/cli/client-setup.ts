@@ -1,11 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { ProposedStandards } from "../core/standards.ts";
 import { loginWorkspaces, onboardClient, pinWorkspace, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
+import { fields, green, yellow } from "./format.ts";
+
+/** A path relative to where the person is, when it's under there; else the full path. */
+const shown = (path: string) => (relative(process.cwd(), path).startsWith("..") ? path : relative(process.cwd(), path));
 
 type Log = (line: string) => void;
 
@@ -140,18 +144,20 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
     },
   });
   const dir = join(f.root, "clients", id);
-  log(`\nDone${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}.`);
-  log(
-    r.installed === "CLAUDE.md"
-      ? `  Client context: ${join(dir, "CLAUDE.md")}`
-      : `  Proposed context: ${join(dir, "CLAUDE.proposed.md")} (your CLAUDE.md was edited by hand, so it was left alone; merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor)`,
-  );
-  log(`  Research brief: ${r.briefPath}`);
-  log(`  Evidence:       ${r.workDir}`);
   const { audiencesNote, refreshWorkspace } = await import("../core/workspace.ts");
   const note = audiencesNote(await refreshWorkspace(f, id));
-  log(`  Workspace facts: ${join(dir, "workspace.json")}`);
-  if (note) log(`  ! ${note}`);
+  log("");
+  log(`${green("✓")} Researched ${id}${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}.`);
+  const context = r.installed === "CLAUDE.md" ? join(dir, "CLAUDE.md") : join(dir, "CLAUDE.proposed.md");
+  const files = fields([
+    [r.installed === "CLAUDE.md" ? "  client context" : "  proposed context", shown(context)],
+    ["  research brief", shown(r.briefPath)],
+    ["  workspace facts", shown(join(dir, "workspace.json"))],
+    ["  evidence", shown(r.workDir)],
+  ]);
+  for (const l of files.split("\n")) log(l);
+  if (r.installed !== "CLAUDE.md") log(`  ${yellow("!")} CLAUDE.md was edited by hand and kept; merge CLAUDE.proposed.md into it.`);
+  if (note) log(`  ${yellow("!")} ${note}`);
   if (!opts.skipFunctions) {
     log("");
     await runShortlist(f, id, opts.model, false, log, progress);
@@ -171,10 +177,9 @@ export async function runShortlist(f: Factory, clientId: string, model?: string,
       progress(`  · ${String(data.name)} ${String(input.file_path ?? input.pattern ?? "").slice(0, 110)}`);
     },
   });
-  log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${r.path}`);
+  log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${shown(r.path)}`);
   if (r.installed === "functions.proposed.md") {
-    const dir = clientDir(f, clientId);
-    log(`  Your functions.md was edited by hand, so it was left alone; merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor.`);
+    log(`  ${yellow("!")} functions.md was edited by hand and kept; merge functions.proposed.md into it.`);
   }
   log(`  ${r.functions} functions placed. Plans read it and must say which they reuse.`);
 }

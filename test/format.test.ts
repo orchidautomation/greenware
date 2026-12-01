@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fields, headline, nextLine, table, truncate, truncateMiddle, visibleLength, wrap } from "../src/cli/format.ts";
+import { fields, headline, nextCommand, nextLine, playStatusWord, table, truncate, truncateMiddle, visibleLength, wrap, wrapCommand, wrapHanging } from "../src/cli/format.ts";
 
 // Tests run without a TTY, so no color codes appear.
 
@@ -38,4 +38,43 @@ test("wrap breaks on words, indents every line, and never splits a long word", (
 
 test("fields with a width wraps a long value under itself", () => {
   expect(fields([["idea", "lookalikes off the last 45 days of closed-won"]], 30)).toBe("idea: lookalikes off the last\n      45 days of closed-won");
+});
+
+test("wrapHanging breaks on words, hangs later lines under an indent, and cuts a word longer than the width", () => {
+  expect(wrapHanging("one two three four five", 9)).toEqual(["one two", "three", "four five"]);
+  expect(wrapHanging("one two three four five", 11, "    ")).toEqual(["one two", "    three", "    four", "    five"]);
+  expect(wrapHanging("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
+  expect(wrapHanging("", 10)).toEqual([""]);
+  for (const l of wrapHanging("a ".repeat(200), 20, "  ")) expect(l.length).toBeLessThanOrEqual(20);
+});
+
+test("playStatusWord uses the board's words", () => {
+  expect(playStatusWord("waiting_human")).toBe("waiting on you");
+  expect(playStatusWord("running")).toBe("running");
+});
+
+test("wrapCommand breaks a long command before its flags with shell continuations, never inside quotes", () => {
+  const cmd = 'gw client standard globex customer.definition --rule "a -- b --c" --golden "companies:<record id>=excluded as customer"';
+  const lines = wrapCommand(cmd, 60);
+  expect(lines).toEqual(['gw client standard globex customer.definition \\', '    --rule "a -- b --c" \\', '    --golden "companies:<record id>=excluded as customer"']);
+  for (const l of lines) expect(l.length).toBeLessThanOrEqual(60);
+  expect(lines.map((l) => l.replace(/ \\$/, "").trim()).join(" ")).toBe(cmd);
+  expect(wrapCommand("gw client research acme", 60)).toEqual(["gw client research acme"]);
+});
+
+test("nextCommand wraps a long gw command at its flags and a step in words at its words, under next:", () => {
+  const was = process.env.COLUMNS;
+  process.env.COLUMNS = "60";
+  try {
+    expect(nextCommand("gw client research acme", "onboarding")).toBe("next: gw client research acme   # onboarding");
+    const words = nextCommand("merge clients/acme/CLAUDE.proposed.md into clients/acme/CLAUDE.md with your editor").split("\n");
+    expect(words[0]).toStartWith("next: merge");
+    for (const l of words) expect(l.length).toBeLessThanOrEqual(60);
+    const flags = nextCommand('gw client standard acme customer.definition --rule "…" --golden "companies:1=excluded"').split("\n");
+    expect(flags[0]).toEndWith(" \\");
+    for (const l of flags) expect(l.length).toBeLessThanOrEqual(60);
+  } finally {
+    if (was === undefined) delete process.env.COLUMNS;
+    else process.env.COLUMNS = was;
+  }
 });

@@ -176,7 +176,10 @@ test("show, questions, logs, client status, client list and models speak --json"
   expect(golden.next.needsHuman).toBe(true);
   expect(cs.next).toMatchObject({ command: "gw client research acme --domain <company.com>", needsHuman: false }); // the first required item
 
-  expect(json(gw("client", "list", "--json").out)).toEqual([{ id: "acme", name: "acme", domain: null, workspaceId: "ws_demo", workspaceName: null }]);
+  // The original fields, unchanged, plus ready, next and plays (added for the client list table).
+  expect(json(gw("client", "list", "--json").out)).toEqual([
+    { id: "acme", name: "acme", domain: null, workspaceId: "ws_demo", workspaceName: null, ready: false, next: "gw client research acme --domain <company.com>", plays: { waiting_human: 1 } },
+  ]);
   const models = json(gw("models", "--json").out);
   expect(models.find((m: { agent: string }) => m.agent === "plan").model.value).toBeTruthy();
 }, 60_000);

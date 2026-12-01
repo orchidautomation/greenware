@@ -311,8 +311,20 @@ Saves a suppression list of domains or emails for plays on a plan without Audien
 gw client list [--json]
 ```
 
+One row per client: its name and domain, its Clay workspace, whether it's ready for plays or still onboarding, and its plays by status. Each client still onboarding gets a `next:` line with its next onboarding step (`gw client status <id>` has the whole checklist). `--json` has the same rows, with `ready`, `next` and `plays` (counts by play status).
+
 ```txt
-acme	workspace=ws_demo
+3 clients: 0 ready for plays, 3 still onboarding
+
+CLIENT   NAME                CLAY WORKSPACE         STATUS      PLAYS
+acme     acme.com            acme (twin) · ws_demo  onboarding  1 waiting on you
+globex                       not pinned             onboarding  none
+initech  Initech Corporati…  ws_demo                onboarding  none
+
+A client's full onboarding checklist: gw client status acme
+next: gw client standard acme reach.company.exclude --rule "…"
+next: gw client research globex --domain <company.com>
+next: gw client research initech
 ```
 
 ## Plays
