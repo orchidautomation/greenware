@@ -361,10 +361,40 @@ Advances every ready play, or one. Under Herdr, makes sure every active play (or
 ### gw inbox
 
 ```bash
-gw inbox [--client <id>] [--json] [--line]
+gw inbox [--client <id>] [--all] [--json] [--line]
 ```
 
-Everything that needs a person, across every client, worst first, each with its next command: plays waiting on you (questions, gates, suppression lists) and plays that stopped. Published workflows that are failing, off, edited in Clay, overspending or not running, and briefs that are out of date, join the list as the background check lands. `--line` prints one short summary for Herdr's tab bar (`gw: 1 stopped · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since}]`.
+Everything that needs a person, across every client, worst first, each with its next command. The kinds, in order:
+
+| Kind | What it means | Where it comes from |
+| --- | --- | --- |
+| `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
+| `off` | unpublished in Clay, or every trigger paused | `gw check` |
+| `drift` | edited and republished in Clay since Gate B: the published snapshot isn't the one in `published.json` | `gw check` |
+| `spend` | recent runs average 1.5× or more of the Gate A estimate | `gw check` |
+| `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
+| `stopped` | a play is manual or blocked | the play |
+| `waiting` | questions, a gate or a suppression list wait on you | the play |
+| `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
+
+`gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
+
+### gw inbox ack, gw inbox snooze
+
+```bash
+gw inbox ack <key> --reason "<why>"
+gw inbox snooze <key> --reason "<why>" [--for 3d]
+```
+
+Hides one item (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them.
+
+### gw check
+
+```bash
+gw check --all | <client> [--json]
+```
+
+Checks each published workflow in Clay and caches what it finds for `gw inbox`: failing runs, unpublished or paused, edited since Gate B, runs over the estimate, a schedule that stopped running. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows runs list`, `workflows runs get`), no credits are spent, and each call is recorded in the client's ledger. Run it from cron or launchd for a headless factory. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?}]}` per client.
 
 ### gw status
 

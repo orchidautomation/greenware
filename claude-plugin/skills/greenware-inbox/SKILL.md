@@ -1,14 +1,26 @@
 ---
 name: greenware-inbox
-description: Answer the questions Greenware plays are waiting on. Use when the user wants to see or answer a play's clarifying questions ("what does it need from me", "answer the questions", "accept the defaults").
-allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw questions *), Bash(gw answer *), Bash(gw show *), Bash(gw wait *)
+description: Triage what Greenware needs a person for, and answer the questions plays are waiting on. Use when the user asks what needs them, whether anything broke, is off or overspending in Clay, or wants to see or answer a play's clarifying questions ("what needs me", "anything broken overnight", "what does it need from me", "answer the questions", "accept the defaults").
+allowed-tools: Bash(gw inbox), Bash(gw inbox --json), Bash(gw inbox --client *), Bash(gw inbox --all *), Bash(gw check *), Bash(gw status), Bash(gw status *), Bash(gw questions *), Bash(gw answer *), Bash(gw show *), Bash(gw wait *)
 ---
 
-# Answer questions
+# The triage inbox
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
 
-1. Run `gw status --json`. Plays in `waiting_human` whose `next.action` is `answer` have open questions. One whose `next.action` is `supply_list` isn't waiting on an answer: it needs a suppression list (a client without Audiences). Don't answer anything for it; ask the user for the CSV and give them the `gw client suppression …` command from `next` to run in their own terminal (never `--yes`).
+1. Run `gw inbox --json`. It lists everything that needs a person, across every client, worst first, each with `key`, `kind`, `play`, `title` and `next`. It never calls Clay; published workflows come from the last `gw check`.
+2. If `gw inbox` (without `--json`) says published workflows were "not checked yet", or the check is hours old and the user asks about what's live, run `gw check --all` (read-only: it spends no credits and every call goes to the client's ledger), then `gw inbox --json` again. A workflow that "couldn't be checked" is unknown, never fine: say so.
+3. Tell the user what needs them, worst first, one line each in plain words with the `next` command. What each kind means and what to offer:
+   - `broken` (a published workflow's runs fail): its `next` reads the failed run (`gw clay … workflows runs get …`); run it and explain the error. Fixing the workflow is a change play (`/greenware-idea`).
+   - `off` (unpublished or paused in Clay) and `drift` (edited in Clay since Gate B): ask whether it was intended. Greenware can't republish or undo an edit in Clay; a change play brings an edit under the contract.
+   - `spend` (runs cost well over the Gate A estimate) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
+   - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: offer `/greenware-gates`. `waiting` on questions: answer them with the steps below.
+   - `stale` (role briefs out of date): give its `next` command.
+4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason "<their reason>"` (or `gw inbox snooze <key> --for 3d --reason "…"`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.
+
+# Answer questions
+
+1. From `gw status --json`, plays in `waiting_human` whose `next.action` is `answer` have open questions. One whose `next.action` is `supply_list` isn't waiting on an answer: it needs a suppression list (a client without Audiences). Don't answer anything for it; ask the user for the CSV and give them the `gw client suppression …` command from `next` to run in their own terminal (never `--yes`).
 2. For each one, run `gw questions <client>/<play>` and show the user each open question **with its recommended default and why it matters**.
    First show how the agent read the idea (the top of `gw questions`). If the user says the reading is wrong, record their correction with `gw answer <client>/<play> reading "<their words>"`.
 3. Answer only with what the user tells you, one answer per command:

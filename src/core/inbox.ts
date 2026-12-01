@@ -9,7 +9,10 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
+import { staleBriefs } from "./briefs.ts";
+import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
+import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlays, refString } from "./play.ts";
@@ -33,6 +36,15 @@ export interface InboxItem {
   next?: string;
   /** When the condition started (ISO), when known. */
   since?: string;
+  /**
+   * What an acknowledgement is tied to (a run id, a snapshot id, a spend band). When it changes, an acknowledged
+   * item comes back. Absent: the title is the facts.
+   */
+  facts?: string;
+  /** A second plain line for a person (what to check, what the numbers were), when there is one. */
+  detail?: string;
+  /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
+  ack?: Ack;
 }
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
@@ -57,9 +69,40 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
   }
 }
 
-/** Every item, worst first, then oldest first. The inbox lane adds post-publish kinds and drops acknowledged items here. */
-export function listInbox(f: Factory, opts: { client?: string } = {}): InboxItem[] {
-  const items = listPlays(f, opts.client).flatMap((p) => playItems(f, p));
+/** Published plays whose role briefs are out of date (briefs.ts decides; empty until the briefs lane lands). */
+export function staleItems(f: Factory, play: PlayState): InboxItem[] {
+  if (play.status !== "done") return [];
+  const stale = staleBriefs(f, play);
+  if (!stale.length) return [];
+  const ref = refString(play);
+  const changed = [...new Set(stale.flatMap((s) => s.changed))];
+  const what = { publishedSnapshotId: "the published workflow", standardsVersion: "the client's standards", decisionsVersion: "the client's decisions", planHash: "the plan" };
+  return [{
+    key: `stale:${ref}`, kind: "stale", client: play.client, play: ref,
+    title: `briefs out of date (${stale.map((s) => s.role).join(", ")}): ${changed.map((c) => what[c]).join(", ")} changed`,
+    facts: stale.map((s) => `${s.role}:${[...s.changed].sort().join("+")}`).sort().join(","),
+    next: `gw brief ${ref} --refresh`,
+  }];
+}
+
+/**
+ * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
+ * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * left out unless `includeHidden`, which lists them with their `ack`.
+ */
+export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
+  const plays = listPlays(f, opts.client);
+  const all = [...plays.flatMap((p) => playItems(f, p)), ...checkedItems(f, opts.client), ...plays.flatMap((p) => staleItems(f, p))];
+  const acks = new Map<string, Record<string, Ack>>();
+  const ackOf = (x: InboxItem) => {
+    if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));
+    return activeAck(acks.get(x.client)!, x, opts.now);
+  };
+  const items = all.flatMap((x) => {
+    const ack = ackOf(x);
+    if (!ack) return [x];
+    return opts.includeHidden ? [{ ...x, ack }] : [];
+  });
   const rank = (k: InboxKind) => INBOX_KINDS.indexOf(k);
   return items.sort((a, b) => rank(a.kind) - rank(b.kind) || (a.since ?? "").localeCompare(b.since ?? ""));
 }

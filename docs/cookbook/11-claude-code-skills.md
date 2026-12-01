@@ -27,7 +27,7 @@ The skills call `gw`, so install the CLI too.
 | `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, `gw blueprints`, `gw blueprint show`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
 | `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
-| `greenware-inbox` | "answer the questions", "what does it need from me?" | `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
+| `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 

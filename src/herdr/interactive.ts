@@ -17,6 +17,8 @@ import { createPlay, listPlays, loadReading, playDir, readingLines, refString } 
 import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
+import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
+import { listInbox } from "../core/inbox.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
@@ -57,15 +59,36 @@ export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.
   };
 }
 
-/** Answer every open question across plays. Enter accepts the default, "s" skips. */
+/**
+ * The triage inbox (prefix+a): everything that needs a person, worst first, each with its next command (the same
+ * list as gw inbox and the tab-bar counter), then every open question across plays, answered here. Enter accepts a
+ * question's default, "s" skips.
+ */
 export async function inboxPopup(f: Factory, opts: { asker?: Asker } = {}): Promise<number> {
+  const items = listInbox(f);
   const plays = listPlays(f).filter((p) => p.status === "waiting_human");
-  if (!plays.length) {
-    console.log("Inbox zero: no play is waiting on a question.");
-    console.log(nextLine("gw status"));
+  const footer = inboxFooter(f, undefined, termWidth());
+  if (!items.length) {
+    console.log("Nothing needs you.");
+    for (const l of footer) console.log(l);
+    console.log(nextLine(footer.some((l) => l.includes("not checked yet")) ? "gw check --all" : "gw status"));
     await Bun.sleep(1200);
     return 0;
   }
+  console.log(bold(`${items.length} thing${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} you, worst first`));
+  for (const l of inboxItemLines(items, termWidth())) console.log(l);
+  for (const l of footer) console.log(l);
+  if (!plays.length) {
+    const r = opts.asker ?? rl();
+    try {
+      await r.question(dim("Enter to close › "));
+    } finally {
+      r.close();
+    }
+    return 0;
+  }
+  console.log("");
+  say(`Questions: ${plays.length} play${plays.length === 1 ? " is" : "s are"} waiting on your answers.`, bold, 0);
   const r = opts.asker ?? rl();
   let answered = 0;
   try {
