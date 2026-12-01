@@ -77,8 +77,7 @@ export function helpOverview(help: string, width = termWidth()): string {
       entryText = "";
     } else if (/^\S/.test(line)) {
       flush();
-      if (line.startsWith("--") || !groups.length && !/^[A-Z]/.test(line)) break;
-      if (/^(Exit codes|Environment)/.test(line)) break;
+      if (/^(--|Exit codes|Environment)/.test(line)) break; // the reference's closing notes
       // A group heading; anything after " (" is detail for the full help.
       if (!groups.length || groups.at(-1)!.rows.length) groups.push({ title: line.split(" (")[0]!, rows: [] });
     } else if (entryWords) entryText += `\n${line}`;
