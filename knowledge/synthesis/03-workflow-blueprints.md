@@ -893,26 +893,26 @@ Create these once per agency in the UI (house rule: the CLI cannot create Functi
 
 ## 18. Classifier: raw-idea keywords → blueprint
 
-Match on the job first, then the keywords. When two blueprints tie, ask the listed disambiguation question (following Clay's `trigger-selection.md`: present the plausible sources as a choice and wait, do not pick one and ask "proceed?").
+Match on the job first, then the keywords. The Folder column is the blueprint id Decompose writes in `breakdown.json` (`blueprints/<id>/blueprint.md`). When two blueprints tie, ask the listed disambiguation question (following Clay's `trigger-selection.md`: present the plausible sources as a choice and wait, do not pick one and ask "proceed?").
 
-| Keywords and phrasings (any) | Blueprint | Disambiguate when |
-|---|---|---|
-| demo request, form fill, inbound, speed to lead, signup, Typeform, route to rep, MQL, round robin, personal Gmail signups | **B01** Inbound routing | "Signups" with usage data → B16 |
-| lookalike, similar to our best customers, clone wins, closed-won, last N days of wins, competitors of our customers | **B02** Closed-won lookalikes | Whole-market sourcing without seeds → B09 |
-| hiring, job posting, funding, raised, new exec / new VP, intent, signal stacking, why now, tech install / uses <tool> | **B03** Signal-based outbound | Hiring: open roles (`JobPost`) or joined (`NewHire`)? Tracked people moving → B05 |
-| website visitors, pricing page, de-anonymize, RB2B / Warmly / web intent, site traffic | **B04** Website visitor | Closed-lost revisits only → B15 |
-| champion, job change, alumni, past users / buyers at new company, followed them, contact left | **B05** Champion tracking | "Contact left, who replaced them" from replies → B08. From a CRM refresh → B07 |
-| score, tier, prioritize, ICP score, fit and intent, PCV, territory, which accounts first | **B06** Scoring | Scoring inbound leads in real time → B01 (calls F04) |
-| clean CRM, dedupe, stale, refresh, backfill, missing domains / LinkedIn, data decay, normalize | **B07** CRM hygiene | — |
-| reply, replies, not now, follow up in N months, wrong person, OOO, unsubscribe, referral, left the company (in a reply) | **B08** Reply handling | — |
-| TAM, total addressable market, market map, account universe, all companies that…, ICP list, source accounts | **B09** TAM build | Seeded by winners → B02 |
-| ads, LinkedIn / Meta audience, exclusion list, retargeting, match rate, hashed emails, ABM, direct mail, surround sound | **B10** ABM and ad sync | — |
-| meeting prep, pre-call, brief, account summary before calls, who am I meeting | **B11** Meeting prep | Standing account research fields with no meeting → Account Research Agent in Audiences (not a workflow) |
-| competitor's posts, engagers, commenters, likers, post reactions, social listening, Trigify, influencer audience | **B12** Social-engager listening | Brand mentions of us: no signal exists, so say so |
-| multiple campaigns, buckets, segment the list, per-industry sequences, catch-all, one list many sequences | **B13** Multi-campaign | — |
-| find emails, phones, waterfall, coverage, BYO keys, Apollo / Prospeo keys, standardize enrichment | **B14** Waterfall function | A full play → that play, calling F08/F09 |
-| closed-lost, lost deals, win/loss, revive, re-engage, lost to competitor, feature shipped | **B15** Closed-lost | — |
-| PQL, product usage, trial conversion, seats, pacing, expansion, churn risk, activation | **B16** PQL and expansion | Usage plus a renewal date for existing customers → B16 with the CSM branch |
+| Keywords and phrasings (any) | Blueprint | Folder | Disambiguate when |
+|---|---|---|---|
+| demo request, form fill, inbound, speed to lead, signup, Typeform, route to rep, MQL, round robin, personal Gmail signups | **B01** Inbound routing | `inbound-routing` | "Signups" with usage data → B16 |
+| lookalike, similar to our best customers, clone wins, closed-won, last N days of wins, competitors of our customers | **B02** Closed-won lookalikes | `lookalikes` | Whole-market sourcing without seeds → B09 |
+| hiring, job posting, funding, raised, new exec / new VP, intent, signal stacking, why now, tech install / uses <tool> | **B03** Signal-based outbound | `signal-outbound` | Hiring: open roles (`JobPost`) or joined (`NewHire`)? Tracked people moving → B05 |
+| website visitors, pricing page, de-anonymize, RB2B / Warmly / web intent, site traffic | **B04** Website visitor | `web-intent` | Closed-lost revisits only → B15 |
+| champion, job change, alumni, past users / buyers at new company, followed them, contact left | **B05** Champion tracking | `champion-tracking` | "Contact left, who replaced them" from replies → B08. From a CRM refresh → B07 |
+| score, tier, prioritize, ICP score, fit and intent, PCV, territory, which accounts first | **B06** Scoring | `scoring` | Scoring inbound leads in real time → B01 (calls F04) |
+| clean CRM, dedupe, stale, refresh, backfill, missing domains / LinkedIn, data decay, normalize | **B07** CRM hygiene | `crm-hygiene` | — |
+| reply, replies, not now, follow up in N months, wrong person, OOO, unsubscribe, referral, left the company (in a reply) | **B08** Reply handling | `reply-handling` | — |
+| TAM, total addressable market, market map, account universe, all companies that…, ICP list, source accounts | **B09** TAM build | `tam-build` | Seeded by winners → B02 |
+| ads, LinkedIn / Meta audience, exclusion list, retargeting, match rate, hashed emails, ABM, direct mail, surround sound | **B10** ABM and ad sync | `abm-ad-sync` | — |
+| meeting prep, pre-call, brief, account summary before calls, who am I meeting | **B11** Meeting prep | `meeting-prep` | Standing account research fields with no meeting → Account Research Agent in Audiences (not a workflow) |
+| competitor's posts, engagers, commenters, likers, post reactions, social listening, Trigify, influencer audience | **B12** Social-engager listening | `social-engagers` | Brand mentions of us: no signal exists, so say so |
+| multiple campaigns, buckets, segment the list, per-industry sequences, catch-all, one list many sequences | **B13** Multi-campaign | `multi-campaign` | — |
+| find emails, phones, waterfall, coverage, BYO keys, Apollo / Prospeo keys, standardize enrichment | **B14** Waterfall function | `waterfall-function` | A full play → that play, calling F08/F09 |
+| closed-lost, lost deals, win/loss, revive, re-engage, lost to competitor, feature shipped | **B15** Closed-lost | `closed-lost` | — |
+| PQL, product usage, trial conversion, seats, pacing, expansion, churn risk, activation | **B16** PQL and expansion | `pql-expansion` | Usage plus a renewal date for existing customers → B16 with the CSM branch |
 
 **Classifier rules of thumb:**
 - **Event vs population vs schedule.** "When X happens" means an event trigger (signal or webhook). "Work through everyone who…" means a segment. "Every week" means a scheduled segment with `batchProcessing`. "And keep watching" means both: name both scopes.
