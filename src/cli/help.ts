@@ -3,7 +3,7 @@
  * A usage entry is a line `  gw <command> …` plus the deeper-indented lines under it.
  */
 import { closest } from "../core/fsutil.ts";
-import { bold, dim, nextLine, termWidth, truncate } from "./format.ts";
+import { bold, dim, nextLine, termWidth, truncate, wrap } from "./format.ts";
 
 export { closest };
 
@@ -48,6 +48,19 @@ function commandName(words: string[]): string {
   return words.slice(0, end < 0 ? undefined : end).join(" ");
 }
 
+/**
+ * A command as the overview shows it: its name and the arguments a person must type (`client precedent <id>`,
+ * `answer <client>/<play> <Qn> "<answer>"`, `status [<client>]`), up to the first flag. Flags stay in gw help <command>.
+ */
+function commandUsage(words: string[]): string {
+  const end = words.findIndex((w, i) => i > 0 && /^(\[-|--|\||\{)/.test(w));
+  const kept = words.slice(0, end < 0 ? undefined : end);
+  // An optional part cut at a flag (`[<name> --csv …]`) would leave a "[" open: drop it.
+  const open = (ws: string[]) => ws.join(" ").split("[").length - ws.join(" ").split("]").length;
+  while (kept.length > 1 && open(kept) > 0) kept.pop();
+  return kept.join(" ");
+}
+
 /** The overview's one-line summary: an entry's first description line, which is written to stand alone. */
 function summary(text: string): string {
   return (text.split("\n").find((l) => /^ {6}\S/.test(l))?.trim() ?? "").replace(/[.:;,]$/, "");
@@ -62,11 +75,16 @@ export function helpOverview(help: string, width = termWidth()): string {
   const groups: { title: string; rows: [string, string][] }[] = [];
   let entryWords: string[] | null = null;
   let entryText = "";
+  const seen = new Set<string>();
   const flush = () => {
     if (!entryWords) return;
     const name = `gw ${commandName(entryWords)}`;
     const rows = groups.at(-1)!.rows;
-    if (!rows.some(([n]) => n === name)) rows.push([name, summary(entryText)]);
+    // One row per command (the first usage line wins), shown with its arguments.
+    if (!seen.has(name)) {
+      seen.add(name);
+      rows.push([`gw ${commandUsage(entryWords)}`, summary(entryText)]);
+    }
     entryWords = null;
   };
   for (const line of lines.slice(1)) {
@@ -83,13 +101,22 @@ export function helpOverview(help: string, width = termWidth()): string {
     } else if (entryWords) entryText += `\n${line}`;
   }
   flush();
-  const nameWidth = Math.min(24, Math.max(...groups.flatMap((g) => g.rows.map(([n]) => n.length))));
+  // Names with their arguments in one column, descriptions beside them, wrapped (never cut) to the terminal.
+  // A name wider than the column, or a terminal too narrow for both, puts the description on the next line.
+  const nameWidth = Math.min(34, Math.max(...groups.flatMap((g) => g.rows.map(([n]) => n.length))));
+  const room = width - nameWidth - 4;
   const out = [bold(lines[0]!), ""];
   for (const g of groups) {
     out.push(bold(g.title));
     for (const [name, what] of g.rows) {
-      const shown = name.padEnd(nameWidth);
-      out.push(`  ${shown}  ${dim(truncate(what, width - shown.length - 4))}`.trimEnd());
+      if (room < 28 || name.length > nameWidth) {
+        out.push(`  ${name}`);
+        for (const l of wrap(what, width - 6)) out.push(`      ${dim(l)}`);
+        continue;
+      }
+      const [first, ...rest] = wrap(what, room);
+      out.push(`  ${name.padEnd(nameWidth)}  ${dim(first ?? "")}`.trimEnd());
+      for (const l of rest) out.push(`  ${" ".repeat(nameWidth)}  ${dim(l)}`);
     }
     out.push("");
   }

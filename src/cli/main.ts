@@ -24,7 +24,7 @@ import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../cor
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
-import { type Parsed, parseCommand, subcommands, UsageError } from "./args.ts";
+import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { renderBoard, renderStatus } from "./board.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, stoppedLine } from "./decide.ts";
@@ -311,7 +311,10 @@ const CLAY_MODES = ["live", "twin"] as const satisfies readonly FactoryConfig["c
 /** A missing argument is a usage error (exit 2) that names the command's help. */
 function needFor(command: string) {
   return (v: string | undefined, what: string): string => {
-    if (!v) throw new UsageError(`Missing ${what}. See \`gw help ${command}\`.`);
+    if (!v) {
+      const args = SPECS[command]?.positionals.join(" ");
+      throw new UsageError(`Missing ${what}${args ? `: gw ${command} ${args}` : ""}. See \`gw help ${command}\`.`);
+    }
     return v;
   };
 }
@@ -531,7 +534,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
   if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
-  const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub));
+  const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
   const need = needFor(p.command);
 
   if (cmd === "test-data") {
@@ -1192,7 +1195,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   // Every other subcommand acts on an existing client: an unknown id fails here, before anything prints.
-  const cid = need(id, "client id");
+  if (!id) {
+    const ids = listClients(f);
+    throw new UsageError(`Missing client id: gw ${p.command} <id>.${ids.length ? ` Your clients: ${ids.join(", ")}.` : ""} See \`gw ${p.command} ${ids.length === 1 ? ids[0] : "<id>"}\`.`);
+  }
+  const cid = id;
   loadClient(f, cid);
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
@@ -1425,10 +1432,27 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   throw unknownSubcommand("client", sub);
 }
 
-function unknownSubcommand(cmd: string, sub: string | undefined): UsageError {
+function unknownSubcommand(cmd: string, sub: string | undefined, rest: string[] = []): UsageError {
+  // `gw client acme status`: the client id came first. Say so, with the command as it should be.
+  if (cmd === "client" && sub && !sub.startsWith("-")) {
+    const after = rest[rest.indexOf(sub) + 1];
+    if (after && subcommands("client").includes(after) && knownClients().includes(sub)) {
+      return new UsageError(`"${sub}" is a client: the subcommand goes first. See \`gw client ${after} ${sub}\`.`);
+    }
+  }
   const what = sub === undefined || sub.startsWith("-") ? `Missing ${cmd} subcommand` : `Unknown ${cmd} subcommand "${sub}"`;
   const s = sub ? closest(sub, subcommands(cmd)) : null;
   return new UsageError(`${what}.${s ? ` Did you mean \`gw ${cmd} ${s}\`?` : ""} Usage:\n${commandHelp(HELP, [cmd])}`);
+}
+
+/** The factory's client ids, for usage hints; empty when there's no factory here. */
+function knownClients(): string[] {
+  try {
+    const root = findFactoryRoot();
+    return root ? listClients(loadFactory(root)) : [];
+  } catch {
+    return [];
+  }
 }
 
 function unknownCommand(cmd: string): string {
