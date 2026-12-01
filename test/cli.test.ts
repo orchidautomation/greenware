@@ -38,12 +38,14 @@ function twinPlay(): string {
   return "acme/p-01";
 }
 
-/** stderr is one `gw: …` line with no stack trace. */
+/** stderr is one `gw: …` line with no stack trace; a usage error adds a `next:` line, which this returns without. */
 function oneLine(err: string): string {
-  expect(err.trim().split("\n")).toHaveLength(1);
+  const lines = err.trim().split("\n");
+  if (lines.length === 2) expect(lines[1]).toStartWith("next: gw ");
+  expect(lines.length).toBeLessThanOrEqual(2);
   expect(err).toStartWith("gw: ");
   expect(err).not.toContain("    at ");
-  return err.trim();
+  return lines[0]!;
 }
 
 test("gw end to end in twin mode: init → client → idea → answer → approve", () => {
