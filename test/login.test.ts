@@ -24,7 +24,7 @@ function signedIn(workspaces: Record<string, string>) {
   addClient(t.f, { id: "initech", name: "Initech", domain: "initech.com" });
   const state = join(t.f.root, "active-ws");
   writeFileSync(state, Object.keys(workspaces)[0]!);
-  const names = Object.entries(workspaces).map(([id, name]) => `${id}) echo "${name}";;`).join(" ");
+  const names = Object.entries(workspaces).map(([id, name]) => `(${id}) echo "${name}";;`).join(" ");
   const list = Object.keys(workspaces).length > 1 ? `,"signedInWorkspaces":[${Object.entries(workspaces).map(([id, name]) => `{"id":"${id}","name":"${name}","active":false}`).join(",")}]` : "";
   process.env.GW_CLAY_BIN = fakeClayBin(
     t.f.root,
