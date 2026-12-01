@@ -8,6 +8,7 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
+import { bold, dim, green, nextLine, red, termWidth, truncate, wrap, yellow } from "./format.ts";
 
 export interface Check {
   name: string;
@@ -159,7 +160,7 @@ export function runDoctor(): Check[] {
     ok: clay === CLAY_VERSION ? true : clay || process.env.GW_CLAY_BIN !== undefined ? false : null,
     detail: clay === CLAY_VERSION ? `${clay} (matches commands.json)` : `${clay ?? "not found"}; commands.json requires exactly ${CLAY_VERSION}`,
     fix: process.env.GW_CLAY_BIN !== undefined
-      ? `set GW_CLAY_BIN to Clay ${CLAY_VERSION}, or unset it and run gw doctor --fix`
+      ? `unset GW_CLAY_BIN, then gw doctor --fix (or point GW_CLAY_BIN at Clay ${CLAY_VERSION})`
       : "gw doctor --fix installs the pinned Clay CLI",
   };
   checks.push(clayCheck);
@@ -180,7 +181,7 @@ export function runDoctor(): Check[] {
   try {
     f = loadFactory();
   } catch (e) {
-    checks.push({ name: "factory", ok: false, detail: (e as Error).message });
+    checks.push({ name: "factory", ok: false, detail: (e as Error).message, fix: "fix factory.yaml as the message says, then run gw doctor again" });
     return checks;
   }
   checks.push({ name: "factory", ok: true, detail: `${f.root} · runner=${f.config.runner} · clay=${f.config.clay}` });
@@ -216,7 +217,7 @@ export function runDoctor(): Check[] {
       continue;
     }
     if (clayCheck.ok !== true) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI version first (see above)" });
+      checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI first (under Clay above), then run gw doctor again" });
       continue;
     }
     const r = spawnSync(bin, ["whoami"], { encoding: "utf8", env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 });
@@ -240,11 +241,60 @@ export function runDoctor(): Check[] {
   return checks;
 }
 
+/** The section of `gw doctor` a check belongs in, from its name. */
+export const DOCTOR_GROUPS = ["tools", "Clay", "Herdr", "factory", "clients"] as const;
+export function doctorGroup(name: string): (typeof DOCTOR_GROUPS)[number] {
+  if (/^clay\b/.test(name)) return "Clay";
+  if (/^herdr\b/.test(name)) return "Herdr";
+  if (/^(factory|play\b|claude trusts)/.test(name)) return "factory";
+  if (/^(clients?|precedent)\b/.test(name)) return "clients";
+  return "tools";
+}
+
+/**
+ * Every check, grouped (tools, Clay, Herdr, factory, clients), after a one-line verdict. A pass is one line; a
+ * problem (✗, red) or a note (·) wraps its whole detail under the row, and every problem ends with its `next:`.
+ * Returns the exit code: 1 when anything failed.
+ */
 export function printDoctor(checks: Check[]): number {
-  for (const c of checks) {
-    const mark = c.ok === true ? "✓" : c.ok === null ? "·" : "✗";
-    console.log(`${mark} ${c.name.padEnd(26)} ${c.detail}`);
-    if (c.ok !== true && c.fix) console.log(`  ${" ".repeat(26)} → ${c.fix}`);
+  const failed = checks.filter((c) => c.ok === false);
+  const notes = checks.filter((c) => c.ok === null);
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  console.log(
+    failed.length
+      ? `${red("✗")} ${plural(failed.length, "problem")} to fix${notes.length ? `, ${plural(notes.length, "note")}` : ""}.`
+      : `${green("✓")} Everything gw needs is in place${notes.length ? ` (${plural(notes.length, "note")})` : ""}.`,
+  );
+  const width = termWidth();
+  const nameWidth = Math.min(26, Math.max(...checks.map((c) => c.name.length)));
+  const pad = " ".repeat(4 + nameWidth + 2);
+  for (const group of DOCTOR_GROUPS) {
+    const inGroup = checks.filter((c) => doctorGroup(c.name) === group);
+    if (!inGroup.length) continue;
+    console.log(`\n${bold(group)}`);
+    for (const c of inGroup) {
+      const mark = c.ok === true ? green("✓") : c.ok === null ? dim("·") : red("✗");
+      const name = truncate(c.name, nameWidth).padEnd(nameWidth);
+      const room = width - pad.length;
+      if (c.ok === true) {
+        console.log(`  ${mark} ${name}  ${dim(truncate(c.detail, room))}`);
+        continue;
+      }
+      const [first, ...rest] = wrap(c.detail, room);
+      console.log(`  ${mark} ${c.ok === false ? red(name) : name}  ${first}`);
+      for (const l of rest) console.log(pad + l);
+      if (!c.fix) continue;
+      const lead = c.ok === false ? "next: " : "→ ";
+      const fix = wrap(`${lead}${c.fix}`, room, " ".repeat(lead.length));
+      console.log(pad + (c.ok === false ? nextLine(fix[0]!.slice(lead.length)) : dim(fix[0]!)));
+      for (const l of fix.slice(1)) console.log(pad + (c.ok === false ? l : dim(l)));
+    }
   }
-  return checks.some((c) => c.ok === false) ? 1 : 0;
+  if (failed.length) {
+    const fixes = failed.map((c) => c.fix).filter((x): x is string => Boolean(x));
+    const command = fixes.find((x) => x.startsWith("gw "))?.match(/^gw [^,(]*[^,( ]/)?.[0];
+    console.log("");
+    console.log(nextLine(command ?? "gw doctor", command ? `then the other ${failed.length > 1 ? "fixes" : "checks"} above` : "again, after the fixes above"));
+  }
+  return failed.length ? 1 : 0;
 }

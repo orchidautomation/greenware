@@ -582,8 +582,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit(allAgentSettings(f));
         return 0;
       }
-      const { renderAgentSettings } = await import("../core/agents.ts");
-      console.log(renderAgentSettings(f));
+      const { allAgentSettings } = await import("../core/agents.ts");
+      const { dim, table } = await import("./format.ts");
+      const all = allAgentSettings(f);
+      // Where a setting came from is secondary: "default" says nothing was set, anything else names the factory.yaml key.
+      const from = (source: string) => dim(source === "default" ? "default" : source.replace(/ \(tier\)$/, ""));
+      console.log(`The model and effort each of the ${all.length} agents runs with, and where it's set.`);
+      console.log("");
+      console.log(table(["AGENT", "TIER", "MODEL", "FROM", "EFFORT", "FROM"], all.map((a) => [a.agent, a.tier, a.model.value, from(a.model.source), a.effort.value, from(a.effort.source)]), { flex: 5 }));
+      console.log("");
+      console.log(dim("Change one in factory.yaml: models.<agent|tier>, agents.effort.<agent|tier>"));
       return 0;
     }
     case "blueprints": {
@@ -856,6 +864,14 @@ function yesNeedsTerminal(command: string): string {
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io): Promise<number> {
   const sub = p.command.slice("client ".length);
   const id = p.positional[0];
+  const { dim, green, nextCommand, playStatusWord, red, table, termWidth, wrap, wrapCommand, yellow } = await import("./format.ts");
+  const { relative } = await import("node:path");
+  /** A file under the factory, relative to where the person is when that's shorter. */
+  const shortPath = (path: string) => (relative(process.cwd(), path).startsWith("..") ? path : relative(process.cwd(), path));
+  /** A step for a person to read: factory paths in it shortened the same way (--json keeps them absolute). */
+  const forPerson = (step: string) => step.replace(new RegExp(`${f.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\S+`, "g"), shortPath);
+  /** Secondary prose, dimmed and wrapped to the terminal. */
+  const note = (text: string) => console.log(dim(wrap(text, termWidth()).join("\n")));
   if (sub === "add") {
     const c = addClient(f, {
       id: clientIdArg(need(id, "client id")),
@@ -864,26 +880,53 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       clayWorkspaceId: p.str("workspace-id") ?? null,
       clayConfigHome: p.str("clay-config-home"),
     });
-    console.log(`Added client ${c.id}.`);
-    console.log(c.clayWorkspaceId ? `Next: gw client research ${c.id}${c.domain ? "" : " --domain <company.com>"}` : `Next: gw client login ${c.id}   (signs in to its Clay workspace and pins it)`);
+    console.log(`${green("✓")} Added client ${c.id}.`);
+    console.log(c.clayWorkspaceId ? nextCommand(`gw client research ${c.id}${c.domain ? "" : " --domain <company.com>"}`) : nextCommand(`gw client login ${c.id}`, "signs in to its Clay workspace and pins it"));
     return 0;
   }
   if (sub === "list") {
-    const clients = listClients(f);
+    const { clientReadiness } = await import("../core/readiness.ts");
+    const { PlayStatus } = await import("../core/schemas.ts");
+    // One row per client: who it is, where it runs, whether it's onboarded (or its next onboarding step), and its plays.
+    const rows = listClients(f).map((c) => {
+      const cfg = loadClient(f, c);
+      const r = clientReadiness(f, c);
+      const plays: Record<string, number> = {};
+      for (const pl of listPlays(f, c)) plays[pl.status] = (plays[pl.status] ?? 0) + 1;
+      const next = r.ready ? null : (r.items.find((i) => i.required && i.state !== "done" && i.next)?.next ?? `gw client status ${c}`);
+      return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null, ready: r.ready, next, plays };
+    });
     if (io.json) {
-      io.emit(
-        clients.map((c) => {
-          const cfg = loadClient(f, c);
-          return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null };
-        }),
-      );
+      io.emit(rows);
       return 0;
     }
-    if (!clients.length) console.log("No clients yet. Add one: gw client add <id> --domain <company.com>");
-    for (const c of clients) {
-      const cfg = loadClient(f, c);
-      console.log(`${c}\tworkspace=${cfg.clayWorkspaceId ?? "(unpinned)"}`);
+    if (!rows.length) {
+      console.log("No clients yet.");
+      console.log(nextCommand("gw client add <id> --domain <company.com>", "or gw start"));
+      return 0;
     }
+    const onboarding = rows.filter((r) => !r.ready);
+    const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+    console.log(
+      onboarding.length
+        ? `${count(rows.length, "client")}: ${rows.length - onboarding.length} ready for plays, ${onboarding.length} still onboarding`
+        : `${count(rows.length, "client")}, all ready for plays`,
+    );
+    console.log("");
+    const cells = rows.map((r) => [
+      r.id,
+      r.name === r.id ? (r.domain ?? "") : `${r.name}${r.domain ? ` (${r.domain})` : ""}`,
+      r.workspaceId ? `${r.workspaceName ? `${r.workspaceName} · ` : ""}${dim(r.workspaceId)}` : red("not pinned"),
+      r.ready ? green("ready") : yellow("onboarding"),
+      PlayStatus.options.filter((st) => r.plays[st]).map((st) => `${r.plays[st]} ${playStatusWord(st)}`).join(", ") || dim("none"),
+    ]);
+    console.log(table(["CLIENT", "NAME", "CLAY WORKSPACE", "STATUS", "PLAYS"], cells, { flex: 1 }));
+    console.log("");
+    if (onboarding.length) {
+      console.log(dim(`A client's full onboarding checklist: gw client status ${onboarding[0]!.id}`));
+      for (const r of onboarding) console.log(nextCommand(forPerson(r.next!)));
+    }
+    else console.log(nextCommand(`gw idea ${rows.length === 1 ? rows[0]!.id : "<client>"} "<the ask>"`));
     return 0;
   }
   // Every other subcommand acts on an existing client: an unknown id fails here, before anything prints.
@@ -891,12 +934,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   loadClient(f, cid);
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
-    console.log(`${client.id} → workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}`);
+    console.log(`${green("✓")} ${client.id} → Clay workspace ${workspace.name ? `${workspace.name} · ` : ""}${workspace.id}`);
     return 0;
   }
   if (sub === "research") {
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
-    console.log(`Next: gw client status ${cid}   (accept the proposed standards, then start a play)`);
+    console.log(nextCommand(`gw client status ${cid}`, "accept the proposed standards, then start a play"));
     return 0;
   }
   if (sub === "login") {
@@ -908,7 +951,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     } finally {
       asker?.close();
     }
-    console.log(`Next: gw client research ${cid}`);
+    console.log(nextCommand(`gw client research ${cid}`));
     return 0;
   }
   if (sub === "status") {
@@ -934,12 +977,24 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       });
       return 0;
     }
-    const mark = { done: "✓", pending: "~", missing: "✗" } as const;
-    for (const i of r.items) {
-      console.log(`${mark[i.state]} ${i.title}${i.required ? "" : " (optional)"}: ${i.detail}`);
-      if (i.next) console.log(`    next: ${i.next}`);
+    const left = r.items.filter((i) => i.required && i.state !== "done");
+    console.log(r.ready ? `${green("✓")} ${cid} is ready for plays.` : `${cid} isn't ready for plays yet: ${left.length} required ${left.length === 1 ? "step" : "steps"} left.`);
+    const mark = { done: green("✓"), pending: yellow("~"), missing: red("✗") } as const;
+    const shown = new Set<string>(first?.next ? [first.next] : []);
+    for (const required of [true, false]) {
+      const items = r.items.filter((i) => i.required === required);
+      const lines = table(["", required ? "REQUIRED" : "OPTIONAL", ""], items.map((i) => [mark[i.state], i.label, i.detail])).split("\n");
+      console.log("");
+      console.log(lines[0]);
+      items.forEach((i, n) => {
+        console.log(lines[n + 1]);
+        // The command under each unfinished step, once: several steps often share one (gw client research).
+        if (i.next && i.state !== "done" && !shown.has(i.next)) for (const [k, l] of wrapCommand(forPerson(i.next), termWidth() - 5, "  ").entries()) console.log(dim(`${k ? "     " : "   → "}${l}`));
+        if (i.next) shown.add(i.next);
+      });
     }
-    console.log(r.ready ? `\n${cid} is ready for plays: gw idea ${cid} "<raw ask>"` : `\n${cid} is not ready yet: finish the ✗/~ items marked required.`);
+    console.log("");
+    console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
     return 0;
   }
   if (sub === "refresh") {
@@ -965,20 +1020,36 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       implementation: p.str("impl"),
       golden: golden.length ? golden : undefined,
     });
-    console.log(`${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
+    console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     return 0;
   }
   if (sub === "standards") {
     const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
+    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[] }>) =>
+      table(["STANDARD", "VER", "RULE", "GOLDEN"], all.map((x) => [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none")]), { flex: 2 });
+    const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid);
-      for (const s of adopted) console.log(`${s.key} v${s.version}\t${s.rule}`);
-      console.log(`Adopted ${adopted.length} standards. Add golden records with: gw client standard ${cid} <key> --rule "…" --golden "companies:<id>=<expected>"`);
+      console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
+      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>"), "add golden test records"));
       return 0;
     }
     const all = loadStandards(f, cid);
-    if (!all.length) console.log("No standards yet. Add one: gw client standard <id> <key> --rule \"...\" [--impl \"...\"] [--golden \"companies:123=excluded as customer\"]");
-    for (const s of all) console.log(`${s.key} v${s.version}\t${s.rule}${s.golden.length ? `\t(${s.golden.length} golden)` : ""}`);
+    if (!all.length) {
+      console.log(`${cid} has no standards yet.`);
+      note(`Onboarding proposes them (gw client research ${cid}); or set one yourself:`);
+      console.log(nextCommand(`gw client standard ${cid} customer.definition --rule "…"`));
+      return 0;
+    }
+    console.log(`${cid} has ${all.length} ${all.length === 1 ? "standard" : "standards"}; every plan must map each one.`);
+    console.log(`\n${standardsTable(all)}\n`);
+    note(`Full rules and implementations: ${shortPath(join(f.root, "clients", cid, "standards.md"))}`);
+    const { CORE_STANDARDS } = await import("../core/readiness.ts");
+    const missing = CORE_STANDARDS.find((k) => !all.some((x) => x.key === k));
+    const bare = all.find((x) => !x.golden.length);
+    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`, "a core standard"));
+    else if (bare) console.log(nextCommand(golden(bare.key), "add golden test records"));
     return 0;
   }
   if (sub === "decide") {
@@ -990,24 +1061,53 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "decisions") {
     const { currentDecisions } = await import("../core/decisions.ts");
     const all = currentDecisions(f, cid);
-    if (!all.length) console.log("No decisions yet. Record one: gw client decide <id> <key> \"<value>\"");
-    for (const d of all) console.log(`${d.key}\t${d.value}${d.note ? `\t(${d.note})` : ""}\t${d.by} ${d.at.slice(0, 10)}`);
+    if (!all.length) {
+      console.log(`${cid} has no decisions yet.`);
+      console.log(nextCommand(`gw client decide ${cid} outreach.sequencer "<tool>"`));
+      return 0;
+    }
+    console.log(`${cid} has ${all.length} ${all.length === 1 ? "decision" : "decisions"}; every stage reads them from decisions.md.`);
+    console.log("");
+    console.log(table(["DECISION", "VALUE", "BY", "ON"], all.map((d) => [d.key, d.note ? `${d.value} (${d.note})` : d.value, dim(d.by), dim(d.at.slice(0, 10))]), { flex: 1 }));
+    console.log("");
+    note(`Full text: ${shortPath(join(f.root, "clients", cid, "decisions.md"))}`);
+    note(`Change one: gw client decide ${cid} <key> "<value>"`);
     return 0;
   }
   if (sub === "precedent") {
     const { forgetPrecedent, isPlayScopedEntry, readAnswers } = await import("../core/requirements.ts");
-    for (const key of p.list("forget")) console.log(`Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
+    for (const key of p.list("forget")) console.log(`${green("✓")} Forgot ${key} (${forgetPrecedent(f, cid, key)} recorded).`);
     const { answers, skipped } = readAnswers(f, cid);
     if (io.json) {
       io.emit({ client: cid, precedent: answers.map((a) => ({ ...a, playScoped: isPlayScopedEntry(a) })), skipped });
       return 0;
     }
-    if (!answers.length) console.log(`No precedent yet. It is recorded when a play's Gate B is approved: its verified client-level requirements, and the answers marked standing (gw answer <play> <Qn> "…" --standing).`);
-    for (const a of answers) console.log(`${a.key}\t${a.answer}\t(${a.source}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? "  [play-scoped]" : ""}`);
+    if (p.list("forget").length && !answers.length) return 0;
+    if (!answers.length) {
+      console.log(`${cid} has no precedent yet.`);
+      note("It's recorded when a play's Gate B is approved: its verified client-level requirements, and answers marked standing.");
+      console.log(nextCommand(`gw status ${cid}`, "its plays"));
+      return 0;
+    }
     const legacy = answers.filter(isPlayScopedEntry);
-    if (legacy.length) console.log(`\n${legacy.length} play-scoped ${legacy.length === 1 ? "entry was" : "entries were"} recorded before precedent was limited to client-level facts: ${legacy.map((a) => a.key).join(", ")}. Greenware keeps them and marks them in answers.md; remove one that isn't a client default with --forget <key>.`);
-    for (const l of skipped) console.log(`skipped unreadable line ${l}`);
-    if (answers.length) console.log(`Forget one: gw client precedent ${cid} --forget <key>`);
+    console.log(`${cid} has ${answers.length} precedent ${answers.length === 1 ? "entry" : "entries"}${legacy.length ? ` (${legacy.length} play-scoped)` : ""}: the client's defaults for Clarify.`);
+    console.log("");
+    console.log(
+      table(
+        ["KEY", "ANSWER", "FROM PLAY", ""],
+        answers.map((a) => [a.key, a.answer, dim(a.play), isPlayScopedEntry(a) ? yellow("[play-scoped]") : ""]),
+        { flex: 1 },
+      ),
+    );
+    for (const l of skipped) console.log(red(`skipped unreadable line ${l}`));
+    console.log("");
+    if (legacy.length) {
+      note(`[play-scoped] entries were recorded for one play, before precedent was limited to client facts. Forget each one that isn't a client default (--forget <key>).`);
+      console.log(nextCommand(`gw client precedent ${cid} --forget ${legacy[0]!.key}`));
+    } else {
+      note(`Sources and evidence: ${shortPath(join(f.root, "clients", cid, "answers.md"))}`);
+      note(`Forget one: gw client precedent ${cid} --forget <key>`);
+    }
     return 0;
   }
   if (sub === "functions") {

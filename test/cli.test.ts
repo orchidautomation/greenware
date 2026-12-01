@@ -466,7 +466,8 @@ case "$*" in
   *) exit 2;;
 esac
 `, { mode: 0o755 });
-    return gwEnv({ HERDR_BIN_PATH: herdr }, "doctor");
+    const r = gwEnv({ HERDR_BIN_PATH: herdr }, "doctor");
+    return { ...r, out: r.out.replace(/\n {4,}/g, " ") }; // doctor wraps a note's detail under its row: read it as one line
   };
   // What Herdr 0.9.x prints when the installer's prefix+a collides with a key bound earlier.
   const clash = run(`printf 'config: issues found\\nprefix+a: kept keys.command[0].key, disabled keys.command[2].key\\n'; exit 1`);
@@ -600,7 +601,7 @@ test("gw answer: -- for dash-leading text, -n kept inside free text, --defaults 
 test("free text and repeated flags are kept whole", () => {
   const ref = twinPlay();
   expect(gw("client", "decide", "acme", "outreach.sequencer", "Outreach", "dot", "io", "only", "--note=from the kickoff").code).toBe(0);
-  expect(gw("client", "decisions", "acme").out).toContain("outreach.sequencer\tOutreach dot io only\t(from the kickoff)");
+  expect(gw("client", "decisions", "acme").out).toMatch(/^outreach\.sequencer\s+Outreach dot io only \(from the kickoff\)/m);
   const std = gw("client", "standard", "acme", "customer.definition", "--rule", "paying", "--golden", "companies:1=excluded as customer", "--golden", "companies:2=excluded as customer");
   expect(std.out).toContain("its 2 golden record(s)");
   expect(gw("client", "standard", "acme", "x.y", "--rule", "a", "--rule", "b").err).toContain("--rule given twice");
@@ -683,7 +684,7 @@ test("client usage comes from the help text; empty and unconfirmed results say s
     expect(frob.err).toContain(`gw client ${sub}`);
   }
   expect(gw("client", "lst").err).toContain("Did you mean `gw client list`?");
-  expect(gw("client", "list").out).toBe("No clients yet. Add one: gw client add <id> --domain <company.com>\n");
+  expect(gw("client", "list").out).toBe("No clients yet.\nnext: gw client add <id> --domain <company.com>   # or gw start\n");
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
   const csv = join(root, "s.csv");
   writeFileSync(csv, "domain\na.com\n");
@@ -727,7 +728,7 @@ test("gw client research and functions keep progress off stdout", () => {
   expect(r.code).toBe(0);
   expect(r.err).toContain("Checking the Clay login for acme");
   expect(r.out).not.toContain("Checking the Clay login");
-  expect(r.out).toContain("Research brief:");
+  expect(r.out).toContain("research brief:");
   expect(r.out).toContain("Function shortlist");
   const facts = join(root, "clients", "acme", "research");
   expect(JSON.parse(readFileSync(join(facts, "deals-profile.json"), "utf8")).fields).toContainEqual(expect.objectContaining({ id: "opportunity_type" }));

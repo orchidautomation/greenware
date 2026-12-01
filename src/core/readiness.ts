@@ -16,6 +16,8 @@ import { loadStandards } from "./standards.ts";
 export interface ReadinessItem {
   key: string;
   title: string;
+  /** A short name for tables (`gw client status`); `title` is the full one. */
+  label: string;
   required: boolean;
   state: "done" | "pending" | "missing";
   detail: string;
@@ -77,12 +79,13 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const items: ReadinessItem[] = [];
   const add = (i: ReadinessItem) => items.push(i);
 
-  add({ key: "domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
+  add({ key: "domain", label: "Domain", title: "Client added with its domain", required: true, state: c.domain ? "done" : "missing", detail: c.domain ?? "no domain", next: c.domain ? undefined : `gw client research ${clientId} --domain <company.com>` });
   // A pinned workspace whose name doesn't look like the client's waits for a person to confirm it at login.
   const doubt = workspaceDoubt(c);
   const pinnedAs = c.clayWorkspaceId ? `workspace ${c.clayWorkspaceId}${c.clayWorkspaceName ? ` (${c.clayWorkspaceName})` : ""}` : "not pinned";
   add({
     key: "login",
+    label: "Clay workspace",
     title: "Clay login, workspace pinned",
     required: true,
     state: !c.clayWorkspaceId ? "missing" : doubt ? "pending" : "done",
@@ -93,6 +96,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);
   add({
     key: "context",
+    label: "Client context",
     title: "Client context (CLAUDE.md)",
     required: true,
     state: template ? "missing" : has("CLAUDE.proposed.md") ? "pending" : "done",
@@ -101,10 +105,11 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   });
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
-  add({ key: "brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
+  add({ key: "brief", label: "Research brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
   const note = has("workspace.json") ? workspaceNote(join(dir, "workspace.json")) : null;
   add({
     key: "workspace",
+    label: "Workspace facts",
     title: "Workspace facts (audiences, record counts, field ids)",
     required: true,
     state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
@@ -113,6 +118,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   });
   add({
     key: "functions",
+    label: "Function shortlist",
     title: "Function shortlist (which house functions to reuse)",
     required: true,
     state: has("functions.md") ? (has("functions.proposed.md") ? "pending" : "done") : "missing",
@@ -123,6 +129,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
   add({
     key: "standards",
+    label: "Standards",
     title: "Client standards (always-on rules: customers, who to exclude, personas, ICP)",
     required: true,
     state: has("standards.proposed.json") ? "pending" : missingCore.length ? "missing" : "done",
@@ -136,6 +143,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
   add({
     key: "golden",
+    label: "Golden records",
     title: "Golden test records (real companies every play must handle right)",
     required: false,
     state: goldenFor.length ? "missing" : "done",
@@ -145,6 +153,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   const decisions = currentDecisions(f, clientId);
   add({
     key: "decisions",
+    label: "Decisions",
     title: "Decisions (sequencer, read-backs, budget, alert channel)",
     required: false,
     state: decisions.some((d) => d.key === "outreach.sequencer") ? "done" : "missing",
@@ -152,7 +161,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
   });
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
-  add({ key: "gold", title: "Holdouts for backtests (Verify only)", required: false, state: gold.length ? "done" : "missing", detail: gold.length ? gold.join(", ") : "none", next: gold.length ? undefined : `gw client gold ${clientId} <name> --audience <audience id>` });
+  add({ key: "gold", label: "Holdouts", title: "Holdouts for backtests (Verify only)", required: false, state: gold.length ? "done" : "missing", detail: gold.length ? gold.join(", ") : "none", next: gold.length ? undefined : `gw client gold ${clientId} <name> --audience <audience id>` });
 
   for (const i of items) if (i.next) i.needsHuman = !AGENT_RUNNABLE.test(i.next);
   return { ready: items.filter((i) => i.required).every((i) => i.state === "done"), items };

@@ -77,3 +77,73 @@ export function fields(pairs: Array<[string, string | null | undefined]>): strin
   const w = Math.max(0, ...shown.map(([k]) => k.length)) + 1;
   return shown.map(([k, v]) => `${dim(`${k}:`.padEnd(w))} ${v}`).join("\n");
 }
+
+/**
+ * Word-wrap plain text to `width` columns. Lines after the first are prefixed with `indent`, so a long value
+ * can hang under its column instead of running off the terminal. A word longer than the width is cut.
+ */
+export function wrap(s: string, width: number, indent = ""): string[] {
+  const words = s.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (let w of words) {
+    const room = () => width - (lines.length ? indent.length : 0);
+    if (line && line.length + 1 + w.length > room()) {
+      lines.push(line);
+      line = "";
+    }
+    while (!line && w.length > room()) {
+      lines.push(w.slice(0, room()));
+      w = w.slice(room());
+    }
+    line = line ? `${line} ${w}` : w;
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines.map((l, i) => (i ? indent + l : l));
+}
+
+/** A play status as the board says it (OUTPUT-STYLE.md rule 7). */
+export function playStatusWord(status: string): string {
+  const words: Record<string, string> = { waiting_human: "waiting on you", gate: "at a gate", manual: "manual (needs you)" };
+  return words[status] ?? status;
+}
+
+/**
+ * A command that may be longer than the width, as lines a shell still runs when pasted: it breaks before a
+ * `--flag` (never inside quotes), ending each broken line with ` \` and indenting the rest. A command that
+ * fits, or has nowhere to break, stays one line.
+ */
+export function wrapCommand(command: string, width: number, indent = "    "): string[] {
+  if (command.length <= width) return [command];
+  const parts: string[] = [];
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === " " && command.startsWith("--", i + 1)) {
+      parts.push(command.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(command.slice(start));
+  const lines: string[] = [];
+  for (const part of parts) {
+    const last = lines.length - 1;
+    const room = width - (last > 0 ? indent.length : 0) - 2;
+    if (last >= 0 && lines[last]!.length + 1 + part.length <= room) lines[last] = `${lines[last]} ${part}`;
+    else lines.push(part);
+  }
+  return lines.map((l, i) => `${i ? indent : ""}${l}${i < lines.length - 1 ? " \\" : ""}`);
+}
+
+/** `nextLine` for a step that may not fit the terminal: wrapped under `next:`, the `why` kept only when it fits. */
+export function nextCommand(command: string, why?: string): string {
+  const width = termWidth();
+  // A command breaks before its flags so it still pastes; a step in words (merge a file…) just wraps.
+  const lines = command.startsWith("gw ") ? wrapCommand(command, width - "next: ".length, "  ") : wrap(command, width - "next: ".length);
+  const head = lines.length === 1 && why && `next: ${command}   # ${why}`.length > width ? undefined : why;
+  return [nextLine(lines[0]!, lines.length === 1 ? head : undefined), ...lines.slice(1).map((l) => `      ${l}`)].join("\n");
+}
