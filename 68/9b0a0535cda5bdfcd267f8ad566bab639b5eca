@@ -1,0 +1,33 @@
+test/gate-review.test.ts
+  s_44eeb67c031ee0::t_c91c35f9bf6f8e 83
+test/fan-out.test.ts
+  s_44eeb67c031ee0::t_c91c35f9bf6f8e 102-103,107,109
+src/core/credits.ts
+  s_44eeb67c031ee0::t_c91c35f9bf6f8e 64
+prompts/stages/plan.md
+  s_44eeb67c031ee0::t_9cc1431bedb151 23
+fixtures/scripted/lookalikes/plan/plan.md
+  s_44eeb67c031ee0::t_9cc1431bedb151 38,40
+test/gates-popup.test.ts
+  s_44eeb67c031ee0::t_c91c35f9bf6f8e 73-74
+test/credit-ceiling.test.ts
+  s_44eeb67c031ee0::t_ec10ed623fea50 218-232
+fixtures/scripted/no-audiences/plan/plan.md
+  s_44eeb67c031ee0::t_9cc1431bedb151 38,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "689b0a0535cda5bdfcd267f8ad566bab639b5eca",
+  "prompts": {},
+  "sessions": {
+    "s_44eeb67c031ee0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2c51b538-e638-4791-b43d-b0de263cf0b9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
