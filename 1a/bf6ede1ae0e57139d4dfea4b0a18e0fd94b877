@@ -1,0 +1,62 @@
+src/cli/format.ts
+  s_ac4f535b133632::t_fe3733bd441089 188-196,201,204-221,223-234,236-238
+  s_ac4f535b133632::t_67bb0ee1e34eda 197-200
+  s_ac4f535b133632::t_bbcc74a1a417b4 202-203,222,235
+src/cli/main.ts
+  s_ac4f535b133632::t_2986455425d310 756,759-781,783-784,787-789,814-815,831-845,854-862,870-878,887-894,900-906,908
+  s_ac4f535b133632::t_aeff789865c7c6 30,907
+  s_ac4f535b133632::t_8250194f2d77c1 816-830
+src/herdr/interactive.ts
+  s_ac4f535b133632::t_85dc5bde2975f3 17
+  s_ac4f535b133632::t_3e52f93b681b6b 77,196,198,200,204,209,213
+  s_ac4f535b133632::t_b1e12b064f913a 123-124
+  s_ac4f535b133632::t_4b9b06f49ed3d9 18,20,22-30,64,75-76,78,84,87,93-97,106,112,115,148,164,171-179,183-184,188-194,197,199,201,205-208,210,214,216,218,220-221,244,254,260,268,273,291-292,311,321,326
+src/core/gates.ts
+  s_ac4f535b133632::t_d71dc630c427a4 228-237,247,506
+  s_ac4f535b133632::t_2452121f0c4260 503
+test/cli.test.ts
+  s_ac4f535b133632::t_27ac70cb4aa2d7 65,75,84,98,106,198,210,224,227,237,259,285,326,357-359
+test/clarify-lifecycle.test.ts
+  s_ac4f535b133632::t_27ac70cb4aa2d7 220-221
+src/cli/drive.ts
+  s_ac4f535b133632::t_f77c898086f51b 58-59,72,79
+test/cli-run.test.ts
+  s_ac4f535b133632::t_27ac70cb4aa2d7 98,193,299,335
+test/format.test.ts
+  s_ac4f535b133632::t_67bb0ee1e34eda 82-86
+  s_2395d9561a77c8::t_ac7939ac71bd15 2
+src/cli/decide.ts
+  s_ac4f535b133632::t_18157664d7a8a6 14,85,95-96
+  s_ac4f535b133632::t_aeff789865c7c6 21-27
+  s_ac4f535b133632::t_78019dc8069d35 83-84,86-89,91,93-94,97-100,107
+  s_ac4f535b133632::t_86c13548e306ae 1-13,15-20,28,31-50,54-56,59-62,64-65,71-73,76-77,81-82,101-106,108-121,129,131-132
+  s_ac4f535b133632::t_d71dc630c427a4 29-30
+  s_ac4f535b133632::t_84ef9e36cf5392 74-75,78-80
+  s_ac4f535b133632::t_c1c2eb4ca51e6d 122-128,130
+  s_ac4f535b133632::t_505b79ea3f2a39 51-53,57-58,63,66-70
+  s_ac4f535b133632::t_1df8589fee7df8 90,92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "1abf6ede1ae0e57139d4dfea4b0a18e0fd94b877",
+  "prompts": {},
+  "sessions": {
+    "s_2395d9561a77c8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2af568ec-8e98-4d81-90ab-2062e97f1832",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    },
+    "s_ac4f535b133632": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0bbffafb-77c4-48e3-8eee-a1cce2c0f3e3",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
