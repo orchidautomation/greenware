@@ -12,6 +12,8 @@ An agency's risk isn't a bad workflow. It's a good workflow built in the wrong c
 ```text
 ~/factory/
   factory.yaml                 # one set of knobs for every client (models, budgets, Herdr)
+  blueprints/
+    lookalikes/blueprint.md    # your agency's own blueprints, shared by every client
   clients/
     kestrel/                   # Kestrel HR
       client.yaml              # id, name, domain, pinned workspace
@@ -30,7 +32,7 @@ An agency's risk isn't a bad workflow. It's a good workflow built in the wrong c
     orbitly/lookalikes-01/
 ```
 
-What's shared: the tool itself (stage prompts, the 16 blueprints, the practitioner knowledge, the Clay twin), and `factory.yaml`. What's per client: everything under `clients/<id>/`, and every play. Precedent is per client too: what a play verified about the client itself (not a choice only that play made), and the answers the person marked standing, become precedent for that client's next plays when Gate B is approved, not another client's (`gw client precedent <client>` lists and forgets it).
+What's shared: the tool itself (stage prompts, the 16 shipped blueprints, the practitioner knowledge, the Clay twin), `factory.yaml`, and your agency's own blueprints in `blueprints/<id>/`, which every client's plays can match. What's per client: everything under `clients/<id>/`, and every play. Precedent is per client too: what a play verified about the client itself (not a choice only that play made), and the answers the person marked standing, become precedent for that client's next plays when Gate B is approved, not another client's (`gw client precedent <client>` lists and forgets it).
 
 ## Onboarding a client
 
@@ -102,7 +104,11 @@ A starting `factory.yaml` for an agency is in [`examples/factory/agency.yaml`](h
 
 ## Git for an agency factory
 
-Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, the engine's signing secret and per-stage context copies. Commit the rest: client context, standards, decisions and every play's artifacts and approvals are your audit trail when a client asks "what did we approve, and why?". See `docs/git.md`.
+Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, the engine's signing secret and per-stage context copies. Commit the rest: your blueprints, client context, standards, decisions and every play's artifacts and approvals. Together they're your audit trail when a client asks "what did we approve, and why?". [Your factory in git](/guides/factory-in-git) lists exactly what to commit and how a teammate joins.
+
+## Your best plays, shared across clients
+
+When a play works for one client, make it the starting point for every client: keep it as a factory blueprint (`blueprints/<id>/blueprint.md`), see which clients used which version with `gw blueprint show <id>`, and turn a play that passed Gate B into the blueprint's next version with `gw blueprint promote <client>/<play>`. The [Agency playbook](/guides/agency-playbook) walks the whole lifecycle and what stays per client.
 
 ## Failure modes
 
@@ -112,10 +118,13 @@ Keep the factory in its own private repo. `gw init` writes a `.gitignore` that k
 | `… is signed in to 3 workspaces … Choose one` | A shared Clay login | `gw client login <id> --workspace <id>`, or better, a login per client |
 | A play for one client reads another client's data | It can't. Every Clay call asserts the pinned workspace | If you see a workspace error mid-play, someone changed the login. Re-pin with `gw client pin <id>` |
 | Two clients need different budgets | `maxCreditsPerPlay` is per factory | Two factories |
+| Gate B names another client's workflow that `would stay live next to this one` | On the twin, every client pins the same workspace (`ws_demo`) | Twin only: `--ack-live <wf_ID>` for each id it names |
 | `gw clay` refuses with `client_ambiguous` | Several clients, and no `--client` or `GW_CLIENT` | `gw clay --client <id> …` |
 
 ## Verification
 
 **Verified on the twin** (isolated factory): `gw client add` for three clients (one with `--clay-config-home`, which stores the path as given), `gw client login orbitly` (on the twin it pins without a sign-in, as the source says), `gw client list` showing pinned and unpinned clients, `gw idea` refused for the unpinned client with the message above, and `gw status <client>` showing one client's board. The folder layout is from `src/core/factory.ts` and the README's "What lives where" table.
+
+Re-walked on 2026-11-30 (twin, scripted runner, a factory in git with three clients): a factory blueprint used by plays for two clients through Gate B, `gw blueprint show` and `gw blueprint promote`, a teammate's clone without the secret flagged by `gw doctor` and runnable once the secret was copied, and plays pushed and pulled between the two clones. Twin clients all pin `ws_demo`, so the second client's Gate B needed `--ack-live`.
 
 **Not run:** a real Clay sign-in, the several-workspaces prompt and the name-mismatch prompt (the twin has one workspace), `gw client research`, `gw clay app-accounts list`, Herdr workspaces.

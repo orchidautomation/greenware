@@ -1,0 +1,231 @@
+---
+title: "Agency playbook"
+description: "How a team keeps its best plays as factory blueprints and shares them across clients: seed one from a shipped blueprint, run plays on it, promote what worked, and see which clients used which version."
+sidebar:
+  icon: library
+---
+
+This guide is for an agency or team that runs Greenware for several clients. It covers how you share one factory, which knowledge belongs to one client and which belongs to the whole team, and how your best plays become **factory blueprints** that every client's next play starts from.
+
+It assumes one factory with clients already added ([One factory, many clients](/cookbook/agency-many-clients)) and kept in a private git repo ([Your factory in git](/guides/factory-in-git)).
+
+## What's shared and what's per client
+
+| Kind of knowledge | Where it lives | Applies to | How it gets there |
+| --- | --- | --- | --- |
+| How to build a kind of play (graph, gates, cost levers, starting contract) | `blueprints/<id>/blueprint.md` | every client in the factory | you write it, or promote it from a play that passed Gate B |
+| Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | `gw client standards <id> --accept`, `gw client standard <id> <key> --rule "…"` |
+| Choices made once (sequencer, Slack connection, monthly budget) | `clients/<id>/decisions.*` | one client | `gw client decide <id> <key> "<value>"` |
+| What earlier plays established (verified facts, answers marked standing) | `clients/<id>/answers.*` | one client | recorded when a play's Gate B is approved; `gw client precedent <id>` lists it |
+| Company context, existing work, naming | `clients/<id>/CLAUDE.md` | one client | `gw client research <id>`, then your edits |
+| Models, effort, budgets, Herdr | `factory.yaml` | every client in the factory | you edit it |
+
+A rule of thumb: if it's true of the client, record it on the client. If it's true of the job no matter which client, put it in a blueprint. A blueprint never holds a client's ids, names, domains or answers. `gw blueprint promote` replaces them with `{{placeholders}}` for that reason.
+
+## How blueprints work
+
+When you start a play, Decompose matches the idea to a blueprint. The blueprint is the starting design that Plan adapts and Gate A shows you. Greenware ships 16 blueprints. Your factory can add its own and replace shipped ones:
+
+```bash
+gw blueprints
+```
+
+```txt
+abm-ad-sync         shipped  0 plays  ABM orchestration and ad audience sync
+…
+lookalikes          shipped  1 play   closed-won lookalikes
+…
+Add your own: ~/factory/blueprints/<id>/blueprint.md (gw update never touches it).
+```
+
+- A factory blueprint lives in `<factory>/blueprints/<id>/blueprint.md`. The folder name is its id.
+- If its id matches a shipped blueprint, it replaces that one for this factory (`factory, replaces shipped`). A new id adds a blueprint.
+- `gw update` replaces the shipped blueprints only. It never touches yours.
+- Every play records which blueprint it matched and which version: where it came from (`package` or `factory`) and a hash of its contents. Editing a blueprint only changes plays that start after the edit.
+
+## The blueprint lifecycle
+
+The walk below runs on the twin in about two minutes, so you can rehearse it before you touch a real client. See [Rehearse it on the twin](#rehearse-it-on-the-twin) for the setup.
+
+### 1. Seed a blueprint from a shipped one
+
+Start from the shipped blueprint that's closest to your play. `gw version` prints where your copy of Greenware is installed (`~/.greenware/app` for the installer). The shipped blueprints are in its `blueprints/` folder:
+
+```bash
+gw version
+mkdir -p ~/factory/blueprints
+cp -R ~/.greenware/app/blueprints/lookalikes ~/factory/blueprints/
+gw blueprints | grep lookalikes
+```
+
+```txt
+lookalikes          factory, replaces shipped  1 play   closed-won lookalikes
+```
+
+Now edit `~/factory/blueprints/lookalikes/blueprint.md` to match how your team actually builds the play. Add a cap you always use, the gate you never skip, or the provider order you trust. Keep the first line in the form ``# Blueprint: <title> (`<id>`)``, because `gw blueprints` reads the title from it. Keep the **Matches ideas like** line too, because that's what Decompose matches ideas against. Then commit:
+
+```bash
+cd ~/factory
+git add blueprints && git commit -m "blueprints: seed lookalikes from the shipped copy, cap 25 per seed"
+```
+
+To start a blueprint with a new id instead (`lookalikes-smb`, say), copy the folder under the new name and change the id in its heading. Then rewrite its **Matches ideas like** line so Decompose can tell the two apart. Two blueprints that match the same ideas make the match a guess.
+
+### 2. Run plays for several clients on it
+
+Nothing changes in how you start plays. Decompose picks the factory blueprint because it's now the `lookalikes` in this factory:
+
+```bash
+gw idea kestrel "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-02
+gw idea orbitly "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-02
+```
+
+Each play still goes through its own questions and both gates ([Running plays](/guides/running-plays)). The client's standards, decisions and precedent shape each play, and the blueprint shapes them all.
+
+### 3. See which clients used which version
+
+```bash
+gw blueprint show lookalikes
+```
+
+```txt
+lookalikes: closed-won lookalikes (factory@1cb0f4658b56)
+  kestrel/lookalikes-01  package@9caab5c85c8d (since edited)  done  2026-12-01
+    plan: `lookalikes`, no deviations. Competitor variant off.
+  kestrel/lookalikes-02  factory@1cb0f4658b56  done  2026-12-01
+    plan: `lookalikes`, no deviations. Competitor variant off.
+  orbitly/lookalikes-02  factory@1cb0f4658b56  done  2026-12-01
+    plan: `lookalikes`, no deviations. Competitor variant off.
+```
+
+Each line is one play: the version it used, how it turned out (`done`, `waiting at gate_b`, `manual at build`, `abandoned at …`, `retired`) and the date. The `plan:` line is the first line of the play's `## Blueprint` section in `plan.md`, where Plan declares how it departed from the blueprint. Read these before you change a blueprint. If every client's plan makes the same deviation, the blueprint should say it.
+
+The version tag compares the play's version with the blueprint as it is now:
+
+| Tag | Means |
+| --- | --- |
+| none | the play used the current version |
+| `(since edited)` | the blueprint's text changed after this play used it |
+| `(same text, now the factory's copy)` | you copied the shipped blueprint into the factory and haven't edited it yet |
+
+`gw blueprint show lookalikes --json` gives the same thing as JSON, one item per play with `version`, `now`, `current`, `outcome` and `deviation`.
+
+### 4. Promote a play that worked
+
+When a play has passed Gate B and you'd build the next one the same way, turn it into the blueprint's next version:
+
+```bash
+gw blueprint promote orbitly/lookalikes-02
+```
+
+This prints a draft built from the play's spec, plan and contract. The client's ids, names, domain, emails and answers are replaced with `{{placeholders}}`. It ends with what was replaced. The originals are shown only here and never saved:
+
+```txt
+── Replaced (3; the originals are shown here only, never saved) ──
+  {{audience id 1}}        ← id "audseg_closedwon45d" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (audience id)
+  {{play}}                 ← play "lookalikes-02" ×2 (plan.md); supplied by the new play's id
+  {{table id 1}}           ← id "t_suppress" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (table id)
+  check by hand: Q2's answer "No" is too short to replace safely
+Not saved (revises lookalikes). To save it to ~/factory/blueprints/lookalikes/blueprint.draft.md, run this in your own terminal:
+  gw blueprint promote orbitly/lookalikes-02 --accept
+```
+
+Saving needs a person at a terminal, because the draft has to be read before anyone uses it. Run the `--accept` command yourself. It writes `blueprint.draft.md` and `scrub-report.md` next to the blueprint and leaves `blueprint.md` as it is. A play that hasn't passed Gate B is refused (`Promote a play after Gate B is approved.`). Add `--as <new-id>` to start a new blueprint instead of revising the one the play used.
+
+### 5. Review the draft, then make it the blueprint
+
+The draft isn't the blueprint until you rename it. Before you do:
+
+1. **Read every `check by hand` line** in the output and in `scrub-report.md`. These are values the scrub couldn't replace safely, such as a short answer. Make sure no client detail is left.
+2. **Fill in every `{{fill in: …}}` line.** These are parts the play didn't cover, such as the no-Audiences path.
+3. **Diff it against the current blueprint and carry over what the draft lost.** The draft is rebuilt from the play, so a section your team added to `blueprint.md` that the play's plan doesn't produce (a house rule, say) is not in it. Copy those sections back by hand.
+
+   ```bash
+   cd ~/factory/blueprints/lookalikes
+   git diff --no-index blueprint.md blueprint.draft.md
+   ```
+
+4. **Delete the `> Draft by gw blueprint promote …` banner.**
+
+Then replace the blueprint and commit:
+
+```bash
+mv blueprint.draft.md blueprint.md
+rm scrub-report.md
+cd ~/factory && git add blueprints && git commit -m "blueprints: lookalikes v2 from orbitly/lookalikes-02 (reviewed)"
+```
+
+The next play for any client gets the new version. `gw blueprint show lookalikes` now tags the earlier plays `(since edited)`, and the new play has no tag:
+
+```txt
+lookalikes: closed-won lookalikes (factory@1ef78c449019)
+  …
+  orbitly/lookalikes-02  factory@1cb0f4658b56 (since edited)  done  2026-12-01
+  vantage/lookalikes-01  factory@1ef78c449019  in progress at clarify  2026-12-01
+```
+
+On a team, open the blueprint change as a pull request on the factory repo, so a second person reads the draft before it reaches every client.
+
+### 6. Keep up with shipped improvements
+
+A factory blueprint with a shipped id hides the shipped one entirely, including improvements in later releases. After `gw update`, compare your copy with the new shipped one and merge what you want:
+
+```bash
+diff ~/.greenware/app/blueprints/lookalikes/blueprint.md ~/factory/blueprints/lookalikes/blueprint.md
+```
+
+If you'd rather go back to the shipped blueprint, delete your folder. `gw blueprints` shows `shipped` again.
+
+## Per-client knowledge stays with the client
+
+Blueprints don't replace onboarding. For each client:
+
+```bash
+gw client standards kestrel --accept                       # after reading the proposed standards
+gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
+gw answer kestrel/lookalikes-02 Q3 "Closed Won, any amount" --standing
+gw client precedent kestrel                                 # what earlier plays established for kestrel
+```
+
+When a play's Gate B is approved, its standing answers, and what Verify confirmed about the client itself, become that client's precedent. They never become another client's. If you want the same answer for every client, it belongs in a blueprint (written as a default, not as a client fact) or in each client's standards.
+
+## Working as a team
+
+- **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel before running any `gw` command ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).
+- **Clay logins stay per machine.** `clients/*/.clay/` is gitignored, so each teammate runs `gw client login <id>` for the clients they work on. Every Clay call is checked against the workspace pinned in `client.yaml`, so a login to some other workspace is refused.
+- **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
+- **Commit at milestones and pull before you start.** Commit when a play starts, at each gate and at publish, and pull before running anything.
+- **Blueprint changes go through review.** A blueprint change affects every client's next play, so it deserves a second reader more than any single play does.
+
+## Rehearse it on the twin
+
+Everything above runs without a Clay account. In a throwaway folder:
+
+```bash
+export GW_CLAY=twin GW_RUNNER=scripted GW_TWIN_WORKSPACE=seeded
+gw init ~/factory-rehearsal
+cd ~/factory-rehearsal && git init && git add -A && git commit -m "factory: initial"
+gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example && gw client login kestrel
+gw client add orbitly --name "Orbitly" --domain orbitly.example && gw client login orbitly
+```
+
+Then follow steps 1 to 5 above. To get each play to Gate B on the twin, accept the defaults and waive the holdouts and the unverified assertion:
+
+```bash
+gw answer kestrel/lookalikes-02 --defaults
+gw approve kestrel/lookalikes-02 --gate A --waive-gold "twin rehearsal"
+gw approve kestrel/lookalikes-02 --gate B --accept-unverified "twin rehearsal"
+```
+
+Two things differ from live Clay:
+
+- **Every twin client pins the same workspace (`ws_demo`).** From the second published play on, Gate B refuses with `other workflows of this client would stay live next to this one` and names the earlier ones. Add `--ack-live <wf_ID>` for every id it names. On live Clay, each client has its own workspace, so this happens only when you rebuild a client's own workflow.
+- **The scripted runner always matches `lookalikes`** and doesn't propose standards, so `gw client standards <id> --accept` says there's nothing to accept. Run headless (`GW_RUNNER=headless`) to see real matching and proposals.
+
+`gw init ~/factory-rehearsal` makes the rehearsal the factory gw uses from any folder. Afterwards, run `gw init ~/factory --remember` to switch back.
+
+## Verification
+
+**Verified on the twin** (scripted runner, scratch HOME, 2026-11-30): a factory in a git repo with three clients. A shipped `lookalikes` seeded into the factory and edited. Plays for two clients on it through Gate B (one needed `--ack-live`). `gw blueprint show` and `--json` with all three tags. `gw blueprint promote` without and with `--accept` (`--accept` run under a terminal), the scrub output and `scrub-report.md`, the dropped house-rule section, the rename and a third client's play picking up the new version. `--as` printing a new-id draft. A refused promote of a play that hadn't passed Gate B. A teammate clone flagged as missing the secret until it was copied, a teammate's play pushed and pulled back.
+
+**Not run:** live Clay (a teammate's own `gw client login`, and per-client workspaces where `--ack-live` isn't needed), the headless runner's blueprint matching, and `gw update` replacing shipped blueprints. The last is from `src/core/blueprints.ts`.
