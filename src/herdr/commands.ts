@@ -100,7 +100,7 @@ export function keyLines(cfg: string, text: string): string[] {
   const taken = takenKeys(text);
   if (!text.includes(`${PLUGIN_ID}.`)) {
     const skipped = GREENWARE_KEYS.filter((k) => taken.has(k.key));
-    const lines = [`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${keysSnippet(new Set(taken.keys()))}`];
+    const lines = [`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first), then run \`herdr server reload-config\` so a running Herdr picks them up:\n${keysSnippet(new Set(taken.keys()))}`];
     for (const k of skipped) lines.push(`Left out ${k.key} (${k.description}): ${taken.get(k.key)!.where} already binds it. Bind greenware.${k.action} to a free key.`);
     return lines;
   }
@@ -108,7 +108,7 @@ export function keyLines(cfg: string, text: string): string[] {
     const action = binding.command!.slice(PLUGIN_ID.length + 1);
     const preferred = GREENWARE_KEYS.find((k) => k.action === action)?.key;
     const hint = preferred && preferred !== binding.key && !taken.has(preferred) ? `change it to "${preferred}"` : "change it to a free key";
-    return `! ${binding.key} for ${binding.command} does nothing: ${by.where} in ${cfg} binds it first. In ${binding.where}, ${hint}, then run \`herdr config check\`.`;
+    return `! ${binding.key} for ${binding.command} does nothing: ${by.where} in ${cfg} binds it first. In ${binding.where}, ${hint}, then run \`herdr server reload-config\` (a running Herdr reads its config only at start or reload; it names any key still in conflict).`;
   });
 }
 

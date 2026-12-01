@@ -67,3 +67,20 @@ test("a gates popup approves the plan it showed when nothing changed", async () 
   }
   expect(loadApproval(t.f, ref, "A")).not.toBeNull();
 }, 30_000);
+
+test("the gates popup shows the credit-ceiling warning the board shows, before the person approves", async () => {
+  const ref = await atGateA();
+  // The scripted plan costs ~320 credits/run; Verify must test 3 real rows, so a 500-credit ceiling can't cover it.
+  t.f.config.maxCreditsPerPlay = 500;
+  const log = console.log;
+  const lines: string[] = [];
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    await popupWithWalkAway(["s"], () => {});
+  } finally {
+    console.log = log;
+  }
+  const out = lines.join("\n");
+  expect(out).toContain("Verify would be refused before it finishes");
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+}, 30_000);
