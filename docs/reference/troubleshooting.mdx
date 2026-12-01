@@ -152,6 +152,14 @@ Greenware reopens play tabs at Herdr start-up only in the session you ran `gw he
 
 `gw idea` prints "Herdr isn't running" when it can't reach the server; the play waits and opens when Herdr starts. `gw run` (or `gw herdr open <client>/<play>`) reopens tabs. `gw herdr doctor` shows the server, the plugin and each play's tab.
 
+### A client's first tab is named `1` and shows `gw status --watch`
+
+The workspace was created by Greenware 0.13 or earlier, and Greenware reuses a client's workspace while it exists. Close the `gw:<client>` workspace in Herdr; the next time one of the client's plays opens (or `gw herdr open <client>/<play>`), Greenware creates it again with a first tab named `board` running `gw board --client <client>`.
+
+### Ctrl-click on a play ref does nothing
+
+Play refs are links (`gw://play/<client>/<play>`) only while color is on: in a terminal with `NO_COLOR` unset. Piped output never has them. Inside Herdr the link opens through the Greenware plugin's link handler, so run `gw herdr setup` if it isn't installed. A terminal that doesn't support OSC 8 links shows the plain ref.
+
 ## Plays
 
 ### A play says `running` but nothing is running

@@ -19,6 +19,6 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - `manual`, `blocked` or `stopped` plays, and `ready` plays nothing is running: quote the status message and the `next` step from `gw show <client>/<play>`, then offer the greenware-unblock skill to get it moving. Never run `gw retry` or `gw run` yourself without the user's OK.
    - `running` plays: say which stage is running and since when (from `gw show`). If `gw show` reports the run as interrupted (the process that ran it is gone), say so and offer the greenware-unblock skill: `gw retry <client>/<play>` recovers it.
 4. Once per session (skip it if the session-start hook already said so), run `gw version --check --json`. If `updateAvailable` is true, add one line at the end: "Greenware <latest> is available (you have <version>): `gw upgrade`." Offer to run it; never block on it.
-5. For the full-screen board, tell the user to run `gw board` in a terminal. It can't be shown inside this chat.
+5. For the full-screen board, tell the user to run `gw board` in a terminal (`gw board --client <id>` for one client's board). It can't be shown inside this chat; `gw board --client <id> --plain` prints the same client board once, which you can read.
 
 Never edit play files directly. The engine owns them.

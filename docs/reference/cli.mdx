@@ -402,7 +402,7 @@ Checks each published workflow in Clay and caches what it finds for `gw inbox`: 
 gw status [<client>] [--json [--full]] [--watch]
 ```
 
-The board as text: plays × stages and what each is waiting on. `--watch` redraws every 2 seconds (it needs a terminal).
+The board as text: plays × stages and what each is waiting on. `--watch` redraws every 2 seconds (it needs a terminal). While color is on (a terminal, `NO_COLOR` unset), each play ref is a terminal hyperlink to `gw://play/<client>/<play>`: in Herdr, Ctrl-click focuses the play's tab. Piped output and `NO_COLOR` get plain text.
 
 `--json` prints a JSON array with one compact item per play, for example:
 
@@ -561,10 +561,10 @@ For an approved existing table destination, `--table t_ID` writes `deliverables/
 ### gw board
 
 ```bash
-gw board [--plain]
+gw board [--client <id>] [--plain]
 ```
 
-The full-screen board (OpenTUI): plays × stages, inbox, gates, and per-play Spec, Plan, Graph, Contract, Log and Cost tabs. `--plain`, or a non-terminal output, prints the text board once. See [the board](/guides/running-plays#the-board).
+The full-screen board (OpenTUI): plays × stages, inbox, gates, and per-play tabs. The first tab, **Now**, shows what the selected play's state needs and its next action; then Spec, Plan, Graph, Contract, Review, Log and Cost. `--client <id>` is that client's board: only its plays and questions, opening on a **Client** panel (what needs you, its published workflows' last check, its onboarding gaps). It's what the first tab of a Herdr `gw:<client>` workspace runs. `--plain`, or a non-terminal output, prints the text board once (with `--client`, followed by the client panel). An unknown client is an error (exit `1`). See [the board](/guides/running-plays#the-board).
 
 ### gw watch
 

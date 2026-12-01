@@ -194,6 +194,17 @@ gw client precedent kestrel                                 # what earlier plays
 
 When a play's Gate B is approved, its standing answers, and what Verify confirmed about the client itself, become that client's precedent. They never become another client's. If you want the same answer for every client, it belongs in a blueprint (written as a default, not as a client fact) or in each client's standards.
 
+## One client at a glance
+
+Each client has its own board: `gw board --client kestrel`. It lists only that client's plays, then what needs you (questions, gates, stops, and anything `gw check` found wrong with a published workflow), when its published workflows were last checked, and its onboarding gaps with the command that fills each. In Herdr it's the first tab of the client's workspace, named `board`, so switching clients is switching workspaces and the first thing you see is that client.
+
+```bash
+gw board --client kestrel            # full-screen; --plain prints it once
+gw board                             # every client's plays
+```
+
+Play refs on the board and in `gw status --watch` are links: in Herdr, Ctrl-click one to jump to that play's tab.
+
 ## Working as a team
 
 - **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel before running any `gw` command ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).

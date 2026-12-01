@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderMermaidASCII } from "beautiful-mermaid";
-import { stageCells } from "../cli/board.ts";
+import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
 import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
@@ -10,6 +10,7 @@ import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
+import { nowLines } from "./now.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
 
@@ -40,8 +41,12 @@ function waitingSince(f: Factory, play: PlayState): string | null {
   return ev?.ts ?? play.updatedAt;
 }
 
-export function loadBoard(f: Factory, now = Date.now()): BoardModel {
-  const rows: BoardRow[] = listPlays(f).map((play) => {
+/**
+ * The board's plays, every client's or (the client board, `gw board --client <id>`) one client's, ordered as
+ * `gw status` orders them: what needs a person first.
+ */
+export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
+  const rows: BoardRow[] = boardOrder(listPlays(f, client)).map((play) => {
     const since = waitingSince(f, play);
     return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
   });
@@ -64,8 +69,35 @@ export function loadBoard(f: Factory, now = Date.now()): BoardModel {
   };
 }
 
-export const DETAIL_TABS = ["Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
+export const DETAIL_TABS = ["Now", "Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
 export type DetailTab = (typeof DETAIL_TABS)[number];
+
+/**
+ * The tabs that fit `width` columns (each drawn as " Name "), keeping the active one and its neighbours; "…"
+ * marks tabs left out on either side. All of them when they fit.
+ */
+export function tabWindow<T extends string>(tabs: readonly T[], active: T, width: number): Array<T | "…"> {
+  const w = (t: string) => t.length + 2;
+  if (tabs.reduce((n, t) => n + w(t), 0) <= width) return [...tabs];
+  const at = Math.max(0, tabs.indexOf(active));
+  let lo = at;
+  let hi = at;
+  const used = () => tabs.slice(lo, hi + 1).reduce((n, t) => n + w(t), 0) + (lo > 0 ? 1 : 0) + (hi < tabs.length - 1 ? 1 : 0);
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (hi < tabs.length - 1) {
+      hi++;
+      if (used() > width) hi--;
+      else grew = true;
+    }
+    if (lo > 0) {
+      lo--;
+      if (used() > width) lo++;
+      else grew = true;
+    }
+  }
+  return [...(lo > 0 ? ["…" as const] : []), ...tabs.slice(lo, hi + 1), ...(hi < tabs.length - 1 ? ["…" as const] : [])];
+}
 
 function read(dir: string, file: string): string | null {
   const p = join(dir, file);
@@ -82,9 +114,14 @@ export function graphAscii(source: string): string {
   }
 }
 
+/**
+ * A line of the detail panel. Tones carry one meaning each (ORCHID-278): warn = amber, needs you; bad = red,
+ * stopped or failed; good = green, done or passed; work = blue, working; id = cyan, ids and commands; dim =
+ * secondary. The words stand alone without color.
+ */
 export interface DetailLine {
   text: string;
-  tone?: "heading" | "dim" | "good" | "bad" | "warn";
+  tone?: "heading" | "dim" | "good" | "bad" | "warn" | "work" | "id";
 }
 
 function markdownLines(md: string): DetailLine[] {
@@ -94,6 +131,8 @@ function markdownLines(md: string): DetailLine[] {
 export function detailLines(f: Factory, play: PlayState, tab: DetailTab): DetailLine[] {
   const dir = playDir(f, play);
   switch (tab) {
+    case "Now":
+      return nowLines(f, play);
     case "Spec": {
       const md = read(dir, "spec.md") ?? read(dir, "breakdown.md");
       return md ? markdownLines(md) : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
@@ -182,8 +221,8 @@ export interface InboxItem {
   question: Question;
 }
 
-export function inboxItems(f: Factory): InboxItem[] {
-  return listPlays(f)
+export function inboxItems(f: Factory, client?: string): InboxItem[] {
+  return listPlays(f, client)
     .filter((p) => p.status === "waiting_human")
     .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question })));
 }

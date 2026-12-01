@@ -7,7 +7,9 @@ import { gateSummary } from "../core/review.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { createPlay } from "../core/play.ts";
 import { answerQuestion } from "../core/questions.ts";
-import { type BoardModel, DETAIL_TABS, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, STAGE_HEADERS } from "./model.ts";
+import { playUrl } from "../herdr/chrome.ts";
+import { clientLines } from "./now.ts";
+import { type BoardModel, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, STAGE_HEADERS } from "./model.ts";
 
 export interface BoardActions {
   /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
@@ -16,6 +18,7 @@ export interface BoardActions {
   quit(): void;
 }
 
+/** One meaning per color (ORCHID-278): amber needs you, red stopped, green done, blue working, cyan ids and commands, dim secondary. */
 const C = {
   fg: "#d8dee9",
   dim: "#6b7280",
@@ -24,14 +27,14 @@ const C = {
   warn: "#ebcb8b",
   bad: "#bf616a",
   sel: "#2e3440",
-  gate: "#b48ead",
+  work: "#81a1c1",
 };
 
 const STATUS_COLOR: Record<string, string> = {
   ready: C.dim,
-  running: C.accent,
+  running: C.work,
   waiting_human: C.warn,
-  gate: C.gate,
+  gate: C.warn,
   manual: C.bad,
   blocked: C.bad,
   done: C.good,
@@ -39,15 +42,15 @@ const STATUS_COLOR: Record<string, string> = {
 
 function cellColor(cell: string): string {
   if (cell === "✓") return C.good;
-  if (cell === "◐") return C.accent;
+  if (cell === "◐") return C.work;
   if (cell === "?") return C.warn;
-  if (cell === "⛨") return C.gate;
+  if (cell === "⛨") return C.warn;
   if (cell === "✗" || cell === "⊘") return C.bad;
   return C.dim;
 }
 
 function toneColor(t: DetailLine["tone"]): string {
-  return t === "heading" ? C.accent : t === "dim" ? C.dim : t === "good" ? C.good : t === "bad" ? C.bad : t === "warn" ? C.warn : C.fg;
+  return t === "heading" ? C.fg : t === "id" ? C.accent : t === "work" ? C.work : t === "dim" ? C.dim : t === "good" ? C.good : t === "bad" ? C.bad : t === "warn" ? C.warn : C.fg;
 }
 
 const NAME_W = 25;
@@ -56,26 +59,36 @@ function fit(s: string, w: number): string {
   return s.length > w ? `${s.slice(0, w - 1)}…` : s.padEnd(w);
 }
 
-type View = "board" | "inbox" | "gates";
+type View = "board" | "inbox" | "gates" | "client";
 type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string } | { kind: "idea"; client: string };
 
-export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number }) {
+/**
+ * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
+ * `gw:<client>` workspace): only its plays and questions, opening on the client panel. `links` makes play refs
+ * OSC 8 links (`gw://play/<ref>`, Ctrl-click focuses the play's Herdr tab); off under NO_COLOR.
+ */
+export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number; client?: string; links?: boolean }) {
   const f = props.factory;
-  const [model, setModel] = createSignal<BoardModel>(loadBoard(f));
+  const links = props.links ?? !process.env.NO_COLOR;
+  const [model, setModel] = createSignal<BoardModel>(loadBoard(f, Date.now(), props.client));
   const [tick, setTick] = createSignal(0);
-  const [view, setView] = createSignal<View>("board");
+  const [view, setView] = createSignal<View>(props.client ? "client" : "board");
   const [sel, setSel] = createSignal(0);
   const [inboxSel, setInboxSel] = createSignal(0);
-  const [tab, setTab] = createSignal<DetailTab>("Spec");
+  const [tab, setTab] = createSignal<DetailTab>("Now");
   const [mode, setMode] = createSignal<Mode>({ kind: "normal" });
   const [draft, setDraft] = createSignal("");
   const [flash, setFlash] = createSignal("");
   const dims = useTerminalDimensions();
   /** Wide enough for the plays × stages matrix; the detail pane gets the rest. */
   const leftWidth = () => Math.max(40, Math.min(NAME_W + 1 + STAGE_HEADERS.length * CELL_W + 4, dims().width - 44));
+  /** The play column gives up width first, so the stage strip always fits (the full ref is the detail's title). */
+  const nameW = () => Math.max(12, Math.min(NAME_W, leftWidth() - 4 - STAGE_HEADERS.length * CELL_W));
+  /** The detail tabs that fit the panel, around the active one. */
+  const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
   const refresh = () => {
-    setModel(loadBoard(f));
+    setModel(loadBoard(f, Date.now(), props.client));
     setTick((n) => n + 1);
   };
   const timer = setInterval(refresh, props.refreshMs ?? 1000);
@@ -83,10 +96,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   const rows = () => model().rows;
   const current = () => rows()[Math.min(sel(), Math.max(0, rows().length - 1))];
-  const inbox = createMemo(() => (tick(), inboxItems(f)));
+  const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const detail = createMemo(() => {
     tick();
+    if (view() === "client" && props.client) return clientLines(f, props.client);
     const r = view() === "gates" ? gates()[Math.min(sel(), Math.max(0, gates().length - 1))] : current();
     return r ? detailLines(f, r.play, tab()) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
   });
@@ -164,13 +178,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "1") return setView("board");
     if (k === "2") return setView("inbox");
     if (k === "3") return (setView("gates"), setSel(0));
+    if (k === "4" && props.client) return setView("client");
+    // On the client panel, enter opens the selected play's Now panel.
+    if (view() === "client" && (k === "return" || k === "enter")) return (setView("board"), setTab("Now"));
     const list = view() === "inbox" ? inbox().length : view() === "gates" ? gates().length : rows().length;
     if (k === "j" || k === "down") return view() === "inbox" ? setInboxSel((i) => Math.min(i + 1, Math.max(0, list - 1))) : setSel((i) => Math.min(i + 1, Math.max(0, list - 1)));
     if (k === "k" || k === "up") return view() === "inbox" ? setInboxSel((i) => Math.max(0, i - 1)) : setSel((i) => Math.max(0, i - 1));
     if (k === "l" || k === "right" || k === "tab") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + 1) % DETAIL_TABS.length]!);
     if (k === "h" || k === "left") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + DETAIL_TABS.length - 1) % DETAIL_TABS.length]!);
     if (k === "n") {
-      const client = current()?.play.client ?? listClients(f)[0];
+      const client = props.client ?? current()?.play.client ?? listClients(f)[0];
       if (!client) return say("No clients yet: gw client add <id>");
       return setMode({ kind: "idea", client });
     }
@@ -202,14 +219,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const header = () => {
     const m = model();
     const wait = m.oldestWaitMin !== null ? ` (oldest ${m.oldestWaitMin}m)` : "";
-    return { text: ` greenware `, stats: `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`, credits: `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests ` };
+    const name = props.client ? ` greenware · ${props.client} ` : ` greenware `;
+    const stats = `◐ ${m.counts.running} running  ? ${m.counts.questions} questions${m.counts.questions ? wait : ""}  ⛨ ${m.counts.gates} gates  ✗ ${m.counts.stuck} stuck  ✓ ${m.counts.done} done`;
+    const credits = `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
+    // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
+    return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
 
   const footer = () => {
     const m = mode();
     if (m.kind !== "normal") return "";
-    if (view() === "inbox") return " ⏎ answer · d accept default · j/k move · 1 board · 3 gates · n new idea · q quit";
-    return " j/k plays · h/l tabs · a approve gate (asks to confirm) · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates · q quit";
+    const four = props.client ? " · 4 client" : "";
+    if (view() === "inbox") return ` ⏎ answer · d accept default · j/k move · 1 board · 3 gates${four} · n new idea · q quit`;
+    if (view() === "client") return " j/k plays · ⏎ open the play · 1 board · 2 inbox · 3 gates · n new idea · q quit";
+    const full = ` j/k plays · h/l tabs · a approve gate (asks to confirm) · x reject · r retry · n new idea · 1 board · 2 inbox · 3 gates${four} · q quit`;
+    return full.length <= dims().width ? full : ` j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3${props.client ? " 4" : ""} views · q quit`;
   };
 
   const prompt = () => {
@@ -225,7 +249,10 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   const tabBar = (active: View) =>
-    (["board", "inbox", "gates"] as const).map((v, i) => ({ label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : `Gates (${gates().length})`} `, on: v === active }));
+    (props.client ? (["board", "inbox", "gates", "client"] as const) : (["board", "inbox", "gates"] as const)).map((v, i) => ({
+      label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
+      on: v === active,
+    }));
 
   return (
     <box flexDirection="column" width={dims().width} height={dims().height} backgroundColor="#1b1f27">
@@ -246,7 +273,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       </box>
 
       <box flexDirection="row" flexGrow={1}>
-        <box flexDirection="column" width={leftWidth()} border borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : " Plays "}>
+        <box flexDirection="column" width={leftWidth()} border borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
             <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
               <For each={inbox()}>
@@ -265,14 +292,19 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
           </Show>
           <Show when={view() !== "inbox"}>
             <text fg={C.dim} wrapMode="none">
-              {" PLAY".padEnd(NAME_W + 1)}
+              {" PLAY".padEnd(nameW() + 1)}
               {STAGE_HEADERS.map((h) => h.slice(0, 2).padEnd(CELL_W)).join("")}
             </text>
             <For each={view() === "gates" ? gates() : rows()}>
               {(r, i) => (
                 <box flexDirection="column" backgroundColor={i() === sel() ? C.sel : undefined}>
                   <box flexDirection="row">
-                    <text fg={i() === sel() ? C.accent : C.fg} wrapMode="none">{(i() === sel() ? "▸" : " ") + fit(r.ref, NAME_W)}</text>
+                    <text fg={i() === sel() ? C.accent : C.fg} wrapMode="none">
+                      {i() === sel() ? "▸" : " "}
+                      <Show when={links} fallback={fit(r.ref, nameW())}>
+                        <a href={playUrl(r.ref)}>{fit(r.ref, nameW())}</a>
+                      </Show>
+                    </text>
                     <For each={r.cells}>{(cell) => <text fg={cellColor(cell)} wrapMode="none">{cell.padEnd(CELL_W)}</text>}</For>
                   </box>
                   <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
@@ -290,12 +322,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
           </Show>
         </box>
 
-        <box flexDirection="column" flexGrow={1} border borderColor={C.dim} title={current() ? ` ${current()!.ref} ` : " Detail "}>
-          <box flexDirection="row" height={1}>
-            <For each={[...DETAIL_TABS]}>{(t) => <text fg={t === tab() ? "#1b1f27" : C.dim} bg={t === tab() ? C.accent : undefined}>{` ${t} `}</text>}</For>
+        <box flexDirection="column" flexGrow={1} border borderColor={C.dim} title={view() === "client" && props.client ? ` ${props.client} ` : current() ? ` ${current()!.ref} ` : " Detail "}>
+          <box flexDirection="row" height={1} visible={view() !== "client"}>
+            <For each={tabsShown()}>{(t) => <text fg={t === tab() ? "#1b1f27" : C.dim} bg={t === tab() ? C.accent : undefined} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
           </box>
-          <scrollbox flexGrow={1} stickyScroll={tab() === "Log"} stickyStart="bottom">
-            <For each={detail()}>{(line) => <text fg={toneColor(line.tone)} wrapMode={tab() === "Graph" || tab() === "Log" ? "none" : "word"}>{line.text || " "}</text>}</For>
+          <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
+            <For each={detail()}>
+              {(line) => (
+                <text fg={toneColor(line.tone)} wrapMode={view() !== "client" && (tab() === "Graph" || tab() === "Log") ? "none" : "word"}>
+                  {line.text || " "}
+                </text>
+              )}
+            </For>
           </scrollbox>
         </box>
       </box>

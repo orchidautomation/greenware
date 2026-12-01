@@ -27,6 +27,14 @@ export function herdrFor(f: Factory): Herdr {
   return new Herdr({ session: f.config.herdr.session });
 }
 
+/** The label of a client workspace's first tab. */
+export const CLIENT_BOARD_TAB = "board";
+
+/** The command a client workspace's first tab runs: that client's board. */
+export function clientBoardCommand(f: Factory, client: string): string {
+  return `${shq(join(ensureShim(f), "gw"))} board --client ${shq(client)}`;
+}
+
 /** Client = Herdr workspace ("gw:<client>"), created once and reused while it exists. */
 export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): string {
   const path = mapPath(f);
@@ -38,8 +46,9 @@ export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): str
   // it is someone else's workspace, and play tabs must not open there.
   if (known && h.workspaceLabel(known) === label) return known;
   const ws = h.workspaceCreate({ label, cwd: f.root });
-  // The workspace's first tab is a client overview; plays get their own tabs.
-  h.paneRun(ws.rootPaneId, `${shq(join(ensureShim(f), "gw"))} status ${shq(client)} --watch`);
+  // The workspace's first tab is the client's board, named so (ORCHID-284); plays get their own tabs.
+  h.tabRename(ws.rootTabId, CLIENT_BOARD_TAB);
+  h.paneRun(ws.rootPaneId, clientBoardCommand(f, client));
   map.clients[client] = { workspaceId: ws.workspaceId };
   writeJson(path, map);
   return ws.workspaceId;

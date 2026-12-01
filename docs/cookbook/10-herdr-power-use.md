@@ -23,7 +23,7 @@ You need a factory with a client first (`gw start`). `gw herdr setup` switches `
 
 | Greenware | Herdr |
 |---|---|
-| Client | A workspace named `gw:<client>`. Its first tab is a client overview with a live board |
+| Client | A workspace named `gw:<client>`. Its first tab, `board`, is the client's board (`gw board --client <client>`) |
 | Play | A tab named after the play id |
 | Maestro | The tab's left pane: a Claude Code session you talk to about this play |
 | Viewer | Top right: renders the play, reports its state to Herdr, and **drives the engine** (`gw watch <play> --drive`) |

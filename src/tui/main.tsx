@@ -45,7 +45,8 @@ function Root() {
       process.exit(0);
     },
   };
-  return <App factory={f} actions={actions} />;
+  // `gw board --client <id>` passes the client here: that client's board.
+  return <App factory={f} actions={actions} client={process.env.GW_BOARD_CLIENT || undefined} />;
 }
 
 render(() => <Root />, { exitOnCtrlC: true });

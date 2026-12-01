@@ -63,6 +63,7 @@ gw client list                    # every client and its pinned workspace
 gw status                         # every play, every client
 gw status kestrel                 # one client's board
 gw board                          # full-screen, all plays
+gw board --client kestrel         # full-screen, one client: its plays, what needs you, onboarding gaps
 ```
 
 Inside a play's stages, `gw clay …` already knows the client (stages run with the play's client). From your own terminal, name the client with `--client` (or set `GW_CLIENT`). With more than one client and neither set, `gw clay` refuses to guess and lists the client ids (`client_ambiguous`):
@@ -72,7 +73,7 @@ gw clay --client orbitly audiences list
 GW_CLIENT=orbitly gw clay audiences list     # the same
 ```
 
-In Herdr every client is its own workspace, `gw:<client>`, with a live board on its first tab, so switching clients is switching workspaces.
+In Herdr every client is its own workspace, `gw:<client>`, whose first tab, `board`, runs that client's board (`gw board --client <client>`), so switching clients is switching workspaces.
 
 ## Per-client rules that matter most for agencies
 

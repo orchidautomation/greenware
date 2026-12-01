@@ -118,11 +118,15 @@ export class Herdr {
     return this.lastSeq;
   }
 
-  workspaceCreate(o: { label: string; cwd: string; env?: Record<string, string> }): { workspaceId: string; rootPaneId: string } {
+  workspaceCreate(o: { label: string; cwd: string; env?: Record<string, string> }): { workspaceId: string; rootPaneId: string; rootTabId: string } {
     const args = ["workspace", "create", "--cwd", o.cwd, "--label", o.label, "--no-focus"];
     for (const [k, v] of Object.entries(o.env ?? {})) args.push("--env", `${k}=${v}`);
     const r = this.call(args) as { workspace: { workspace_id: string }; root_pane: PaneInfo };
-    return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id };
+    return { workspaceId: r.workspace.workspace_id, rootPaneId: r.root_pane.pane_id, rootTabId: r.root_pane.tab_id };
+  }
+
+  tabRename(tabId: string, label: string): void {
+    this.call(["tab", "rename", tabId, label]);
   }
 
   /** The workspace's label, or null when this session has no workspace with that id. */

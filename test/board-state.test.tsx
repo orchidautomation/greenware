@@ -1,0 +1,318 @@
+/**
+ * The board shows what each play's state needs (ORCHID-283) and a client's own board (ORCHID-284): the Now
+ * panel per state, the client panel, gw:// links on play refs, and the client workspace's first tab.
+ */
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { testRender } from "@opentui/solid";
+import { linksOn, renderBoard, renderPanel, renderStatus } from "../src/cli/board.ts";
+import { checkCachePath } from "../src/core/check.ts";
+import { advance } from "../src/core/engine.ts";
+import { addClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { Herdr } from "../src/herdr/cli.ts";
+import { CLIENT_BOARD_TAB, ensureClientWorkspace } from "../src/herdr/layout.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { App } from "../src/tui/App.tsx";
+import { DETAIL_TABS, detailLines, inboxItems, loadBoard, tabWindow } from "../src/tui/model.ts";
+import { clientLines, nowLines } from "../src/tui/now.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+setDefaultTimeout(60_000);
+
+let t: TempFactory;
+let setup: Awaited<ReturnType<typeof testRender>> | undefined;
+afterEach(() => {
+  setup?.renderer.destroy();
+  setup = undefined;
+  t?.cleanup();
+});
+
+const runner = () => new ScriptedRunner("lookalikes");
+const text = (lines: { text: string }[]) => lines.map((l) => l.text).join("\n");
+const last = (lines: { text: string }[]) => lines.filter((l) => l.text).at(-1)!.text.trim();
+
+async function atClarify(id = "la-01", client = "acme"): Promise<PlayRef> {
+  const ref = createPlay(t.f, client, "lookalikes off last 45 days of closed-won", { id });
+  await advance(t.f, ref, { runner: runner() });
+  return ref;
+}
+
+async function atGateA(id = "la-01"): Promise<PlayRef> {
+  const ref = await atClarify(id);
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: runner() });
+  return ref;
+}
+
+async function atGateB(id = "la-01"): Promise<PlayRef> {
+  const ref = await atGateA(id);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  await advance(t.f, ref, { runner: runner() });
+  return ref;
+}
+
+async function published(id = "la-01"): Promise<PlayRef> {
+  const ref = await atGateB(id);
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  await advance(t.f, ref, { runner: runner() });
+  return ref;
+}
+
+describe("the Now panel shows what the play's state needs, then the action", () => {
+  test("Clarify waiting: each open question with its default, the inbox keys, and gw answer", async () => {
+    t = tempFactory();
+    const ref = await atClarify();
+    const lines = nowLines(t.f, loadPlay(t.f, ref));
+    expect(lines[0]).toEqual({ text: "? 2 questions only you can answer.", tone: "warn" });
+    expect(text(lines)).toMatch(/^Q1 .+\n {3}default: .+/m);
+    expect(text(lines)).toContain("Press 2 for the inbox: ⏎ answers, d accepts the default.");
+    expect(last(lines)).toStartWith("next: gw answer acme/la-01 --defaults");
+    // Now is the first tab, so it is what the board opens on.
+    expect(text(detailLines(t.f, loadPlay(t.f, ref), "Now"))).toBe(text(lines));
+  });
+
+  test("Gate A: the engine's review lines (cost, what approving creates), the assumed answers, a and x, gw approve", async () => {
+    t = tempFactory({ gold: true });
+    const ref = await atGateA();
+    const lines = nowLines(t.f, loadPlay(t.f, ref));
+    expect(lines[0]).toMatchObject({ text: "⛨ Gate A: review the plan and its cost, then approve or reject.", tone: "warn" });
+    expect(text(lines)).toMatch(/credits/i);
+    expect(text(lines)).toMatch(/^Approving builds on \d+ assumed answers\.$/m);
+    expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
+    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate A");
+  });
+
+  test("building: nothing needed from you, the stage and its time, the checklist and credits, recent activity", async () => {
+    t = tempFactory();
+    const ref = await atGateB();
+    // Put the play back in Verify, running, as it is while the stage agent works.
+    const p = loadPlay(t.f, ref);
+    const running = setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running");
+    const lines = nowLines(t.f, running);
+    expect(lines[0]).toEqual({ text: "◐ Verify is running. Nothing needed from you.", tone: "work" });
+    expect(text(lines)).toMatch(/^Checks \d+ of \d+ decided$/m);
+    expect(text(lines)).toMatch(/^[✓✗?·] A1 /m);
+    expect(text(lines)).toContain(`Credits spent in tests: ${running.spend.actualCredits} of ${t.f.config.maxCreditsPerPlay}`);
+    expect(text(lines)).toContain("Recent activity");
+    expect(text(lines)).not.toContain("next:"); // nothing to run while it works
+  });
+
+  test("Gate B: verdicts and what publishing does, then gw approve --gate B", async () => {
+    t = tempFactory();
+    const ref = await atGateB();
+    const lines = nowLines(t.f, loadPlay(t.f, ref));
+    expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
+    expect(text(lines)).toContain("Verification (verification.json)");
+    expect(text(lines)).toMatch(/passed/);
+    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate B");
+  });
+
+  test("stopped: one plain sentence in red, where the full reason is, r to retry, and the fix command", async () => {
+    t = tempFactory();
+    const ref = await atGateA();
+    const error = `plan.md "## Audiences": the net-new row needs a reason the CRM doesn't already hold it`;
+    const stopped = setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "plan" }), "manual", `Plan failed validation 2 times: ${error}`);
+    const lines = nowLines(t.f, stopped);
+    expect(lines[0]).toEqual({ text: "✗ Plan stopped: Plan failed validation.", tone: "bad" });
+    expect(text(lines)).toContain("full reason: gw show acme/la-01");
+    expect(text(lines)).toContain("Press r to retry");
+    expect(last(lines)).toStartWith("next: gw retry acme/la-01");
+  });
+
+  test("done: what was published, and an inbox item the last check found, with its command", async () => {
+    t = tempFactory();
+    const ref = await published();
+    const play = loadPlay(t.f, ref);
+    expect(play.status).toBe("done");
+    let lines = nowLines(t.f, play);
+    expect(lines[0]).toEqual({ text: "✓ Done.", tone: "good" });
+    expect(text(lines)).toMatch(/^Published .*wf_/m);
+    expect(text(lines)).toContain("Not checked since it was published.");
+    expect(last(lines)).toBe("next: gw check acme");
+
+    const item = { key: "broken:acme/la-01", kind: "broken", client: "acme", play: "acme/la-01", title: "3 of the last 5 runs failed", next: "gw logs acme/la-01" };
+    mkdirSync(dirname(checkCachePath(t.f, "acme")), { recursive: true });
+    writeFileSync(checkCachePath(t.f, "acme"), JSON.stringify({ client: "acme", checkedAt: new Date().toISOString(), plays: [{ play: "acme/la-01", workflowId: "wf_1", items: [item] }] }));
+    lines = nowLines(t.f, play);
+    expect(text(lines)).toContain("Needs you: 1 item");
+    expect(lines.find((l) => l.text.startsWith("broken:"))).toEqual({ text: "broken: 3 of the last 5 runs failed", tone: "bad" });
+    expect(last(lines)).toBe("next: gw logs acme/la-01");
+  });
+
+  test("an unreadable contract while building is a plain line, not a crash", async () => {
+    t = tempFactory();
+    const ref = await atGateB();
+    const p = setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running");
+    writeFileSync(join(playDir(t.f, ref), "contract.json"), "{ half written");
+    expect(text(nowLines(t.f, p))).toContain("The contract is being written…");
+  });
+});
+
+test("the board renders within 100×30: the Now panel's state and its next line show, nothing runs off", async () => {
+  t = tempFactory({ gold: true });
+  await atGateA();
+  setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height: 30 });
+  await setup.renderOnce();
+  const frame = setup.captureCharFrame();
+  const rows = frame.replace(/\n$/, "").split("\n");
+  expect(rows.length).toBeLessThanOrEqual(30);
+  for (const r of rows) expect(r.length).toBeLessThanOrEqual(100);
+  expect(frame).toContain(" Now ");
+  expect(frame).toContain("Gate A: review the plan");
+  expect(frame).toContain("acme/la-01");
+  expect(frame).toMatchSnapshot();
+});
+
+test("tabWindow keeps the active tab and its neighbours in a narrow panel, all of them in a wide one", () => {
+  expect(tabWindow(DETAIL_TABS, "Now", 200)).toEqual([...DETAIL_TABS]);
+  const narrow = tabWindow(DETAIL_TABS, "Review", 30);
+  expect(narrow).toContain("Review");
+  expect(narrow[0]).toBe("…");
+  expect(narrow.reduce((n, t) => n + (t === "…" ? 1 : t.length + 2), 0)).toBeLessThanOrEqual(30);
+  expect(tabWindow(DETAIL_TABS, "Now", 30).at(-1)).toBe("…");
+});
+
+describe("the client board (gw board --client)", () => {
+  async function twoClients() {
+    t = tempFactory();
+    addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_globex" });
+    await atClarify("la-01", "acme");
+    await atClarify("gx-01", "globex");
+  }
+
+  test("lists only that client's plays and questions", async () => {
+    await twoClients();
+    expect(loadBoard(t.f, Date.now(), "acme").rows.map((r) => r.ref)).toEqual(["acme/la-01"]);
+    expect(loadBoard(t.f).rows.map((r) => r.ref).sort()).toEqual(["acme/la-01", "globex/gx-01"]);
+    expect(new Set(inboxItems(t.f, "acme").map((i) => i.ref))).toEqual(new Set(["acme/la-01"]));
+  });
+
+  test("the client panel: what needs you, published workflows, and the onboarding gaps with their commands", async () => {
+    await twoClients();
+    const lines = clientLines(t.f, "acme");
+    const all = text(lines);
+    expect(lines[0]!.text).toStartWith("Acme (acme)");
+    expect(all).toContain("waiting: acme/la-01 · Clarify: 2 questions waiting");
+    expect(all).not.toContain("globex");
+    expect(all).toContain("None published yet.");
+    expect(all).toContain("Onboarding");
+    // The twin client has no research yet: its gap and the command that fills it.
+    expect(all).toContain("next: gw client research acme");
+  });
+
+  test("the TUI opens on the client panel, titled with the client, without other clients' plays", async () => {
+    await twoClients();
+    setup = await testRender(() => <App factory={t.f} client="acme" links={false} refreshMs={60_000} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 120, height: 34 });
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("greenware · acme");
+    expect(frame).toContain("4 Client");
+    expect(frame).toContain("Onboarding");
+    expect(frame).toContain("acme/la-01");
+    expect(frame).not.toContain("globex/gx-01");
+  });
+
+  test("gw board --client prints the client's board and panel in a pipe; an unknown client is an error", async () => {
+    await twoClients();
+    const gw = (...args: string[]) => {
+      const env: Record<string, string | undefined> = { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "80" };
+      for (const k of Object.keys(env)) if (k.startsWith("HERDR_")) delete env[k];
+      const r = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), ...args], { env, stdout: "pipe", stderr: "pipe" });
+      return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+    };
+    const r = gw("board", "--client", "acme");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("acme/la-01");
+    expect(r.out).not.toContain("globex");
+    expect(r.out).toContain("Needs you");
+    expect(r.out).not.toContain("\x1b]8;;"); // a pipe gets no links
+    expect(gw("board", "--client", "nope").code).not.toBe(0);
+  });
+});
+
+describe("play refs are gw:// links while color is on", () => {
+  test("renderStatus with links wraps each ref in OSC 8; without, none, and the table still fits", async () => {
+    t = tempFactory();
+    await atClarify();
+    const plays = [loadPlay(t.f, { client: "acme", id: "la-01" })];
+    const on = renderStatus(t.f, plays, { width: 80, links: true });
+    expect(on).toContain("\x1b]8;;gw://play/acme/la-01\x1b\\acme/la-01\x1b]8;;\x1b\\");
+    const off = renderStatus(t.f, plays, { width: 80, links: false });
+    expect(off).not.toContain("\x1b]8;;");
+    // The link wrapper takes no columns: the plain and linked boards line up the same.
+    expect(renderBoard(plays, { width: 80, links: true }).replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")).toBe(renderBoard(plays, { width: 80, links: false }));
+  });
+
+  test("linksOn: a terminal with color gets links; NO_COLOR or a pipe does not", () => {
+    const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    const noColor = process.env.NO_COLOR;
+    try {
+      Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+      delete process.env.NO_COLOR;
+      expect(linksOn()).toBe(true);
+      process.env.NO_COLOR = "1";
+      expect(linksOn()).toBe(false);
+      Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
+      delete process.env.NO_COLOR;
+      expect(linksOn()).toBe(false);
+    } finally {
+      if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+      else delete (process.stdout as { isTTY?: boolean }).isTTY;
+      if (noColor === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = noColor;
+    }
+  });
+
+  test("renderPanel never wraps a next: command and keeps tones as words", () => {
+    const out = renderPanel([{ text: "next: gw client research acme --domain a-very-long-domain-name-for-testing.example.com", tone: "id" }, { text: "word ".repeat(30), tone: "dim" }], 40);
+    const rows = out.split("\n");
+    expect(rows[0]).toBe("next: gw client research acme --domain a-very-long-domain-name-for-testing.example.com");
+    for (const r of rows.slice(1)) expect(r.length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("a client's Herdr workspace opens on its board", () => {
+  const FAKE = join(import.meta.dir, "fake-herdr.ts");
+  function fake(script: Record<string, unknown> = {}) {
+    const log = join(t.f.root, "herdr-calls.log");
+    writeFileSync(log, "");
+    process.env.FAKE_HERDR_LOG = log;
+    process.env.FAKE_HERDR_SCRIPT = JSON.stringify(script);
+    return { herdr: new Herdr({ bin: FAKE }), calls: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) };
+  }
+
+  test("the first tab is renamed board and runs gw board --client <id>", () => {
+    t = tempFactory();
+    const { herdr, calls } = fake();
+    ensureClientWorkspace(t.f, herdr, "acme");
+    const c = calls();
+    expect(c.find((x) => x[0] === "workspace" && x[1] === "create")).toContain("gw:acme");
+    // The fake's root pane lives in tab w1:t1.
+    expect(c.find((x) => x[0] === "tab" && x[1] === "rename")).toEqual(["tab", "rename", "w1:t1", CLIENT_BOARD_TAB]);
+    const run = c.find((x) => x[0] === "pane" && x[1] === "run");
+    expect(run?.[3]).toMatch(/\/gw' board --client 'acme'$/);
+    expect(c.some((x) => x.includes("--watch"))).toBe(false);
+  });
+
+  test("a recorded workspace someone else now owns gets a fresh workspace, also opening on a named board", () => {
+    t = tempFactory();
+    const { herdr, calls } = fake({ workspaces: { w9: "someone-else" } });
+    mkdirSync(join(t.f.root, ".greenware"), { recursive: true });
+    writeFileSync(join(t.f.root, ".greenware", "herdr.json"), JSON.stringify({ clients: { acme: { workspaceId: "w9" } } }));
+    const id = ensureClientWorkspace(t.f, herdr, "acme");
+    expect(id).not.toBe("w9");
+    expect(calls().filter((x) => x[0] === "tab" && x[1] === "rename").map((x) => x[3])).toEqual(["board"]);
+  });
+
+  test("a workspace that still exists is reused: no second board tab", () => {
+    t = tempFactory();
+    const { herdr, calls } = fake();
+    ensureClientWorkspace(t.f, herdr, "acme");
+    ensureClientWorkspace(t.f, herdr, "acme");
+    expect(calls().filter((x) => x[0] === "tab" && x[1] === "rename").length).toBe(1);
+  });
+});

@@ -294,6 +294,7 @@ gw show acme/lookalikes-01
 gw logs acme/lookalikes-01 -n 40
 gw logs acme/lookalikes-01 --errors   # only failures
 gw board                           # full-screen board
+gw board --client acme             # one client's board
 ```
 
 `gw logs` prints the last events from `events.jsonl`:
@@ -333,13 +334,84 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 ### The board
 
-`gw board` opens a full-screen terminal board (`--plain` prints it once):
+`gw board` opens a full-screen terminal board (`--plain` prints it once). Pick a play on the left and the right shows what it needs now:
 
-- **1 Plays:** a matrix of plays × stages, with wait times.
+- **1 Plays:** a matrix of plays × stages, with wait times, what needs you first.
 - **2 Inbox:** answer questions inline (`enter`); `d` accepts the default.
 - **3 Gates:** `a` approves, `x` rejects with a comment.
-- **Detail tabs** for the selected play (`h`/`l` or `tab`): Spec, Plan, **Graph** (the workflow drawn in box characters), **Contract** (each assertion with its verdict), Log and Cost.
+- **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph** (the workflow drawn in box characters), **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
 - **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea, `q` quits.
+
+**Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
+
+| State | Now shows | Color |
+| --- | --- | --- |
+| Questions waiting | each open question with its default, how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults` | amber |
+| Gate A | the Clay target, the cost per run and per month against the ceiling, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
+| Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did; in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
+| Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
+| Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
+| Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |
+
+At Gate A, in a 100 × 30 pane:
+
+```txt
+┌─ Plays ──────────────────────────────────────────────┐┌─ acme/la-01 ─────────────────────────────┐
+│ PLAY            DE CL RE SP PL A  BL VE AU B  PU DO  ││ Now  Spec  Plan  Graph  Contract …       │
+│▸acme/la-01      ✓  ✓  ✓  ✓  ✓  ⛨                     ││⛨ Gate A: review the plan and its cost,   │
+│   Gate A · gate · 0m · Gate A: review spec, contrac… ││then approve or reject.                   │
+│                                                      ││                                          │
+│                                                      ││Clay: twin (simulated; nothing reaches a  │
+│                                                      ││real workspace) · workspace ws_demo (not  │
+│                                                      ││confirmed by a person)                    │
+│                                                      ││cost: ~40/run planned · 1300/month planned│
+│                                                      ││· hard ceiling 500 credits for the whole  │
+│                                                      ││play                                      │
+│                                                      ││Approving Gate A creates, in the client's │
+│                                                      ││Clay workspace (prereqs.json):            │
+│                                                      ││  6 fields: [GREENWARE] Play, …           │
+│                                                      ││Approving builds on 5 assumed answers.    │
+│                                                      ││                                          │
+│                                                      ││Press a to approve (you type approve to   │
+│                                                      ││confirm), x to reject with a comment.     │
+│                                                      ││next: gw approve acme/la-01 --gate A      │
+└──────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
+ j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit
+```
+
+One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
+
+### One client's board
+
+`gw board --client acme` is the same board for one client: only its plays and questions, opening on a fourth view, **4 Client**. It shows what needs you, the client's published workflows and when `gw check` last read them, and its onboarding gaps with the commands that fill them. `enter` on a play opens its Now tab. In a pipe, or with `--plain`, it prints once:
+
+```txt
+PLAY                STAGES        STATUS
+acme/lookalikes-01  ✓?··········  waiting on you · 2 questions
+
+acme
+1 play · 1 item needs you · Clay workspace ws_demo
+
+Needs you
+waiting: acme/lookalikes-01 · Clarify: 2 questions waiting
+  next: gw questions acme/lookalikes-01
+
+Published workflows
+None published yet.
+
+Onboarding
+! Domain: no domain
+! Client context: still the blank template
+· Research brief: none
+! Workspace facts: none
+…
+next: gw client research acme --domain <company.com>
+next: gw client research acme
+next: gw client standard acme customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"
+the rest: gw client status acme
+```
+
+In Herdr, this is the first tab of every client workspace, named `board`.
 
 `gw watch <client>/<play>` renders one play live; `--drive` also runs its engine. That's what the Herdr viewer pane runs.
 

@@ -9,7 +9,7 @@ sidebar:
 
 | Greenware | In Herdr |
 | --- | --- |
-| Client | A workspace, `gw:<client>`, whose first tab shows a live board |
+| Client | A workspace, `gw:<client>`, whose first tab, `board`, is that client's board |
 | Play | A tab: the maestro on the left; on the right, the viewer on top (it renders the play, reports to Herdr and runs the engine) and the working stage agent under it |
 | Maestro | A Claude Code session you talk to about the play. See [the maestro](/concepts#the-maestro) |
 | Stage | A live Claude Code pane under the viewer, open only while its stage runs. Watch it, or type in it to steer that stage |
@@ -56,7 +56,7 @@ If Herdr isn't running, the play is created and waits; it appears in its tab, re
 
 ## What you see
 
-Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is the client's live board. Each play gets a tab named after its id, and every play tab has the same layout, with one job per pane:
+Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is named `board` and runs `gw board --client <client>`: that client's plays, what needs you, its published workflows' last check and its onboarding gaps (see [one client's board](/guides/running-plays#one-clients-board)). Each play gets a tab named after its id, and every play tab has the same layout, with one job per pane:
 
 ```
 ┌ maestro ───────────────────┬ acme/la-01 · Plan · working ────┐
@@ -76,7 +76,9 @@ When a stage fails, its pane stays open and its title changes to `stopped · Pla
 
 Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
 
-The board, in the client tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on. See [the board](/guides/running-plays#the-board) for the rest.
+The board, in the client's `board` tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on.
+
+Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
 A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
 
@@ -92,7 +94,7 @@ Herdr's own sidebar, tab bar, toasts and window title tell you whether anything 
 | Tab bar (right) | `gw: 1 stopped · 2 waiting` (from `gw inbox --line`, every 15 seconds); nothing when nothing needs you |
 | Toasts | New questions, Gate A, Gate B, stopped, done: once each, when it happens (opening Herdr doesn't replay them) |
 | Window title | `Greenware · acme/la-01 · Gate A` while a play's viewer has focus |
-| Links | The play's name at the top of its viewer is a `gw://play/acme/la-01` link: Ctrl-click brings that play's tab to the front (`gw herdr focus acme/la-01` does the same) |
+| Links | The play's name at the top of its viewer, and every play ref on the boards and in `gw status --watch`, is a `gw://play/acme/la-01` link: Ctrl-click brings that play's tab to the front (`gw herdr focus acme/la-01` does the same) |
 
 The rows, the counter and toasts live in Herdr's `config.toml`, so `gw herdr setup` asks first. It shows what it would add, saves `config.toml.bak-greenware-<time>` next to it, and writes only if `herdr config check` accepts the result; other plugins' rows (herdr-projects, usagebar) stay as they are. Without a terminal, add `--chrome` (rows and counter) and `--toasts`. `gw herdr setup --undo-chrome` takes the rows and the counter back out. Herdr's toast delivery is `off` by default, which is why toasts are a separate question.
 
