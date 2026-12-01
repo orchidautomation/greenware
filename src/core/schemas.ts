@@ -523,6 +523,8 @@ export const Approval = z.object({
   at: z.string(),
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
+  /** The client's standing `verify.holdouts` "none" decision this approval relied on instead of --waive-gold (Gate A) or --accept-unverified for the holdouts (Gate B). */
+  holdoutsDecision: z.object({ by: z.string(), at: z.string(), reason: z.string().min(1) }).optional(),
   acceptUnverified: z.string().min(1).optional(),
   /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
   acceptFailed: z.string().min(1).optional(),

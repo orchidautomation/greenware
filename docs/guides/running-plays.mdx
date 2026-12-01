@@ -147,7 +147,7 @@ Otherwise:
 gw approve acme/lookalikes-01 --gate A
 ```
 
-Gate A checks that every holdout the contract names has data under the client's `gold/`. In the twin walkthrough there is none, so approve with `--waive-gold "Twin demo has no holdouts"`. With a real client, import the holdout (`gw client gold`) instead of waiving it.
+Gate A checks that every holdout the contract names has data under the client's `gold/`. In the twin walkthrough there is none, so approve with `--waive-gold "Twin demo has no holdouts"`. With a real client, import the holdout (`gw client gold`) instead of waiving it, or, for a client that has none, record that once (`gw client decide <id> verify.holdouts "none: <reason>"`) so its gates stop asking.
 
 On approval the engine creates the fields and audiences in `prereqs.json` (never an agent) and records their ids in `setup.json`. Then Build → Verify → Audit run, and the play stops at Gate B.
 

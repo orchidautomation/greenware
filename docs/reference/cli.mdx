@@ -274,6 +274,12 @@ Records a client decision. The latest per key wins; every stage reads `decisions
 gw client decide acme outreach.sequencer "instantly" --note "AEs already use it"
 ```
 
+`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then approves without `--waive-gold`, and Gate B without `--accept-unverified` for the holdouts alone, and both gates show "Proceeding without holdouts: client decision by <who> on <date>: <reason>". Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
+
+```bash
+gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
+```
+
 ### gw client decisions
 
 ```bash

@@ -117,6 +117,16 @@ gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout 
 
 With real stage agents, Verify now scores A2. The twin's scripted Verify replays its recording, so there A2 stays `unverified` after the rejection; that's the twin's limit, not the holdout's.
 
+### A client with no holdouts
+
+Some clients have none to give (no closed-won history yet, no labeled outcomes). Record that once, with the reason, instead of waiving at every gate of every play:
+
+```bash
+gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
+```
+
+While it stands, Gate A approves a holdout-less plan without `--waive-gold`, and Gate B approves without `--accept-unverified` for those holdouts alone. Both gates still show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`, and the approval records it. Everything else is unchanged: holdouts that didn't pass still count toward `maxUnverifiedShare`, and a failed assertion still needs `--accept-failed`. `gw client decide acme verify.holdouts required` revokes it, and the gates ask again. Only a person outside a play stage can record it. Onboarding (`gw client research`, `gw start`, `gw client status`) offers the holdouts first, with the exact `gw client gold` command for the client's plan (`--audience` or `--csv`).
+
 ### When a holdout fails and the loops run out
 
 A holdout Verify ran and that did not hold (the backtest lands at 35%, say) fails the assertion, and the play goes back to Build with a fix list. `maxBuildLoops` (3) counts those rounds: three fix rounds, and the failure after the third stops the play (`manual`) with `3 build loops without passing verify`. `gw accept` is refused there, because accepting would only send the failure back to a Build that has no loop left. The next step is yours, and it is one of two:

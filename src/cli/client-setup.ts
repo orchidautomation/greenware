@@ -158,6 +158,8 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
   for (const l of files.split("\n")) log(l);
   if (r.installed !== "CLAUDE.md") log(`  ${yellow("!")} CLAUDE.md was edited by hand and kept; merge CLAUDE.proposed.md into it.`);
   if (note) log(`  ${yellow("!")} ${note}`);
+  const { holdoutsOffer } = await import("../core/readiness.ts");
+  for (const l of holdoutsOffer(f, id)) log(`  ${l}`);
   if (!opts.skipFunctions) {
     log("");
     await runShortlist(f, id, opts.model, false, log, progress);

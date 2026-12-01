@@ -191,6 +191,8 @@ Clients
   gw client decide <id> <key> "<value>" [--note "..."]
       record a client decision
       (latest per key wins; agents read decisions.md)
+      verify.holdouts "none: <reason>": the client has no holdouts,
+      so gates stop asking for a waiver ("required" revokes it)
   gw client decisions <id>
       the decisions in force
   gw client precedent <id> [--forget <key>]... [--json]
