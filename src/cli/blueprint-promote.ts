@@ -3,11 +3,13 @@
  * Prints the draft and every replacement; saves only with --accept at a terminal, because a person reads the
  * draft before a scrubbed copy of one client's play goes into the factory's shared blueprints.
  */
+import { dirname, join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import { draftBlueprint, saveDraft } from "../core/promote.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import type { Io } from "./drive.ts";
+import { bold, dim, green, nextLine, red, table, yellow } from "./format.ts";
 
 export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): number {
   const accept = p.bool("accept");
@@ -24,18 +26,28 @@ export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): n
     return d.leaks.length ? 1 : 0;
   }
   io.print(d.markdown);
-  io.print(`── Replaced (${d.replacements.length}; the originals are shown here only, never saved) ──`);
-  for (const r of d.replacements) io.print(`  ${r.placeholder.padEnd(24)} ← ${r.kind} "${r.original}" ×${r.count} (${r.sources.join(", ")}); supplied by ${r.suppliedBy}`);
-  if (!d.replacements.length) io.print("  nothing");
-  for (const u of d.unscrubbed) io.print(`  check by hand: ${u.question}'s answer "${u.value}" is too short to replace safely`);
+  const again = `gw blueprint promote ${refString(ref)}${p.str("as") ? ` --as ${p.str("as")}` : ""} --accept`;
+  io.print(bold(`Replaced ${d.replacements.length} value${d.replacements.length === 1 ? "" : "s"}`) + dim(" (the originals show here only, never saved)"));
+  if (d.replacements.length) {
+    // Who supplies each placeholder is in scrub-report.md and --json; the row is what was replaced and where.
+    const rows = d.replacements.map((r) => [r.placeholder, `← ${r.kind} "${r.original}" ×${r.count} (${r.sources.join(", ")})`]);
+    io.print(table(["placeholder", "replaces"], rows));
+  } else io.print(dim("  nothing"));
+  for (const u of d.unscrubbed) io.print(yellow(`! check by hand: ${u.question}'s answer "${u.value}" is too short to replace safely`));
   if (d.leaks.length) {
-    io.print(`✗ Still in the draft: ${d.leaks.join("; ")}. It can't be saved until the scrub covers these.`);
+    io.print(red(`✗ Still in the draft: ${d.leaks.join("; ")}`));
+    io.print("  It can't be saved until the scrub covers these.");
     return 1;
   }
   if (saved) {
-    io.print(`✓ ${saved.draft}\n  ${saved.report}\n  Edit the {{fill in: …}} lines, then rename it to blueprint.md; Decompose can match it from then on.`);
+    io.print(`${green("✓")} Saved the draft: ${saved.draft}`);
+    io.print(dim(`  what was replaced: ${saved.report}`));
+    io.print(dim("  Fill in its {{fill in: …}} lines; once it's blueprint.md, Decompose can match it."));
+    io.print(nextLine(`mv ${saved.draft} ${join(dirname(saved.draft), "blueprint.md")}`, "after editing it"));
     return 0;
   }
-  io.print(`Not saved${d.revises ? ` (revises ${d.revises})` : ""}. To save it to ${d.path}, run this in your own terminal:\n  gw blueprint promote ${refString(ref)}${p.str("as") ? ` --as ${p.str("as")}` : ""} --accept`);
+  io.print(`Not saved${d.revises ? ` (revises ${d.revises})` : ""}: a person reads the draft above, then saves it.`);
+  io.print(dim(`  --accept saves it to ${d.path}`));
+  io.print(nextLine(again, "in your own terminal"));
   return 0;
 }

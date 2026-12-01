@@ -174,6 +174,7 @@ describe("gw blueprint promote (the real CLI, no terminal)", () => {
     expect(r.out).toContain("# Blueprint: closed-won lookalikes (`lookalikes`)");
     expect(r.out).toMatch(/\{\{audience id 1\}\} +← id "audseg_closedwon45d" ×1 \(plan\.md\)/);
     expect(r.out).toContain("Not saved (revises lookalikes)");
+    expect(r.out.trimEnd().split("\n").at(-1)).toBe(`next: gw blueprint promote ${ref.client}/${ref.id} --accept   # in your own terminal`);
     expect(existsSync(join(t.f.root, "blueprints"))).toBe(false);
   }, 60_000);
 

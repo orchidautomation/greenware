@@ -7,6 +7,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { createPlay, loadReading, playDir, readingLines } from "../core/play.ts";
 import { acceptAllDefaults, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { bold, dim, green, red, termWidth, truncate } from "./format.ts";
 
 type Log = (line: string) => void;
 
@@ -24,30 +25,45 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   mkdirSync(root, { recursive: true });
   const f = initFactory(root, { runner: "scripted", clay: "twin" });
   addClient(f, { id: "acme", domain: "acme.com", clayWorkspaceId: "ws_demo" });
-  const step = (play: PlayState, note: string) => log(`  ${(play.status === "done" ? "Done" : stageDef(play.stage).title).padEnd(9)} ${note}`);
+  // Each step: a ✓ (or ✗ where the play stopped), the stage it reached, then indented detail fitted to the width.
+  // In gw start the lines are indented two more, so leave room for that.
+  const width = termWidth() - 2;
+  const step = (play: PlayState, note: string) => {
+    const ok = play.status !== "manual" && play.status !== "blocked";
+    log(`${ok ? green("✓") : red("✗")} ${(play.status === "done" ? "Done" : stageDef(play.stage).title).padEnd(9)}${truncate(note, width - 11)}`);
+  };
+  const detail = (line: string) => {
+    const m = line.match(/^(\w+):\s+(.*)$/); // a reading line, "makes:    workflow …": keep its label column
+    const shown = m ? `${`${m[1]}:`.padEnd(9)}${truncate(m[2]!, width - 20)}` : truncate(line, width - 11);
+    log(`${" ".repeat(11)}${shown}`);
+  };
+  const person = (line: string) => log(dim(`${" ".repeat(11)}→ ${truncate(line, width - 13)}`));
 
-  log(`Demo: a full play on a simulated Clay workspace (no account, no cost).\n`);
-  log(`  Idea      "${IDEA}"`);
+  log(`${bold("Demo:")} one play on a simulated Clay workspace (no account, no cost)\n`);
+  log(`${green("✓")} ${"Idea".padEnd(9)}${truncate(IDEA, width - 11)}`);
   const ref = createPlay(f, "acme", IDEA, { id: "lookalikes" });
   let play = await advance(f, ref);
   const reading = loadReading(f, ref);
-  if (reading) for (const l of readingLines(reading)) log(`            ${l}`);
+  if (reading) for (const l of readingLines(reading)) detail(l);
   const open = openQuestions(loadQuestions(f, play));
-  step(play, `${open.length} question${open.length === 1 ? "" : "s"} only you can answer, e.g. "${open[0]?.question ?? ""}"`);
-  log(`            → you'd answer them (or take the defaults); the demo takes the defaults`);
+  step(play, `${open.length} question${open.length === 1 ? "" : "s"} only you can answer`);
+  if (open[0]) detail(`e.g. "${open[0].question}"`);
+  person("you'd answer them; the demo takes the defaults");
   acceptAllDefaults(f, ref);
   play = await advance(f, ref);
-  step(play, "Research → Spec → Plan done: a spec, a pass/fail contract, the workflow graph and its credit cost");
-  log(`            → you approve the plan and budget (Gate A); the demo explicitly waives its missing holdout`);
+  step(play, "Research → Spec → Plan: spec, contract, graph and credit cost");
+  person("you'd approve plan and budget; the demo does, waiving holdouts");
   decideGate(f, ref, { gate: "A", decision: "approved", by: "demo", waiveGold: "Simulated play without client holdouts; leave the backtest unverified." });
   play = await advance(f, ref);
-  step(play, "Build → Verify → Audit done: built through the Clay CLI, tested against the contract, audited");
-  log(`            → you approve publishing this exact version (Gate B); the demo approves`);
+  step(play, "Build → Verify → Audit: built with the Clay CLI, tested, audited");
+  person("you'd approve publishing this exact version; the demo does");
   decideGate(f, ref, { gate: "B", decision: "approved", by: "demo", acceptUnverified: "Simulated play without client holdouts; the backtest stays unverified." });
   play = await advance(f, ref);
-  step(play, play.status === "done" ? "Published (sequences never launched) and documented for the client" : `stopped: ${play.statusMessage ?? play.status}`);
+  step(play, play.status === "done" ? "published (sequences never launched) and documented" : `stopped: ${play.statusMessage ?? play.status}`);
   const dir = playDir(f, ref);
-  log(`\nEverything the play wrote is in ${dir}`);
-  log("  spec.md · contract.json · plan.md · workflow.mmd · verification.md · audit.md · deliverables/");
+  log("\nEverything the play wrote:");
+  log(`  ${dir}`);
+  log(dim("  spec.md · contract.json · plan.md · workflow.mmd · verification.md"));
+  log(dim("  audit.md · deliverables/"));
   return { dir, play };
 }

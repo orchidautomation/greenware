@@ -5,7 +5,7 @@ sidebar:
   icon: terminal
 ---
 
-`gw --help` prints the same list. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as one line, `gw: <message>`, with no stack trace (`GW_DEBUG=1` shows it for an internal error).
+`gw --help` lists every command, grouped by task, one line each; `gw help <command>` shows a command's flags and `gw help all` the full reference. Plays are addressed as `<client>/<play>`, for example `acme/lookalikes-01`. Errors print as one line, `gw: <message>`, with no stack trace (`GW_DEBUG=1` shows it for an internal error); a usage error adds `next: gw help <command>`.
 
 Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead.
 
@@ -117,8 +117,8 @@ gw --version
 
 ```txt
 $ gw version --check
+✓ Up to date (the newest release is 0.12.0).
 gw 0.12.0 · installed release · ~/.greenware/app
-Up to date (the newest release is 0.12.0).
 ```
 
 ### gw help
@@ -126,9 +126,10 @@ Up to date (the newest release is 0.12.0).
 ```bash
 gw help <command>
 gw <command> --help
+gw help all
 ```
 
-Prints just that command's usage, for example `gw help client login`. A mistyped command suggests the right one (`gw stauts` → "Did you mean `gw status`?").
+Prints just that command's usage, for example `gw help client login`; `gw help all` prints every command's usage, the exit codes and the environment variables. A mistyped command suggests the right one (`gw stauts` → "Did you mean `gw status`?").
 
 ### gw models
 

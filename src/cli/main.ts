@@ -31,162 +31,276 @@ import { done, landedText, refused, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
-import { closest, commandHelp, commandNames, suggestCommand } from "./help.ts";
+import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
-Usage:
-  gw doctor [--fix]                 check Bun, Claude Code, the pinned Clay CLI and logins, Herdr, and the factory
-  gw update [vX.Y.Z]                update this gw: the newest release, or a clean checkout to origin/main (alias: gw upgrade)
-  gw update --check [--json]        is a newer release out? (installs nothing; same as gw version --check)
-  gw upgrade [vX.Y.Z]               same as gw update
-  gw version [--check] [--json]     this gw's version and which copy it is; --check also asks GitHub for the newest release
-  gw --version|-V                   just the version number
-  gw help <command>                 just that command's usage (also: gw <command> --help)
-  gw start [--check]                guided setup: tools, a demo, your factory, your first client and play
-                                    --check only checks if setup has already happened (exit 0 if so, 1 if not)
-  gw demo                           a full play on a simulated Clay (no account, no cost, about a minute)
-  gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin] [--remember]
-                                    gw remembers it (uses it from any folder) unless another factory is remembered
-                                    already; --remember replaces that one (gw init <existing> --remember just switches)
-  gw client add <id> [--name <name>] [--domain <company.com>] [--workspace-id <id>] [--clay-config-home <path>]
-  gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
-                                    onboard: read the workspace (read-only) and research the company,
-                                    then write CLAUDE.md (or CLAUDE.proposed.md) and research/brief.md
-  gw client login <id> [--workspace <id>] [--yes]
-                                    sign the client in to its Clay workspace and pin it (--workspace picks one of
-                                    several signed in; at a terminal, --yes pins one whose name doesn't look like
-                                    the client's without asking; it is refused without a terminal)
-  gw client pin <id>                pin the workspace the client's Clay login resolves to
-  gw client functions <id> [--model <m>] [--force]
-                                    shortlist the workspace's Clay functions: which to reuse for
-                                    which job, which to avoid (clients/<id>/functions.md)
-  gw client status <id> [--json]    onboarding checklist: what's done, what's missing, the next command
-  gw client refresh <id>            re-read workspace facts (audiences, counts, field ids) into workspace.json
-  gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
-                                    set an always-on client standard (versioned; every plan must map it)
-  gw client standards <id> [--accept]   the client's standards; --accept adopts onboarding's proposals
-  gw client decide <id> <key> "<value>" [--note "..."]
-                                    record a client decision (latest per key wins; agents read decisions.md)
-  gw client decisions <id>          the decisions in force
-  gw client precedent <id> [--forget <key>]... [--json]
-                                    what earlier plays established for the client (answers.md): verified requirements
-                                    and answers marked --standing, recorded when a play's Gate B is approved; --forget removes one
-  gw client gold <id> <name> --audience <audience-id> | --csv <file> [--limit <n>] [--keep-contact]
-                                    export a saved audience (or, without Audiences, a CRM CSV) into clients/<id>/gold/<name>.jsonl
-  gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
-                                    save a suppression list (domains or emails) for plays on a plan without Audiences;
-                                    a person confirms it at the terminal (--yes is refused without one)
-                                    (holdouts only Verify reads; email and phone fields removed)
-  gw client list [--json]
+Get started
+  gw start [--check]
+      guided setup: tools, a demo, factory, first client
+      and first play. --check only checks whether setup has happened (exit 0 if
+      so, 1 if not)
+  gw demo
+      a full play on a simulated Clay, no account needed
+      (no cost, about a minute)
+  gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin]
+        [--remember]
+      create a factory (the folder for clients and plays)
+      gw remembers it (uses it from any folder) unless another factory is
+      remembered already; --remember replaces that one (gw init <existing>
+      --remember just switches)
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+      start a play from a raw GTM idea
+
+Run and watch
   gw run [<client>/<play>] [--detach] [--json]
-                                    advance every ready play (or one; --detach needs one)
+      advance every ready play, or one
+      (--detach needs one)
   gw status [<client>] [--json [--full]] [--watch]
-                                    the board; --json: one compact item per play with its next step; --full:
-                                    every play's full state; --watch redraws every 2s (terminal only)
-  gw show <client>/<play> [--json]  state, artifacts, questions, gate, the run, the last errors, the next step
+      the board: every play and what it's waiting on
+      --json: one compact item per play with its next step; --full: every play's
+      full state; --watch redraws every 2s (terminal only)
+  gw show <client>/<play> [--json]
+      one play in full, with its next step
+      (state, artifacts, questions, gate, the run, the last errors)
   gw questions <client>/<play> [--json]
-  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults [--no-run | --detach] [--json]
-                                    "-", "default" or "skip" take the question's default; an answer can be changed while Clarify
-                                    waits (the old one stays in questions.json); --standing: holds for every later play of the client
-                                    a dash-leading answer goes after --: gw answer <ref> Q2 -- "-5 only"
-  gw answer <client>/<play> reading "<what it should be>" [--no-run | --detach] [--json]
-                                    correct how the agent read your idea (while Clarify waits on you, or at Gate A):
-                                    Decompose runs again, so the deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
-                                    when the planner asked for rulings (needs-ruling.md) or a requirement is
-                                    blocked, --comment "<your rulings>" is required and goes to Build
-                                    --max-fanout <N> (workflow A): the most items one input fans out to; prices a
-                                    fan-out graph's Verify test runs at floor × N against the credit ceiling
-  gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
-                                    back to Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
-                                    the stage: A decompose|research|spec|plan (native routes: decompose|spec), B
-                                    plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment replace
-                                    the assumed answers they name. --rows <ids> (B, to build or verify): test rows
-                                    Verify must re-run, checked against the draft's test dataset; ids typed in the
-                                    comment are only words.
-                                    --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and covers
-                                    that replan only, never a prose ruling or a validation retry
-  gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
-                                    rule on what Verify or Audit stopped on: accept the findings and continue,
-                                    or --fix all (or ids like A3 or F1,F2, from gw show) to send those findings
-                                    back to Build with your comment as the ruling (one build loop of
-                                    maxBuildLoops; refused when none is left); the rest are accepted. A plain accept is
-                                    refused too while Build-fixable failures remain and no loop is left: gw retry
-                                    <play> --from build starts a fresh budget. Recorded in your name and tied to the
-                                    snapshot it was made on; Gate B shows which were accepted, which were sent
-                                    to Build, and which a later passing run confirmed fixed
-  gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
-                                    void a passed gate from a stopped play: back to the revision stage
-                                    with your rulings as feedback. --approve (workflow A): your ruling approves
-                                    an in-scope replan only, never a validation retry
-  gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--detach] [--json]
-                                    re-run a blocked or manual play (--from build after Gate A), resume a stopped
-                                    one where it was, or recover an interrupted run. A plain retry keeps the build
-                                    loop count; --from <stage> or --fresh-budget starts a fresh maxBuildLoops
-                                    budget. A stop that waits for your ruling (gw accept) takes only --from.
-                                    --clear-rows drops the test rows a Gate B rejection required
-  gw stop <client>/<play> --comment "why" [--force] [--json]
-                                    take a play off the active board (gw retry resumes it); --force stops a live run
+      what a play needs you to answer
   gw wait <client>/<play> [--timeout <seconds>] [--json]
-                                    block until the play stops moving (default 540 s), then print where it
-                                    landed; exit 124 when the run is still going: wait again
+      block until the play stops moving
+      then print where it landed (default 540 s); exit 124 when the run is still
+      going: wait again
   gw logs <client>/<play> [-n 40] [--errors] [--json]
-                                    the last events (--errors: only failures; --json: one event per line)
+      a play's last events
+      (--errors: only failures; --json: one event per line)
+  gw watch <client>/<play> [--drive]
+      render one play live in this terminal
+      --drive also runs its engine (Herdr viewer pane). Terminal only: an agent
+      or script polls gw show <client>/<play> (or gw status --json)
+  gw board [--plain]
+      the full-screen board of every play
+      (plays × stages, inbox, gates, graph, contract, log, cost)
   gw export <client>/<play> [--status completed] [--table t_ID]
-                                    the play's results as deliverables/results.csv (its [GREENWARE] result node, from Clay's run export)
-  gw board [--plain]                the board (OpenTUI): plays × stages, inbox, gates, graph, contract, log, cost
-  gw watch <client>/<play> [--drive] render one play; --drive also runs its engine (Herdr viewer pane). Terminal only:
-                                    an agent or script polls gw show <client>/<play> (or gw status --json)
-  gw clay [--client <id>] <args...> clayx: guarded Clay CLI (stage permissions, workspace check, ledger);
-                                    --client (or GW_CLIENT) picks the client when the factory has several
-  gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>] [--confirm]
-                                    manage the play's own unpublished draft; delete requires --confirm
-                                    replace --rows/--trigger with --approve <aar_id> to approve a pending Clay request
-                                    (a held test run is approved here, never by Verify; it is priced against maxCreditsPerPlay)
-  gw action <client>/<play> --confirm [--acknowledge-unowned <id>] -- <clay command and arguments>
-                                    run a supported gated action as a person in the play's pinned workspace,
-                                    on resources that play owns (--acknowledge-unowned <id> for an id no
-                                    play owns); new signals start paused and new schedules are paused
-                                    right after creation. The action is recorded in your name
-  gw retire <client>/<play> [--confirm]
-                                    preview owned resources. After unpublishing in Clay, confirm to
-                                    archive audiences and hide private fields; shared fields stay in use
-  gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
-  gw blueprints [--json]            the blueprints Decompose can match: the shipped ones plus the factory's own
-                                    (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
-  gw blueprint show <id> [--json]   every play that used a blueprint, across clients: version, outcome, date
-                                    and the deviations its plan declared
+      the play's results as deliverables/results.csv
+      (its [GREENWARE] result node, from Clay's run export)
+
+Decide
+  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
+        [--no-run | --detach] [--json]
+      answer a play's questions
+      "-", "default" or "skip" take the question's default; an answer can be
+      changed while Clarify waits (the old one stays in questions.json);
+      --standing: holds for every later play of the client. A dash-leading
+      answer goes after --:
+      gw answer <ref> Q2 -- "-5 only"
+  gw answer <client>/<play> reading "<what it should be>"
+        [--no-run | --detach] [--json]
+      correct how the agent read your idea
+      (while Clarify waits on you, or at Gate A): Decompose runs again, so the
+      deliverable, blueprint and destinations are recomputed
+  gw approve <client>/<play> --gate A|B [--comment "..."]
+        [--allow-table source:t_ID | destination:t_ID]
+        [--waive-field-budget <token>] [--waive-gold "<reason>" |
+        --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
+        [--json]
+      approve a gate (A: plan and budget, B: publishing)
+      When the planner asked for rulings (needs-ruling.md) or a requirement is
+      blocked, --comment "<your rulings>" is required and goes to Build.
+      --max-fanout <N> (workflow A): the most items one input fans out to;
+      prices a fan-out graph's Verify test runs at floor × N against the credit
+      ceiling
+  gw reject <client>/<play> --gate A|B --comment "what to change"
+        [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
+        [--json]
+      send a gate back with what to change
+      To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
+      the stage: A decompose|research|spec|plan (native routes: decompose|spec),
+      B plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
+      replace the assumed answers they name. --rows <ids> (B, to build or
+      verify): test rows Verify must re-run, checked against the draft's test
+      dataset; ids typed in the comment are only words. --approve (workflow A)
+      takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
+      only, never a prose ruling or a validation retry
+  gw accept <client>/<play> --comment "..." [--fix all|<ids>]
+        [--no-run | --detach] [--json]
+      rule on what Verify or Audit stopped on
+      Accept the findings and continue, or --fix all (or ids like A3 or F1,F2,
+      from gw show) to send those findings back to Build with your comment as
+      the ruling (one build loop of maxBuildLoops; refused when none is left);
+      the rest are accepted. A plain accept is refused too while Build-fixable
+      failures remain and no loop is left: gw retry <play> --from build starts a
+      fresh budget. Recorded in your name and tied to the snapshot it was made
+      on; Gate B shows which were accepted, which were sent to Build, and which
+      a later passing run confirmed fixed
+  gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
+        [--no-run | --detach] [--json]
+      void a passed gate from a stopped play
+      Back to the revision stage with your rulings as feedback. --approve
+      (workflow A): your ruling approves an in-scope replan only, never a
+      validation retry
+  gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
+        [--detach] [--json]
+      re-run a blocked or manual play, or resume one
+      (--from build after Gate A); resumes a stopped one where it was, or
+      recovers an interrupted run. A plain retry keeps the build loop count;
+      --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
+      stop that waits for your ruling (gw accept) takes only --from.
+      --clear-rows drops the test rows a Gate B rejection required
+  gw stop <client>/<play> --comment "why" [--force] [--json]
+      take a play off the active board
+      (gw retry resumes it); --force stops a live run
+
+Clients
+  gw client add <id> [--name <name>] [--domain <company.com>]
+        [--workspace-id <id>] [--clay-config-home <path>]
+      add a client to the factory
+  gw client research <id> [--domain <company.com>] [--model <m>]
+        [--skip-functions]
+      onboard: research the company and its workspace
+      (read-only), then write CLAUDE.md (or CLAUDE.proposed.md) and
+      research/brief.md
+  gw client login <id> [--workspace <id>] [--yes]
+      sign the client in to Clay and pin its workspace
+      (--workspace picks one of several signed in; at a terminal, --yes pins one
+      whose name doesn't look like the client's without asking; it is refused
+      without a terminal)
+  gw client pin <id>
+      pin the workspace the client's Clay login uses
+  gw client functions <id> [--model <m>] [--force]
+      shortlist the workspace's Clay functions
+      which to reuse for which job, which to avoid (clients/<id>/functions.md)
+  gw client status <id> [--json]
+      the onboarding checklist and the next command
+      (what's done, what's missing)
+  gw client refresh <id>
+      re-read workspace facts into workspace.json
+      (audiences, counts, field ids)
+  gw client standard <id> <key> --rule "..." [--impl "..."]
+        [--golden "companies:123=excluded as customer;people:456=…"]
+      set an always-on client standard
+      (versioned; every plan must map it)
+  gw client standards <id> [--accept]
+      the client's standards
+      --accept adopts onboarding's proposals
+  gw client decide <id> <key> "<value>" [--note "..."]
+      record a client decision
+      (latest per key wins; agents read decisions.md)
+  gw client decisions <id>
+      the decisions in force
+  gw client precedent <id> [--forget <key>]... [--json]
+      what earlier plays established for the client
+      (answers.md): verified requirements and answers marked --standing,
+      recorded when a play's Gate B is approved; --forget removes one
+  gw client gold <id> <name> --audience <audience-id> | --csv <file>
+        [--limit <n>] [--keep-contact]
+      export holdouts for Verify from an audience or CSV
+      A saved audience (or, without Audiences, a CRM CSV) into
+      clients/<id>/gold/<name>.jsonl (holdouts only Verify reads; email and
+      phone fields removed)
+  gw client suppression <id> [<name> --csv <file> [--column <c>] [--yes]]
+      save a suppression list (domains or emails)
+      for plays on a plan without Audiences; a person confirms it at the
+      terminal (--yes is refused without one)
+  gw client list [--json]
+      every client and whether it's ready for plays
+
+Blueprints
+  gw blueprints [--json]
+      the blueprints Decompose can match
+      the shipped ones plus the factory's own
+      (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id
+      replaces it)
+  gw blueprint show <id> [--json]
+      every play that used a blueprint, across clients
+      version, outcome, date and the deviations its plan declared
   gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
-                                    draft a blueprint from a play that passed Gate B, with the client's ids, names,
-                                    domain, emails and answers replaced by {{placeholders}}; prints the draft and what
-                                    was replaced. --accept (at a terminal) saves <factory>/blueprints/<id>/blueprint.draft.md
-                                    and scrub-report.md; rename the draft to blueprint.md once it reads right.
-                                    Revises the blueprint the play used; --as <id> names a new one
+      draft a blueprint from a play that passed Gate B
+      with the client's ids, names, domain, emails and answers replaced by
+      {{placeholders}}; prints the draft and what was replaced. --accept (at a
+      terminal) saves <factory>/blueprints/<id>/blueprint.draft.md and
+      scrub-report.md; rename the draft to blueprint.md once it reads right.
+      Revises the blueprint the play used; --as <id> names a new one
 
-Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
-  gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
-  gw herdr open <client>/<play>     open (or re-open) a play's tab
-  gw herdr inbox|gates|idea|client  the popups behind the plugin's actions (terminal only; elsewhere use
-                                    gw answer, gw approve, gw idea)
-  gw herdr view                     internal: the plugin's startup hook (installs the Factory view, reopens play tabs)
+Clay
+  gw clay [--client <id>] <args...>
+      the guarded Clay CLI
+      (stage permissions, workspace check, ledger); --client (or GW_CLIENT)
+      picks the client when the factory has several
+  gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>]
+        [--confirm]
+      manage the play's own unpublished draft
+      delete requires --confirm. Replace --rows/--trigger with --approve
+      <aar_id> to approve a pending Clay request (a held test run is approved
+      here, never by Verify; it is priced against maxCreditsPerPlay)
+  gw action <client>/<play> --confirm [--acknowledge-unowned <id>]
+        -- <clay command and arguments>
+      run a gated Clay action as a person
+      a supported action, in the play's pinned workspace, on resources that play
+      owns (--acknowledge-unowned <id> for an id no play owns); new signals
+      start paused and new schedules are paused right after creation. The action
+      is recorded in your name
+  gw retire <client>/<play> [--confirm]
+      retire a play's Clay resources
+      Previews owned resources. After unpublishing in Clay, confirm to archive
+      audiences and hide private fields; shared fields stay in use
+
+Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
+a live Claude Code pane)
+  gw herdr setup
+      check Herdr, link the plugin, install the view
+      (the Greenware plugin and the Factory view)
+  gw herdr open <client>/<play>
+      open (or re-open) a play's tab
+  gw herdr inbox|gates|idea|client
+      the popups behind the plugin's actions
+      (terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr view
+      internal: the plugin's startup hook
+      (installs the Factory view, reopens play tabs)
   gw herdr open-pane <idea|inbox|gates|board|client>
-                                    internal: the plugin's actions open their pane with it
-  gw herdr doctor                   what Greenware sees in Herdr
+      internal: the plugin's actions open panes with it
+  gw herdr doctor
+      what Greenware sees in Herdr
 
---detach (idea, run <play>, answer, approve, reject, accept, reopen, retry): make the change, start
-  gw run <client>/<play> in the background (log: .greenware/logs/<client>--<play>.log) and return; then
-  gw wait <client>/<play>. --json: one line of JSON on stdout (gw logs: one per event), progress on stderr;
-  an error is {"ok":false,"error":{"code","message"}} with the same exit code.
+Maintenance
+  gw doctor [--fix]
+      check Bun, Claude Code, Clay, Herdr and the factory
+      (the pinned Clay CLI and the clients' Clay logins too)
+  gw models [--json]
+      the model and effort each agent runs with
+      and which factory.yaml key set it
+  gw update [vX.Y.Z]
+      update this gw to the newest release
+      (or a clean checkout to origin/main; alias: gw upgrade)
+  gw update --check [--json]
+      is a newer release out? (installs nothing; same as gw version --check)
+  gw upgrade [vX.Y.Z]
+      same as gw update
+  gw version [--check] [--json]
+      this gw's version and which copy it is
+      --check also asks GitHub for the newest release
+  gw --version|-V
+      just the version number
+  gw help [<command>|all]
+      one command's usage (also: gw <command> --help)
+      all: the full reference, with exit codes and environment
 
-Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at questions or a gate, done) ·
-  1 failed or refused · 2 usage error · 3 the play is blocked, manual or its run was interrupted ·
-  4 busy: another process is running the play · 124 gw wait timed out (the run is still going).
+--detach (idea, run <play>, answer, approve, reject, accept, reopen, retry):
+  make the change, start gw run <client>/<play> in the background (log:
+  .greenware/logs/<client>--<play>.log) and return; then gw wait
+  <client>/<play>. --json: one line of JSON on stdout (gw logs: one per
+  event), progress on stderr; an error is {"ok":false,"error":{"code",
+  "message"}} with the same exit code.
+
+Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at
+  questions or a gate, done) · 1 failed or refused · 2 usage error · 3 the
+  play is blocked, manual or its run was interrupted · 4 busy: another process
+  is running the play · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
-  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made in stage agents, pipes or --json).
+  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
+  in stage agents, pipes or --json).
 `;
 
 const RUNNERS = ["headless", "herdr", "scripted"] as const satisfies readonly FactoryConfig["runner"][];
@@ -378,8 +492,9 @@ function makeIo(argv: string[]): Io {
 async function main(argv: string[], io: Io): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    if (cmd === "help" && rest.length) return printCommandHelp(rest);
-    console.log(HELP);
+    if (cmd === "help" && rest.length === 1 && rest[0] === "all") console.log(HELP.trimEnd());
+    else if (cmd === "help" && rest.length) return printCommandHelp(rest);
+    else console.log(helpOverview(HELP));
     return 0;
   }
   // `gw <command> --help`; `gw clay --help` is the Clay CLI's own help. Words after `--` are arguments, not flags.
@@ -471,8 +586,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       return findFactoryRoot() && factoryOnboarded(loadFactory()) ? 0 : 1;
     }
     if (!process.stdin.isTTY) {
-      console.log("gw start asks you a few questions, so run it in a terminal. The same steps by hand:");
-      console.log("  gw demo · gw init ~/factory · gw client add <id> --domain <company.com> · gw client login <id> · gw client research <id> · gw client standards <id> --accept · gw idea <id> \"<ask>\"");
+      const { dim, nextLine } = await import("./format.ts");
+      console.log("gw start asks you a few questions, so it needs a terminal.");
+      console.log(dim("The same steps by hand:"));
+      for (const step of ["gw demo", "gw init ~/factory", "gw client add <id> --domain <company.com>", "gw client login <id>", "gw client research <id>", "gw client standards <id> --accept", 'gw idea <id> "<ask>"']) console.log(`  ${step}`);
+      console.log(nextLine("gw start", "in your own terminal"));
       return 0;
     }
     const { runStart } = await import("./start.ts");
@@ -481,7 +599,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "demo") {
     const { runDemo } = await import("./demo.ts");
     await runDemo();
-    console.log("\nReady for the real thing? gw start");
+    const { nextLine } = await import("./format.ts");
+    console.log(`\n${nextLine("gw start", "set up your own factory and first client")}`);
     return 0;
   }
   if (cmd === "update" || cmd === "upgrade" || cmd === "version") {
@@ -510,20 +629,23 @@ async function main(argv: string[], io: Io): Promise<number> {
     const root = resolve(p.positional[0] ?? process.env.GW_HOME ?? process.cwd());
     const remembered = rememberedFactory();
     // `gw init <existing factory> --remember`: switch the remembered factory without re-initializing.
+    const { dim, green, nextLine } = await import("./format.ts");
     if (p.bool("remember") && existsSync(join(root, "factory.yaml")) && runner === undefined && clay === undefined) {
       rememberFactory(root);
-      console.log(`gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(`${green("✓")} gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(nextLine("gw status"));
       return 0;
     }
     mkdirSync(root, { recursive: true });
     const f = initFactory(root, { runner: runner as FactoryConfig["runner"] | undefined, clay: clay as FactoryConfig["clay"] | undefined });
-    console.log(`Initialized a Greenware factory in ${f.root} (runner=${f.config.runner}, clay=${f.config.clay})`);
+    console.log(`${green("✓")} Created a factory in ${f.root}`);
+    console.log(dim(`  runner=${f.config.runner} · clay=${f.config.clay}`));
     // Never silently replace the factory a person already works in (a test or a second factory would hijack it).
     if (!remembered || remembered === f.root || p.bool("remember")) {
       rememberFactory(f.root);
-      console.log("gw now uses it from any folder.");
+      console.log(dim("  gw now uses it from any folder."));
     } else {
-      console.log(`Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
+      console.log(`  Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
     }
     // Herdr stage panes stop at Claude Code's folder-trust prompt in a folder nobody trusted: ask now, while a person is here.
     const { offerPaneTrust } = await import("../runner/claude-trust.ts");
@@ -536,7 +658,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         r.close();
       }
     } else await offerPaneTrust(f.root, f.config.runner, null, console.log);
-    console.log("Next: gw client add <id> --domain <company.com>   (or run `gw start` for a guided setup)");
+    console.log(nextLine("gw client add <id> --domain <company.com>", "or gw start for a guided setup"));
     return 0;
   }
 
@@ -552,7 +674,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
       const notOnboarded = readinessWarning(f, client);
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines: [`Created ${refString(play)}`, ...(notOnboarded ? [notOnboarded] : [])] });
+      const { dim, green, termWidth, truncate, yellow } = await import("./format.ts");
+      const { clientReadiness } = await import("../core/readiness.ts");
+      // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
+      const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
+      const warn = [
+        yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
+        dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
+        dim(`  gw client status ${client} lists what to do`),
+      ];
+      const lines = [`${green("✓")} Created ${refString(play)}`, ...(notOnboarded ? warn : [])];
+      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines });
     }
     case "run": {
       const detach = p.bool("detach");
@@ -633,13 +765,21 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set.map((b) => ({ ...b, uses: uses.get(b.id) ?? 0 })) });
         return 0;
       }
-      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${uses.get(b.id) ?? 0} play${uses.get(b.id) === 1 ? "" : "s"}`, b.title] as const);
-      const w0 = Math.max(0, ...rows.map((r) => r[0].length));
-      const w1 = Math.max(0, ...rows.map((r) => r[1].length));
-      const w2 = Math.max(0, ...rows.map((r) => r[2].length));
-      for (const [id, source, count, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${count.padEnd(w2)}  ${title}`);
-      if (!set.length) console.log("No blueprints.");
-      console.log(`\nAdd your own: ${factoryBlueprintsDir(f.root)}/<id>/blueprint.md (gw update never touches it).`);
+      const { dim, nextLine, table } = await import("./format.ts");
+      if (!set.length) {
+        console.log("No blueprints: Decompose has nothing to match a play against.");
+        console.log(nextLine(`mkdir -p ${factoryBlueprintsDir(f.root)}/<id>`, "then write its blueprint.md"));
+        return 0;
+      }
+      const own = set.filter((b) => b.source !== "package").length;
+      const count = (id: string) => uses.get(id) ?? 0;
+      console.log(`${set.length} blueprints Decompose can match (${set.length - own} shipped, ${own} your own)`);
+      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${count(b.id)} play${count(b.id) === 1 ? "" : "s"}`, b.title]);
+      console.log(table(["id", "source", "used by", "title"], rows));
+      console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
+      const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
+      if (count(most.id)) console.log(nextLine(`gw blueprint show ${most.id}`, "the plays that used it"));
+      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
       return 0;
     }
     case "blueprint": {
@@ -657,18 +797,28 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (!blueprint && !plays.length) {
         const known = resolveBlueprints(f.root).map((b) => b.id);
         const s = closest(id, known);
-        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} Known: ${known.join(", ") || "none"} (gw blueprints).`);
+        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} See \`gw blueprints\`.`);
       }
       if (io.json) {
         io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir) }, plays });
         return 0;
       }
+      const { dim, nextLine, table, termWidth, truncate } = await import("./format.ts");
       console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
-      if (!plays.length) console.log("No play has used it yet.");
-      for (const u of plays) {
-        console.log(`  ${usageLine(u)}`);
-        if (u.deviation) console.log(`    plan: ${u.deviation}`);
+      if (!plays.length) {
+        console.log("No play has used it yet.");
+        const client = listClients(f)[0] ?? "<client>";
+        console.log(nextLine(`gw idea ${client} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+        return 0;
       }
+      // One row per play (the owner's usageLine, in columns); the plan's declared deviations under it, dimmed.
+      const lines = table(["play", "version", "outcome", "updated"], plays.map((u) => usageLine(u).split("  "))).split("\n");
+      console.log(lines[0]);
+      plays.forEach((u, i) => {
+        console.log(lines[i + 1]);
+        if (u.deviation) console.log(dim(`  plan: ${truncate(u.deviation, termWidth() - 8)}`));
+      });
+      console.log(nextLine(`gw show ${plays[0]!.play}`));
       return 0;
     }
     case "status": {
@@ -1307,7 +1457,10 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
 /** One line on stderr (and with --json the same error as JSON on stdout); returns the exit code. */
 function reportError(e: unknown, io: Io): number {
   const c = classify(e);
-  console.error(`gw: ${c.message}`);
+  if (c.exit === 2 && !io.json) {
+    const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
+    console.error([`gw: ${line}`, ...rest].join("\n"));
+  } else console.error(`gw: ${c.message}`);
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
   if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details } });
   return c.exit;

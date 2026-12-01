@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
 import { liveRuns } from "../core/lease.ts";
+import { dim, green, nextLine } from "./format.ts";
 
 export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/greenware";
 
@@ -92,14 +93,16 @@ export function updateBlockers(): string[] {
 export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
   const running = updateBlockers();
   if (running.length) {
-    console.error(
-      `gw update: not while plays are running; the new code would replace what they run on:\n${running.map((r) => `  ${r}`).join("\n")}\nLet them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment "<why>"), then update again.`,
-    );
+    const first = running[0]!.split(" (")[0]!;
+    console.error(`gw update: not while plays are running (the update replaces the code they run on)`);
+    for (const r of running) console.error(dim(`  ${r}`));
+    console.error(nextLine(`gw wait ${first}`, `then update again; or gw stop ${first} --force --comment "<why>"`));
     return 1;
   }
   const plan = updatePlan(dir, tag);
   if (!plan.ok) {
     console.error(`gw update: ${plan.reason}`);
+    if (tag !== undefined && !/^v\d/.test(tag)) console.error(nextLine("gw update", "the newest release"));
     return 1;
   }
   console.log(`Updating Greenware: ${plan.how}`);
@@ -110,6 +113,9 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
       return 1;
     }
   }
-  console.log("Done. `gw version` shows the new one. Plays that were stopped or waiting at a gate use it from their next command; the release notes say what changes for plays in flight.");
+  console.log(`${green("✓")} Updated Greenware (${plan.how})`);
+  console.log(dim("  Stopped plays and plays at a gate use it from their next command;"));
+  console.log(dim("  the release notes say what changes for plays in flight."));
+  console.log(nextLine("gw version", "shows the new one"));
   return 0;
 }
