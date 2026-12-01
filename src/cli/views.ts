@@ -11,11 +11,12 @@ import { creditEstimate, planEstimate } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { nextStep } from "../core/next.ts";
+import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayEvent, PlayState } from "../core/schemas.ts";
+import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
 
 /** Statuses where the play waits on someone; `waitingSince` is when it got there. */
 const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
@@ -239,3 +240,158 @@ export function isErrorEvent(e: PlayEvent): boolean {
 }
 
 export type { PlayRef };
+
+// ---- Human text views (src/cli/OUTPUT-STYLE.md). `--json` never goes through these. ----
+
+/** The board's status word for a play (OUTPUT-STYLE rule 7). */
+export function statusLabel(play: PlayState): string {
+  switch (play.status) {
+    case "waiting_human":
+      return "waiting on you";
+    case "gate":
+      return `at Gate ${stageDef(play.stage).gate ?? (play.stage === "gate_b" ? "B" : "A")}`;
+    default:
+      return play.status;
+  }
+}
+
+/** A short, plain-words summary of why the play is where it is (about 60 characters); the full text is in `gw show`. */
+export function statusSummary(play: PlayState): string {
+  const msg = (play.statusMessage ?? "").trim();
+  const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
+  if (failed) return `${failed[1]} failed validation`;
+  switch (play.status) {
+    case "gate":
+      return "review and decide";
+    case "running":
+      return stageDef(play.stage, play.deliverable).title;
+    case "ready":
+      return msg ? headline(msg) : `${stageDef(play.stage, play.deliverable).title} next`;
+    case "waiting_human":
+      // "2 questions waiting for you (Clarify round 1 of 2)": the status word already says who it waits on.
+      return headline(msg.replace(/ waiting for you/, "").replace(/\s*\(Clarify round[^)]*\)/, ""));
+    default:
+      return msg ? headline(msg) : "";
+  }
+}
+
+/** `manual · Plan failed validation`: the board's status cell. */
+export function statusCell(play: PlayState): string {
+  const s = statusSummary(play);
+  return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
+}
+
+/** Order for the board: what needs someone first, finished plays last. */
+export function attentionRank(play: PlayState): number {
+  return { manual: 0, blocked: 0, waiting_human: 1, gate: 1, stopped: 2, running: 3, ready: 3, done: 5, retired: 6 }[play.status];
+}
+
+/** Placeholders written for agents ("<the user's reason>") read as the person's own when a person sees them. */
+export function forPerson(command: string): string {
+  return command.replace(/<the user's /g, "<your ").replace(/<their /g, "<your ").replace(/<the user's>/g, "<yours>");
+}
+
+const DECIDE: ReadonlySet<string> = new Set(["approve_gate", "reject_gate", "rule", "accept_or_reopen", "fix_findings", "reopen"]);
+
+/**
+ * The step a person takes, as a command and a short hint, or null when nothing is left to run. `board`
+ * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command.
+ */
+export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "show"): { command: string; hint?: string } | null {
+  if (!n.command) return null;
+  const ref = refString(play);
+  const gate = stageDef(play.stage).gate;
+  if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
+  const hint: Record<string, string> = {
+    run: "starts it in the background",
+    wait: "it's running",
+    open_tab: "its Herdr tab runs it",
+    attend: "its agent needs you",
+    answer: "answer its questions",
+    supply_list: "save the suppression list it needs",
+    retry: play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
+    resume: "resumes a stopped play",
+    reword: "the idea needs rewording",
+    logs: "the stage's events",
+    approve_gate: gate ? `approve Gate ${gate} once you've reviewed it` : "approve once you've reviewed it",
+    reject_gate: "send it back with your changes",
+    rule: "rule on what the planner asked",
+    accept_or_reopen: "accept the findings or send them back",
+    fix_findings: "have Build fix the findings",
+    reopen: "reopen the gate with your ruling",
+  };
+  return { command: forPerson(n.command), hint: hint[n.action] };
+}
+
+/** `next: <command>   # hint`, the hint dropped when the line wouldn't fit. A command is never cut: it must paste whole. */
+export function fittedNext(next: { command: string; hint?: string }, width = termWidth()): string {
+  const full = nextLine(next.command, next.hint);
+  return visibleLength(full) <= width ? full : nextLine(next.command);
+}
+
+/** The first line of `gw show`: where the play is and what it needs, in plain words. */
+export function showHeadline(play: PlayState, width = termWidth()): string {
+  const ref = refString(play);
+  const s = statusSummary(play);
+  const title = stageDef(play.stage, play.deliverable).title;
+  const text: Record<PlayState["status"], string> = {
+    manual: `${ref} needs you: ${s || `${title} stopped`}`,
+    blocked: `${ref} is blocked: ${s || title}`,
+    waiting_human: `${ref} is waiting on you: ${s}`,
+    gate: `${ref} is ${statusLabel(play)}: ${s}`,
+    running: `${ref} is running ${title}`,
+    ready: `${ref} is ready to run ${title}`,
+    done: `${ref} is done`,
+    stopped: `${ref} was stopped${s ? `: ${s}` : ""}`,
+    retired: `${ref} is retired`,
+  };
+  return truncate(text[play.status], width);
+}
+
+/** One `gw logs` event summarised to a line's worth of text. */
+export function eventSummary(e: PlayEvent): string {
+  const d = e.data as Record<string, unknown>;
+  switch (e.type) {
+    case "agent.tool":
+      return `${String(d.name ?? "")} ${toolTarget(d.input) ?? ""}`.trim();
+    case "agent.text":
+      return String(d.text ?? "");
+    case "stage.ended": {
+      const errors = Array.isArray(d.errors) ? (d.errors as unknown[]).map(String) : [];
+      return `${String(d.outcome ?? "ended")}${errors.length ? `: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}` : ""}`;
+    }
+    case "status.changed":
+      return `${String(d.from ?? "?")} → ${String(d.to ?? "?")}${d.message ? `: ${String(d.message)}` : ""}`;
+    case "clay.call": {
+      const args = Array.isArray(d.args) ? (d.args as unknown[]).map(String).join(" ") : "";
+      const exit = typeof d.exitCode === "number" && d.exitCode !== 0 ? ` (exit ${d.exitCode})` : "";
+      return `clay ${args}${exit}`;
+    }
+    case "gate.decided":
+      return `${String(d.decision ?? "decided")} Gate ${String(d.gate ?? "?")}${d.comment ? `: "${String(d.comment)}"` : ""}`;
+    default:
+      return JSON.stringify(e.data);
+  }
+}
+
+/** The full error text an error event carries, for the wrapped block under its line. */
+function eventError(e: PlayEvent): string[] {
+  const d = e.data as Record<string, unknown>;
+  if (e.type === "stage.ended" && Array.isArray(d.errors)) return (d.errors as unknown[]).map(String);
+  if (e.type === "status.changed" && d.message) return [String(d.message)];
+  if (e.type === "clay.call") return [d.denied, d.stderr, d.error].filter((x) => typeof x === "string" && x) as string[];
+  if (e.type === "agent.result") return [String(d.error ?? d.message ?? JSON.stringify(d))];
+  return [];
+}
+
+/**
+ * `gw logs` text: one line per event that fits the width (date-time, stage, type, a summary), and under an
+ * error event its full text, wrapped, so errors are never cut.
+ */
+export function logEventLines(e: PlayEvent, width = termWidth()): string[] {
+  const ts = e.ts.slice(0, 19).replace("T", " ");
+  const head = `${ts} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} `;
+  const line = `${dim(ts)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${truncate(eventSummary(e), Math.max(10, width - head.length))}`;
+  if (!isErrorEvent(e)) return [line];
+  return [line, ...eventError(e).flatMap((t) => wrap(t, width, "    ").map((l) => red(l)))];
+}

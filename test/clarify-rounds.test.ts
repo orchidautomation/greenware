@@ -45,7 +45,8 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(clarifyRuns(ref)).toBe(1);
   expect(assumedAnswers(loadQuestions(t.f, ref)).map((x) => x.id)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"]);
   expect(play.statusMessage).toContain("10 assumed answers to check (gw show acme/many-01)");
-  const view = renderPlay(t.f, play, { color: false });
+  // The view wraps long lines to the terminal: compare its text with the wrapping undone.
+  const view = renderPlay(t.f, play, { color: false }).replace(/\n +/g, " ");
   expect(view).toContain("Assumed answers (defaults and the agent's own answers)");
   expect(view).toContain("Q9 [P2] Should company names in the output be normalized? assumed: Use Clay's normalized company name (default)");
   expect(view).toContain("Q10 [P0] What marks an opportunity as closed-won? assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems) (agent)");
