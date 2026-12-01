@@ -556,8 +556,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       return findFactoryRoot() && factoryOnboarded(loadFactory()) ? 0 : 1;
     }
     if (!process.stdin.isTTY) {
-      console.log("gw start asks you a few questions, so run it in a terminal. The same steps by hand:");
-      console.log("  gw demo · gw init ~/factory · gw client add <id> --domain <company.com> · gw client login <id> · gw client research <id> · gw client standards <id> --accept · gw idea <id> \"<ask>\"");
+      const { dim, nextLine } = await import("./format.ts");
+      console.log("gw start asks you a few questions, so it needs a terminal.");
+      console.log(dim("The same steps by hand:"));
+      for (const step of ["gw demo", "gw init ~/factory", "gw client add <id> --domain <company.com>", "gw client login <id>", "gw client research <id>", "gw client standards <id> --accept", 'gw idea <id> "<ask>"']) console.log(`  ${step}`);
+      console.log(nextLine("gw start", "in your own terminal"));
       return 0;
     }
     const { runStart } = await import("./start.ts");
@@ -566,7 +569,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "demo") {
     const { runDemo } = await import("./demo.ts");
     await runDemo();
-    console.log("\nReady for the real thing? gw start");
+    const { nextLine } = await import("./format.ts");
+    console.log(`\n${nextLine("gw start", "set up your own factory and first client")}`);
     return 0;
   }
   if (cmd === "update" || cmd === "upgrade" || cmd === "version") {
@@ -595,20 +599,23 @@ async function main(argv: string[], io: Io): Promise<number> {
     const root = resolve(p.positional[0] ?? process.env.GW_HOME ?? process.cwd());
     const remembered = rememberedFactory();
     // `gw init <existing factory> --remember`: switch the remembered factory without re-initializing.
+    const { dim, green, nextLine } = await import("./format.ts");
     if (p.bool("remember") && existsSync(join(root, "factory.yaml")) && runner === undefined && clay === undefined) {
       rememberFactory(root);
-      console.log(`gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(`${green("✓")} gw now uses ${root} from any folder${remembered && remembered !== root ? ` (was ${remembered})` : ""}.`);
+      console.log(nextLine("gw status"));
       return 0;
     }
     mkdirSync(root, { recursive: true });
     const f = initFactory(root, { runner: runner as FactoryConfig["runner"] | undefined, clay: clay as FactoryConfig["clay"] | undefined });
-    console.log(`Initialized a Greenware factory in ${f.root} (runner=${f.config.runner}, clay=${f.config.clay})`);
+    console.log(`${green("✓")} Created a factory in ${f.root}`);
+    console.log(dim(`  runner=${f.config.runner} · clay=${f.config.clay}`));
     // Never silently replace the factory a person already works in (a test or a second factory would hijack it).
     if (!remembered || remembered === f.root || p.bool("remember")) {
       rememberFactory(f.root);
-      console.log("gw now uses it from any folder.");
+      console.log(dim("  gw now uses it from any folder."));
     } else {
-      console.log(`Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
+      console.log(`  Your remembered factory stays ${remembered}; use GW_HOME=${f.root} or gw init ${f.root} --remember`);
     }
     // Herdr stage panes stop at Claude Code's folder-trust prompt in a folder nobody trusted: ask now, while a person is here.
     const { offerPaneTrust } = await import("../runner/claude-trust.ts");
@@ -621,7 +628,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         r.close();
       }
     } else await offerPaneTrust(f.root, f.config.runner, null, console.log);
-    console.log("Next: gw client add <id> --domain <company.com>   (or run `gw start` for a guided setup)");
+    console.log(nextLine("gw client add <id> --domain <company.com>", "or gw start for a guided setup"));
     return 0;
   }
 
@@ -637,7 +644,17 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
       const notOnboarded = readinessWarning(f, client);
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines: [`Created ${refString(play)}`, ...(notOnboarded ? [notOnboarded] : [])] });
+      const { dim, green, termWidth, truncate, yellow } = await import("./format.ts");
+      const { clientReadiness } = await import("../core/readiness.ts");
+      // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
+      const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
+      const warn = [
+        yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
+        dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
+        dim(`  gw client status ${client} lists what to do`),
+      ];
+      const lines = [`${green("✓")} Created ${refString(play)}`, ...(notOnboarded ? warn : [])];
+      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines });
     }
     case "run": {
       const detach = p.bool("detach");

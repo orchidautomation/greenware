@@ -680,9 +680,10 @@ test("client usage comes from the help text; empty and unconfirmed results say s
   gw("init");
   const frob = gw("client", "frob");
   expect(frob.code).toBe(2);
-  expect(frob.err).toStartWith('gw: Unknown client subcommand "frob".');
+  expect(frob.err).toBe('gw: Unknown client subcommand "frob".\nnext: gw help client\n');
+  const usage = gw("help", "client").out;
   for (const sub of ["add", "research", "login", "pin", "functions", "status", "refresh", "standard", "standards", "decide", "decisions", "gold", "suppression", "list"]) {
-    expect(frob.err).toContain(`gw client ${sub}`);
+    expect(usage).toContain(`gw client ${sub}`);
   }
   expect(gw("client", "lst").err).toContain("Did you mean `gw client list`?");
   expect(gw("client", "list").out).toBe("No clients yet. Add one: gw client add <id> --domain <company.com>\n");

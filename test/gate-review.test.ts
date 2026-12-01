@@ -165,7 +165,7 @@ test("a live client that was never onboarded is named at gw idea and at Gate A (
   const text = live("idea", "acme", "lookalikes off closed-won", "--id", "p-live", "--no-run");
   expect(text.code).toBe(0);
   expect(text.out).toContain("Created acme/p-live");
-  expect(text.out).toContain("Warning: client acme is not onboarded");
+  expect(text.out).toContain("! acme isn't onboarded");
   expect(text.out).toContain("Client context (CLAUDE.md)");
   const json = JSON.parse(live("idea", "acme", "another lookalikes ask", "--id", "p-json", "--no-run", "--json").out);
   expect(json.warnings[0]).toContain("not onboarded");
