@@ -5,9 +5,10 @@ on:
     paths: [docs/**, docs-site/**, .github/workflows/docs.yml]
   pull_request:
     paths: [docs/**, docs-site/**, .github/workflows/docs.yml]
+# Runner: Jog (usejog.com); VERIFY_RUNNER overrides it, as in ci.yml.
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
     defaults:
       run:
         working-directory: docs-site

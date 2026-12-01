@@ -3,9 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+# Runner: Jog (usejog.com), as in Orchid's other repos. Set the VERIFY_RUNNER repository
+# variable (for example to ubuntu-latest) to move every job back without editing this file.
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
