@@ -61,6 +61,9 @@ Run and watch
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
       full state; --watch redraws every 2s (terminal only)
+  gw inbox [--client <id>] [--json] [--line]
+      everything that needs a person, worst first
+      each item with its next command; --line: one summary for Herdr's tab bar
   gw show <client>/<play> [--json]
       one play in full, with its next step
       (state, artifacts, questions, gate, the run, the last errors)
@@ -743,6 +746,33 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       return waitFor(f, io, ref, p.int("timeout") ?? 540);
+    }
+    case "inbox": {
+      // The triage inbox (ORCHID-280): one list across clients, worst first.
+      const { inboxLine, listInbox } = await import("../core/inbox.ts");
+      const client = p.str("client");
+      if (client !== undefined) loadClient(f, client);
+      const items = listInbox(f, { client });
+      if (p.bool("line")) {
+        const line = inboxLine(items);
+        if (line) io.print(line);
+        return 0;
+      }
+      if (io.json) {
+        io.emit(items);
+        return 0;
+      }
+      const { dim, nextLine, red, table, truncate, yellow } = await import("./format.ts");
+      if (!items.length) {
+        io.print("Nothing needs you.");
+        return 0;
+      }
+      const tone = (k: string) => (["broken", "off", "stopped"].includes(k) ? red(k) : ["waiting"].includes(k) ? yellow(k) : k);
+      io.print(table(["KIND", "PLAY", "WHAT"], items.map((x) => [tone(x.kind), x.play ?? x.client, x.title])));
+      const first = items.find((x) => x.next);
+      if (first?.next) io.print(`\n${nextLine(truncate(first.next, 200))}`);
+      io.print(dim(`\n${items.length} item${items.length === 1 ? "" : "s"} · gw inbox --json for every next command`));
+      return 0;
     }
     case "models": {
       if (io.json) {

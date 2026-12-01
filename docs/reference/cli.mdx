@@ -352,6 +352,14 @@ gw run [<client>/<play>] [--detach] [--json]
 
 Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
 
+### gw inbox
+
+```bash
+gw inbox [--client <id>] [--json] [--line]
+```
+
+Everything that needs a person, across every client, worst first, each with its next command: plays waiting on you (questions, gates, suppression lists) and plays that stopped. Published workflows that are failing, off, edited in Clay, overspending or not running, and briefs that are out of date, join the list as the background check lands. `--line` prints one short summary for Herdr's tab bar (`gw: 1 stopped · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since}]`.
+
 ### gw status
 
 ```bash

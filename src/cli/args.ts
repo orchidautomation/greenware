@@ -88,6 +88,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   board: { boolean: ["plain"], positionals: [] },
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
   models: { boolean: ["json"], positionals: [] },
+  inbox: { value: ["client"], boolean: ["json", "line"], positionals: [] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
   "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },
