@@ -24,7 +24,7 @@ Without the installer (skills only):
 | --- | --- | --- |
 | `greenware-setup` | "set up Greenware", "get me started", or a first ask while nothing is set up. Tools, an optional demo, the factory (and a private git repo for it), Herdr, the first client and the first play | `gw doctor`, `gw demo`, `gw init`, `gw herdr setup`, `gw client add`, `status`, `research`, `standards` and the other non-login subcommands, `gw idea`, `gw wait` |
 | `greenware-client` | "onboard globex.com", "re-research acme" | `gw client add`, `status`, `research`, `standards`, `gold` and the other non-login subcommands, `gw clay --client <id> …`, `gw doctor` |
-| `greenware-guide` | "how do I use gw", "what's next for acme", "what do I do after a call" | read-only `gw status`, `gw client status`, `gw show`, `gw questions` |
+| `greenware-guide` | "how do I use gw", "what's next for acme", "what do I do after a call", "how do I run it headless", "how do we reuse our best plays across clients" | read-only `gw status`, `gw client status`, `gw show`, `gw questions`, `gw blueprints`, `gw blueprint show` |
 | `greenware` | "what's waiting on me", "status of the lookalikes play", "show the board" (read-only) | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor` |
 | `greenware-idea` | "lookalikes off last 45 days of closed-won routed to AEs" | `gw idea --detach`, `gw wait` |
 | `greenware-inbox` | "answer the questions", "accept the defaults" | `gw questions`, `gw answer`, `gw wait` |
@@ -33,12 +33,17 @@ Without the installer (skills only):
 
 `allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command, `gw retry`, `gw client login` or `gw client suppression`, so Claude Code asks you before each one. If Clay signs in to a workspace that doesn't look like the client's, Claude stops and gives you the `gw client login <id>` command to run in your own terminal and answer yourself: `--yes` is refused without a terminal, so it can't confirm for you.
 
-With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait).
+With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
+
+To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a client added with `--workspace-id ws_demo` and no research or standards. The `greenware-guide` skill has the exact commands.
 
 ## What it looks like
 
 - **Setup:** Claude runs `gw doctor`, offers the one-minute demo, asks where the factory should live, and offers to keep it in a private GitHub repo. For the first client it starts `gw client login` in the background and hands you the Clay sign-in link and code, runs research (5–10 minutes) and summarizes the brief, then reads the proposed standards to you one line each and asks before accepting them.
 - **A play:** "build lookalikes for acme" starts the play; when it waits on you, Claude asks the questions with the recommended default and records your answers in your words.
+- **What's next:** "what's next for acme?" runs `gw client status acme` and `gw status acme`, and quotes the `next:` line gw printed. When that step is yours (an answer, a gate, a Clay sign-in), Claude says so and doesn't take it for you.
+- **After a call:** paste the notes. Each ask becomes `gw idea` in the client's words, and each decision becomes a `gw client decide` line. To do this as one reviewed step, see the `after-call` skill in [Driving Greenware from Claude Code](/cookbook/claude-code-skills#add-your-own-skill-on-top-of-gw).
+- **Best plays across clients:** "which blueprints do we have?" runs `gw blueprints`, and "how has lookalikes done?" runs `gw blueprint show lookalikes`. "Make acme's lookalikes play a blueprint" shows you the scrubbed draft from `gw blueprint promote <client>/<play>`. You save it yourself with `--accept` in your own terminal, because an agent never saves a blueprint draft. The team practice is in the [agency playbook](/guides/agency-playbook).
 - **A stuck play:** "why did acme/inbound-01 stop?" quotes the status message and the next step, explains it from the logs, and asks before it retries, runs or stops anything.
 - **Gates:** `/greenware-gates` summarizes what you're approving: at Gate A the graph, the audience plan, function reuse, standards, every requirement that's a guess or blocked, each contract assertion and the cost; at Gate B each assertion's verdict, every unverified or failed one, and the exact snapshot that would publish. It approves only on your explicit go-ahead in that conversation, and rulings go in as your words.
 
