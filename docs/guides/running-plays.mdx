@@ -5,7 +5,50 @@ sidebar:
   icon: play
 ---
 
-For a workflow play, you start it, answer what only you can answer, approve the plan and the tested draft, and step in only when it stops for you. Every command takes the play as `<client>/<play>`.
+For a workflow play, you start it, answer what only you can answer, approve the plan and the tested draft, and step in only when it stops for you. Every command takes the play as `<client>/<play>`. Everything here works from plain `gw` in a terminal or a script; you never need Herdr or Claude Code open. For scripts, cron and CI, see [Script it](#script-it-json-and-exit-codes) and [Headless in cron and CI](/cookbook/headless-cron-and-ci).
+
+:::tip[Following along on the twin]
+This page assumes an onboarded client. To try every command here without a Clay account, make a twin factory first, exactly as in [Install](/install#step-by-step-in-twin-mode):
+
+```bash
+export GW_TWIN_WORKSPACE=seeded     # without it the twin starts empty and Gate A refuses the sample plan
+gw init ~/twin-factory --runner scripted --clay twin
+gw client add acme --domain acme.com --workspace-id ws_demo
+```
+
+The scripted runner replays fixed files instead of running agents, so its spec ignores what you type in answers (`gw show` flags that), Clarify never asks a follow-up round, and once you set a client standard its Plan can't map it and stops `manual`. Use `runner: headless` to see real agents.
+:::
+
+## Where is my play, and what does it need?
+
+Two commands answer this for any play, at any point:
+
+```bash
+gw status                      # every play: stage, status, and what it waits on
+gw show acme/lookalikes-01     # one play in full, ending with the next step
+```
+
+`gw show` always ends with a `next:` line: why the play stopped and the command that moves it. When the command is yours to run (an answer, a gate decision, a ruling), it says so; when nothing needs you, it says what to wait for:
+
+```txt
+acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, then approve or reject · …
+…
+next: Gate A is the user's decision: show them spec.md, contract.json, plan.md, … → gw approve acme/lookalikes-01 --gate A --waive-gold "<the user's reason>" · or gw reject acme/lookalikes-01 --gate A --comment "<their words>" …
+```
+
+Read the status (the word after the stage) to know whose turn it is:
+
+| Status | Whose turn | What to run |
+| --- | --- | --- |
+| `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`) |
+| `running` | Greenware's | `gw wait <client>/<play>`; if `gw show` says the run was **interrupted**, `gw retry <client>/<play>` |
+| `waiting_human` | Yours: questions, or a list Plan needs | `gw questions <client>/<play>`, then `gw answer` |
+| `gate` | Yours: Gate A or Gate B | review what `gw show` lists, then `gw approve` or `gw reject` |
+| `manual` or `blocked` | Yours: something failed | `gw logs <client>/<play> --errors`, fix the cause, then the command on `next:` (see [When a play stops for you](#when-a-play-stops-for-you)) |
+| `stopped` | Yours: a person stopped it | `gw retry <client>/<play>` resumes it |
+| `done` | Nobody's | read `deliverables/` |
+
+For a script, the same answer is in JSON: `gw status --json` gives every play's `status` and `next` (`{action, command, needsHuman, reason}`), and `gw show <client>/<play> --json` gives one play's. `needsHuman: true` means only a person can take that step.
 
 ## Start a play
 
@@ -17,9 +60,14 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id loo
 
 ```txt
 Created acme/lookalikes-01
-acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you
-next: 2 questions are waiting for you → gw questions acme/lookalikes-01
+  · Write {"file_path":"breakdown.md"}
+  · Write {"file_path":"breakdown.json"}
+  · Write {"file_path":"questions.json"}
+acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you (Clarify round 1 of 2)
+next: the user answers these; record their words with gw answer acme/lookalikes-01 Qn "…" (- accepts a default they chose) → gw questions acme/lookalikes-01
 ```
+
+The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
 - `--id <play-id>` names the play (otherwise one is made from the idea).
 - `--no-run` creates it without starting it. `gw run` starts every ready play later, or `gw run <client>/<play>` one.
@@ -157,6 +205,8 @@ next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/loo
 gw approve acme/lookalikes-01 --gate B
 ```
 
+On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
+
 Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
@@ -176,8 +226,13 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `waiting_human` at Clarify | `gw questions`, then `gw answer` |
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
+| `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment "<the error, and what to change>"`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |
 | `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (`--fix` sends findings back to Build), or `gw reopen` to replan |
-| `manual` or `blocked` elsewhere | `gw logs`, fix the cause, then `gw retry` |
+| `manual` or `blocked` elsewhere | `gw logs <client>/<play> --errors`, fix the cause, then `gw retry` |
+| `blocked`: "Not logged in · Please run /login" (headless runner) | Claude Code isn't signed in for this user: run `claude`, then `/login`, as the user that runs `gw` (for cron, the cron user), then `gw retry` |
+| `manual`: "failed validation 2 times: `<file>` is missing" | The stage agent didn't write its artifact twice. Read `gw logs <client>/<play> --json` for what it did, then `gw retry`; `--from <stage>` re-runs an earlier stage on purpose |
+| `running`, but `gw show` says the run was **interrupted** | The process running it died (a closed terminal, a reboot, a killed job): `gw retry` recovers it |
+| `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
 
 ### Accept what Verify or Audit stopped on
 
@@ -231,23 +286,50 @@ Takes the play off the active board. A running stage has to finish first, or add
 ## Watch progress
 
 ```bash
-gw status              # the board, every play × stage
-gw status acme         # one client
-gw status --json       # machine-readable
+gw status                          # the board, every play × stage
+gw status acme                     # one client
+gw status --json                   # machine-readable: one item per play, with its next step
+gw status --watch                  # redraw every 2 s (needs a terminal)
 gw show acme/lookalikes-01
 gw logs acme/lookalikes-01 -n 40
-gw board               # full-screen board
+gw logs acme/lookalikes-01 --errors   # only failures
+gw board                           # full-screen board
 ```
 
 `gw logs` prints the last events from `events.jsonl`:
 
 ```txt
-22:22:08 publish   note            {"published":true,"version":1}
-22:22:08 document  stage.started   {"attempt":1,"runner":"scripted"}
-22:22:08 document  agent.tool      {"name":"Write","input":{"file_path":"deliverables"}}
-22:22:08 document  stage.ended     {"outcome":"success","errors":[]}
-22:22:08 document  status.changed  {"from":"running","to":"done"}
+2026-12-01 00:39:49 audit     agent.tool      Write audit.md
+2026-12-01 00:39:49 audit     stage.ended     {"outcome":"success","errors":[]}
+2026-12-01 00:39:49           clay.call       {"args":["workflows","list"],"class":"read","exitCode":0}
+2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
 ```
+
+### Long runs: run in the background and wait
+
+With the headless runner a stage takes minutes and Build → Verify → Audit can take most of an hour. Add `--detach` to any command that moves a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run <client>/<play>`), and it starts the run in the background and returns:
+
+```bash
+gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts" --detach
+gw wait acme/lookalikes-01 --timeout 540     # blocks until the play stops moving
+```
+
+`gw wait` prints where the play landed and the next step. It exits `124` if the timeout passes first: the play is still running, so wait again. The background run's own output is in `.greenware/logs/<client>--<play>.log`. While a play runs, every other command that would drive it exits `4` and names the process; `gw stop <client>/<play> --force --comment "<why>"` stops it.
+
+### Script it: JSON and exit codes
+
+Every read and every command that moves a play takes `--json` and prints one line of JSON on stdout (progress stays on stderr). Commands that move a play exit `3` when it lands `blocked` or `manual` and `0` when it's healthy (moving, at questions or a gate, done); see [exit codes](/reference/cli#exit-codes). The reads (`gw status`, `gw show`, `gw questions`, `gw logs`) exit `0` whatever state the play is in, so branch on the JSON instead:
+
+```bash
+gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command)"'
+```
+
+```txt
+acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "<the user's reason>" …
+acme/tam-01	waiting_human	gw questions acme/tam-01
+```
+
+[Headless in cron and CI](/cookbook/headless-cron-and-ci#your-own-loop) has a complete loop built on this.
 
 ### The board
 
@@ -270,4 +352,8 @@ gw export acme/lookalikes-csv                       # → deliverables/results.c
 gw export acme/lookalikes-csv --status completed    # only completed runs
 ```
 
-A play that writes its results elsewhere (an audience, a CRM) says so and points at `deliverables/README.md`.
+A play that writes its results elsewhere (an audience, a CRM), like the sample `acme/lookalikes-01`, says so, points at `deliverables/README.md` and exits `1`:
+
+```txt
+gw: acme/lookalikes-01's workflow has no "[GREENWARE] result" node to export; it writes its results elsewhere (see deliverables/README.md).
+```

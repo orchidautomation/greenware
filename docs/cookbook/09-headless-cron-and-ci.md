@@ -3,7 +3,7 @@ title: Headless in cron and CI
 description: Queue ideas overnight and find their questions waiting in the morning, answer from anywhere and let a schedule pick it up, post a digest of what needs you, and check your factory repo in CI.
 ---
 
-**Verification:** the scripts were run on the twin (with `GW_RUNNER=scripted`). Real cron, real headless `claude -p` stages and GitHub Actions were not run (details at the bottom).
+**Verification:** the scripts were run on the twin with `GW_RUNNER=scripted`, and on a twin factory with `runner: headless` (real `claude -p` stages). Real cron and GitHub Actions were not run (details at the bottom).
 
 The headless runner runs each stage as `claude -p` under your own Claude Code login, with no terminal UI. That makes Greenware schedulable: nothing in a play needs you until it asks a question or reaches a gate, so a machine can do all the waiting.
 
@@ -65,10 +65,46 @@ What `advance-plays.sh` takes care of:
 
 - **`GW_HOME` is required.** Cron has no working directory to find the factory from.
 - **`PATH`.** Cron's is minimal, so the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
-- **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up.
+- **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up. macOS has no `flock` by default (`brew install flock`); without it the script still runs and relies on the lease.
 - **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual` ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
-- **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and `gw retry <client>/<play>` recovers it. Its status still says `running`, so the digest doesn't list it: look at `gw status` for a `running` play that isn't moving.
+- **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and `gw retry <client>/<play>` recovers it. Its status still says `running`, so the digest doesn't list it, and `advance-plays.sh` doesn't retry it: `gw status --json` marks it `"run":{"state":"stale"}`. [Your own loop](#your-own-loop) below recovers it automatically.
 - **Logs** go to `$GW_HOME/.greenware/logs/`, which the factory's `.gitignore` already covers.
+
+## Your own loop
+
+`advance-plays.sh` covers the common case. When you want more (recover killed runs, act on exit codes, feed another tool), build on `--json` and the [exit codes](/reference/cli#exit-codes). This loop was run on the twin; it recovers interrupted runs, advances every ready play, and lists the steps only a person can take:
+
+```bash
+#!/usr/bin/env bash
+# Drive every play one step, from cron or CI, using only --json and exit codes.
+set -uo pipefail
+: "${GW_HOME:?set GW_HOME}"
+# 1. Recover runs whose process died (a reboot, a killed job): status running, run.state stale.
+for ref in $(gw status --json | jq -r '.[] | select(.run.state == "stale") | .ref'); do
+  gw retry "$ref" --json >/dev/null 2>&1; echo "recovered $ref (exit $?)"
+done
+# 2. Advance every ready play to its next stop.
+gw run --json 2>/dev/null | jq -r '.results[]? | "\(.ref)\t\(.to.stage)\t\(.to.status)"'
+case ${PIPESTATUS[0]} in
+  0) ;;                                   # every play healthy: moving, at questions or a gate, done
+  3) echo "a play is blocked or manual" ;;
+  4) echo "another process is running a play; next slot" ;;
+  *) echo "gw run failed"; exit 1 ;;
+esac
+# 3. What needs a person: the next step only a person can take.
+gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command)"'
+```
+
+```text
+recovered acme/tam-01 (exit 3)
+acme/probe	stopped	gw retry acme/probe
+acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "<the user's reason>" --ack-live <workflow id, only if the user keeps it live>
+acme/champ-01	waiting_human	gw questions acme/champ-01
+```
+
+- `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in, so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (the recovered play above went on to stop `manual`), and `4` when another process holds it.
+- To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest
 
@@ -83,7 +119,7 @@ Greenware: 7 play(s) waiting on you
 …
 ```
 
-It reads `gw status --json` (one compact item per play: `ref`, `client`, `id`, `stage`, `status`, `statusMessage`, `updatedAt`, `credits`, `next`), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
+It reads `gw status --json` (one compact item per play: `ref`, `client`, `id`, `stage`, `status`, `statusMessage`, `updatedAt`, `waitingSince`, `credits`, `next`, and `run` while a process holds the play or a dead one did), keeps the statuses that need a person (`waiting_human`, `gate`, `manual`, `blocked`), and sorts them oldest first by `updatedAt`. With `SLACK_WEBHOOK_URL` set to your own incoming webhook, it posts the same text there. It sends play ids, stages and status messages, never artifacts or client data. Read the status messages before you point it at a channel others can see: they name clients.
 
 ## What the machine needs
 
@@ -114,7 +150,9 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 |---|---|---|
 | Cron ran but nothing moved | No play was `ready`: everything was waiting on you | Check the digest; that's the expected state most of the time |
 | `No factory yet` in the cron log | `GW_HOME` unset or wrong | Set it in the crontab line |
-| `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script |
+| `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script, or set `GW_CLAUDE_BIN` to its full path |
+| A play `blocked` at its first stage: `Not logged in · Please run /login` | Claude Code isn't signed in for the user cron runs as (or `HOME` points elsewhere) | Run `claude` as that user and `/login`, then `gw retry <client>/<play>` |
+| `date: invalid argument 's' for -I` at the top of the log | An older `advance-plays.sh` on macOS (`date -Is` is GNU-only) | Update the script from `examples/automation/`; the run itself was unaffected |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
 | A play says `running` but nothing is running | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
@@ -126,4 +164,6 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 
 **Run on the twin** (isolated factory, `gw` on `PATH` through a shim to this checkout): `queue-ideas.sh examples/ideas/ideas.txt` queued 7 plays and named the 2 for an unpinned client; `GW_RUNNER=scripted advance-plays.sh` ran every ready play to Clarify and logged the waiting list to `.greenware/logs/`; `inbox-digest.sh` printed the digest above; `gw answer … --defaults --no-run` left the play `ready` and the next `advance-plays.sh` took it to Gate A; `gw approve --gate A --no-run` then `advance-plays.sh` took it to Gate B. The CI file's two check steps were run locally as shell: the factory-files step passed on a copy of the factory without `.greenware/`, and the twin smoke step ended with `jq -e` reporting `true`. A copy without the secret refused `gw show` with the signature-mismatch error, and a broken `runner:` value made `gw status` exit 1.
 
-**Not run:** real cron, headless `claude -p` stages, a Slack post, the installer inside GitHub Actions.
+**Run on the twin, v0.12.0** (scratch `HOME` and factory, `gw` from a checkout): the loop above, including recovering a play whose background run was killed with `kill -9`; `advance-plays.sh` and `inbox-digest.sh` on macOS (which surfaced the `date -Is` and `flock` notes); a factory with `runner: headless`, where the first stage blocked with `Not logged in · Please run /login` under a `HOME` with no Claude Code login and ran through Decompose and Clarify once Claude Code was signed in, followed by `gw retry`, `gw answer --defaults --detach` and `gw wait` (exit `124` while running).
+
+**Not run:** real cron, a Slack post, the installer inside GitHub Actions.
