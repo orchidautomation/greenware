@@ -89,8 +89,13 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   expect(check("| source | `audseg_real1` | existing | 40 |")).toEqual([]);
   expect(check("| suppression | `audseg_real1` | existing | 900 |")).toContain('plan.md "## Audiences" has no source audience (what the workflow runs on)');
   expect(check("| source | `audseg_ghost9` | existing | 40 |")[0]).toContain("audseg_ghost9, which isn't in the workspace");
-  expect(check("| source | lookalike companies | net-new | 200 |")[0]).toContain("needs a reason");
-  expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")).toEqual([]);
+  // The reason is a stated field, checked for presence; the error shows the exact form expected.
+  expect(check("| source | lookalike companies | net-new | 200 |")[0]).toContain('written in its Origin cell as "net-new — why not CRM: <reason>"');
+  expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")[0]).toContain("needs a stated reason");
+  expect(check("| source | lookalike companies | net-new — why not CRM: | 200 |")[0]).toContain("needs a stated reason");
+  expect(check("| source | lookalike companies | net-new — why not CRM: they're net-new logos | 200 |")).toEqual([]);
+  // ORCHID-252 #3: a Search-sourced net-new row with a real reason passes.
+  expect(check("| source | Find leads: US enterprise 5k+ (financial services first) | net-new — why not CRM: the CRM holds no accounts above 5k | 15 |")).toEqual([]);
   expect(check("| driver | `audseg_real1` | existing | 1 |")).toContainEqual(expect.stringContaining('role "driver" must be one of'));
   // A plan without Audiences can't use one at all (the data-plan rules apply, test/no-audiences.test.ts); the
   // empty list it couldn't read is never used to call an id missing.
@@ -123,7 +128,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
     audiences: [{ entityType: "companies", name: "[GREENWARE] x: y", description: "qualified records", query: "count from companies", filter: { type: "GroupOp", combinationMode: "And", items: [] } }],
   }));
   expect(check(newAudience)).toEqual([]);
-  expect(check("| source | lookalikes | Net-new (Clay Search) | 200 |")[0]).toContain("needs a reason");
+  expect(check("| source | lookalikes | Net-new (Clay Search) | 200 |")[0]).toContain("needs a stated reason");
   expect(check("| source | `audseg_real1` | saved in Research | 40 |")[0]).toContain("must start with existing, new, net-new");
   // An escaped pipe stays inside its cell.
   expect(check("| source | `audseg_real1` | existing | 40 |\n| suppression | Discovery \\| Watchlist `audseg_real1` | existing | 17 |")).toEqual([]);

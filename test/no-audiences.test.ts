@@ -7,7 +7,7 @@ import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
-import { validateStage } from "../src/core/validate.ts";
+import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -159,4 +159,80 @@ test("gw export writes the result node's runs to deliverables/results.csv throug
   writeFileSync(join(dir, "build.json"), JSON.stringify({ workflowId: "wf_9", workflowName: "x", triggerIds: ["trg_1"], nodes: [{ id: "n1", name: "Write to Audiences", nodeType: "tool" }] }));
   expect(() => exportResults(t.f, ref)).toThrow('no "[GREENWARE] result" node');
   expect(existsSync(join(dir, "deliverables"))).toBe(true);
+});
+
+// ORCHID-252: two real plays stopped at Plan in `manual`. Both first attempts described their data correctly, but
+// neither snapshot said `audiencesAvailable: false`, so the Audiences vocabulary was demanded. Rows below are the
+// real tables: the factory tiered-TAM attempt 1 (from its events.jsonl), the twin lookalikes attempt 2 (its plan.md),
+// and the twin's attempt 1 rebuilt from attempt 2 plus the origin prefixes its errors quoted.
+const TIERED_TAM_DATA = [
+  "| source | Find leads: US enterprise 5k+ (financial services first) | search: Find leads `cpj_criteria` companies, limit 15 | 15 hits |",
+  "| source | Find leads: US mid-market 100–2,000 software | search: same trigger, `dslQuery` swapped, limit 15 | 15 hits |",
+  "| source | Fallback if Find leads isn't enabled | csv: Clay Search export, ≤30 rows | ≤30 |",
+  "| suppression | customers (22 logos + subsidiary aliases) | list: suppression/customers | ~22 entries + aliases |",
+  "| suppression | partners-investors (Wipro + 8 investors) | list: suppression/partners-investors | 9 entries |",
+  "| suppression | competitors (13 domains + Microsoft/AWS/Google families) | list: suppression/competitors | ~13 + ~15 aliases |",
+  "| suppression | factory (factory.com, factory.ai) | list: suppression/factory | 2 |",
+  "| output | [GREENWARE] result | export: deliverables/results.csv | ~30 account rows (~25 included) + ≤3 contact rows per T1 |",
+].join("\n");
+const TIERED_TAM_RELABELLED = TIERED_TAM_DATA.replace(/\| (search|csv|list|export): /g, "| net-new: ");
+const LOOKALIKES_RELABELLED = [
+  "| source | Weekly batch payload: closed-won seeds (last 45 days, Stage = Closed Won) | net-new: no verifiable saved cut (R1); delivered as webhook `payload.seeds` (Salesforce Opportunity export: Account Name, domain, CloseDate, Amount, Account.OwnerId) | unknown; capped at 5 seeds/run |",
+  "| suppression | Actively owned accounts, Type = Customer, accounts with open opps | net-new: not a saved cut; delivered as webhook `payload.owned_accounts` (Salesforce Account export: domain, LinkedIn company id, reason) | unknown |",
+  "| suppression | Partners, competitors, DNC | net-new: not in CRM; static list a person maintains, delivered as webhook `payload.partners_competitors_dnc` | unknown |",
+  "| suppression | Previously surfaced candidates | net-new: not in CRM (candidates are net-new accounts); delivered as webhook `payload.surfaced` (cumulative prior `results.csv`: domain, LinkedIn id) | 0 on the first run |",
+  "| suppression | AE denials (180-day block) | net-new: not in CRM; delivered as webhook `payload.denials` (domain, LinkedIn id, denied_date) | 0 on the first run |",
+  "| output | [GREENWARE] result | net-new: run export, not an Audiences write; `Run export` node → `deliverables/results.csv` | ≤ 30 candidate rows/run |",
+].join("\n");
+const LOOKALIKES_DATA = LOOKALIKES_RELABELLED.replace(/net-new: [^|]*?delivered as webhook (`payload\.\w+`)/g, "webhook: $1").replace(
+  /net-new: run export[^|]*/,
+  "export: deliverables/results.csv ",
+);
+
+/** A play folder with no workspace.json (never researched), or one listing no saved segment. */
+function snapshotFolder(snapshot: object | null) {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  const client = join(dir, ".greenware", "context", "client");
+  mkdirSync(client, { recursive: true });
+  if (snapshot) writeFileSync(join(client, "workspace.json"), JSON.stringify(snapshot));
+  return dir;
+}
+
+test("ORCHID-252: with no saved segment or no snapshot, a webhook/CSV/search data table passes Plan", () => {
+  expect(LOOKALIKES_DATA).toContain("| webhook: `payload.seeds` (Salesforce Opportunity export");
+  expect(LOOKALIKES_DATA).toContain("| export: deliverables/results.csv |");
+  // The real factory's old snapshot: a free-text plan_upgrade_required note, no audiencesAvailable flag, no segments.
+  const oldNote = { audiences: {}, fields: {}, note: "Audiences not readable on this Clay plan (plan_upgrade_required)." };
+  for (const snapshot of [null, oldNote, { audiences: { companies: [] }, audiencesAvailable: true }]) {
+    expect(plan(snapshotFolder(snapshot), LOOKALIKES_DATA)).toEqual([]);
+    const dir = snapshotFolder(snapshot);
+    expect(plan(dir, TIERED_TAM_DATA)).toEqual([]);
+    expect(planDescribesData(dir)).toBe(true);
+  }
+  // A workspace with a saved segment keeps the Audiences vocabulary (the existing test above), and the data form is
+  // all-or-nothing: one Audiences row in a data table is reported with the alternative spelled out.
+  // A table of only `table:` sources is valid on either plan, so it doesn't switch the vocabulary.
+  const tablesOnly = snapshotFolder(null);
+  plan(tablesOnly, "| source | Accounts | table: t_abc123 | 10 |");
+  expect(planDescribesData(tablesOnly)).toBe(false);
+  const mixed = plan(snapshotFolder(null), [LOOKALIKES_DATA, "| suppression | lookalike accounts | net-new — why not CRM: Search | 5 |"].join("\n"));
+  expect(mixed).toContainEqual(expect.stringContaining("the table may instead describe the play's data, with every row's origin starting csv, webhook"));
+});
+
+test("ORCHID-252: the relabelled retries get the exact net-new form, not a keyword guess", () => {
+  for (const rows of [LOOKALIKES_RELABELLED, TIERED_TAM_RELABELLED]) {
+    const errs = plan(snapshotFolder(null), rows);
+    expect(errs.length).toBeGreaterThan(0);
+    for (const e of errs) expect(e).toContain('"net-new — why not CRM: <reason>"');
+    for (const e of errs) expect(e).toContain("the table may instead describe the play's data");
+  }
+});
+
+test("ORCHID-252: a data table's suppression may be delivered with the records; anything else still names its forms", () => {
+  const dir = playFolder(false);
+  const src = "| source | Seeds | webhook: `payload.seeds` | 5 |";
+  const out = "| output | [GREENWARE] result | export: deliverables/results.csv | 30 |";
+  expect(plan(dir, [src, "| suppression | Denials | webhook: `payload.denials` | 0 |", "| suppression | DNC | csv: dnc.csv | 40 |", out].join("\n"))).toEqual([]);
+  expect(plan(dir, [src, "| suppression | Denials | search: x | 0 |", out].join("\n"))[0]).toContain("or delivered with the records (origin webhook or csv)");
 });
