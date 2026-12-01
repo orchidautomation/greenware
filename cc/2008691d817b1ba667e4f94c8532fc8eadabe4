@@ -1,0 +1,11 @@
+test/start.test.ts
+  ai_agent 160
+src/cli/start.ts
+  ai_agent 62,64-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cc2008691d817b1ba667e4f94c8532fc8eadabe4",
+  "prompts": {}
+}
