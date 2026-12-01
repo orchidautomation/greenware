@@ -223,7 +223,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
       }
       // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
       const creditWarning = gateCreditWarning(f, play, gate);
-      if (creditWarning) console.log(bold(creditWarning));
+      if (creditWarning) say(creditWarning, bold);
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
