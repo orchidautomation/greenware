@@ -1,0 +1,58 @@
+docs/cookbook/11-claude-code-skills.md
+  s_43327473963ac2::t_1fec86dce278ce 30
+claude-plugin/skills/greenware-inbox/SKILL.md
+  s_43327473963ac2::t_e3bb5f7ef30fdc 3-4,7,11-23
+test/twin-post-publish.ts
+  s_43327473963ac2::t_d411f9b45dd406 1
+  s_43327473963ac2::t_33ca4f9bcdb725 2-5,7-26,30-101
+  s_43327473963ac2::t_7baca280d9a8a8 6,27-29
+src/core/check.ts
+  s_43327473963ac2::t_f05fe0f41e0c12 201
+  s_43327473963ac2::t_be4054a51749fd 137-161
+  s_43327473963ac2::t_4dbad4aa376273 1-16,18-23,25-124,164-175,177-200,202-204,207-265
+  s_43327473963ac2::t_578bc06fbb8c93 125-136,162-163
+  s_43327473963ac2::t_b7e9927c4a3a93 206
+  s_43327473963ac2::t_12fa83b74f8a49 17
+  s_43327473963ac2::t_fe6e77849ea3be 24,176,205
+src/core/inbox.ts
+  s_43327473963ac2::t_c94338961fd77f 12-13,15,39-47,72-105
+src/herdr/interactive.ts
+  s_43327473963ac2::t_8aa7e2c29987c2 20-21,62-66,68,70-74,78-91
+docs/reference/cli.mdx
+  s_43327473963ac2::t_f31c0c8c33739d 358,361-391
+src/cli/args.ts
+  s_43327473963ac2::t_730718fa83c574 91-92
+src/cli/main.ts
+  s_43327473963ac2::t_f05fe0f41e0c12 803,819-820,842-843
+  s_43327473963ac2::t_730718fa83c574 64,66-78,763-764,768-788,790-793,795,804-807,810-811,814-818,823-841,844-851
+  s_43327473963ac2::t_2c9ac37181d2ec 789
+src/cli/inbox-view.ts
+  s_43327473963ac2::t_979ae9f4df9a74 30-31
+  s_43327473963ac2::t_2c9ac37181d2ec 4,32,34-36
+  s_43327473963ac2::t_ee35168dfc4406 1-3,5-29,33,37-52
+src/core/inbox-acks.ts
+  s_43327473963ac2::t_1d86f228babb86 1-72
+docs/guides/claude-code.mdx
+  s_43327473963ac2::t_e3bb5f7ef30fdc 30
+test/check.test.ts
+  s_43327473963ac2::t_91dec0fdeb1d64 1,3-6,8-13,15-41,43-111,115-117,119,138-208,210-232
+  s_43327473963ac2::t_d411f9b45dd406 2,14,42,209
+  s_43327473963ac2::t_1baa95c08690ac 233-295
+  s_43327473963ac2::t_989ffabb5eea4f 7,112-114,118,120-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e5fe153839796b0d2f36de70146826283e1c04a4",
+  "prompts": {},
+  "sessions": {
+    "s_43327473963ac2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8c329ff-5a19-4570-94cb-dbcd87bfcf78",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
