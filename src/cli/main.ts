@@ -280,9 +280,12 @@ a live Claude Code pane)
       open (or re-open) a play's tab
   gw herdr focus <client>/<play>
       bring a play's tab to the front (what Ctrl-click on a gw:// link runs)
-  gw herdr inbox|gates|idea|client
-      the popups behind the plugin's actions
-      (terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr inbox|gates|idea [<client>|<client>/<play>]
+      the popups behind the plugin's keys, for one play or client
+      (none named: where the key was pressed, else every play;
+      terminal only; elsewhere use gw answer, gw approve, gw idea)
+  gw herdr client
+      the onboard-a-client popup (terminal only)
   gw herdr view
       internal: the plugin's startup hook
       (installs the Factory view, reopens play tabs)

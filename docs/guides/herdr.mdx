@@ -102,16 +102,38 @@ To add them by hand, copy [`examples/herdr/chrome.toml`](https://github.com/orch
 
 ## Keys and actions
 
-| Key | Action |
-| --- | --- |
-| `prefix+i` | New idea (popup): pick the client (skipped when there's only one), type the raw ask, and its tab opens |
-| `prefix+u` | Answer questions (inbox popup): each play's reading of your idea, then each open question. Enter accepts the default, `s` skips |
-| `prefix+y` | Review gates (popup): each play at Gate A or B with its cost, what approving creates and any warning, then `a`pprove, `r`eject or `s`kip |
-| `prefix+m` | Board, in its own tab, refreshing every 2 seconds |
+Greenware's keys act on where you press them: in a play's tab they're about that play, in a client's workspace (`gw:acme`) about that client, and anywhere else (another project's workspace, a plain tab) about the whole factory.
 
-Approving in the gates popup asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
+| Key | In a play's tab | In a client's workspace | Anywhere else |
+| --- | --- | --- | --- |
+| `prefix+u` answer questions (inbox popup) | What this play needs, then its reading of your idea and its open questions | The same for that client's plays | Every play |
+| `prefix+y` review gates (popup) | This play's gate review, opened directly. Not at a gate: it says what the play needs instead, with the command | That client's plays at a gate | Every play at a gate |
+| `prefix+i` new idea (popup) | A new idea for this play's client; no client to pick | A new idea for that client | Pick the client (skipped when there's only one) |
+| `prefix+m` board | That client's board (the workspace's first tab) | That client's board | The factory board in its own tab, refreshing every 2 seconds |
 
-The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab; neither has a key. The popups are plain `gw` commands underneath: `gw herdr idea`, `gw herdr inbox`, `gw herdr gates`, `gw herdr client`. `gw answer` and `gw approve` do the same from any terminal.
+In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with its cost, what approving creates and any warning, then asks `[a]pprove · [r]eject · [s]kip`. A key only opens the review: nothing is decided until you type it, and approving asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
+
+For example, `prefix+u` in the tab of `acme/lookalikes`, while it waits in Clarify:
+
+```
+1 thing needs you in acme/lookalikes, worst first
+waiting  acme/lookalikes  Clarify: 2 questions waiting
+  next: gw questions acme/lookalikes
+
+Questions: 1 play is waiting on your answers.
+```
+
+and `prefix+y` in the tab of a play that isn't at a gate:
+
+```
+globex/inbound-routing isn't waiting at a gate.
+waiting  globex/inbound-routing  Clarify: 2 questions waiting
+  next: gw questions globex/inbound-routing
+```
+
+A tab counts as a play's only while Herdr reports it in that client's `gw:<client>` workspace under the play's id, the tab Greenware opened for it. Rename the tab or press a key in a tab Greenware didn't open, and the key covers the client (or the factory) instead.
+
+The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab; neither has a key. The popups are plain `gw` commands underneath, and take the play or client to cover: `gw herdr inbox acme/lookalikes`, `gw herdr gates acme`, `gw herdr idea acme`, `gw herdr client`. `gw answer` and `gw approve` do the same from any terminal.
 
 ### Key conflicts
 

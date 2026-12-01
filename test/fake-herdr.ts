@@ -3,7 +3,8 @@
 // $FAKE_HERDR_SCRIPT (optional JSON) tunes behaviour: {"busyStarts": n, "promptStatus": [..], "startNotReady": bool, "onPrompt": "<shell>",
 //   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running),
 //   "workspaces": {"<id>": "<label>"} (the session's other workspaces; with it, an unknown id is not found),
-//   "tabs": {"<id>": "<label>"} (tabs already open), "gonePanes": ["<pane id>"] (panes that no longer exist)}
+//   "tabs": {"<id>": "<label>"} (tabs already open), "gonePanes": ["<pane id>"] (panes that no longer exist),
+//   "tabList": [{"tab_id", "number", "label"}] (what `tab list` answers, for any workspace)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -43,6 +44,7 @@ else if (a === "workspace" && b === "create") {
   if (script.workspaces && label === undefined) err("workspace_not_found");
   else out({ workspace: { workspace_id: args[2], label: label ?? `gw:${args[2]}` } });
 }
+else if (a === "tab" && b === "list") out({ tabs: (script.tabList ?? []).map((t: Record<string, unknown>) => ({ workspace_id: args[args.indexOf("--workspace") + 1], focused: false, pane_count: 1, agent_status: "unknown", ...t })) });
 else if (a === "tab" && b === "create") {
   const id = `w1:t${next()}`;
   state.tabs = { ...(state.tabs ?? {}), [id]: args[args.indexOf("--label") + 1] };

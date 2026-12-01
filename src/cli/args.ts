@@ -102,9 +102,9 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "herdr open": { positionals: ["<client>/<play>"] },
   "herdr focus": { positionals: ["<client>/<play>"] },
   "herdr open-pane": { positionals: ["<idea|inbox|gates|board|client>"] },
-  "herdr inbox": { positionals: [] },
-  "herdr gates": { positionals: [] },
-  "herdr idea": { positionals: [] },
+  "herdr inbox": { positionals: ["<client>|<client>/<play>"] },
+  "herdr gates": { positionals: ["<client>|<client>/<play>"] },
+  "herdr idea": { positionals: ["<client>|<client>/<play>"] },
   "herdr client": { positionals: [] },
   "herdr doctor": { positionals: [] },
 };

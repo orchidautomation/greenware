@@ -160,6 +160,12 @@ The workspace was created by Greenware 0.13 or earlier, and Greenware reuses a c
 
 Play refs are links (`gw://play/<client>/<play>`) only while color is on: in a terminal with `NO_COLOR` unset. Piped output never has them. Inside Herdr the link opens through the Greenware plugin's link handler, so run `gw herdr setup` if it isn't installed. A terminal that doesn't support OSC 8 links shows the plain ref.
 
+### A Greenware key shows every play, not the one whose tab I'm in
+
+The keys narrow to a play only in the tab Greenware opened for it: Herdr must report it in the client's `gw:<client>` workspace with the play's id as its label. A renamed tab, a tab you opened yourself, or a Herdr too old to hand plugins the focused tab covers the client or the whole factory instead. `gw herdr open <client>/<play>` reopens the play's own tab; `gw herdr inbox <client>/<play>` opens the popup for one play from any terminal.
+
+If a popup starts with "`<client>/<play>` isn't in this factory any more, so this covers every play.", the play was removed (or moved) after its tab opened. Close the tab. "No client `<id>`" means the client named after `gw herdr inbox|gates|idea` doesn't exist: check `gw client list`.
+
 ## Plays
 
 ### A play says `running` but nothing is running

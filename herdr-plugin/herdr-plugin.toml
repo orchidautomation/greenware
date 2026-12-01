@@ -11,6 +11,11 @@ command = ["sh", "-c", "cd .. && bun install --frozen-lockfile"]
 
 # Every command goes through bin/gw-plugin, which finds the Greenware CLI next to this plugin
 # and the factory recorded by `gw herdr setup` (HERDR_PLUGIN_CONFIG_DIR/factory-root).
+#
+# The keyed actions (idea, inbox, gates, board) act on where they were pressed. `open-pane` reads the focused
+# workspace and tab from HERDR_PLUGIN_CONTEXT_JSON and hands the popup its scope (GW_HERDR_SCOPE=<client> or
+# <client>/<play>, via `herdr plugin pane open --env`): a play's tab is that play, a gw:<client> workspace that
+# client, anything else the whole factory. Opening a popup never decides a gate.
 
 [[startup]]
 command = ["sh", "bin/gw-plugin", "herdr", "view"]
