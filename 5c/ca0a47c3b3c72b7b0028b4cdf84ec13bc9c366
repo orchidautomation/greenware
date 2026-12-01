@@ -1,0 +1,56 @@
+test/format.test.ts
+  s_2395d9561a77c8::t_ac7939ac71bd15 2,27-40
+test/cli.test.ts
+  s_2395d9561a77c8::t_9158bcde184631 286
+  s_2395d9561a77c8::t_7686350be67c85 61,243,279,563
+test/gate-review.test.ts
+  s_2395d9561a77c8::t_501506fff94dc1 30-32,66,73,91,108,118,140,197
+test/board-views.test.ts
+  s_2395d9561a77c8::t_ab9f50abea4b88 1-53,55-64,66-69,71-77,79-85,87-105,107-119
+  s_2395d9561a77c8::t_df37051ac635df 54
+  s_2395d9561a77c8::t_3f5d37c07f6c66 65,78,106
+  s_2395d9561a77c8::t_9c43f0c85eaf71 70,86
+src/cli/views.ts
+  s_2395d9561a77c8::t_ccca303427f40c 14,19,243-264,266-270,273-351,353-397
+  s_2395d9561a77c8::t_d3702ae490abd6 265,271
+  s_2395d9561a77c8::t_b4bf6db173e85d 352
+  s_2395d9561a77c8::t_58c3700767421b 272
+src/cli/main.ts
+  s_2395d9561a77c8::t_37738bb008105a 29,32,281-282,284,286-304,314,318-320,323-324,326-328,330,332-334,336-337,339-340,346-347,349-354
+  s_2395d9561a77c8::t_4a095a9d9c1d62 889-891,893,896
+  s_2395d9561a77c8::t_269221c7c63c3c 28,672,683-689
+  s_2395d9561a77c8::t_0c413f7f6ef770 728
+  s_2395d9561a77c8::t_7686350be67c85 894-895
+  s_2395d9561a77c8::t_21be508eeebef7 707-708,710,712-714,717-718,721-723,726-727,729-738
+  s_2395d9561a77c8::t_fc2a810c8ab0b7 307,309-312,341-343
+src/cli/board.ts
+  s_2395d9561a77c8::t_844377c690fd5e 1-4,6-7,35-75
+src/herdr/watch.ts
+  s_2395d9561a77c8::t_ad48b12a59c452 101,110,114-118,124
+  s_2395d9561a77c8::t_b4bf6db173e85d 4-6,98-100,162-163,165-166
+  s_2395d9561a77c8::t_af81399220c3fd 94,103-104
+test/cli-run.test.ts
+  s_2395d9561a77c8::t_9158bcde184631 219-222
+  s_2395d9561a77c8::t_7686350be67c85 201,217
+src/cli/format.ts
+  s_2395d9561a77c8::t_3ef5ad95b79530 74-78,81-88
+  s_2395d9561a77c8::t_5b48383b641454 90-116
+test/clarify-rounds.test.ts
+  s_2395d9561a77c8::t_ad48b12a59c452 48-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5cca0a47c3b3c72b7b0028b4cdf84ec13bc9c366",
+  "prompts": {},
+  "sessions": {
+    "s_2395d9561a77c8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2af568ec-8e98-4d81-90ab-2062e97f1832",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
