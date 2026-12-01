@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { blueprintUsage, planDeviation } from "../src/core/blueprint-usage.ts";
 import { blueprintHash, factoryBlueprintsDir, PACKAGE_BLUEPRINTS_DIR } from "../src/core/blueprints.ts";
@@ -157,4 +157,19 @@ test("planDeviation reads the first line of plan.md's ## Blueprint section only"
   expect(planDeviation(dir)).toBe("`lookalikes`, deviates: no competitor exclusion.");
   writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Blueprint\n\n## Audiences\nx\n");
   expect(planDeviation(dir)).toBeNull();
+});
+
+test("seeding a factory copy of a shipped blueprint is not reported as an edit", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+  const play = await advance(t.f, ref, { runner, maxSteps: 1 });
+  expect(play.blueprintVersion?.source).toBe("package");
+  // The agency seeds its own copy: same text, now kept in the factory.
+  const shipped = readFileSync(join(PACKAGE_BLUEPRINTS_DIR, "lookalikes", "blueprint.md"), "utf8");
+  factoryLookalikes(shipped);
+  expect(gw("blueprint", "show", "lookalikes").out).toContain("acme/p1  package@" + play.blueprintVersion!.hash + " (same text, now the factory's copy)");
+
+  // Editing the factory copy is an edit.
+  factoryLookalikes(`${shipped}\nCap at 25 per seed.\n`);
+  expect(gw("blueprint", "show", "lookalikes").out).toContain("package@" + play.blueprintVersion!.hash + " (since edited)");
 });

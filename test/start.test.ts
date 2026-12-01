@@ -141,11 +141,54 @@ test("gw start: without the Clay CLI it offers to install it", async () => {
   expect(installed).toBe(1);
 });
 
+test("gw start: in a twin factory it skips the Clay CLI offer and researches without Claude Code on the scripted runner", async () => {
+  const base = tmp();
+  const f = initFactory(join(base, "factory"), { runner: "scripted", clay: "twin" });
+  rememberFactory(f.root);
+  let researched = 0;
+  const log: string[] = [];
+  const asker = answers(["initech.com", "", "", "", ""]); // domain, id, sign in, research, then stop
+  await runStart({
+    asker,
+    log: (l) => log.push(l),
+    hasClaude: () => false,
+    hasClay: () => false,
+    hasHerdr: () => false,
+    installClay: () => {
+      throw new Error("a twin factory must not install the Clay CLI");
+    },
+    research: (ff, id) => {
+      researched++;
+      return fakeResearch(ff, id);
+    },
+  });
+  expect(asker.asked.some((q) => q.includes("Install it now"))).toBe(false);
+  expect(log.join("\n")).toContain("not needed: this factory runs on the Clay twin");
+  expect(log.join("\n")).toContain("not needed: this factory replays recorded agents");
+  expect(researched).toBe(1);
+  expect(log.join("\n")).not.toContain("install Claude Code, then");
+});
+
+test("gw start: a new factory says it is live and how to try the twin; a blank domain names the next command", async () => {
+  delete process.env.GW_CLAY;
+  const home = tmp();
+  const log: string[] = [];
+  await runStart({ asker: answers(["n", join(home, "f"), ""]), log: (l) => log.push(l), hasClaude: () => true, hasClay: () => true, hasHerdr: () => false });
+  const out = log.join("\n");
+  expect(out).toContain("clay: live");
+  expect(out).toContain("gw init ~/twin-factory --runner scripted --clay twin");
+  expect(log.at(-1)?.trim()).toBe("next: gw client add <id> --domain <company.com>   # or run gw start again");
+});
+
 test("gw demo: a whole play on the twin, in the state folder, ends done", async () => {
   const log: string[] = [];
+  const lines: string[] = [];
   const columns = process.env.COLUMNS;
   process.env.COLUMNS = "80";
-  const r = await runDemo((l) => log.push(...l.split("\n"))).finally(() => {
+  const r = await runDemo((l) => {
+    lines.push(l);
+    log.push(...l.split("\n"));
+  }).finally(() => {
     if (columns === undefined) delete process.env.COLUMNS;
     else process.env.COLUMNS = columns;
   });
@@ -154,6 +197,9 @@ test("gw demo: a whole play on the twin, in the state folder, ends done", async 
   // Every line fits 78 columns (gw start indents it two more), except the folder it names.
   expect(log.filter((l) => l.length > 78 && !l.includes(r.dir))).toEqual([]);
   expect(r.play.status).toBe("done");
+  // gw start indents every line it relays, so the closing line must not carry its own leading newline
+  expect(lines.find((l) => l.includes("Everything the play wrote"))?.startsWith("Everything")).toBe(true);
+  expect(lines.filter((l) => l.startsWith("\n"))).toEqual([]);
   expect(r.dir.startsWith(join(stateDir(), "demo"))).toBe(true);
   expect(existsSync(join(r.dir, "contract.json"))).toBe(true);
 }, 60_000);

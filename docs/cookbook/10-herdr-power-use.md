@@ -3,7 +3,7 @@ title: Herdr power use
 description: Run the factory as a live terminal workspace. Clients as Herdr workspaces, plays as tabs, every stage a Claude Code pane you can watch or steer, a maestro to talk to, and keys for ideas, questions, gates and the board.
 ---
 
-**Verification:** illustrative. `gw herdr doctor` was run against a twin factory; opening tabs and panes was not, to keep the test off a live Herdr session (details at the bottom).
+**Verification:** walked end to end in an isolated, named Herdr session with a twin factory: setup, keys, a play's tab from idea to Gate A, the inbox and gates popups, and two factories. Not run: real Claude Code stage panes and the phone plugins (details at the bottom).
 
 In Herdr, the factory stops being a list of commands and becomes a place. Every client is a workspace, every play a tab, and every stage a live Claude Code pane. Plays that need you turn up in Herdr's Agents sidebar as **blocked**, with the reason.
 
@@ -11,12 +11,13 @@ In Herdr, the factory stops being a list of commands and becomes a place. Every 
 
 ```bash
 herdr                                 # start Herdr
-cd ~/factory && gw herdr setup        # links the plugin, installs the Factory view, sets runner: herdr
+cd ~/factory && gw herdr setup        # links the plugin, points its popups at this factory, installs the Factory view, sets runner: herdr
+herdr server reload-config            # only if you just added the keys setup printed: a running Herdr reads config.toml at start or reload
 gw doctor --fix                       # trusts the factory folder in Claude Code, so stage panes don't stop at the trust prompt
-gw herdr doctor                       # what Greenware sees: binary, session, socket, plugin, each play's tab and viewer
+gw herdr doctor                       # what Greenware sees: binary, session, which factory the popups open, plugin, each play's tab and viewer
 ```
 
-`gw herdr setup` switches `factory.yaml` to `runner: herdr`. If your Herdr config has no Greenware keys, it prints the snippet to add. The installer adds the keys when Herdr was installed first. The snippet is also in [`examples/herdr/keys.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/keys.toml).
+You need a factory with a client first (`gw start`). `gw herdr setup` switches `factory.yaml` to `runner: herdr`. If your Herdr config has no Greenware keys, it prints the snippet to add; if one is taken, it names what holds it. The installer adds the keys when Herdr was installed first. The snippet is also in [`examples/herdr/keys.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/keys.toml). Key conflicts, folder trust and running two factories are in [the Herdr guide](/guides/herdr).
 
 ## The layout
 
@@ -39,7 +40,7 @@ The viewer is the play's driver. Close it and the play stops advancing. `gw herd
 | `prefix+y` | Greenware: review gates | The gates popup: what's waiting at A and B, with the plan or verification summary |
 | `prefix+m` | Greenware: board | The board in a tab, refreshing every 2 seconds |
 
-Gates sit on `y` because `prefix+g` is Herdr's goto. Onboarding a client from its domain is a plugin action too (**Greenware: onboard a client from its domain**). It has no key by default.
+Gates sit on `y` because `prefix+g` is Herdr's goto, and the inbox on `u` because `prefix+a` is herdr-projects' popup. The gates popup shows the same cost and credit-ceiling warning as the board before you approve, and asks for gold data (or a reason to waive it) when a holdout check needs it. Onboarding a client from its domain is a plugin action too (**Greenware: onboard a client from its domain**). It has no key by default.
 
 ## Working with the maestro
 
@@ -91,10 +92,13 @@ Herdr by day, headless by night: `GW_RUNNER=headless` overrides `runner:` for on
 | `gw idea` says Herdr isn't running | runner is herdr and no Herdr server | Start `herdr`; the play waits in its own tab |
 | A play stopped moving after you closed panes | You closed its viewer, the driver | `gw herdr open <play>` |
 | `plugin: not linked (run gw herdr setup)` in `gw herdr doctor` | The plugin isn't linked to this factory | `gw herdr setup` from the factory folder |
-| Keys do nothing | No keys in your Herdr config | Add `examples/herdr/keys.toml` |
+| Keys do nothing | No keys in your Herdr config, or Herdr hasn't reloaded it | Add `examples/herdr/keys.toml`, then `herdr server reload-config` |
+| One Greenware key does nothing | Another binding holds that key, and Herdr keeps the first | `gw herdr setup` names it; give the Greenware binding a free key, then `herdr server reload-config` |
+| The inbox or gates popup says nothing is waiting while a tab shows questions or a gate | The popups open another factory: the last one `gw herdr setup` ran in | `gw herdr doctor` shows which; `gw herdr setup` in the factory you want |
+| `gw doctor --fix` says Claude Code hasn't run yet | No `~/.claude.json` to record trust in | Run `claude` once, then `gw doctor --fix` |
 
 ## Verification
 
-**Illustrative.** `gw herdr doctor` was run read-only against a twin factory: it reported the binary, the session, a running server, the socket, `plugin: linked`, and each play with `tab=- viewer=gone` (no tabs opened). `gw herdr setup`, `gw herdr open` and the popups were not run: they would create workspaces and tabs, and change the plugin's factory, in a live Herdr session. The layout, keys, maestro permissions and settings come from `src/herdr/` (`commands.ts`, `layout.ts`, `maestro.ts`), `herdr-plugin/herdr-plugin.toml` and the factory schema.
+**Walked** on 2026-11-30 (ORCHID-262), Greenware 0.12.0 and Herdr 0.9.1, in a scratch HOME with isolated named Herdr sessions, a twin factory (`GW_CLAY=twin`) and the scripted runner in the viewer. `gw herdr setup` linked the plugin, recorded the factory, installed the Factory view and printed the keys; a deliberate `prefix+m` conflict was named by setup, `herdr config check` and `gw doctor`, and cleared after a rebind and `herdr server reload-config`. `gw idea` opened `gw:acme` with the client board tab and the play's tab (viewer and maestro); the play showed **blocked** in the Agents sidebar with its questions. The inbox popup answered them with defaults, the viewer drove the play to Gate A, and the gates popup showed the review and asked for gold data on approve. A second factory's `gw herdr setup` moved the popups to it (they then reported nothing waiting while the first factory's play sat at Gate A); a second session started with `GW_HOME` opened the second factory while the first session kept the recorded one. Popups were run through the plugin's launcher in a terminal, as a key press runs them.
 
-**Not run:** any Herdr tab, pane or popup, steering a live stage pane, the phone and Telegram plugins.
+**Not run:** real Claude Code stage panes (the scripted runner wrote the artifacts), the maestro conversation, steering a stage, the idea popup creating a play from inside Herdr, and the phone and Telegram plugins.

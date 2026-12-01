@@ -39,7 +39,8 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   };
   const person = (line: string) => log(dim(`${" ".repeat(11)}→ ${truncate(line, width - 13)}`));
 
-  log(`${bold("Demo:")} one play on a simulated Clay workspace (no account, no cost)\n`);
+  log(`${bold("Demo:")} one play on a simulated Clay workspace (no account, no cost)`);
+  log("");
   log(`${green("✓")} ${"Idea".padEnd(9)}${truncate(IDEA, width - 11)}`);
   const ref = createPlay(f, "acme", IDEA, { id: "lookalikes" });
   let play = await advance(f, ref);
@@ -61,7 +62,9 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   play = await advance(f, ref);
   step(play, play.status === "done" ? "published (sequences never launched) and documented" : `stopped: ${play.statusMessage ?? play.status}`);
   const dir = playDir(f, ref);
-  log("\nEverything the play wrote:");
+  // gw start indents every line it relays, so a blank line is its own line, never a leading "\n".
+  log("");
+  log("Everything the play wrote:");
   log(`  ${dir}`);
   log(dim("  spec.md · contract.json · plan.md · workflow.mmd · verification.md"));
   log(dim("  audit.md · deliverables/"));

@@ -28,6 +28,8 @@ Every command except `gw clay` exits with one of these. `gw clay` keeps the Clay
 
 So `gw run acme/lookalikes-01` exits `0` when the play stops at questions or a gate and `3` when it stops blocked. In a script under `set -e`, write `gw run || true` when a blocked play shouldn't stop the script.
 
+Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`) and from `gw wait`. The reads (`gw status`, `gw show`, `gw questions`, `gw logs`) exit `0` whatever state the play is in, `blocked` included; a script that needs to know branches on their `--json`: `status`, `run.state` (`stale` means interrupted) and `next.needsHuman`.
+
 ## Flags and arguments
 
 - `--flag value` and `--flag=value` are the same (`gw init --clay=twin`).
@@ -390,7 +392,7 @@ How the agent read your idea, and every question with its priority, status, defa
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> "<answer>" [--standing] [--no-run | --detach]
+gw answer <client>/<play> <Qn> "<answer>" [--standing] [--no-run | --detach] [--json]
 gw answer <client>/<play> <Qn> -              # take the default ("default" and "skip" do too)
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading "<what it should be>"
@@ -401,7 +403,7 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach] [--json]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a `--waive-gold`, `--accept-unverified` or `--accept-failed` reason needs words, not one either (see "Reasons need words" below). Any non-empty Gate A comment is written to `feedback/gate-A-rulings-*.md`, which is how a function or routine plan's open decisions reach Build.
@@ -425,7 +427,7 @@ Every flag that records a person's justification goes through one check: a bare 
 ### gw reject
 
 ```bash
-gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
+gw reject <client>/<play> --gate A|B --comment "what to change" [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
 ```
 
 Gate A defaults to Plan. `--to decompose|research|spec|plan` sends it back to that stage, and every stage from there runs again on your feedback: `decompose` when the reading of the idea is wrong (the deliverable and destination are recomputed, and Clarify asks again with your answers kept), `research` when a fact or an answer changed (lines like `Q4: <answer>` in the comment replace the assumed answers they name), `spec` when the spec or contract must change. A segment, function, routine or search goes back to Spec by default, or to `decompose`. A stage that leaves its file as it found it has redone nothing and fails with `<file> was not rewritten`; the run retries once with that error.
@@ -439,7 +441,7 @@ Segment and function plays go back to Spec from Gate A and to Build from Gate B.
 ### gw accept
 
 ```bash
-gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach]
+gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
 ```
 
 Rules on what Verify or Audit stopped on (a play in `manual` at either stage). Without `--fix`, accepts the findings and continues. With `--fix all`, or `--fix` and a comma-separated list of ids (`A3` at Verify, the assertion id; `F1,F2` at Audit, the finding's place in `audit.json`; `gw show` lists them), those findings go back to Build as fixes with your comment as the ruling, and the rest are accepted. A `--fix` round counts against `maxBuildLoops`: with no build loop left, or an id the stage didn't stop on, it is refused and nothing is recorded. So is a plain accept while failures Build could fix remain and no loop is left; the error names `gw retry <play> --from build`. A finding accepted on an earlier snapshot and raised again with the same id and words carries its ruling to the new snapshot. Either way the ruling is recorded in your name and tied to the snapshot it was made on. Gate B shows the rulings about its own snapshot: which findings were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed; rulings about earlier drafts are counted, not shown. Failures the builder can fix still go back to Build with your ruling.
@@ -447,7 +449,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 ### gw reopen
 
 ```bash
-gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach]
+gw reopen <client>/<play> --gate A|B --comment "..." [--approve] [--no-run | --detach] [--json]
 ```
 
 Voids a passed gate from a `blocked` or `manual` play: back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope and retry limits as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`.
@@ -528,7 +530,7 @@ The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget
 Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 
 ```bash
-gw clay --client acme audiences list
+gw clay --client acme audiences list --entity-type companies
 gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
 gw clay --client acme workflows create --help     # help never runs the command, in twin mode too
 ```

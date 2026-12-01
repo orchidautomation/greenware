@@ -1,5 +1,8 @@
 # Greenware's Herdr keys (the same snippet `gw herdr setup` prints). Add to your Herdr config;
 # `herdr --default-config` shows where it lives. The installer adds these when Herdr is installed first.
+# Then run `herdr server reload-config`: a running Herdr reads config.toml only at start or reload.
+# Herdr keeps the first binding of a key and disables the rest. If another binding already holds one of these,
+# change this one's key to a free one (`herdr config check` prints "config: ok" when nothing clashes).
 [[keys.command]]
 key = "prefix+i"
 type = "plugin_action"

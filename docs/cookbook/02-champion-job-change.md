@@ -3,7 +3,7 @@ title: Champion job change, held then released
 description: Follow past champions to their new companies. Ships with a kill switch that defaults OFF, a held list, and a supervised first batch, because about 1 in 20 people pass suppression.
 ---
 
-**Blueprint:** B05 champion and job-change tracking, field-proven variant.
+**Blueprint:** `champion-tracking`, field-proven variant ([blueprint catalog](/reference/blueprints)). No-Audiences variant: a champion CSV on a weekly schedule with a current-employer provider action, or a job-change provider webhook; the held rows are the run export, and a person releases them.
 **Verification:** illustrative. The commands were run on the twin; the questions, plan and contract below come from the blueprint card and field lessons (details at the bottom).
 
 This is the play that taught the factory most of its field lessons (`knowledge/synthesis/05-field-lessons.md`). The naive version works in a demo and fails in production. People keep old roles marked current. Resolvers return an acquired company's account. Shared counters can't hold a budget. And almost nobody survives suppression. The version below designs for all of that from the first plan.
@@ -13,6 +13,16 @@ This is the play that taught the factory most of its field lessons (`knowledge/s
 ```bash
 gw idea acme "when a champion from a paying customer lands at an ICP company, get them to their old AE within a week" --id champions-01
 ```
+
+`gw questions acme/champions-01` shows how Decompose read it. A real Decompose (the headless runner) matched `champion-tracking`:
+
+```text
+makes:    workflow (blueprint champion-tracking)
+does:     When a champion from a paying acme customer starts a new job at an ICP company, hand that person to the AE who owned their old account, with context and a draft, within 7 days of the move being detected.
+starts:   Job change detected on a watched champion record: Clay JobChange signal on a Champions contact segment (daily), or, without Audiences, a weekly-or-faster scheduled run over a champion CSV with a current-employer provider action, or a job-change provider webhook.
+```
+
+On the twin with the scripted runner, the reading says `blueprint lookalikes` instead, because that runner replays the lookalikes recording whatever you type.
 
 ## Client setup this play needs
 
@@ -43,7 +53,16 @@ gw client gold acme champions --audience <champions-audience-id>
 
 ## What Clarify asks, and good answers
 
-With the standards above, Clarify should answer the customer, exclusion and cooldown questions itself and cite the standard. What's left is yours (from the B05 intake list):
+With no standards or decisions set, a real Clarify on the twin workspace asked four questions and answered nine itself from the workspace (the ICP from the Knowledge Hub, the CRM from its app accounts, the `suppression_check` function, the paying-customer field):
+
+```text
+Q1 [P0, open] Who counts as a champion, and where does that list live today? … Does it include a LinkedIn URL per person?
+Q2 [P0, open] How should the old AE get the champion: a Salesforce Task assigned to them, a Slack DM, or enrollment in a sequence sent as that AE?
+Q3 [P0, open] What is the monthly Clay credit cap for this play, and the test budget?
+Q4 [P1, open] If the old AE has left acme or the old account has no owner, who gets the champion?
+```
+
+With the standards and decisions above, Clarify should answer the customer, exclusion, cooldown and handoff questions itself and cite them. What's left is yours (from the blueprint's intake list):
 
 | Question | Good answer |
 |---|---|
@@ -149,6 +168,8 @@ gw idea acme "champions-01: switch ON, add a second trigger on the HELD LIST to 
 
 ## Verification
 
-**Illustrative.** On an isolated twin factory, `gw client standard` (with `--golden`), `gw client decide`, `gw idea … --no-run`, `gw run`, `gw questions` and `gw answer` ran as shown. But the scripted runner replays the closed-won lookalikes recording for any idea, so the questions, graph, cost and contract above come from the B05 card and `05-field-lessons.md`, not from twin output. With standards set, the scripted plan also fails validation because it has no `## Standards` section. That's the check doing its job (see [Golden records](06-golden-records-and-holdouts.md)).
+**Illustrative.** On an isolated twin factory with the scripted runner (v0.12.0), `bash examples/client/standards.sh acme`, `bash examples/client/decisions.sh acme`, `gw idea`, `gw questions` and both `gw answer` lines ran as shown. The scripted runner replays the closed-won lookalikes recording for any idea, and with standards set its plan fails validation because it has no `## Standards` section, so the play stops at `Plan · manual` before Gate A. That's the check doing its job (see [Golden records](06-golden-records-and-holdouts.md)). The graph, cost and contract above come from the `champion-tracking` blueprint and `05-field-lessons.md`, not from twin output.
 
-**Not run:** real stage agents, live Clay (enrichment, approvals, test runs), `gw client gold --audience`, the follow-up release play.
+**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory with no standards, matched `champion-tracking` and asked the four questions quoted above.
+
+**Not run:** Research through Document with real agents, live Clay (enrichment, approvals, test runs), `gw client gold --audience`, the follow-up release play.

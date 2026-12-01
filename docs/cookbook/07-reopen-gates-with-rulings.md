@@ -57,6 +57,8 @@ gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"
 gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
 ```
 
+When the replan doesn't qualify, the play stops at Gate A as usual and the reason is at the **end** of the status line `gw show` prints, after the requirements and warnings: `· your --approve did not apply: <why>`. Read the new plan and decide there.
+
 ```json
 { "gate": "A", "decision": "approved", "by": "<you>",
   "comment": "Approved by ruling (--approve, 2026-11-28T22:30:10.442Z): Plan limit: cap 25 -> 10",
@@ -100,10 +102,10 @@ gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the C
 
 Sometimes the problem shows up late. Verify finds the approved contract was wrong, or the budget runs out. `gw reopen` voids the passed gate with a signed `rejected` record that gives your reason, writes your rulings as feedback, and sends the play back to Plan (Gate A) or Build (Gate B).
 
-On the twin, with `maxCreditsPerPlay: 10`, Verify's test run is refused before it starts, because its estimate could cross the ceiling (`maxCreditsPerPlay` is a hard cap):
+On the twin, with `maxCreditsPerPlay: 10`, Gate A warns that Verify would be refused, and if you approve anyway Verify's test run is refused before it starts, because its estimate could cross the ceiling (`maxCreditsPerPlay` is a hard cap):
 
 ```text
-{"error":{"code":"budget_would_exceed","message":"this call starts 5 runs at about 6 credits each (30 in all), but only 10 of the play's 10 credits are left"}}
+{"error":{"code":"budget_would_exceed","message":"this call starts 3 runs at about 15 credits each (45 in all), but only 10 of the play's 10 credits are left"}}
 ```
 
 Reopen Gate A with your ruling:
@@ -158,8 +160,10 @@ gw client decide acme outreach.handoff "AE rep task with draft attached; never a
 
 ## Verification
 
-**Verified on the twin** (isolated factory). With a `needs-ruling.md` placed in the play folder by hand, `gw show` printed it, `gw approve --gate A` without `--comment` was refused with the message above, and `gw reject --gate A --comment … --approve` replanned and approved in one step (the signed approval's comment is quoted above). With `maxCreditsPerPlay: 10`: `gw approve --gate A`, then `gw reject --gate B --comment …`, then Verify blocked on `budget_exhausted`; `gw reopen --gate A --comment … --approve` replanned, approved and blocked again on the cap; after raising the cap, `gw retry` reached Gate B. Also checked: `gw reopen --gate B --approve` refused, `gw reopen` on a stopped play refused, and `gw stop` then `gw retry` resumed.
+**Verified on the twin** (isolated factory). With a `needs-ruling.md` placed in the play folder by hand, `gw show` printed it and `gw approve --gate A` without `--comment` was refused with the message above (re-checked on v0.12.0). `gw reject --gate A --comment … --approve` replanned and approved in one step on an earlier release (the signed approval's comment is quoted above). On v0.12.0 the scripted runner's replan rewrites `plan.md` from its recording instead of making the one limit change, so the same command replanned and stopped at Gate A with `your --approve did not apply: Outside the ruling's scope: plan.md.` A real planner that makes only the limit change gets the one-step approval.
 
-`gw accept` and `gw accept --fix`: the twin's scripted Audit never stops for a human, so an `audit.json` with two `needs_human` findings was placed by hand and the play set to `manual` at Audit through the engine (the test in `test/cli.test.ts`). `gw show` listed F1 and F2, `gw accept --fix f1 --comment …` sent F1 to Build with the ruling, Build, Verify and Audit ran again on the twin, and the play reached Gate B with "1 finding accepted by a person · 1 fixed on a person's ruling".
+`gw accept` and `gw accept --fix` (an earlier release, not re-run on v0.12.0): the twin's scripted Audit never stops for a human, so an `audit.json` with two `needs_human` findings was placed by hand and the play set to `manual` at Audit through the engine (the test in `test/cli.test.ts`). `gw show` listed F1 and F2, `gw accept --fix f1 --comment …` sent F1 to Build with the ruling, Build, Verify and Audit ran again on the twin, and the play reached Gate B with "1 finding accepted by a person · 1 fixed on a person's ruling".
 
-**Not run:** a real Verify or Audit agent stopping for a human, and a real planner writing `needs-ruling.md` itself.
+Re-checked on v0.12.0: with `maxCreditsPerPlay: 10`, Verify blocked with the message above; `gw reopen --gate A --comment …` replanned to Gate A; approving blocked Verify again; raising the cap and `gw retry` reached Gate B. `gw reopen --gate B --approve` and `gw reopen` on a stopped play were refused as shown, and `gw stop` then `gw retry` put the play back at Gate A.
+
+**Not run:** a real Verify or Audit agent stopping for a human, and a real planner writing `needs-ruling.md` itself or applying a `Plan limit:` ruling.

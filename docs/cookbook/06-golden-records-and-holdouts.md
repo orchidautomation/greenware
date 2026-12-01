@@ -108,12 +108,14 @@ The pattern is the same each time: find a question the play's own output can't a
 
 ### When Verify can't score it
 
-On the twin, the lookalikes contract's backtest (A2) comes back `unverified` because the factory has no closed-won holdout, and Gate B says so: `Gate B: approve publishing … · 1 assertion unverified`. Unverified is not passed. If that assertion is why you're building the play, add the holdout and send it back:
+Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. On the twin, the lookalikes contract's backtest (A2) then comes back `unverified`, and Gate B says so: `Gate B: approve publishing … · 1 assertion unverified · holdout A2 waived at Gate A · --accept-unverified "<reason>" required`. Unverified is not passed, and a bare `gw approve --gate B` is refused. If that assertion is why you're building the play, add the holdout and send it back:
 
 ```bash
 gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
 gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run the A2 backtest"
 ```
+
+With real stage agents, Verify now scores A2. The twin's scripted Verify replays its recording, so there A2 stays `unverified` after the rejection; that's the twin's limit, not the holdout's.
 
 ### When a holdout fails and the loops run out
 
@@ -150,6 +152,6 @@ gw show <client>/<play>                                    # Gate A: plan.md ## 
 
 ## Verification
 
-**Verified on the twin** (isolated factory): `gw client standard … --golden` with two records set `customer.definition v1`; `gw client standards` and `gw client status` showed it and the missing core keys; with that standard set, a new play stopped at `Plan · manual · Plan failed validation 2 times: plan.md is missing the heading "## Standards"`. `gw client gold --csv` imported both sample files with contact fields removed, and the lookalikes play reached Gate B with "1 assertion unverified" when no holdout existed. The other validator messages are quoted from `src/core/standards.ts`.
+**Verified on the twin** (isolated factory): `gw client standard … --golden` with two records set `customer.definition v1`; `gw client standards` and `gw client status` showed it and the missing core keys; with that standard set, a new play stopped at `Plan · manual · Plan failed validation 2 times: plan.md is missing the heading "## Standards"`. `gw client gold --csv` imported both sample files with contact fields removed, and the lookalikes play, approved at Gate A with `--waive-gold` because no holdout existed, reached Gate B with "1 assertion unverified" (v0.12.0). Adding `closed_won` and rejecting Gate B `--to verify` re-ran the scripted Verify, which left A2 unverified as described. The other validator messages are quoted from `src/core/standards.ts`.
 
 **Not run:** `gw client gold --audience` and `gw clay audiences create` (live Audiences), a real planner adding the `## Standards` table, and Verify scoring a real holdout.

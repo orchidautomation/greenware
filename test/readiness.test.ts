@@ -43,6 +43,8 @@ test("gw init's factory .gitignore keeps logins, holdouts, ledgers and the secre
   for (const p of ["clients/*/.clay/", "clients/*/gold/", "clients/*/ledger.jsonl", ".greenware/", "plays/*/*/.greenware/", ".env"]) {
     expect(FACTORY_GITIGNORE).toContain(p);
   }
+  // Its header points at the page that explains it (the README has no Git section).
+  expect(FACTORY_GITIGNORE.split("\n")[0]).toContain("https://docs.greenware.sh/guides/factory-in-git");
 });
 
 test("proposals name absolute paths to merge by hand, and each next step says whether it needs the user", () => {

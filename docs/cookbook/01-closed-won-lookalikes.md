@@ -3,7 +3,7 @@ title: Closed-won lookalikes routed to AEs
 description: Weekly net-new accounts that look like recent wins, scored on ICP, with buyers found and the seed's AE approving before any email lookup. The pass/fail bar is a temporal backtest.
 ---
 
-**Blueprint:** B02 closed-won lookalikes (`blueprints/lookalikes/`).
+**Blueprint:** `lookalikes` ([blueprint catalog](/reference/blueprints)). No-Audiences variant: [A workspace without Audiences](05-no-audiences.md).
 **Verification:** verified on the twin, end to end (details at the bottom).
 
 ## The raw idea
@@ -12,9 +12,10 @@ description: Weekly net-new accounts that look like recent wins, scored on ICP, 
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
 ```
 
-Type it the way the client said it. Decompose turns it into a reading you can correct:
+Type it the way the client said it. `gw idea` stops when Clarify has questions for you. `gw questions acme/lookalikes-01` (or `gw show`) prints how Decompose read the idea, including the blueprint it matched, so you can correct it:
 
 ```text
+makes:    workflow (blueprint lookalikes)
 does:     Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach
 starts:   Weekly schedule over the closed-won-last-45-days segment
 results:  Audiences: pending_ae_review; Rep task to seed AE
@@ -34,19 +35,21 @@ The correction is recorded as an answered P0 question in your words, which Resea
 |---|---|---|
 | `customer.definition` standard | Lookalikes surface your own customers more often than you'd think, especially acquired brands | `gw client standard acme customer.definition --rule "…" --golden "companies:<id>=excluded as customer"` (see [Golden records](06-golden-records-and-holdouts.md)) |
 | `icp.company.default` standard | The hard ICP filters run before anything paid | `examples/client/standards.sh` |
-| A closed-won holdout | The temporal backtest needs labeled wins Verify can see and Build can't | `gw client gold acme closed_won_12m --audience <audience-id>` |
+| A closed-won holdout | The temporal backtest needs labeled wins Verify can see and Build can't | `gw client gold acme closed_won --audience <audience-id>` |
 | `routing.owner` decision | Who gets the review card | `gw client decide acme routing.owner "seed account owner"` |
 
 Save the closed-won cut as a `[GREENWARE]` audience first. It's free and changes no records:
 
 ```bash
 gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
-gw client gold acme closed_won_12m --audience <audience-id>    # → clients/acme/gold/closed_won_12m.jsonl
+gw client gold acme closed_won --audience <audience-id>    # → clients/acme/gold/closed_won.jsonl
 ```
+
+The name matters. The contract names the holdout file it needs (here `gold/closed_won.csv`, which `closed_won.jsonl` satisfies), and Gate A refuses to approve until a file of that name exists. Gate A prints the exact name if yours differs. No CRM audience? `gw client gold acme closed_won --csv <closed-won export>` does the same from a file.
 
 ## What Clarify asks, and good answers
 
-Clarify answers what it can from the client's files and asks you only what blocks the plan. On the twin it asked two and answered two itself:
+Clarify answers what it can from the client's files and asks you only what blocks the plan. On the twin it asked two, answered two itself and assumed one default:
 
 ```text
 Q1 [P0, open] Which hard ICP filters must every lookalike pass (geography, headcount band)?
@@ -57,6 +60,8 @@ Q3 [P0, answered by agent] What marks an opportunity as closed-won?
     answer:  Opportunity stage = Closed Won (client CLAUDE.md, Systems)
 Q4 [P0, answered by agent] Who approves a lookalike?
     answer:  The seed account's owner AE (blueprint default; client has no territory model)
+Q5 [P2, assumed by default] May customer names appear in the outreach copy?
+    default: No customer names in copy
 ```
 
 Good answers are specific enough to become a rule node:
@@ -103,39 +108,46 @@ flowchart LR
 
 A2 is the one that matters. It asks a question you can't fake: if you had run this play three months ago, would it have found the accounts you went on to win? Reject a plan whose only holdout assertion is "the output looks reasonable".
 
+**The gate's warnings.** Read the status line `gw show` prints before you approve. On the twin it carried two:
+
+- `live counts: source audseg_closedwon45d: 3 records (plan expected ~40 seeds)`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
+- `Warning: the plan estimates 320 credits/run and Verify must test at least 3 real rows per assertion (about 960 credits), above this factory's hard ceiling of 500 credits per play`: on a live workspace, Verify would be refused partway. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask for a cheaper design. The twin spends simulated credits (45 here), so it doesn't hit the ceiling.
+
 Approve:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A
 ```
 
-On a twin factory with no holdout data, Gate A refuses this bare approval. Add `--waive-gold "Twin demo has no holdouts"`, or import the holdout first with `gw client gold`.
+With no `closed_won` holdout on file, Gate A refuses: `gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it and say why: `gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"`.
 
 ## What Verify proves
 
 Verify is a separate agent. It never sees the builder's reasoning, and it is the only stage that can read `gold/`. It tests the exact draft snapshot on real-origin rows, checks the graph assertions, and runs the backtest against your holdout. On the twin:
 
 ```text
-Snapshot snap_twin17 verified on 3 real-origin rows.
+Snapshot snap_twin25 verified on 3 real-origin rows.
 | A1 | passed |   | A2 | unverified |   | A3 | passed |   | A4 | passed |
-Cost observed: 15 data credits.
+Cost observed: 45 combined data and action credits.
 ```
 
-A2 came back **unverified** because the twin factory had no closed-won holdout. Gate B shows this ("1 assertion unverified"). With a real holdout, it passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back (`gw reject acme/lookalikes-01 --gate B --comment "add closed_won_12m and run A2"`).
+A2 came back **unverified** because the holdout was waived at Gate A. Gate B shows this (`1 assertion unverified · holdout A2 waived at Gate A · --accept-unverified "<reason>" required`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). On the twin, the scripted Verify replays its recording, so A2 stays unverified even after that. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
 
 ## The commands, in order
 
 ```bash
 gw client standards acme                       # what every plan must map
-gw client gold acme closed_won_12m --audience <audience-id>
+gw client gold acme closed_won --audience <audience-id>   # or --csv <export>
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
-gw questions acme/lookalikes-01
+gw questions acme/lookalikes-01                # the reading, the matched blueprint and the open questions
 gw answer acme/lookalikes-01 Q1 "US + Canada billing country, 50-1000 employees, B2B software"
 gw answer acme/lookalikes-01 --defaults        # the rest take their defaults
 gw show acme/lookalikes-01                     # Gate A: read plan.md, contract.json, workflow.mmd
 gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, stops at Gate B
+                                               # (no holdout: add --waive-gold "<reason>")
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
+                                               # (holdout waived: add --accept-unverified "<reason>")
 gw board                                       # or gw status
 ```
 
@@ -158,6 +170,6 @@ gw board                                       # or gw status
 
 ## Verification
 
-**Verified on the twin.** In an isolated factory (`GREENWARE_STATE_DIR` and `GW_HOME` pointed at temp folders, `GW_TWIN_WORKSPACE=seeded`, `gw init <tmp> --clay twin --runner scripted`, `gw client add acme --workspace-id ws_demo`), this sequence ran in order: `gw idea` → `gw questions` → `gw answer … Q1` → `gw answer … --defaults` (stopped at Gate A) → `gw show` → `gw approve --gate A` (stopped at Gate B, 1 assertion unverified) → `gw approve --gate B` (done) → `gw status`. The reading, questions, graph, cost text, contract and Verify summary above are the twin's output.
+**Verified on the twin.** In an isolated factory (`GREENWARE_STATE_DIR` and `GW_HOME` pointed at temp folders, `GW_TWIN_WORKSPACE=seeded`, `gw init <tmp> --clay twin --runner scripted`, `gw client add acme --workspace-id ws_demo`), this sequence ran in order on v0.12.0: `gw idea` → `gw questions` → `gw answer … Q1` → `gw answer … --defaults` (stopped at Gate A) → `gw show` → `gw approve --gate A` (refused: no `closed_won` holdout) → `gw approve --gate A --waive-gold …` (stopped at Gate B, 1 assertion unverified) → `gw approve --gate B` (refused: A2 waived) → `gw approve --gate B --accept-unverified …` (done) → `gw status`. In a second play, `gw client gold acme closed_won --csv <file>` let a bare `gw approve --gate A` through, and `closed_won_12m` did not. The reading, questions, graph, cost text, gate warnings, contract and Verify summary above are the twin's output.
 
 **Not run:** `gw clay audiences create` and `gw client gold --audience` (they need live Audiences), a real backtest (no holdout on the twin), and real stage agents.

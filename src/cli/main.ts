@@ -599,8 +599,9 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "demo") {
     const { runDemo } = await import("./demo.ts");
     await runDemo();
-    const { nextLine } = await import("./format.ts");
-    console.log(`\n${nextLine("gw start", "set up your own factory and first client")}`);
+    const { dim, nextLine } = await import("./format.ts");
+    console.log(`\n${dim("Try it yourself, one command at a time, still on the twin: https://docs.greenware.sh/install#step-by-step-in-twin-mode")}`);
+    console.log(nextLine("gw start", "set up your own factory and first client"));
     return 0;
   }
   if (cmd === "update" || cmd === "upgrade" || cmd === "version") {
