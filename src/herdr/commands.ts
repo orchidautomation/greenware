@@ -58,6 +58,16 @@ function pluginConfigDir(h: ReturnType<typeof herdrFor>): string {
   return join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "~", ".config"), "herdr", "plugins", "config", PLUGIN_ID);
 }
 
+/** Where `gw herdr setup` records the socket of the Herdr session it set up, next to factory-root. */
+export const SESSION_FILE = "factory-session";
+
+/** The Herdr session (its socket path) the startup hook belongs to, or null when setup recorded none. */
+export function startupSession(h: ReturnType<typeof herdrFor>): string | null {
+  const file = join(pluginConfigDir(h), SESSION_FILE);
+  const v = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  return v || null;
+}
+
 /**
  * Point Herdr at this factory: link the plugin (when Herdr is running), record the factory for plugin
  * actions, install the Factory view, and run stages as live panes. Works with Herdr stopped; the view is
@@ -83,6 +93,15 @@ export async function setupHerdr(f: Factory, o: { chromeHint?: boolean } = {}): 
   const before = existsSync(rootFile) ? readFileSync(rootFile, "utf8").trim() : "";
   writeFileSync(rootFile, f.root);
   out.push(`✓ Herdr's Greenware actions open this factory (${f.root})`);
+  // The plugin's config folder is shared by every Herdr session, so the startup hook would open this factory's
+  // plays in any session (a named test session included). Record the session this setup is for (ORCHID-237).
+  if (running) {
+    try {
+      writeFileSync(join(dir, SESSION_FILE), h.socketPath());
+    } catch {
+      /* no session to record: the startup hook then runs in every session, as before */
+    }
+  }
   if (before && before !== f.root && existsSync(before)) {
     out.push(`! Herdr's popups, keys and startup hook now open this factory instead of ${before}. Plays there keep their open tabs, but the popups no longer list them. To switch back: gw herdr setup in ${before}.`);
   }
@@ -283,6 +302,12 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
     }
     case "view": {
       // Startup hook: runs inside the plugin (source must be plugin:<id>) or from a terminal.
+      const owner = startupSession(h);
+      const here = process.env.HERDR_SOCKET_PATH;
+      if (owner && here && owner !== here) {
+        console.log(`Greenware opens its plays in the Herdr session gw herdr setup set up (${owner}), not this one. To use this session: gw herdr setup.`);
+        return 0;
+      }
       const source = process.env.HERDR_PLUGIN_ID ? `plugin:${process.env.HERDR_PLUGIN_ID}` : "greenware";
       console.log(await setFactoryView(f, source));
       // Herdr just started: bring back every active play's tab (live tabs are left as they are), so opening

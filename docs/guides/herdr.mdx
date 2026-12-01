@@ -31,6 +31,7 @@ cd ~/factory && gw herdr setup
 
 - links the Greenware plugin (when Herdr is running),
 - points the plugin's popups, keys and startup hook at this factory (see [Which factory the popups open](#which-factory-the-popups-open)),
+- records which Herdr session it set up: the startup hook reopens your plays only there, so another session (a named test session, say) never opens this factory's tabs or rewrites their ids,
 - installs two views in Herdr's Agents sidebar: **factory** (every play) and **this client** (the plays in the workspace you're in),
 - sets `runner: herdr` in `factory.yaml`,
 - asks before adding Greenware's sidebar rows and tab-bar counter to Herdr's `config.toml`, and before turning on toasts (see [Herdr's chrome](#herdrs-chrome)),
