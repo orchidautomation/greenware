@@ -72,8 +72,14 @@ export async function setupHerdr(f: Factory): Promise<string[]> {
   }
   const dir = pluginConfigDir(h);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "factory-root"), f.root);
+  const rootFile = join(dir, "factory-root");
+  // One Herdr install records one factory for every session's popups, keys, board and startup hook.
+  const before = existsSync(rootFile) ? readFileSync(rootFile, "utf8").trim() : "";
+  writeFileSync(rootFile, f.root);
   out.push(`✓ Herdr's Greenware actions open this factory (${f.root})`);
+  if (before && before !== f.root && existsSync(before)) {
+    out.push(`! Herdr's popups, keys and startup hook now open this factory instead of ${before}. Plays there keep their open tabs, but the popups no longer list them. To switch back: gw herdr setup in ${before}.`);
+  }
   if (running) out.push(`✓ ${await setFactoryView(f, `plugin:${PLUGIN_ID}`)}`);
   // Only the runner key changes, and only against what factory.yaml says: GW_CLAY or GW_RUNNER set in this shell are overrides, not settings to save.
   if (diskRunner(f.root) !== "herdr") {
@@ -100,7 +106,7 @@ export function keyLines(cfg: string, text: string): string[] {
   const taken = takenKeys(text);
   if (!text.includes(`${PLUGIN_ID}.`)) {
     const skipped = GREENWARE_KEYS.filter((k) => taken.has(k.key));
-    const lines = [`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first):\n${keysSnippet(new Set(taken.keys()))}`];
+    const lines = [`\nAdd Greenware's keys to ${cfg} (the installer does this when Herdr is installed first), then run \`herdr server reload-config\` so a running Herdr picks them up:\n${keysSnippet(new Set(taken.keys()))}`];
     for (const k of skipped) lines.push(`Left out ${k.key} (${k.description}): ${taken.get(k.key)!.where} already binds it. Bind greenware.${k.action} to a free key.`);
     return lines;
   }
@@ -108,7 +114,7 @@ export function keyLines(cfg: string, text: string): string[] {
     const action = binding.command!.slice(PLUGIN_ID.length + 1);
     const preferred = GREENWARE_KEYS.find((k) => k.action === action)?.key;
     const hint = preferred && preferred !== binding.key && !taken.has(preferred) ? `change it to "${preferred}"` : "change it to a free key";
-    return `! ${binding.key} for ${binding.command} does nothing: ${by.where} in ${cfg} binds it first. In ${binding.where}, ${hint}, then run \`herdr config check\`.`;
+    return `! ${binding.key} for ${binding.command} does nothing: ${by.where} in ${cfg} binds it first. In ${binding.where}, ${hint}, then run \`herdr server reload-config\` (a running Herdr reads its config only at start or reload; it names any key still in conflict).`;
   });
 }
 
@@ -180,6 +186,11 @@ export async function herdrCommand(f: Factory, sub: string, args: string[]): Pro
       const up = h.available();
       console.log(`herdr binary: ${h.bin} · session: ${h.session ?? "default"} · server: ${up ? "running" : "not running"}`);
       console.log(`factory: ${f.root} · runner: ${f.config.runner}`);
+      const rootFile = join(pluginConfigDir(h), "factory-root");
+      const recorded = existsSync(rootFile) ? readFileSync(rootFile, "utf8").trim() : "";
+      if (!recorded) console.log("popups and keys open: no factory recorded (run gw herdr setup in your factory)");
+      else if (recorded === f.root) console.log("popups and keys open: this factory");
+      else console.log(`popups and keys open: ${recorded}, not this factory (gw herdr setup here switches them)`);
       if (up) {
         try {
           console.log(`socket: ${h.socketPath()}`);

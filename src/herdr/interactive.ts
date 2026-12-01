@@ -9,6 +9,7 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
 import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
@@ -189,6 +190,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker } = {}): Prom
         for (const l of gateReviewLines(f, play, "B")) console.log(l.tone === "bad" ? bold(l.text) : l.tone === "dim" ? dim(l.text) : l.text);
         console.log(dim(`full review: ${gateReviewFiles(f, play, "B").map((x) => `${dir}/${x}`).join(" · ")}`));
       }
+      // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
+      const creditWarning = gateCreditWarning(f, play, gate);
+      if (creditWarning) console.log(bold(creditWarning));
       const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
       if (d === "a") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
