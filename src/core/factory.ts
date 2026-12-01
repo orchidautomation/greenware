@@ -99,7 +99,7 @@ export function setDiskRunner(root: string, runner: FactoryConfig["runner"]): vo
  * (they're the audit trail); keep logins, holdouts (often personal data), spend ledgers, the engine's
  * signing secret and per-stage context copies out.
  */
-export const FACTORY_GITIGNORE = `# Greenware factory. See the README's "Git" section.
+export const FACTORY_GITIGNORE = `# Greenware factory: what to commit and what stays out, https://docs.greenware.sh/guides/factory-in-git
 # Clay logins (one per client)
 clients/*/.clay/
 # Holdout data: often personal data, and only Verify may see it

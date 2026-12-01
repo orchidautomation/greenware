@@ -47,7 +47,8 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   play = await advance(f, ref);
   step(play, play.status === "done" ? "Published (sequences never launched) and documented for the client" : `stopped: ${play.statusMessage ?? play.status}`);
   const dir = playDir(f, ref);
-  log(`\nEverything the play wrote is in ${dir}`);
+  log("");
+  log(`Everything the play wrote is in ${dir}`);
   log("  spec.md · contract.json · plan.md · workflow.mmd · verification.md · audit.md · deliverables/");
   return { dir, play };
 }

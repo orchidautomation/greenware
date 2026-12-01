@@ -5,7 +5,9 @@ sidebar:
   icon: users
 ---
 
-Onboard a client once; every play for it reads what onboarding wrote. Ask Claude Code to "onboard acme.com", run `gw start`, or do it by hand:
+Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com> --workspace-id ws_demo` (see [step by step in twin mode](/install#step-by-step-in-twin-mode)): the recorded research proposes no standards, so `gw client standards <id> --accept` there says to run research first even after you have. A twin play runs without standards.
+
+Ask Claude Code to "onboard acme.com", run `gw start`, or do it by hand:
 
 ```bash
 gw doctor --fix                          # checks everything; installs the Clay CLI if missing
@@ -114,7 +116,9 @@ gw client decisions acme
 outreach.sequencer	instantly	(AEs already use it)	you 2026-11-28
 ```
 
-The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`. ### Precedent
+The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`.
+
+### Precedent
 
 `clients/<id>/answers.md` is what earlier plays established for the client, and every stage reads it so the next play doesn't ask again. A play adds to it only when you approve its **Gate B**, never at Gate A and never from Clarify on its own: the verified requirements that are facts about the client (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent), and the answers you marked as standing with `gw answer <play> <Qn> "…" --standing`. Guesses, inferences, every other answer, and a verified requirement that only describes this play (its seed audience, its cut, its holdout) stay with the play, so "EMEA only for this campaign" never becomes the client's ICP and one play's seed audience never becomes the next play's. Entries from before this rule stay in the file, marked `[play-scoped]`; `gw client precedent` and `gw doctor` point them out so you can forget the ones that aren't client defaults.
 

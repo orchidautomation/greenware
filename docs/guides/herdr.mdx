@@ -18,7 +18,9 @@ sidebar:
 
 ## Set up
 
-The installer links the plugin and adds its keys when Herdr is installed first. Then, from your factory:
+You need a factory with at least one client first. If you don't have one, run `gw start` (or follow [Onboarding](/guides/onboarding)), then come back here.
+
+The installer links the plugin and adds its keys when Herdr is installed first. Then start Herdr, and from your factory in another terminal (or a Herdr pane):
 
 ```bash
 herdr
@@ -28,11 +30,19 @@ cd ~/factory && gw herdr setup
 `gw herdr setup`:
 
 - links the Greenware plugin (when Herdr is running),
-- points the plugin's actions at this factory,
+- points the plugin's popups, keys and startup hook at this factory (see [Which factory the popups open](#which-factory-the-popups-open)),
 - installs the **Factory view** in Herdr's Agents sidebar,
 - sets `runner: herdr` in `factory.yaml`,
-- prints the key bindings if your Herdr config has none,
+- prints the key bindings if your Herdr config has none, and names any Greenware key another binding disables,
 - reports whether Claude Code trusts the factory folder, and at a terminal offers to trust it.
+
+If it printed key bindings, add them to Herdr's `config.toml` (the path is in the message; they're also in [`examples/herdr/keys.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/keys.toml)), then make the running Herdr read them:
+
+```bash
+herdr server reload-config
+```
+
+A running Herdr reads `config.toml` only when it starts or reloads, so keys you add do nothing until then. The reload also lists any key still in conflict.
 
 Then start a play as usual. It opens in its own tab:
 
@@ -40,28 +50,106 @@ Then start a play as usual. It opens in its own tab:
 gw idea acme "route inbound demo requests to the right AE"
 ```
 
-If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play.
+If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play. A play created before you switched to Herdr has no tab yet: `gw run` opens one for every active play.
+
+## What you see
+
+Each client gets a workspace named `gw:<client>` the first time one of its plays opens. Its first tab is the client's live board. Each play gets a tab named after its id:
+
+- **Viewer** (right, top): the play's stage strip, how the agent read your idea, its open questions with their defaults, the gate summary when it's at a gate, and recent activity. It also drives the play: close it and the play stops advancing until `gw herdr open <client>/<play>` brings it back.
+- **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in.
+- **Stage pane** (right, under the viewer): the stage's Claude Code agent, only while a stage runs.
+
+The board, in the client tab and on `prefix+m`, has one row per play and one column per stage (`DEC` Decompose, `CLA` Clarify, `RES` Research, `SPC` Spec, `PLN` Plan, `A` Gate A, `BLD` Build, `VER` Verify, `AUD` Audit, `B` Gate B, `PUB` Publish, `DOC` Document). A stage you've passed shows `✓`. The current stage shows the play's state: `·` ready, `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. The STATUS column says what it's waiting on. See [the board](/guides/running-plays#the-board) for the rest.
+
+A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
 
 ## Keys and actions
 
 | Key | Action |
 | --- | --- |
-| `prefix+i` | New idea (popup) |
-| `prefix+u` | Answer questions (inbox popup) |
-| `prefix+y` | Review gates (popup) |
-| `prefix+m` | Board |
+| `prefix+i` | New idea (popup): pick the client (skipped when there's only one), type the raw ask, and its tab opens |
+| `prefix+u` | Answer questions (inbox popup): each play's reading of your idea, then each open question. Enter accepts the default, `s` skips |
+| `prefix+y` | Review gates (popup): each play at Gate A or B with its cost, what approving creates and any warning, then `a`pprove, `r`eject or `s`kip |
+| `prefix+m` | Board, in its own tab, refreshing every 2 seconds |
 
-Herdr keeps the first binding of a key and disables the rest, so a Greenware key another plugin already holds does nothing. The installer leaves those keys out, and `gw herdr setup` names any Greenware key that's disabled and what holds it. `herdr config check` shows the same conflict.
+Approving in the gates popup asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
 
-The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab. The popups are plain `gw` commands underneath: `gw herdr idea`, `gw herdr inbox`, `gw herdr gates`, `gw herdr client`.
+The plugin also has actions for onboarding a client from its domain and for reopening every active play's tab; neither has a key. The popups are plain `gw` commands underneath: `gw herdr idea`, `gw herdr inbox`, `gw herdr gates`, `gw herdr client`. `gw answer` and `gw approve` do the same from any terminal.
+
+### Key conflicts
+
+Herdr keeps the first binding of a key and disables the rest, so a Greenware key another plugin already holds does nothing. The installer leaves those keys out. `gw herdr setup` names any Greenware key that's disabled and what holds it, and `gw doctor` shows what `herdr config check` finds. For example:
+
+```
+! prefix+m for greenware.board does nothing: keys.command[0] in ~/.config/herdr/config.toml binds it first.
+  In keys.command[4], change it to a free key, then run `herdr server reload-config` …
+```
+
+To fix it, change the `key` of the Greenware binding it names to a key nothing else uses, then reload:
+
+```toml
+[[keys.command]]
+key = "prefix+b"            # was prefix+m, which another plugin holds
+type = "plugin_action"
+command = "greenware.board"
+description = "Greenware: board"
+```
+
+```bash
+herdr config check            # "config: ok" means no conflicts left
+herdr server reload-config    # applies it to the running Herdr
+```
+
+`prefix+g` is Herdr's goto and `prefix+a` is herdr-projects' popup, which is why gates and the inbox sit on `y` and `u`.
+
+## Which factory the popups open
+
+One Herdr install points its Greenware popups, keys, board and startup hook at one factory: the last one you ran `gw herdr setup` in. That holds across every Herdr session, because the plugin's config folder (`herdr plugin config-dir greenware`) is shared. A play's tab is different: it keeps running its own factory wherever it was opened.
+
+So with two factories, running `gw herdr setup` in the second moves the popups away from the first. Setup says so:
+
+```
+! Herdr's popups, keys and startup hook now open this factory instead of ~/factory. Plays there keep their open
+  tabs, but the popups no longer list them. To switch back: gw herdr setup in ~/factory.
+```
+
+To see where they point now, run `gw herdr doctor` in a factory: it prints `popups and keys open: this factory`, or the factory they open instead.
+
+If the inbox or gates popup says there's nothing waiting while a play's tab shows questions or a gate, the popups are on another factory. Run `gw herdr setup` in the factory you want.
+
+To use two factories side by side, give the second its own Herdr session and start that session with `GW_HOME` set. The plugin uses `GW_HOME` before the recorded factory:
+
+```bash
+# in ~/factory-b/factory.yaml
+herdr:
+  session: factory-b
+```
+
+```bash
+GW_HOME=~/factory-b herdr --session factory-b
+```
+
+That session's popups, keys and startup hook then open `~/factory-b`, and the default session keeps the factory recorded by `gw herdr setup`. `GW_HOME` must be set when the session's server starts; if it's already running, stop it first with `herdr --session factory-b server stop`.
+
+In a terminal, `gw` itself uses `GW_HOME` when it's set, else the factory you're in (or above), else the one `gw init` remembered. That's separate from what Herdr's popups use. Panes in a session started with `GW_HOME` inherit it, so `gw` typed there uses that factory too, whatever folder you're in.
 
 ## Folder trust
 
-The first time Claude Code starts in a folder, it asks whether you trust it. A stage pane waiting on that prompt would look hung, so Greenware handles it three ways:
+The first time Claude Code starts in a folder, it asks whether you trust it, and its cursor starts on "No, exit". A stage pane waiting on that prompt would look hung, so Greenware handles it three ways:
 
-- **Trust the factory once:** `gw start`, `gw herdr setup` and `gw init --runner herdr` offer it at a terminal (without one, `gw init` prints how), and `gw doctor --fix` does it. Every play under the factory then starts without the prompt. Greenware writes the single flag in `~/.claude.json` only on your yes, after a backup to `~/.claude.json.greenware-backup`, keeping every other key.
+- **Trust the factory once:** `gw start`, `gw herdr setup` and `gw init --runner herdr` offer it at a terminal (without one, `gw init` prints how), and `gw doctor --fix` does it. Every play under the factory then starts without the prompt. Greenware writes the single flag in `~/.claude.json` only on your yes, after a backup to `~/.claude.json.greenware-backup`, keeping every other key. Claude Code must have run once on this machine first: without a `~/.claude.json`, `gw doctor --fix` says `Claude Code hasn't run on this machine yet` and changes nothing. Run `claude` once, then try again.
 - **Detection:** if a stage is waiting on the prompt anyway, within about 2 seconds the play says "Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder"". Accepting there covers only that play.
 - **Doctor:** `gw doctor` shows `✗ claude trusts the factory` when stages run in Herdr panes and the folder isn't trusted.
+
+To stop trusting the factory, set its flag back in `~/.claude.json` (the key is the factory's real path, as `gw doctor` prints it):
+
+```bash
+f=$(cd ~/factory && pwd -P)
+jq --arg f "$f" '.projects[$f].hasTrustDialogAccepted = false' ~/.claude.json > ~/.claude.json.tmp && mv ~/.claude.json.tmp ~/.claude.json
+```
+
+Close Claude Code sessions first, since a running session can write the file back. Don't restore `~/.claude.json.greenware-backup` to undo it: that copy is from before the change and drops everything Claude Code saved since. After this, the next stage pane in that factory stops at the trust prompt again.
 
 Each stage reads a snapshot of its context from `.greenware/context/` inside its play folder, so stages never ask for extra folder access. The snapshot never includes holdouts or Clay logins.
 
@@ -70,11 +158,11 @@ Each stage reads a snapshot of its context from `.greenware/context/` inside its
 ```bash
 gw herdr setup                  # link the plugin, install the Factory view, set runner: herdr
 gw herdr open acme/lookalikes-01   # open (or re-open) a play's tab
-gw herdr doctor                 # what Greenware sees in Herdr
+gw herdr doctor                 # what Greenware sees in Herdr, and which factory the popups open
 gw run                          # make sure every active play has a live tab
 ```
 
-`gw herdr doctor` prints the Herdr binary, session and server state, the socket, whether the plugin is linked, and each play's tab and whether its viewer is live.
+`gw herdr doctor` prints the Herdr binary, session and server state, which factory the popups and keys open, the socket, whether the plugin is linked, and each play's tab and whether its viewer is live.
 
 ## Settings
 

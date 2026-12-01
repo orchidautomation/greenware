@@ -39,6 +39,8 @@ test("a Greenware key behind another plugin's binding is named with what holds i
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain("prefix+a for greenware.inbox does nothing: keys.command[0]");
   expect(lines[0]).toContain('change it to "prefix+u"');
+  // A running Herdr only applies config.toml on reload; `herdr config check` alone leaves the key dead.
+  expect(lines[0]).toContain("herdr server reload-config");
 });
 
 test("no warnings when Greenware's keys are clear", () => {
@@ -54,6 +56,7 @@ test("the snippet for a config without Greenware keys leaves out taken keys and 
   expect(lines[0]).not.toContain("greenware.inbox");
   expect(lines[1]).toContain("Left out prefix+u (answer questions): keys.command[0] already binds it");
   expect(keyLines(cfg, "")[0]).toContain(keysSnippet());
+  expect(keyLines(cfg, "")[0]).toContain("herdr server reload-config");
 });
 
 test("Greenware's default keys clash with neither Herdr's defaults nor herdr-projects", () => {

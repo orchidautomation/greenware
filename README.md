@@ -47,6 +47,8 @@ Just the demo:
 gw demo
 ```
 
+No Clay account yet? After the demo, walk the same play yourself on a twin factory, one command at a time: [step by step in twin mode](https://docs.greenware.sh/install#step-by-step-in-twin-mode). `gw start` is for real Clay workspaces and asks you to sign in.
+
 You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Real workspaces need a Clay account. [Herdr](https://herdr.dev) is optional.
 
 > Status: early. Everything runs end to end on the twin, and with real Claude Code agents in Herdr. Live Clay builds need a signed-in Clay CLI that matches the exact version in [the command catalog](src/clay/commands.json). `gw doctor` checks the version and offers `--fix`.

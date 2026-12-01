@@ -31,6 +31,7 @@ agents:
   effort:
     strong: medium
     mid: medium
+  stageTimeoutMs: 2700000
 herdr:
   stageTimeoutMs: 2700000
   maestro: true
@@ -43,7 +44,7 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 | Key | Default | What it does |
 | --- | --- | --- |
 | `schema` | `greenware.factory/v1` | Required, exactly this value |
-| `runner` | `headless` | How stages run: `headless` (`claude -p`), `herdr` (live panes) or `scripted` (fixtures). See [runners](/concepts#runners). `GW_RUNNER` overrides it |
+| `runner` | `headless` | How stages run: `headless` (`claude -p`), `herdr` (live panes) or `scripted` (fixtures). See [runners](/concepts#runners). `GW_RUNNER` overrides it. `headless` runs under the Claude Code login of the user running `gw`: with none, the first stage stops `blocked` with `Not logged in · Please run /login`. `scripted` replays fixed files: it ignores what you type in answers and can't map a client standard (Plan stops `manual`), so use it only to try the commands |
 | `clay` | `live` | `live` uses the real Clay CLI; `twin` uses the [twin](/concepts#twin). `GW_CLAY` overrides it |
 | `maxClarifyRounds` | `2` | Clarify rounds per play. A round after the first follows up on answers you typed (taking defaults doesn't start one). The last round says it's the last; after it the play goes on to Research. `1` keeps Clarify to a single round |
 | `maxQuestionsPerRound` | `5` | P1/P2 questions per Clarify round; Clarify assumes the rest with their defaults and shows them at Gate A. P0 questions are always asked and don't count |
@@ -166,7 +167,7 @@ clayConfigHome: .clay
 | `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess. Stage agents and Herdr panes get their play's client here whatever your shell exported, so an exported `GW_CLIENT` never reaches them |
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
 | `GREENWARE_STATE_DIR` | Per-user state: the remembered factory, the demo factory and the Clay CLI install (default `~/.greenware`) |
-| `GW_CLAUDE_BIN` | The Claude Code binary (default `claude`) |
+| `GW_CLAUDE_BIN` | The Claude Code binary the headless runner starts (default `claude`, found on `PATH`). Give a full path under cron, whose `PATH` is minimal |
 | `GW_CLAY_BIN` | The Clay CLI binary (default `clay`) |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |

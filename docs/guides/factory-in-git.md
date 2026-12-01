@@ -28,18 +28,59 @@ gh repo create <you>/<agency>-factory --private --source . --push
 | `clients/*/gold/` | holdouts: often personal data, and only Verify may see them |
 | `clients/*/suppression/` | suppression lists for [workspaces without Audiences](/guides/no-audiences): customer and do-not-contact domains or emails |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
-| `.greenware/` | the engine's signing secret, cache and shim |
+| `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
-Commit everything else:
-- client context (`CLAUDE.md`), standards, decisions, answers (precedent), function shortlists and registries (`resources.json`, `workspace.json`)
-- your agency's own blueprints (`blueprints/<id>/blueprint.md`), shared by every client; `gw blueprints` lists them next to the shipped ones
-- play artifacts: `idea.md`, `breakdown.*`, `questions.json`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `prereqs.json`, `golive.md`, `verification.*`, `audit.*`, `deliverables/`, `events.jsonl` and signed `approvals/`
+Commit everything else. In a factory with a few clients and plays, that's:
+
+| Commit | What it is |
+|---|---|
+| `factory.yaml`, `.gitignore` | the factory's knobs and these ignores |
+| `blueprints/<id>/blueprint.md` | your agency's own blueprints, shared by every client ([Agency playbook](/guides/agency-playbook)) |
+| `clients/<id>/client.yaml` | id, name, domain and the pinned workspace |
+| `clients/<id>/CLAUDE.md`, `functions.md`, `functions.json` | client context and the function shortlist |
+| `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
+| `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
+| `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/`, `events.jsonl`, `state.json` and the signed `approvals/` |
+
+Three kinds of file are neither ignored nor ready to commit as they are:
+
+- **`*.proposed.*` files** (`CLAUDE.proposed.md`, `standards.proposed.json`). These are what Greenware would change, written next to your file for you to diff. Merge what you want into the real file, delete the proposal, then commit.
+- **`blueprints/<id>/blueprint.draft.md` and `scrub-report.md`**, from `gw blueprint promote --accept`. The scrub replaces a client's ids, names, domain, emails and answers, but a draft can still hold a detail it couldn't replace safely (the `check by hand` lines). Review it first ([Agency playbook](/guides/agency-playbook#5-review-the-draft-then-make-it-the-blueprint)). Then rename it to `blueprint.md`, delete `scrub-report.md`, and commit the blueprint. On a team, a branch and pull request with the draft is a good way to get it read.
+- **Anything you add by hand** to a client folder (a CRM export, a call transcript). Treat it as client data. Put holdouts in `gold/` and suppression lists in `suppression/`, which are ignored. If you need a file elsewhere, add its path to `.gitignore` yourself.
+
+To check one path, use `git check-ignore -v <path>`. It prints the rule that keeps the path out, or nothing if git would commit it.
 
 **Habits that work:**
 - **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
-- **Commit before switching machines, and copy the secret yourself.** Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
+- **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 - **If a client leaves,** archive the client folder in git history, delete it from the working tree, and remove its Clay login.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.
+
+## A teammate joins
+
+A teammate, or your own second machine, needs three things git doesn't carry: the signing secret, a remembered factory and the Clay logins.
+
+```bash
+git clone git@github.com:<you>/<agency>-factory.git ~/factory
+cd ~/factory
+# 1. The secret: copy the original .greenware/secret from someone who already runs this factory,
+#    by a secure channel (a password manager, never git, chat or email), before any other gw command
+mkdir -p .greenware && cp /path/to/received/secret .greenware/secret && chmod 600 .greenware/secret
+# 2. Make this the factory gw uses from any folder
+gw init ~/factory --remember
+# 3. A Clay login for each client you'll work on (live Clay; the twin needs none)
+gw client login kestrel
+gw doctor
+```
+
+Without the secret, `gw status` warns about every play, and `gw doctor` fails `play signatures`:
+
+```txt
+✗ play signatures            3 plays can't be run here (kestrel/lookalikes-01, …): can't verify it: its signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: …
+```
+
+`gw init` on an existing factory changes nothing in it. It only remembers the folder. After that, pull before you start, commit at each milestone and push, and leave a play to one person at a time. The [Agency playbook](/guides/agency-playbook#working-as-a-team) covers the rest.

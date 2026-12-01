@@ -24,7 +24,7 @@ The skills call `gw`, so install the CLI too.
 |---|---|---|
 | `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
 | `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold`, `gw clay *`, `gw doctor`, Read, Edit |
-| `greenware-guide` | "how do I use gw?", "what's next for acme?", "how do I get this live?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, Read |
+| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, `gw blueprints`, `gw blueprint show`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
 | `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
 | `greenware-inbox` | "answer the questions", "what does it need from me?" | `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
@@ -40,6 +40,8 @@ The skills call `gw`, so install the CLI too.
 - **The idea stays in your words.** `greenware-idea` doesn't expand or "improve" your ask. Decompose and Clarify do that, and they ask what they need.
 - **Answers are yours.** `greenware-inbox` never makes up an answer or picks a default for you. `--defaults` runs only when you say so explicitly.
 - **Long runs go to the background.** With the headless runner, the last answer, a gate decision or a retry starts stages that run for minutes (Build → Verify → Audit: 10–40+), longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and tell you where it landed. If a run was interrupted anyway, `gw retry <client>/<play>` recovers it.
+- **The next step comes from gw.** Every `gw status`, `gw client status` and `gw show` prints a `next:` line. `greenware-guide` quotes it rather than inventing one, and says when that step is yours.
+- **Blueprint drafts are yours to save.** `gw blueprint promote <client>/<play>` only prints the scrubbed draft. An agent can't save one: `--accept` is refused without a terminal, so Claude gives you the command to run.
 - **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK.
 - **The Clay sign-in is yours.** `greenware-client` runs `gw client login` in the background and hands you the link. It never runs raw `clay login` or touches `clients/<id>/.clay/`.
 - **No contact data in chat.** The skills never paste client employees' emails or phone numbers into the conversation.
@@ -63,7 +65,15 @@ Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression 
         blocked requirement: routing.roster (recommended: the RevOps weights). Approve with that ruling?
 You:    approve, roster as recommended
 Claude: gw approve acme/inbound-01 --gate A --comment "roster as recommended"   ← Claude Code asks you to confirm
+You:    acme/lookalikes-01 passed Gate B last week. Can we reuse it for other clients?
+Claude: (greenware-guide) It used the shipped lookalikes blueprint. gw blueprint show lookalikes lists 2 plays on
+        it, no deviations. Here is the draft from gw blueprint promote acme/lookalikes-01: 3 values were
+        replaced ({{audience id 1}}, {{play}}, {{table id 1}}), and Q2's answer "No" is too short to replace,
+        so check that one by hand. To save it, run this in your own terminal:
+          gw blueprint promote acme/lookalikes-01 --accept
 ```
+
+Blueprints, and what a team shares across clients versus keeps per client, are in the [agency playbook](/guides/agency-playbook).
 
 ## Add your own skill on top of `gw`
 
@@ -89,10 +99,12 @@ Stage agents never see your skills. Headless stages run with `--disable-slash-co
 | Claude asks you to confirm `gw approve` | Working as intended: gate commands always ask | Confirm, or say no |
 | Claude won't approve from the status skill | Working as intended: its steps never run a gate command | `/greenware-gates` |
 | A Bash call timed out and the play still says `running` | The run was interrupted; nothing is driving it | "get it moving" (`greenware-unblock`): `gw retry <client>/<play>` recovers it |
+| "--accept needs a terminal" from `gw blueprint promote` | Working as intended: a person reads a blueprint draft before it is saved | Run the command it prints in your own terminal |
+| A twin play goes `manual` at Plan ("missing the heading \"## Standards\"") | The scripted runner's sample plan doesn't map a client's standards | On the scripted twin, use a client with no research or standards (`gw client add acme --domain acme.com --workspace-id ws_demo`) |
 | The sign-in link never appears | `gw client login` is waiting in the background | Ask Claude to read its output again; it re-runs the login if it failed |
 
 ## Verification
 
-**Illustrative.** Each skill's triggers, `allowed-tools` and rules are taken from its `SKILL.md` in `claude-plugin/skills/`. The `--disable-slash-commands` fact is from `src/runner/headless.ts`. The commands the example `after-call` skill uses (`gw client decide … --note`, `gw idea … --no-run`, `gw client decisions`, `gw status <client>`) were run on the twin. The conversation above is a sketch of how the skills behave, not a recorded session.
+**Illustrative.** Each skill's triggers, `allowed-tools` and rules are taken from its `SKILL.md` in `claude-plugin/skills/`. The `--disable-slash-commands` fact is from `src/runner/headless.ts`. The commands the example `after-call` skill uses (`gw client decide … --note`, `gw idea … --no-run`, `gw client decisions`, `gw status <client>`) were run on the twin. On 2026-12-01 (v0.12.0), every step in `greenware-guide` was run on the twin as a user who only asks questions: onboarding, an idea, answers, both gates with `--detach` and `gw wait`, `gw blueprints`, `gw blueprint show`, `gw blueprint promote` (its `--accept` refused without a terminal) and `gw retry` on a play that went manual. The blueprint exchange above quotes that run. The conversation above is a sketch of how the skills behave, not a recorded session.
 
 **Not run:** any Claude Code conversation with the plugin, `/greenware-gates`, the `after-call` skill itself.

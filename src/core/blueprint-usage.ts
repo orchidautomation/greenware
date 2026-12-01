@@ -34,6 +34,8 @@ export interface BlueprintUse {
   version: BlueprintVersion | null;
   /** The version is the blueprint as it stands now (false when edited since; null when either is unknown). */
   current: boolean | null;
+  /** The blueprint as it stands now (null when it's gone): same hash, other source means copied, not edited. */
+  now: BlueprintVersion | null;
   outcome: BlueprintOutcome;
   stage: StageId;
   /** The person approved Gate B (publishing), whatever happened after. */
@@ -92,6 +94,7 @@ export function blueprintUsage(f: Factory, id: string): BlueprintUse[] {
         client: p.client,
         version,
         current: version && now ? version.source === now.source && version.hash === hashNow : null,
+        now: now && hashNow ? { source: now.source, hash: hashNow } : null,
         outcome: playOutcome(p),
         stage: p.stage,
         gateBApproved: loadApproval(f, p, "B")?.decision === "approved",
@@ -112,9 +115,16 @@ export function blueprintUseCounts(f: Factory): Map<string, number> {
 
 const OUTCOME_LABEL: Record<BlueprintOutcome, string> = { done: "done", manual: "manual", blocked: "blocked", abandoned: "abandoned", retired: "retired", at_gate: "waiting", in_progress: "in progress" };
 
+/** How the blueprint changed since the play used it. Copying a shipped blueprint into the factory keeps its text. */
+function changeNote(u: BlueprintUse): string {
+  if (u.current !== false) return "";
+  if (u.now && u.version && u.now.hash === u.version.hash) return ` (same text, now the ${u.now.source === "factory" ? "factory's" : "shipped"} copy)`;
+  return " (since edited)";
+}
+
 /** One line of `gw blueprint show`: the play, its version, outcome (with the stage where it stopped) and date. */
 export function usageLine(u: BlueprintUse): string {
-  const version = u.version ? `${u.version.source}@${u.version.hash}${u.current === false ? " (since edited)" : ""}` : "version unknown";
+  const version = u.version ? `${u.version.source}@${u.version.hash}${changeNote(u)}` : "version unknown";
   const outcome = u.outcome === "done" || u.outcome === "retired" ? u.outcome : `${OUTCOME_LABEL[u.outcome]} at ${u.stage}`;
   const gateB = u.gateBApproved && u.outcome !== "done" ? " (Gate B approved)" : "";
   return `${u.play}  ${version}  ${outcome}${gateB}  ${u.updatedAt.slice(0, 10)}`;
