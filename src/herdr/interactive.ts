@@ -279,8 +279,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
-      const d = ((await r.question("[a]pprove · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
-      if (d === "a") {
+      // One key never approves: approving takes the whole word, as on the board.
+      const d = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
+      if (d === "a") say("Type approve in full to approve. Nothing was approved.");
+      if (d === "approve") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
         const gaps = gate === "A" && checksEvidence ? missingGold(f, play) : [];
         const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;

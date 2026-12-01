@@ -79,9 +79,9 @@ test("the gates popup won't approve past a ruling without one; 'ok' takes the re
   await advance(t.f, ref, { runner });
   writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Batch 15 accounts? Recommend: accept.\n");
   expect(pendingRulings(t.f, ref).needsRuling).toContain("Batch 15");
-  await gatesPopup(t.f, { asker: asker(["a", ""]) }); // approve, then no ruling
+  await gatesPopup(t.f, { asker: asker(["approve", ""]) }); // approve, then no ruling
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
-  await gatesPopup(t.f, { asker: asker(["a", "ok"]) });
+  await gatesPopup(t.f, { asker: asker(["approve", "ok"]) });
   expect(loadPlay(t.f, ref).stage).toBe("build");
 });
 

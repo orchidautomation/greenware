@@ -137,7 +137,7 @@ test("the inbox and gates popups fit a 50-column pane and confirm each decision"
 
     await advance(t.f, ref, { runner: scripted });
     expect(loadPlay(t.f, ref).status).toBe("gate");
-    const gates = await popup(50, (asker) => gatesPopup(t.f, { asker }), ["a"]);
+    const gates = await popup(50, (asker) => gatesPopup(t.f, { asker }), ["approve"]);
     for (const l of gates) expect(visibleLength(l)).toBeLessThanOrEqual(50);
     expect(gates.some((l) => l.startsWith("Gate A · acme/lookalikes"))).toBe(true);
     expect(gates.slice(-2).join(" ").replace(/\s+/g, " ")).toMatch(/^✓ Approved Gate A for acme\/lookalikes \(cost ~[\d.]+ credits a run\)$/);
