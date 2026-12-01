@@ -25,10 +25,11 @@ import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, subcommands, UsageError } from "./args.ts";
-import { renderBoard } from "./board.ts";
+import { renderBoard, renderStatus } from "./board.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, yellow } from "./format.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, isErrorEvent, logEventJson, logEventLine, playLine, questionsJson, runLines, showJson, statusItem } from "./views.ts";
+import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, suggestCommand } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 
@@ -277,52 +278,80 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     io.emit(showJson(f, play));
     return 0;
   }
+  // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
+  const width = termWidth();
   const say = io.print;
+  const block = (text: string, indent = "  ") => wrap(text, width, indent).join("\n");
   const run = inspectRun(f, play);
-  say(playLine(play));
+  const next = nextStep(f, play, run);
+  say(bold(showHeadline(play, width)));
+  say("");
+  const priced = creditEstimate(f, play);
+  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
+  say(
+    fields(
+      [
+        ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
+        ["idea", play.idea],
+        ["blueprint", play.blueprint ?? "(none yet)"],
+        ["credits", `${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
+        ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
+        ["folder", playDir(f, ref)],
+        ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"],
+      ],
+      width,
+    ),
+  );
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
-  if (creditWarning && !play.statusMessage?.includes(creditWarning)) say(creditWarning);
-  for (const l of runLines(play, run)) say(l);
-  say(`idea: ${play.idea}`);
-  say(`blueprint: ${play.blueprint ?? "(none yet)"}`);
-  say(`folder: ${playDir(f, ref)}`);
+  if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
   const reading = loadReading(f, ref);
-  if (reading) say(`reading:\n${readingLines(reading).map((l) => `  ${l}`).join("\n")}`);
-  say(`artifacts: ${ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"}`);
+  if (reading) {
+    const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+    say(`\n${bold("reading:")}\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+  }
   const open = openQuestions(loadQuestions(f, ref));
-  if (open.length) say(`open questions: ${open.map((q) => q.id).join(", ")}`);
+  if (open.length) say(`\n${yellow(`open questions: ${open.map((q) => q.id).join(", ")}`)}  ${dim(`(gw questions ${refString(ref)})`)}`);
   const assumed = assumedAnswers(loadQuestions(f, ref));
   const change = changeAssumed(play);
   if (assumed.length && change) {
-    say("assumed answers (defaults and the agent's own answers; you typed none of these):");
-    for (const x of assumed) say(`  ${assumedLine(x)}`);
-    say(`  change one: ${change}`);
+    say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
+    for (const x of assumed) say(block(assumedLine(x), "  "));
+    say(dim(`  change one: ${change}`));
   }
   if (play.stage === "gate_a") {
-    say(`gate A approved: ${isGateApproved(f, ref, "A")}`);
-    for (const l of gateReviewLines(f, play, "A")) say(l.text);
+    say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
+    for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
-    if (pending.needsRuling) say(`the planner needs your ruling (needs-ruling.md):\n${pending.needsRuling.replace(/^/gm, "  ")}`);
-    if (pending.unreadable) say(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`);
-    for (const b of pending.blocked) say(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
+    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  ")).join("\n")}`);
+    if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
+    for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, "  "));
     const cuts = loadCutCounts(playDir(f, ref));
-    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => `  ${cutLine(c)}`).join("\n")}`);
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
   }
-  for (const x of stoppedOn(f, play)) say(`needs a human: ${x.id}: ${x.text}`);
+  const stopped = stoppedOn(f, play);
+  if (stopped.length) say("");
+  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}`, ""));
   if (play.stage === "gate_b") {
-    say(`gate B approved: ${isGateApproved(f, ref, "B")}`);
-    for (const l of gateReviewLines(f, play, "B")) say(l.text);
+    say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
+    for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   }
+  // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
+  const detail: string[] = [];
+  // The credit warning already printed above; the rest of the engine's message is here whole.
+  const message = (play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "").replace(/\s*·\s*$/, "").trim();
+  if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
-    say(`last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
-    for (const e of last.errors) say(`  error: ${e}`);
+    detail.push(`  last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
+    for (const e of last.errors) detail.push(...wrap(`error: ${e}`, width, "    "));
   }
-  const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
-  say(`credits: ${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`);
-  for (const l of nextLines(f, play, nextStep(f, play, run))) say(l);
+  if (next.reason) detail.push(...wrap(`why this next step: ${next.reason}`, width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(`or: ${forPerson(a.command)} (${a.reason})`, width, "  "));
+  if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
+  if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
+  const step = humanNext(play, next, "show");
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
 }
 
@@ -640,7 +669,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
           const plays = listPlays(f, client);
-          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderBoard(plays) : "No plays yet."}\n\n\x1b[2mrefreshing every 2s · ctrl+c to close\x1b[0m\n`);
+          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderStatus(f, plays) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
           await Bun.sleep(2000);
         }
       }
@@ -651,7 +680,13 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of unverified) console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
       else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
-      else console.log(plays.length ? renderBoard(plays) : "No plays yet. Try: gw idea <client> \"<raw idea>\"");
+      else if (plays.length) console.log(renderStatus(f, plays));
+      else {
+        // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
+        const clients = client !== undefined ? [client] : listClients(f);
+        console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
+        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`, "starts a play from an idea") : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
+      }
       return problems.length || unverified.length ? 1 : 0;
     }
     case "show":
@@ -669,25 +704,39 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit(questionsJson(f, play));
         return 0;
       }
+      // OUTPUT-STYLE: how many wait on you first, then the reading and each question (wrapped), then next:.
+      const width = termWidth();
       const q = loadQuestions(f, ref);
+      const r = refString(ref);
       if (!q) {
-        io.print("No questions yet.");
-        for (const l of nextLines(f, play, nextStep(f, play))) io.print(l);
+        io.print(`No questions yet for ${r}.`);
+        const step = humanNext(play, nextStep(f, play));
+        if (step) io.print(fittedNext(step, width));
         return 0;
       }
+      const open = openQuestions(q);
+      io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
       const reading = loadReading(f, ref);
       if (reading) {
-        io.print(`How the agent read your idea:\n${readingLines(reading).map((l) => `  ${l}`).join("\n")}`);
-        io.print(`  wrong? gw answer ${refString(ref)} reading "what it should be"\n`);
+        const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
+        io.print(`\nHow the agent read your idea:\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+        io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
       }
       for (const x of q.questions) {
-        io.print(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
-        io.print(`    why:     ${x.why}`);
-        io.print(`    default: ${x.default}`);
-        if (x.answer) io.print(`    answer:  ${x.answer}${x.standing ? "  (standing)" : ""}`);
-        for (const h of x.history ?? []) io.print(`    replaced: ${h.answer} (${h.answeredBy})`);
+        const head = `${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`;
+        io.print("");
+        io.print(wrap(head, width - 4, "").map((l, i) => (i === 0 && x.status === "open" ? yellow(l) : i === 0 ? l : `    ${l}`)).join("\n"));
+        io.print(fields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
+        for (const h of x.history ?? []) io.print(dim(wrap(`replaced: ${h.answer} (${h.answeredBy})`, width, "    ").join("\n")));
       }
-      for (const l of nextLines(f, play, nextStep(f, play))) io.print(l);
+      io.print("");
+      if (open.length) {
+        io.print(dim(`  or take every default: gw answer ${r} --defaults`));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? `then ${open.slice(1).map((x) => x.id).join(", ")}` : undefined }, width));
+      } else {
+        const step = humanNext(play, nextStep(f, play));
+        if (step) io.print(fittedNext(step, width));
+      }
       return 0;
     }
     case "answer": {
@@ -837,10 +886,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const n = p.int("n") ?? 40;
       const events = readEvents(f, ref).filter((e) => !p.bool("errors") || isErrorEvent(e));
       // --json is JSONL: one whole event per line, long fields capped rather than the line cut.
-      for (const e of events.slice(-n)) {
-        if (io.json) io.emit(logEventJson(e));
-        else io.print(logEventLine(e));
+      if (io.json) {
+        for (const e of events.slice(-n)) io.emit(logEventJson(e));
+        return 0;
       }
+      // Text: a line per event fitted to the terminal; an error's full text wraps under it.
+      // --errors with none prints nothing (like grep), so `gw logs <ref> --errors` stays scriptable.
+      if (!events.length && !p.bool("errors")) io.print(`Nothing in ${refString(ref)}'s log yet.`);
+      for (const e of events.slice(-n)) for (const l of logEventLines(e)) io.print(l);
       return 0;
     }
     default:

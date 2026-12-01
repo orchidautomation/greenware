@@ -71,9 +71,47 @@ export function nextLine(command: string, why?: string): string {
   return `${dim("next:")} ${command}${why ? dim(`   # ${why}`) : ""}`;
 }
 
-/** A labelled block, `label:` dimmed and padded so values line up. */
-export function fields(pairs: Array<[string, string | null | undefined]>): string {
+/**
+ * A labelled block, `label:` dimmed and padded so values line up. With `width`, a long value wraps under
+ * itself (a hanging indent) instead of running past the terminal.
+ */
+export function fields(pairs: Array<[string, string | null | undefined]>, width?: number): string {
   const shown = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "");
   const w = Math.max(0, ...shown.map(([k]) => k.length)) + 1;
-  return shown.map(([k, v]) => `${dim(`${k}:`.padEnd(w))} ${v}`).join("\n");
+  return shown
+    .map(([k, v]) => {
+      const label = `${dim(`${k}:`.padEnd(w))} `;
+      if (width === undefined) return `${label}${v}`;
+      const [first, ...rest] = wrap(v!, width, " ".repeat(w + 1));
+      return [`${label}${first!.slice(w + 1)}`, ...rest].join("\n");
+    })
+    .join("\n");
+}
+
+/** Cut a plain string to `width` by dropping its middle, keeping both ends ("acme/a-tiered-…-heavy-01"). */
+export function truncateMiddle(s: string, width: number): string {
+  if (s.length <= width) return s;
+  if (width <= 1) return truncate(s, width);
+  const tail = Math.floor((width - 1) / 2);
+  return `${s.slice(0, width - 1 - tail)}…${s.slice(s.length - tail)}`;
+}
+
+/**
+ * Word-wrap plain text to `width`, each line prefixed with `indent` (counted in the width). A word longer
+ * than the line (a path, a URL) keeps its own line rather than being split.
+ */
+export function wrap(text: string, width = termWidth(), indent = ""): string[] {
+  const room = Math.max(10, width - indent.length);
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      if (line && line.length + 1 + word.length > room) {
+        out.push(indent + line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    out.push(indent + line);
+  }
+  return out;
 }

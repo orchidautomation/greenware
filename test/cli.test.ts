@@ -58,7 +58,7 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
 
   const status = gw("status");
   expect(status.out).toContain("PLAY");
-  expect(status.out).toMatch(/acme\/lookalikes-01\s+✓\s+\?/);
+  expect(status.out).toMatch(/acme\/lookalikes-01\s+✓\?·+\s+waiting on you/);
 
   const answered = gw("answer", "acme/lookalikes-01", "--defaults");
   expect(answered.code).toBe(0);
@@ -240,7 +240,7 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   gw("answer", "acme/p-02", "--defaults");
   expect(gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("--ack-live wf_twin1");
   const show = gw("show", "acme/p-02");
-  expect(show.out).toContain("stays published next to the new workflow");
+  expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot only");
   expect(refused.code).not.toBe(0);
   expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
@@ -276,14 +276,14 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
 
   const show = gw("show", "acme/p-01");
   expect(show.out).toContain("needs a human: F1: [prompts] no candidate can reach qualified");
-  expect(show.out).toContain('gw accept acme/p-01 --fix all --comment "<their ruling>"');
+  expect(show.out).toContain('gw accept acme/p-01 --fix all --comment "<your ruling>"');
   expect(JSON.parse(gw("show", "acme/p-01", "--json").out).stoppedOn.map((x: { id: string }) => x.id)).toEqual(["F1", "F2"]);
   expect(oneLine(gw("accept", "acme/p-01", "--fix", "F3", "--comment", "fix it").err)).toContain("F3 isn't one");
 
   const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20; data credits only is fine");
   expect(ruled.code).toBe(0);
   expect(ruled.out).toContain("Gate B · gate"); // Build → Verify → Audit ran again on the twin
-  const gateB = gw("show", "acme/p-01");
+  const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
   // F1 was sent to Build and a later passing Audit confirmed it; F2 was accepted on the draft before the rebuild, so this snapshot doesn't carry it.
   expect(gateB.out).toContain("1 fixed on a person's ruling, confirmed by a later passing run · 1 earlier ruling on other drafts not carried");
   expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
@@ -560,7 +560,7 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   // A value that starts with -- is still the value.
   const ok = gw("approve", ref, "--gate", "a", "--waive-gold", "Fixture without holdouts", "--comment", "--skip enrichment", "--no-run");
   expect(ok.code).toBe(0);
-  expect(gw("logs", ref).out).toContain('"comment":"--skip enrichment"');
+  expect(gw("logs", ref).out).toContain('approved Gate A: "--skip enrichment"');
   const missing = gw("approve", ref);
   expect(missing.code).toBe(2);
   expect(missing.err).toContain("Missing --gate");

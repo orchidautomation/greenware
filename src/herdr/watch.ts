@@ -1,6 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { STATUS_GLYPH, stageCells } from "../cli/board.ts";
+import { termWidth, truncate, wrap } from "../cli/format.ts";
+import { eventSummary, humanNext, statusCell } from "../cli/views.ts";
+import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
@@ -88,30 +91,37 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   lines.push(`${c.bold}greenware · ${refString(play)}${c.reset}  ${c.dim}${opts.driving ? "driving" : "viewing"}${c.reset}`);
   lines.push(`${c.dim}${play.idea}${c.reset}`, "");
   lines.push(PIPELINE.map((s) => STAGE_SHORT[s.id].padEnd(3)).join(" "));
-  lines.push(stageCells(play).map((x) => x.padEnd(3)).join(" "));
+  lines.push(stageCells(play).map((x) => x.padEnd(3)).join(" ").trimEnd());
   lines.push("");
   const glyph = STATUS_GLYPH[play.status];
   const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
-  lines.push(`${tone}${glyph} ${stageDef(play.stage).title} · ${play.status}${c.reset}${play.statusMessage ? `  ${play.statusMessage}` : ""}`);
+  // One fitted status line (the summary), and the engine's full words wrapped under it.
+  const width = termWidth();
+  lines.push(`${tone}${truncate(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play)}`, width)}${c.reset}`);
+  if (play.statusMessage && play.status !== "gate" && (play.statusMessage.length > 60 || ["manual", "blocked"].includes(play.status))) for (const l of wrap(play.statusMessage, width, "  ")) lines.push(`${c.dim}${l}${c.reset}`);
   if (play.attention) lines.push(`${c.yellow}! ${play.attention}${c.reset}`);
-  lines.push(`${c.dim}blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}/${f.config.maxBuildLoops}${c.reset}`, "");
+  const facts = `blueprint: ${play.blueprint ?? "-"} · credits est/run: ${creditsShort(creditEstimate(f, play)).replace(/\/run/, "")} · spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} · build loops: ${play.buildLoops}/${f.config.maxBuildLoops}`;
+  lines.push(...wrap(facts, width).map((l) => `${c.dim}${l}${c.reset}`), "");
 
   const open = openQuestions(loadQuestions(f, play));
   if (open.length) {
     const reading = loadReading(f, play);
     if (reading) {
-      lines.push(`${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).map((l) => `  ${l}`));
+      lines.push(`${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).flatMap((l) => wrap(l, width, "  ")));
       lines.push(`  ${c.dim}wrong? gw answer ${refString(play)} reading "what it should be"${c.reset}`, "");
     }
     lines.push(`${c.bold}Questions for you${c.reset}`);
-    for (const q of open) lines.push(`  ${c.cyan}${q.id}${c.reset} [${q.priority}] ${q.question}`, `     ${c.dim}default: ${q.default}${c.reset}`);
-    lines.push(`  ${c.dim}answer: gw answer ${refString(play)} Q1 "…"   ·   accept defaults: gw answer ${refString(play)} --defaults${c.reset}`, "");
+    for (const q of open) {
+      const [first, ...rest] = wrap(`[${q.priority}] ${q.question}`, width, `  ${" ".repeat(q.id.length + 1)}`);
+      lines.push(`  ${c.cyan}${q.id}${c.reset} ${first!.trimStart()}`, ...rest, ...wrap(`default: ${q.default}`, width, "     ").map((l) => `${c.dim}${l}${c.reset}`));
+    }
+    lines.push(`  ${c.dim}answer: gw answer ${refString(play)} ${open[0]!.id} "<your answer>"${c.reset}`, `  ${c.dim}accept defaults: gw answer ${refString(play)} --defaults${c.reset}`, "");
   }
   const assumed = assumedAnswers(loadQuestions(f, play));
   const change = changeAssumed(play);
   if (assumed.length && change) {
     lines.push(`${c.bold}Assumed answers${c.reset} ${c.dim}(defaults and the agent's own answers)${c.reset}`);
-    for (const x of assumed) lines.push(`  ${assumedLine(x)}`);
+    for (const x of assumed) lines.push(...wrap(assumedLine(x), width, "  "));
     lines.push(`  ${c.dim}change one: ${change}${c.reset}`, "");
   }
   const stopped = stoppedOn(f, play);
@@ -149,11 +159,11 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   }
   lines.push(`${c.bold}Activity${c.reset}`);
   for (const e of readEvents(f, play).slice(-10)) {
-    const d = e.data as Record<string, unknown>;
-    const detail =
-      e.type === "agent.tool" ? `${String(d.name)} ${JSON.stringify(d.input ?? {}).slice(0, 70)}` : e.type === "clay.call" ? `clay ${(d.args as string[] | undefined)?.join(" ").slice(0, 60)} → ${String(d.exitCode)}` : JSON.stringify(d).slice(0, 80);
-    lines.push(`  ${c.dim}${e.ts.slice(11, 19)}${c.reset} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(15)} ${detail}`);
+    const head = `  ${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} `;
+    lines.push(`  ${c.dim}${e.ts.slice(11, 19)}${c.reset} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${truncate(eventSummary(e), Math.max(10, width - head.length))}`);
   }
+  const step = humanNext(play, nextStep(f, play));
+  if (step) lines.push("", `${c.dim}next:${c.reset} ${step.command}${step.hint && step.command.length + step.hint.length + 11 <= width ? `${c.dim}   # ${step.hint}${c.reset}` : ""}`);
   return lines.join("\n");
 }
 

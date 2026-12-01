@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fields, headline, nextLine, table, truncate, visibleLength } from "../src/cli/format.ts";
+import { fields, headline, nextLine, table, truncate, truncateMiddle, visibleLength, wrap } from "../src/cli/format.ts";
 
 // Tests run without a TTY, so no color codes appear.
 
@@ -23,4 +23,19 @@ test("table fits the width by truncating the flex column, and never pads the las
 test("nextLine and fields", () => {
   expect(nextLine("gw retry acme/la-01")).toBe("next: gw retry acme/la-01");
   expect(fields([["play", "acme/la-01"], ["blueprint", null], ["stage", "Plan"]])).toBe("play:  acme/la-01\nstage: Plan");
+});
+
+test("truncateMiddle keeps both ends of an id", () => {
+  expect(truncateMiddle("acme/a-tiered-tam-of-us-software-heavy-01", 20)).toBe("acme/a-tie…-heavy-01");
+  expect(truncateMiddle("acme/la-01", 20)).toBe("acme/la-01");
+});
+
+test("wrap breaks on words, indents every line, and never splits a long word", () => {
+  expect(wrap("one two three four", 13, "  ")).toEqual(["  one two", "  three four"]);
+  const path = "/a/very/long/path/that/cannot/break/anywhere/at/all";
+  expect(wrap(`see ${path} now`, 20)).toEqual(["see", path, "now"]);
+});
+
+test("fields with a width wraps a long value under itself", () => {
+  expect(fields([["idea", "lookalikes off the last 45 days of closed-won"]], 30)).toBe("idea: lookalikes off the last\n      45 days of closed-won");
 });
