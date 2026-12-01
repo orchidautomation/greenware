@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
@@ -41,9 +41,8 @@ esac
   }
 });
 
-test("checkout upgrades regenerate from installed help and refuse catalog drift", async () => {
-  const bin = join(root, "clay");
-  const output = join(root, "knowledge");
+/** A fake Clay CLI whose help lists exactly the reviewed commands; every call is appended to `log`. */
+function fakeClay(log: string) {
   const paths = ["", ...reviewed.commands];
   const cases = paths.map((path) => {
     const prefix = path ? `${path} ` : "";
@@ -55,23 +54,79 @@ ${children.length ? `\nCommands:\n${children.join("\n")}` : ""}
 HELP
   ;;`;
   }).join("\n");
-  const shell = (version: string) => `#!/bin/sh
+  return (version: string) => `#!/bin/sh
+echo "$*" >> '${log}'
 case "$*" in
   --version) echo '${version}';;
 ${cases}
   *) exit 2;;
 esac
 `;
+}
+
+test("checkout upgrades regenerate from installed help and refuse catalog drift", async () => {
+  const bin = join(root, "clay");
+  const output = join(root, "knowledge");
+  const cache = join(root, "cache");
+  const shell = fakeClay(join(root, "calls"));
   writeFileSync(bin, shell(reviewed.version), { mode: 0o755 });
-  await refreshClayCatalog(bin, output);
+  expect(await refreshClayCatalog(bin, output, cache)).toBe("checked");
   const old = readFileSync(join(output, "commands.json"), "utf8");
   expect(JSON.parse(old)).toEqual(reviewed);
   expect(readFileSync(join(output, "cli-reference.md"), "utf8")).toContain("## clay workflows estimate-credits");
   writeFileSync(bin, shell(reviewed.version).replace("  estimate-credits     command description\n", ""));
-  await expect(refreshClayCatalog(bin, output)).rejects.toThrow("differs from Greenware's reviewed");
+  await expect(refreshClayCatalog(bin, output, cache)).rejects.toThrow("differs from Greenware's reviewed");
   expect(readFileSync(join(output, "commands.json"), "utf8")).toBe(old);
   expect(classify(["workflows", "graph", "diagram", "wf_test"]).unknown).toBe(true);
   expect(classify(["workflows", "diagram", "wf_test"]).cls).toBe("read");
+}, 30_000);
+
+test("an update with the same Clay binary and reviewed catalog reuses the checked catalog without running clay per command", async () => {
+  const bin = join(root, "clay");
+  const calls = join(root, "calls");
+  const cache = join(root, "cache");
+  writeFileSync(bin, fakeClay(calls)(reviewed.version), { mode: 0o755 });
+  expect(await refreshClayCatalog(bin, join(root, "first"), cache)).toBe("checked");
+  const helpCalls = () => readFileSync(calls, "utf8").split("\n").filter((l) => l.endsWith("--help")).length;
+  const checked = helpCalls();
+  expect(checked).toBe(reviewed.commands.length + 1);
+
+  // A fresh app folder, as after gw update: the catalog is reused, with no help calls.
+  const second = join(root, "second");
+  expect(await refreshClayCatalog(bin, second, cache)).toBe("reused");
+  expect(helpCalls()).toBe(checked);
+  expect(JSON.parse(readFileSync(join(second, "commands.json"), "utf8"))).toEqual(reviewed);
+  expect(readFileSync(join(second, "cli-reference.md"), "utf8")).toContain("## clay workflows estimate-credits");
+
+  // The installer passes a bare `clay` found on PATH: it resolves to the same binary and the same saved result.
+  const path = process.env.PATH;
+  process.env.PATH = `${root}:${path}`;
+  try {
+    expect(await refreshClayCatalog("clay", join(root, "bare"), cache)).toBe("reused");
+  } finally {
+    process.env.PATH = path;
+  }
+  expect(helpCalls()).toBe(checked);
+
+  // The binary changed (a reinstall touches it): the help is checked again, and only the new key is kept.
+  utimesSync(bin, new Date(), new Date(Date.now() + 60_000));
+  expect(await refreshClayCatalog(bin, join(root, "third"), cache)).toBe("checked");
+  expect(helpCalls()).toBe(checked * 2);
+  expect(readdirSync(cache)).toHaveLength(1);
+}, 30_000);
+
+test("a saved catalog that differs from the reviewed one is refused and nothing is written", async () => {
+  const bin = join(root, "clay");
+  const cache = join(root, "cache");
+  writeFileSync(bin, fakeClay(join(root, "calls"))(reviewed.version), { mode: 0o755 });
+  await refreshClayCatalog(bin, join(root, "first"), cache);
+  const [key] = readdirSync(cache);
+  const saved = join(cache, key!, "commands.json");
+  const tampered = { ...reviewed, commands: [...reviewed.commands, "workflows delete-everything"] };
+  writeFileSync(saved, JSON.stringify(tampered));
+  const out = join(root, "second");
+  await expect(refreshClayCatalog(bin, out, cache)).rejects.toThrow("refusing to use it");
+  expect(existsSync(join(out, "commands.json"))).toBe(false);
 }, 30_000);
 
 test("refresh downloads only a pinned official archive and rejects different bytes before writing", async () => {
