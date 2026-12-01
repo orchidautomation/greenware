@@ -20,7 +20,7 @@ Every week, each AE who just closed a deal gets up to 10 new accounts that look 
 AEs get a short, relevant list instead of building one by hand. Leadership gets more pipeline from the accounts that already convert.
 
 ## Cost
-About 320 credits per weekly run, roughly 1,300 credits a month. Most of it is the contact lookup for accounts that pass the fit score; lowering the per-seed cap lowers it.
+About 40 credits per closed-won deal it starts from, roughly 1,300 credits a month. Most of it is the contact lookup for accounts that pass the fit score; lowering the per-seed cap lowers it.
 
 ## Risks and safeguards
 - Existing customers and open opportunities are removed before anything is paid for.
