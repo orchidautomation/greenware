@@ -1,0 +1,21 @@
+test/board-render.test.tsx
+  s_57ce7d96020d82::t_04a762262ade09 232,249
+src/tui/App.tsx
+  s_57ce7d96020d82::t_cd7e30aefa13ae 464
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cf03887aea47b433040cfc1180ff5c5f0cdad663",
+  "prompts": {},
+  "sessions": {
+    "s_57ce7d96020d82": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "05811bf6-3a6d-4536-af30-ff2823c3c0b3",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
