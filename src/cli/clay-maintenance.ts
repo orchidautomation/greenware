@@ -21,7 +21,7 @@ export function clayCatalogKey(bin: string): string {
   if (!onPath) throw new Error(`The Clay CLI (${bin}) isn't on PATH`);
   const real = realpathSync(onPath);
   const st = statSync(real);
-  const facts = { real, size: st.size, mtimeMs: st.mtimeMs, version: readClayVersion(bin), reviewed };
+  const facts = { real, size: st.size, mtimeMs: st.mtimeMs, version: readClayVersion(onPath), reviewed };
   return createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 32);
 }
 
