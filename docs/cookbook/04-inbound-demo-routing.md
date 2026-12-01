@@ -3,7 +3,7 @@ title: Inbound demo routing via webhook
 description: Turn every demo request into a resolved, scored, owned lead in under 5 minutes, with a next step for every lead, including the disqualified ones. Routing is scored against historical leads with known outcomes.
 ---
 
-**Blueprint:** B01 inbound lead enrichment and routing.
+**Blueprint:** `inbound-routing` ([blueprint catalog](/reference/blueprints)). No-Audiences variant: the same webhook trigger (one lead per POST), with `customers`, `open-opps` and `dnc` suppression lists and tier, owner and route per lead in the run export; a connected CRM, Slack or sequencer action still receives the routed lead after Gate B.
 **Verification:** illustrative. The commands and the holdout import were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 
 ## The raw idea
@@ -11,6 +11,16 @@ description: Turn every demo request into a resolved, scored, owned lead in unde
 ```bash
 gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
 ```
+
+A real Decompose (the headless runner) matched `inbound-routing`:
+
+```text
+makes:    workflow (blueprint inbound-routing)
+does:     Every inbound demo request reaches the right AE within 5 minutes; existing accounts go to their account owner, and personal-email (Gmail) requests are resolved and routed instead of dropped.
+starts:   Webhook: one POST per demo-request form submission, real time (optional CSV backfill for testing).
+```
+
+On the twin with the scripted runner, the reading says `blueprint lookalikes`: that runner replays the lookalikes recording whatever you type.
 
 ## Client setup this play needs
 
@@ -30,6 +40,8 @@ gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv
 Any column whose name contains `email` or `phone`, and any value that looks like an email, is dropped. That's why the sample uses `personal_domain`, not `personal_email_domain`.
 
 ## What Clarify asks, and good answers
+
+Routing plays ask more than most, because only you know the roster and the CRM rules. With no decisions recorded, a real Clarify asked seven: whether Clay may create Leads or only Tasks in the CRM, where the account owner lives and which accounts count as existing, the new-business roster, the Gmail path, the alert and what the 5-minute SLA measures, daily volume and a credit cap, and the form payload. The `routing.owner` and `routing.roster` decisions below answer two of those before Clarify runs. Question numbers come from Clarify, so match by meaning.
 
 | Question | Good answer |
 |---|---|
@@ -103,7 +115,7 @@ gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (wei
 gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv
 gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
 gw questions acme/inbound-01
-gw answer acme/inbound-01 Q1 "Object body: email, first_name, last_name, company, employees, country, form_id; our backend sets X-Clay-Webhook-Idempotency-Key"
+gw answer acme/inbound-01 Q7 "Object body: email, first_name, last_name, company, employees, country, form_id; our backend sets X-Clay-Webhook-Idempotency-Key"   # the payload question
 gw answer acme/inbound-01 --defaults
 gw show acme/inbound-01
 gw approve acme/inbound-01 --gate A
@@ -131,6 +143,8 @@ After publish, point your form backend at the published webhook URL. A live webh
 
 ## Verification
 
-**Illustrative.** On an isolated twin factory, both `gw client decide` lines, `gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv` (8 rows imported) and the play commands ran as shown. The scripted runner replays the lookalikes recording for any idea, so the questions, graph and contract above come from the B01 card and `01-clay-workflows-mechanics.md`, not from twin output.
+**Illustrative.** On an isolated twin factory with the scripted runner (v0.12.0), both `gw client decide` lines, `gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv` (8 of 8 rows imported) and the play commands ran. The scripted runner replays the lookalikes recording for any idea, so on the twin: the questions are the lookalikes ones (answer `Q1`; there is no `Q7`), the recorded contract wants a `closed_won` holdout that `inbound_history` doesn't satisfy, so Gate A needed `--waive-gold "<reason>"` and Gate B `--accept-unverified "<reason>"`, and because another play in that factory had already published `wf_twin1`, Gate B also needed `--ack-live wf_twin1`. None of those flags belong to the real recipe. The graph and contract above come from the `inbound-routing` blueprint and `01-clay-workflows-mechanics.md`, not from twin output.
 
-**Not run:** a live webhook, idempotency behavior in Clay, real CRM writes, real stage agents.
+**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory with no decisions recorded, matched `inbound-routing` and asked the seven questions described above (the payload question was `Q7`).
+
+**Not run:** a live webhook, idempotency behavior in Clay, real CRM writes, Research through Document with real agents.

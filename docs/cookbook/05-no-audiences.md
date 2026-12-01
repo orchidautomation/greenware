@@ -3,7 +3,7 @@ title: A workspace without Audiences
 description: Run a real play on a Clay plan that can't query Audiences. A CSV trigger replaces the segment, suppression lists compile into code nodes, holdouts come from a CRM export, and results come back through the run export.
 ---
 
-**Blueprint:** B02 closed-won lookalikes, no-Audiences variant.
+**Blueprint:** `lookalikes`, No-Audiences variant ([blueprint catalog](/reference/blueprints)). The Audiences version is [Closed-won lookalikes routed to AEs](01-closed-won-lookalikes.md). Every shipped blueprint names its own no-Audiences path; the catalog lists them.
 **Verification:** verified on the twin with `GW_SCENARIO=no-audiences`, except `gw export` (details at the bottom).
 
 Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most of the house doctrine assumes Audiences: segments as triggers, suppression segments, writebacks, holdout exports. Greenware has a buildable path without them, and every piece of it is a workflow primitive. Nobody builds a table by hand.
@@ -20,6 +20,16 @@ Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most 
 ```bash
 gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
 ```
+
+A real Decompose (the headless runner) matched `lookalikes` and read the source as a CSV:
+
+```text
+makes:    workflow (blueprint lookalikes)
+starts:   CSV upload of the previous quarter's closed-won export to a manual/CSV trigger, roughly once per quarter plus ad hoc re-runs (no Audiences on the plan); a second CSV of AE-approved domains is the approval re-entry if post-approval steps are in scope.
+results:  Run export: deliverables/results.csv; AE routing via the export (per-AE filter or split) unless a CRM task or Slack destination is confirmed
+```
+
+**To try it on the twin**, set up the factory as in [Try any recipe on the twin first](index.md#try-any-recipe-on-the-twin-first), then also run `export GW_SCENARIO=no-audiences` before `gw client refresh`. That scenario answers every Audiences call with `plan_upgrade_required`, like a plan without Audiences. Without it, the twin has Audiences and `gw client refresh` won't report them unavailable.
 
 ## Client setup this play needs
 
@@ -75,7 +85,9 @@ Contact fields are dropped: `owner_email` in the sample doesn't reach `gold/clos
 
 ## What Clarify asks
 
-The same questions as the Audiences version (hard ICP filters, competitor variant), with the closed-won definition and approver answered from the client's files. See [Closed-won lookalikes](01-closed-won-lookalikes.md#what-clarify-asks-and-good-answers).
+On the twin, the same questions as the Audiences version (hard ICP filters, competitor variant), with the closed-won definition and approver answered from the client's files. See [Closed-won lookalikes](01-closed-won-lookalikes.md#what-clarify-asks-and-good-answers).
+
+A real Clarify asks more, because the CSV replaces things Audiences would have told it: which columns the closed-won export has, what to suppress against, how AEs receive candidates (one export filterable by AE, or a CRM task each), who owns a lookalike, which personas, whether the play stops at AE review, and the credit ceiling. Save the suppression lists before the idea and Clarify can name them instead of asking.
 
 ## The plan waits for missing lists
 
@@ -149,6 +161,8 @@ The same as the Audiences version, plus one: the suppression code nodes cost not
 
 ## Verification
 
-**Verified on the twin** (`GW_SCENARIO=no-audiences`, isolated factory): `gw client refresh` reported Audiences unavailable; `gw idea` then `gw answer --defaults` stopped at Plan waiting for the `customers` list; `gw client suppression … ` without `--yes` exited 1 with "Not saved"; with `--yes` it saved 7 domains (1 row skipped) and the play moved to Gate A by itself; the `competitors` (3) and `dnc` (3 emails, 1 skipped) lists saved; `gw client gold … --csv` imported 6 and 5 rows with `owner_email` removed; both gates approved and the play finished. `gw clay workflows triggers csv run` was refused for a person (exit 77).
+**Verified on the twin** (`GW_SCENARIO=no-audiences`, isolated factory, v0.12.0): `gw client refresh` reported Audiences unavailable; `gw idea` then `gw answer --defaults` stopped at Plan waiting for the `customers` list; `gw client suppression … ` without `--yes` exited 1 with "Not saved"; with `--yes` it saved 7 domains (1 row skipped) and the play moved to Gate A by itself; the `competitors` (3) and `dnc` (3 emails, 1 skipped) lists saved; `gw client gold … --csv` imported 6 and 5 rows with `owner_email` removed; both gates approved with no extra flags (the `closed_won` holdout was on file) and the play finished. `gw clay workflows triggers csv run` was refused for a person (`stage_permission_denied`). The suppression saves ran in a pseudo-terminal, standing in for you at a terminal.
+
+**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory, matched `lookalikes` with a CSV source and asked the questions described above.
 
 **Not run:** `gw export`. The twin has no recording for `clay workflows runs export start`, so it fails there. Also not run: a real CSV upload in Clay and real stage agents.

@@ -3,7 +3,7 @@ title: Model and effort tuning
 description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The tier knobs, the per-stage models and gw models added in v0.8.0, and how to measure what a play cost.
 ---
 
-**Verification:** verified on the twin for v0.7.0's knobs, and on `main` after PR #17 merged for the v0.8.0 section (details at the bottom).
+**Verification:** re-checked on v0.12.0 on the twin, with the cost query run on real headless stages (details at the bottom).
 
 A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
 
@@ -47,7 +47,7 @@ agents:
 - **Fewer retries:** `maxStageAttempts` (default 2: one retry with the validation errors, then the play stops for you) and `maxBuildLoops` (default 3). Each retry or loop is a full stage run.
 - **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open P1/P2 questions; past the cap, `questions.json` fails validation, so Clarify assumes the rest with their defaults and Gate A lists them. It never caps P0s: every question that changes the graph, an assertion, a destination or the budget is asked. `maxClarifyRounds: 1` saves the follow-up run Clarify otherwise makes after you type answers (the default is 2 rounds).
 
-Three v0.7.0 gotchas, all fixed in v0.8.0:
+If you're still on v0.7.0, three gotchas apply; all are fixed from v0.8.0, so on a current release skip this list:
 
 1. **A typo in `agents.effort` is silently ignored.** `verfy: high` loads fine and changes nothing. Check spelling against the stage ids above.
 2. **`effort.research` also sets client research.** `gw client research` reads `effort.research`, then `effort.strong`, so tuning the Research stage tunes onboarding too.
@@ -112,6 +112,13 @@ jq -s 'map(select(.type == "agent.result"))
    ~/factory/plays/acme/lookalikes-01/events.jsonl
 ```
 
+On a twin factory with the headless runner, a stacked-signals idea stopped at Clarify had spent this much:
+
+```json
+[ { "stage": "clarify", "runs": 1, "usd": 0.58 },
+  { "stage": "decompose", "runs": 1, "usd": 0.47 } ]
+```
+
 `runs` counts attempts, so retries and build loops show up. If Build has 4 runs and Verify 4, the problem is usually the contract (Spec), not Build's effort. Spend more at Spec or Plan, not at Build.
 
 A tuning loop that works:
@@ -139,4 +146,6 @@ A tuning loop that works:
 
 **Verified on `main` after PR #17 merged** (twin factory): `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `gw models` rows above (verify `agents.effort.verify`, document `haiku models.document`), and a `models.verfy` key exits 1 with the unknown-key message.
 
-**Not run:** real headless stages, so no real `costUsd` and no measured savings.
+**Re-checked on v0.12.0** (twin factory): the stage tiers above match `src/core/pipeline.ts`; `gw models` on the default factory shows every agent on its tier; `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `verify` and `document` rows above; an `agents.effort.verfy` typo exits 1 with the unknown-key message; and `agents.effort.research: low` sets both `research` and `onboarding`, the latter marked `(legacy; set onboarding)`. The cost query ran on the `events.jsonl` of a play whose Decompose and Clarify ran headless (`claude -p`), giving the figures above.
+
+**Not run:** a whole play on the headless runner, so no measured savings from a profile.

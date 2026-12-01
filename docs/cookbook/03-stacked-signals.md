@@ -3,7 +3,7 @@ title: Stacked signals with a heat threshold
 description: Act only when an account crosses a heat threshold of correlated buying signals in a rolling window. Points per signal, recency decay, a cooldown, and a backtest against the dates opportunities opened.
 ---
 
-**Blueprint:** B03 signal-based outbound, stacked shape.
+**Blueprint:** `signal-outbound`, stacked shape ([blueprint catalog](/reference/blueprints)). No-Audiences variant: a signal-provider webhook, or a daily schedule with a provider action that returns the day's events; the stack needs the earlier events, so carry them in the payload or re-fetch the 30-day window each run.
 **Verification:** illustrative. The commands were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 
 One signal is weak evidence. Three correlated signals justify outreach. This play turns hiring, funding, new-exec and intent events into a heat score per account and acts only past a threshold. What it produces is a drafted touch assigned to an owner, not a raw alert. The target practitioners quote is "5–10 good leads, not 50 raw interactions."
@@ -13,6 +13,16 @@ One signal is weak evidence. Three correlated signals justify outreach. This pla
 ```bash
 gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
 ```
+
+A real Decompose (the headless runner) matched `signal-outbound`:
+
+```text
+makes:    workflow (blueprint signal-outbound)
+does:     When a target account shows all 3 buying signals (hiring SDRs, a new sales leader, new funding) within a rolling 30 days, the account owner gets a drafted why-now message to review and send. No contact is made automatically.
+starts:   Daily audience_scheduled run with batchProcessing over a companies segment of accounts with signal events in the last 30 days. …
+```
+
+On the twin with the scripted runner, the reading says `blueprint lookalikes`: that runner replays the lookalikes recording whatever you type.
 
 ## Client setup this play needs
 
@@ -29,6 +39,8 @@ gw client gold acme icp_control --audience <random-icp-sample-audience-id> --lim
 ```
 
 ## What Clarify asks, and good answers
+
+Question numbers come from Clarify, so match by meaning, not by number. A real Clarify with no standards set asked four questions (which accounts to watch, the monthly credit ceiling, who the draft is written to, what to suppress) and answered eight itself. Read the ones it answered: it took "3 buying signals" literally as "all 3 distinct types, each within 30 days" and cited the idea. If you want weighted points instead, overwrite that answer with yours (`gw answer acme/heat-01 Qn "…"`, where `Qn` is the question `gw questions` shows about the threshold).
 
 | Question | Good answer |
 |---|---|
@@ -97,7 +109,8 @@ gw client gold acme won_with_opp_dates --audience <audience-id>
 gw client gold acme icp_control --audience <audience-id> --limit 200
 gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
 gw questions acme/heat-01
-gw answer acme/heat-01 Q1 "SDR job post 2, new sales leader 3, funding 3, intent 1; threshold 6 in a rolling 30 days; half the points after 14 days"
+gw answer acme/heat-01 Q1 "Tier 1 and 2 ICP accounts, about 4,000"        # the watched-accounts question
+gw answer acme/heat-01 Q6 "SDR job post 2, new sales leader 3, funding 3, intent 1; threshold 6 in a rolling 30 days; half the points after 14 days"   # the threshold question
 gw answer acme/heat-01 --defaults
 gw show acme/heat-01
 gw approve acme/heat-01 --gate A --comment "Watch tier 1-2 only (about 4,000). Signals start paused; I resume them after Gate B."
@@ -123,6 +136,8 @@ gw approve acme/heat-01 --gate B
 
 ## Verification
 
-**Illustrative.** On an isolated twin factory, `gw client decide`, `gw idea`, `gw questions`, `gw answer … --defaults` and the two gate approvals ran as shown. The scripted runner replays the lookalikes recording for any idea, so the questions, graph and contract above come from the B03 card, not from twin output.
+**Illustrative.** On an isolated twin factory with the scripted runner (v0.12.0), `gw idea`, `gw questions`, `gw answer` and `gw answer … --defaults` ran and stopped at Gate A. The scripted runner replays the lookalikes recording for any idea, so its plan and contract are the lookalikes ones: the bare `gw approve --gate A` above was refused for that recording's `closed_won` holdout, and the play finished only with `--waive-gold "<reason>"` at Gate A and `--accept-unverified "<reason>"` at Gate B. Those flags are a twin artifact, not part of this recipe: a real plan names the `won_with_opp_dates` and `icp_control` holdouts you imported. The graph and contract above come from the `signal-outbound` blueprint, not from twin output.
 
-**Not run:** live signals and their billing, `gw client gold --audience`, `gw clay app-accounts list`, real stage agents.
+**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory with no standards, matched `signal-outbound`, gave the reading above and asked the four questions described. The question numbers in the commands follow that run (`Q1` watched accounts, `Q6` the threshold); yours may differ. The scripted twin asks the lookalikes questions, so there `gw answer acme/heat-01 Q6 …` prints `gw: No question Q6`: skip it.
+
+**Not run:** live signals and their billing, `gw client gold --audience`, `gw clay app-accounts list`, Research through Document with real agents.

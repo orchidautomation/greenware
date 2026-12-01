@@ -39,6 +39,8 @@ This applies only when **every** Audiences read fails **and** every failure is `
 | Holdouts | `gw client gold --audience` | `gw client gold --csv` from your CRM |
 | Gate A prerequisites | fields and audiences the engine creates | none (Plan may list no fields or audiences) |
 
+Each shipped blueprint names its own no-Audiences path: where its runs start, which suppression lists it expects and what goes in the export. The [blueprint catalog](/reference/blueprints) lists them all. Most plays have one. The ad-sync half of `abm-ad-sync` has none, because it syncs an Audiences segment, and Decompose says so. For a full play walked end to end without Audiences, see the cookbook's [A workspace without Audiences](/cookbook/no-audiences).
+
 Validation enforces this. Without Audiences, Decompose must name the run export and may not leave a destination "unresolved"; Plan's audience table takes the roles source, suppression and output with origins `csv`, `webhook`, `schedule`, `search`, `list` or `export`; and Build's `build.json` must contain a `[GREENWARE] result` node.
 
 ## Suppression lists
@@ -90,21 +92,22 @@ reads the play's `[GREENWARE] result` node through `clay workflows runs export` 
 ## Holdouts from a CRM
 
 ```bash
-gw client gold initech closed_won_12m --csv closed-won.csv
+gw client gold initech closed_won --csv closed-won.csv
 ```
 
 ```txt
-Exported 1 of 1 rows from "closed-won.csv" → clients/initech/gold/closed_won_12m.jsonl
+Exported 1 of 1 rows from "closed-won.csv" → clients/initech/gold/closed_won.jsonl
 Only the Verify stage reads gold/. Plays name the holdout they need in their spec.
 ```
 
-Email and phone fields are dropped unless you pass `--keep-contact`.
+Email and phone fields are dropped unless you pass `--keep-contact`. Use the name the play's contract asks for: Gate A refuses until it exists and prints it (`A2: provide gold/closed_won.csv …`, which `closed_won.jsonl` satisfies), unless you approve with `--waive-gold "<reason>"`.
 
 ## Try it on the twin
 
 The `no-audiences` twin scenario answers every Audiences call with `plan_upgrade_required`, so you can run a whole play this way with no account:
 
 ```bash
+export GREENWARE_STATE_DIR=$(mktemp -d)   # keeps gw init from replacing the factory your real gw remembers
 export GW_SCENARIO=no-audiences
 gw init ~/noaud-factory --runner scripted --clay twin && cd ~/noaud-factory
 gw client add initech --domain initech.com --workspace-id ws_demo
@@ -117,4 +120,4 @@ gw approve initech/lookalikes-csv --gate A --waive-gold "Twin demo has no holdou
 gw approve initech/lookalikes-csv --gate B --accept-unverified "Twin demo has no holdouts"
 ```
 
-The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.
+The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node. `gw client suppression … --yes` saves only at a terminal: run from a script or an agent, it's refused and nothing is saved. Unset `GREENWARE_STATE_DIR` and `GW_SCENARIO` afterwards to go back to your own factory.
