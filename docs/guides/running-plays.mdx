@@ -334,12 +334,14 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 ### The board
 
-`gw board` opens a full-screen terminal board (`--plain` prints it once). Pick a play on the left and the right shows what it needs now:
+`gw board` opens a full-screen terminal board (`--plain` prints it once). It keeps your terminal's own background and colors, dark or light. Pick a play on the left and the right shows what it needs now:
 
-- **1 Plays:** a matrix of plays × stages, with wait times, what needs you first.
-- **2 Inbox:** answer questions inline (`enter`); `d` accepts the default.
+- **1 Plays:** what needs you first. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why. A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
+- **2 Inbox:** the open questions, grouped under each play. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
 - **3 Gates:** `a` approves, `x` rejects with a comment.
-- **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph** (the workflow drawn in box characters), **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
+- **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
+  - **Spec, Plan and Cost** read as formatted documents: headings, bold, `code` in the accent color, indented lists, and tables drawn as aligned columns. A table too wide for the pane becomes one block per row, `column: value`.
+  - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea, `q` quits.
 
 **Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
@@ -353,33 +355,60 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |
 
-At Gate A, in a 100 × 30 pane:
+At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
 
 ```txt
-┌─ Plays ──────────────────────────────────────────────┐┌─ acme/la-01 ─────────────────────────────┐
-│ PLAY            DE CL RE SP PL A  BL VE AU B  PU DO  ││ Now  Spec  Plan  Graph  Contract …       │
-│▸acme/la-01      ✓  ✓  ✓  ✓  ✓  ⛨                     ││⛨ Gate A: review the plan and its cost,   │
-│   Gate A · gate · 0m · Gate A: review spec, contrac… ││then approve or reject.                   │
-│                                                      ││                                          │
-│                                                      ││Clay: twin (simulated; nothing reaches a  │
-│                                                      ││real workspace) · workspace ws_demo (not  │
-│                                                      ││confirmed by a person)                    │
-│                                                      ││cost: ~40/run planned · 1300/month planned│
-│                                                      ││· hard ceiling 500 credits for the whole  │
-│                                                      ││play                                      │
-│                                                      ││Approving Gate A creates, in the client's │
-│                                                      ││Clay workspace (prereqs.json):            │
-│                                                      ││  6 fields: [GREENWARE] Play, …           │
-│                                                      ││Approving builds on 5 assumed answers.    │
-│                                                      ││                                          │
-│                                                      ││Press a to approve (you type approve to   │
-│                                                      ││confirm), x to reject with a comment.     │
-│                                                      ││next: gw approve acme/la-01 --gate A      │
-└──────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
+ greenware  ◐ 0 running  ? 2 questions (oldest 0m)  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done
+ 1 Board  2 Inbox (2)  3 Gates (1)
+╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
+│ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
+│                                        ││reject.                                                 │
+│▸ acme/la-01                            ││                                                        │
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
+│  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
+│                                        ││cost: ~40/run planned · 1300/month planned · hard       │
+│  acme/inbound-01                       ││ceiling 500 credits for the whole play                  │
+│  ✓?·········· Clarify · 2 of 12        ││Approving Gate A creates, in the client's Clay workspace│
+│  0m · waiting on you · 2 questions     ││(prereqs.json):                                         │
+│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
+│                                        ││GREENWARE] la-01: Status, [GREENWARE] Play At, [        │
+│                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
+│                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
+│                                        ││output)                                                 │
+│                                        ││Approving builds on 5 assumed answers.                  │
+│                                        ││                                                        │
+│                                        ││Press a to approve (you type approve to confirm), x to  │
+│                                        ││reject with a comment.                                  │
+│                                        ││next: gw approve acme/la-01 --gate A                    │
+╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit
 ```
 
-One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
+Press `2` for the inbox. In an 80-column pane:
+
+```txt
+ greenware  ? 2 questions (oldest 0m)  ⛨ 1 at a gate
+ 1 Board  2 Inbox (2)  3 Gates (1)
+╭─ Questions ──────────────────────────────────────────────────────────────────╮
+│ acme/inbound-01 · 2 questions                                                │
+│                                                                              │
+│ ▸ Q1 · blocks the plan                                                       │
+│   Which hard ICP filters must every lookalike pass (geography, headcount     │
+│   band)?                                                                     │
+│   if you skip: US + Canada, 50-1000 employees, B2B software                  │
+│                                                                              │
+│   Q2 · blocks the build                                                      │
+│   Should the workflow also add the seed account's direct competitors as      │
+│   candidates?                                                                │
+│   if you skip: No (similar companies only)                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ⏎ answer · d default · j/k · 1 2 3 views · n idea · q quit
+```
+
+A narrow header leaves out the counts that are zero.
+
+One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. The board takes these colors from your terminal's own palette and paints no background, so it looks at home in any theme. The selected play or question is marked `▸` and drawn bold in the accent color. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
 
 ### One client's board
 

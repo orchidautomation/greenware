@@ -67,8 +67,8 @@ test("the board renders plays × stages, and approving a gate with `a` advances 
   let frame = s.captureCharFrame();
   expect(frame).toContain("greenware");
   expect(frame).toContain("acme/lookalikes-01");
-  expect(frame).toContain("⛨ 1 gates");
-  expect(frame).toContain("DE CL RE SP PL A");
+  expect(frame).toContain("⛨ 1 at a gate");
+  expect(frame).toMatch(/✓✓✓✓✓⛨·+ Gate A · 6 of 12/);
   s.mockInput.pressKey("a");
   // One key never approves: the confirm step shows what is being approved and waits for the word.
   await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
