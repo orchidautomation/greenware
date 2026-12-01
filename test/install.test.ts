@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { addClient, initFactory } from "../src/core/factory.ts";
@@ -8,6 +8,13 @@ import { addClient, initFactory } from "../src/core/factory.ts";
 setDefaultTimeout(30_000);
 
 const root = join(import.meta.dir, "..");
+
+/** Every entry under `dir` with its bytes (directories as "<dir>"), for byte-identical comparisons. */
+function tree(dir: string): Array<[string, string]> {
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .sort()
+    .map((p): [string, string] => [p, statSync(join(dir, p)).isDirectory() ? "<dir>" : readFileSync(join(dir, p)).toString("base64")]);
+}
 
 test("shell scripts never put a non-ASCII character right after a bare $VAR (macOS /bin/sh reads it as part of the name)", () => {
   for (const f of ["scripts/install.sh", "scripts/release.sh", "herdr-plugin/bin/gw-plugin"]) {
@@ -107,6 +114,12 @@ esac
     expect(await reinstall()).toContain(offer);
     addClient(f, { id: "acme", clayWorkspaceId: "ws-acme" });
     addClient(f, { id: "globex", clayWorkspaceId: "ws-globex" });
+    // The factory's own blueprints (one overriding a shipped id): gw upgrade replaces the package only.
+    for (const [id, body] of [["renewal-risk", "# Blueprint: renewal risk (`renewal-risk`)\n"], ["lookalikes", "# Blueprint: our lookalikes (`lookalikes`)\n"]] as const) {
+      mkdirSync(join(factory, "blueprints", id), { recursive: true });
+      writeFileSync(join(factory, "blueprints", id, "blueprint.md"), body);
+    }
+    const blueprintsBefore = tree(join(factory, "blueprints"));
 
     const upgraded = await terminal([join(bin, "gw"), "upgrade"], env, home);
     expect(upgraded).toContain("Done. `gw version` shows the new one");
@@ -133,6 +146,7 @@ esac
     const recorded = readFileSync(marker, "utf8");
     expect(await terminal([join(bin, "gw"), "upgrade"], env, home)).not.toContain("gw start");
     expect(readFileSync(marker, "utf8")).toBe(recorded);
+    expect(tree(join(factory, "blueprints"))).toEqual(blueprintsBefore); // two upgrades and a reinstall later
     expect(check({ CLAY_EXPIRED: "1" }).exitCode).toBe(0);
     expect(existsSync(clayCalls)).toBe(false);
 

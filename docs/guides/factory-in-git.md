@@ -34,6 +34,7 @@ gh repo create <you>/<agency>-factory --private --source . --push
 
 Commit everything else:
 - client context (`CLAUDE.md`), standards, decisions, answers (precedent), function shortlists and registries (`resources.json`, `workspace.json`)
+- your agency's own blueprints (`blueprints/<id>/blueprint.md`), shared by every client; `gw blueprints` lists them next to the shipped ones
 - play artifacts: `idea.md`, `breakdown.*`, `questions.json`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `prereqs.json`, `golive.md`, `verification.*`, `audit.*`, `deliverables/`, `events.jsonl` and signed `approvals/`
 
 **Habits that work:**

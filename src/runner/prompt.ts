@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
+import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -10,7 +11,6 @@ import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
 export const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts", "stages");
 export const KNOWLEDGE_DIR = join(PACKAGE_ROOT, "knowledge", "synthesis");
-export const BLUEPRINTS_DIR = join(PACKAGE_ROOT, "blueprints");
 
 function headingsBlock(): string {
   return Object.entries(REQUIRED_HEADINGS)
@@ -27,11 +27,6 @@ export function renderTemplate(text: string, vars: Record<string, string>): stri
   });
 }
 
-export function listBlueprints(): string[] {
-  if (!existsSync(BLUEPRINTS_DIR)) return [];
-  return readdirSync(BLUEPRINTS_DIR).filter((d) => existsSync(join(BLUEPRINTS_DIR, d, "blueprint.md")));
-}
-
 export interface PromptDirs {
   client: string;
   knowledge: string;
@@ -44,7 +39,7 @@ export function renderStagePrompt(
   play: PlayState,
   stage: StageId,
   previousErrors: string[],
-  dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, claySkills: CLAY_SKILLS, blueprints: BLUEPRINTS_DIR },
+  dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, claySkills: CLAY_SKILLS, blueprints: PACKAGE_BLUEPRINTS_DIR },
 ): string {
   const def = stageDef(stage, play.deliverable);
   if (!def.prompt) throw new Error(`Stage ${stage} has no prompt`);
@@ -62,7 +57,7 @@ export function renderStagePrompt(
     claySkillsDir: dirs.claySkills,
     blueprintsDir: dirs.blueprints,
     blueprintFile: blueprint && existsSync(blueprint) ? blueprint : "(no blueprint matched yet)",
-    blueprints: listBlueprints().join(", ") || "(none)",
+    blueprints: resolveBlueprints(f.root).map((b) => b.id).join(", ") || "(none)",
     maxQuestions: String(f.config.maxQuestionsPerRound),
     clarifyRound: String(play.clarifyRounds + 1),
     maxClarifyRounds: String(f.config.maxClarifyRounds),

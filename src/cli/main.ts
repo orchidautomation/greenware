@@ -153,6 +153,8 @@ Usage:
                                     preview owned resources. After unpublishing in Clay, confirm to
                                     archive audiences and hide private fields; shared fields stay in use
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
+  gw blueprints [--json]            the blueprints Decompose can match: the shipped ones plus the factory's own
+                                    (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
   gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
@@ -574,6 +576,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const { renderAgentSettings } = await import("../core/agents.ts");
       console.log(renderAgentSettings(f));
+      return 0;
+    }
+    case "blueprints": {
+      const { factoryBlueprintsDir, resolveBlueprints } = await import("../core/blueprints.ts");
+      const set = resolveBlueprints(f.root);
+      if (io.json) {
+        io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set });
+        return 0;
+      }
+      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", b.title] as const);
+      const w0 = Math.max(0, ...rows.map((r) => r[0].length));
+      const w1 = Math.max(0, ...rows.map((r) => r[1].length));
+      for (const [id, source, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${title}`);
+      if (!set.length) console.log("No blueprints.");
+      console.log(`\nAdd your own: ${factoryBlueprintsDir(f.root)}/<id>/blueprint.md (gw update never touches it).`);
       return 0;
     }
     case "status": {

@@ -1,13 +1,13 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
-import { PACKAGE_ROOT } from "./factory.ts";
+import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import type { Deliverable } from "./schemas.ts";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { z } from "zod";
 import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
@@ -297,10 +297,15 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
   }
 }
 
-/** The blueprint ids that have a folder: the play's context snapshot when it has one, else the package's. */
+/**
+ * The blueprint ids a play may name: its context snapshot's when it has one (what its stages read), else the
+ * factory's set from the resolver. A play folder is `<factory>/plays/<client>/<play>`.
+ */
 export function blueprintIds(dir: string): string[] {
-  const root = [join(dir, ".greenware", "context", "blueprints"), join(PACKAGE_ROOT, "blueprints")].find((p) => existsSync(p));
-  return root ? readdirSync(root).filter((id) => existsSync(join(root, id, "blueprint.md"))).sort() : [];
+  const snapshot = join(dir, ".greenware", "context", "blueprints");
+  if (existsSync(snapshot)) return blueprintIdsIn(snapshot);
+  const factory = resolve(dir, "..", "..", "..");
+  return resolveBlueprints(existsSync(join(factory, "factory.yaml")) ? factory : null).map((b) => b.id);
 }
 
 /** Decompose's unknowns, in order: they are cited as U1, U2, … by position. */
