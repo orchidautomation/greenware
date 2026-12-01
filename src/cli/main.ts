@@ -451,7 +451,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "demo") {
     const { runDemo } = await import("./demo.ts");
     await runDemo();
-    console.log("\nReady for the real thing? gw start");
+    console.log("\nTry it yourself, one command at a time, still on the twin: https://docs.greenware.sh/install#step-by-step-in-twin-mode");
+    console.log("Ready for a real client? gw start");
     return 0;
   }
   if (cmd === "update" || cmd === "upgrade" || cmd === "version") {

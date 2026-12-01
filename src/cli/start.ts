@@ -61,8 +61,12 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(bold("1. Tools"));
     const claude = (deps.hasClaude ?? (() => has("claude")))();
     log(claude ? "  ✓ Claude Code" : "  ✗ Claude Code isn't installed. Agents run on it: install it from https://code.claude.com and sign in, then run gw start again.");
+    // A twin factory never calls the Clay CLI, so don't offer a download it won't use.
+    const existing = findFactoryRoot();
+    const twinFactory = existing ? loadFactory(existing).config.clay === "twin" : false;
     let clay = (deps.hasClay ?? (() => clayVersion() === CLAY_VERSION))();
     if (clay) log("  ✓ Clay CLI");
+    else if (twinFactory) log(dim("  · Clay CLI not installed (not needed: this factory runs on the Clay twin)"));
     else if (await yes("  The pinned Clay CLI is needed for real Clay workspaces. Install it now?")) {
       if (deps.installClay) {
         log(`  ✓ Clay CLI → ${deps.installClay()}`);
@@ -93,8 +97,13 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       const fallback = deps.defaultDir ?? join(process.env.HOME ?? "~", "factory");
       const dir = resolve((await ask(`  Where should it live? [${fallback}]`)).replace(/^~(?=$|\/)/, process.env.HOME ?? "~") || fallback);
       mkdirSync(dir, { recursive: true });
-      root = existsSync(join(dir, "factory.yaml")) ? dir : initFactory(dir, { runner: herdr ? "herdr" : "headless", clay: "live" }).root;
+      const made = !existsSync(join(dir, "factory.yaml"));
+      root = made ? initFactory(dir, { runner: herdr ? "herdr" : "headless", clay: "live" }).root : dir;
       log(`  ✓ ${root}`);
+      if (made) {
+        log(dim(`  It runs real agents (runner: ${herdr ? "herdr" : "headless"}) against real Clay workspaces (clay: live), so the next step signs in to Clay.`));
+        log(dim("  No Clay account yet? Stop here and try a twin factory: gw init ~/twin-factory --runner scripted --clay twin"));
+      }
     }
     rememberFactory(root);
     let f = loadFactory(root);
@@ -114,7 +123,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     else if (id) log(`  ✓ ${id} is ready.`);
     else {
       const domainIn = await ask("  The client's company domain (e.g. acme.com; blank to stop here)");
-      if (!domainIn) return finish(log);
+      if (!domainIn) return finish(log, "gw client add <id> --domain <company.com>");
       const domain = normalizeDomain(domainIn);
       const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
       id = (await ask(`  A short id for it [${suggested}]`)) || suggested;
@@ -137,7 +146,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
     }
     if (missing("context") || missing("workspace") || missing("functions")) {
-      if (!claude) return finish(log, `install Claude Code, then gw client research ${cid}`);
+      // Scripted research replays fixtures, so only real agents need Claude Code.
+      if (!claude && f.config.runner !== "scripted") return finish(log, `install Claude Code, then gw client research ${cid}`);
       if (!(await yes(`  Research ${loadClient(f, cid).domain ?? cid} and its Clay workspace now? Agents read the website and the workspace (read-only); about 5–10 minutes`))) {
         return finish(log, `gw client research ${cid}`);
       }
