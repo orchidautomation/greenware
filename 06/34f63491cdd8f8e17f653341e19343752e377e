@@ -1,0 +1,35 @@
+test/promote.test.ts
+  s_9583163cd388fa::t_db3a45b5447435 26
+  s_9583163cd388fa::t_128f3ccb8ba9dd 159
+  s_9583163cd388fa::t_96c40f90c5b333 1-25,27-40,43-87,89-106,108-158,160-174,176-210
+  s_9583163cd388fa::t_d5e54ff57ac9a0 41-42,88,107,175
+docs/reference/cli.mdx
+  s_9583163cd388fa::t_e67508f875e0d8 149-165
+src/core/promote.ts
+  s_9583163cd388fa::t_d5e54ff57ac9a0 17,149-158,169-176
+  s_9583163cd388fa::t_425519e1a46e2b 1-16,18-148,159-168,177-317,319-376
+  s_9583163cd388fa::t_128f3ccb8ba9dd 318
+src/cli/main.ts
+  s_9583163cd388fa::t_24a42b2c4c310f 158-163,772,774
+  s_9583163cd388fa::t_6fe8fa0937efe3 773,775
+src/cli/args.ts
+  s_9583163cd388fa::t_24a42b2c4c310f 92,108
+src/cli/blueprint-promote.ts
+  s_9583163cd388fa::t_e583810d5a8efb 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "0634f63491cdd8f8e17f653341e19343752e377e",
+  "prompts": {},
+  "sessions": {
+    "s_9583163cd388fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "41dd8f68-8a62-428c-b455-646cb82fe33d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
