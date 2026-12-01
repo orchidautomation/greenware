@@ -727,13 +727,20 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.emit({ factoryDir: factoryBlueprintsDir(f.root), blueprints: set.map((b) => ({ ...b, uses: uses.get(b.id) ?? 0 })) });
         return 0;
       }
-      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${uses.get(b.id) ?? 0} play${uses.get(b.id) === 1 ? "" : "s"}`, b.title] as const);
-      const w0 = Math.max(0, ...rows.map((r) => r[0].length));
-      const w1 = Math.max(0, ...rows.map((r) => r[1].length));
-      const w2 = Math.max(0, ...rows.map((r) => r[2].length));
-      for (const [id, source, count, title] of rows) console.log(`${id.padEnd(w0)}  ${source.padEnd(w1)}  ${count.padEnd(w2)}  ${title}`);
-      if (!set.length) console.log("No blueprints.");
-      console.log(`\nAdd your own: ${factoryBlueprintsDir(f.root)}/<id>/blueprint.md (gw update never touches it).`);
+      const { dim, nextLine, table } = await import("./format.ts");
+      if (!set.length) {
+        console.log("No blueprints: Decompose has nothing to match a play against.");
+        console.log(nextLine(`mkdir -p ${factoryBlueprintsDir(f.root)}/<id>`, "then write its blueprint.md"));
+        return 0;
+      }
+      const own = set.filter((b) => b.source !== "package").length;
+      const count = (id: string) => uses.get(id) ?? 0;
+      console.log(`${set.length} blueprints Decompose can match (${set.length - own} shipped, ${own} your own)`);
+      const rows = set.map((b) => [b.id, b.source === "package" ? "shipped" : b.overrides ? "factory, replaces shipped" : "factory", `${count(b.id)} play${count(b.id) === 1 ? "" : "s"}`, b.title]);
+      console.log(table(["id", "source", "used by", "title"], rows));
+      console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
+      const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
+      console.log(nextLine(`gw blueprint show ${most.id}`, count(most.id) ? "the plays that used it" : "what it is; no play has used one yet"));
       return 0;
     }
     case "blueprint": {
@@ -751,18 +758,28 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (!blueprint && !plays.length) {
         const known = resolveBlueprints(f.root).map((b) => b.id);
         const s = closest(id, known);
-        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} Known: ${known.join(", ") || "none"} (gw blueprints).`);
+        throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} See \`gw blueprints\`.`);
       }
       if (io.json) {
         io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir) }, plays });
         return 0;
       }
+      const { dim, nextLine, table, termWidth, truncate } = await import("./format.ts");
       console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
-      if (!plays.length) console.log("No play has used it yet.");
-      for (const u of plays) {
-        console.log(`  ${usageLine(u)}`);
-        if (u.deviation) console.log(`    plan: ${u.deviation}`);
+      if (!plays.length) {
+        console.log("No play has used it yet.");
+        const client = listClients(f)[0] ?? "<client>";
+        console.log(nextLine(`gw idea ${client} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+        return 0;
       }
+      // One row per play (the owner's usageLine, in columns); the plan's declared deviations under it, dimmed.
+      const lines = table(["play", "version", "outcome", "updated"], plays.map((u) => usageLine(u).split("  "))).split("\n");
+      console.log(lines[0]);
+      plays.forEach((u, i) => {
+        console.log(lines[i + 1]);
+        if (u.deviation) console.log(dim(`  plan: ${truncate(u.deviation, termWidth() - 8)}`));
+      });
+      console.log(nextLine(`gw show ${plays[0]!.play}`));
       return 0;
     }
     case "status": {

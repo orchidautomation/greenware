@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { PACKAGE_ROOT, stateDir } from "../core/factory.ts";
 import { writeJson } from "../core/fsutil.ts";
 import { VERSION } from "../version.ts";
+import { dim, green, nextLine, yellow } from "./format.ts";
 import { type InstallKind, installKind, RELEASE_REPO } from "./update.ts";
 
 /**
@@ -156,7 +157,7 @@ export async function finishUpdateNotice(pending: PendingNotice | null, waitMs =
   if (!pending) return;
   const text = await Promise.race([pending.result, new Promise<null>((r) => setTimeout(() => r(null), waitMs))]);
   if (!text) return;
-  write(process.env.NO_COLOR ? `${text}\n` : `\x1b[2m${text}\x1b[0m\n`);
+  write(`${dim(text)}\n`);
 }
 
 export interface VersionReport {
@@ -181,7 +182,7 @@ export async function versionReport(opts: CheckDeps & { force?: boolean; install
 
 /** `gw version`: the version, and which copy this is (an installed release, a checkout of main, a dev checkout). */
 export function versionLine(install: InstallKind = installKind(PACKAGE_ROOT)): string {
-  return `gw ${VERSION} · ${install.label} · ${install.path}`;
+  return `gw ${VERSION}${dim(` · ${install.label} · ${install.path}`)}`;
 }
 
 /** `gw version --check` / `gw update --check`. Exit 1 only when GitHub couldn't be asked. */
@@ -191,12 +192,20 @@ export async function runVersionCheck(json: boolean, deps: CheckDeps = {}): Prom
     console.log(JSON.stringify(r, null, 2));
     return r.error ? 1 : 0;
   }
-  console.log(versionLine(r.install));
   if (r.error) {
     console.log(`Couldn't check for a newer release: ${r.error}${r.latest ? ` (the last one seen was ${r.latest})` : ""}`);
+    console.log(dim(versionLine(r.install)));
+    console.log(nextLine("gw version --check", "try again once GitHub is reachable"));
     return 1;
   }
-  console.log(r.updateAvailable ? `Greenware ${r.latest} is available. Update: ${UPGRADE}` : `Up to date (the newest release is ${r.latest}).`);
+  if (r.updateAvailable) {
+    console.log(yellow(`Greenware ${r.latest} is available (you have ${r.version}).`));
+    console.log(dim(versionLine(r.install)));
+    console.log(nextLine(UPGRADE));
+  } else {
+    console.log(`${green("✓")} Up to date (the newest release is ${r.latest}).`);
+    console.log(dim(versionLine(r.install)));
+  }
   return 0;
 }
 

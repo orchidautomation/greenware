@@ -21,7 +21,14 @@ let t: TempFactory;
 afterEach(() => t?.cleanup());
 
 function gw(...args: string[]): { code: number; out: string; err: string } {
-  const env: Record<string, string | undefined> = { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  return gwWith({}, ...args);
+}
+
+/** At an 80-column terminal width (piped, so no color). */
+const gw80 = (...args: string[]) => gwWith({ COLUMNS: "80" }, ...args);
+
+function gwWith(extra: Record<string, string>, ...args: string[]): { code: number; out: string; err: string } {
+  const env: Record<string, string | undefined> = { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", ...extra };
   for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID"]) delete env[k];
   const r = Bun.spawnSync(["bun", MAIN, ...args], { env });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
@@ -109,12 +116,19 @@ test("twin plays for two clients on one blueprint both show in gw blueprint show
   const text = gw("blueprint", "show", "lookalikes");
   expect(text.code).toBe(0);
   expect(text.out).toMatch(/^lookalikes: closed-won lookalikes \(package@[0-9a-f]{12}\)$/m);
-  expect(text.out).toMatch(/^ {2}acme\/lookalikes-01 {2}package@[0-9a-f]{12} {2}done {2}\d{4}-\d{2}-\d{2}$/m);
-  expect(text.out).toMatch(/^ {2}globex\/lookalikes-02 {2}package@[0-9a-f]{12} {2}manual at verify {2}\d{4}-\d{2}-\d{2}$/m);
-  expect(text.out).toContain("    plan: `lookalikes`, no deviations. Competitor variant off.");
+  expect(text.out).toMatch(/^acme\/lookalikes-01 +package@[0-9a-f]{12} +done +\d{4}-\d{2}-\d{2}$/m);
+  expect(text.out).toMatch(/^globex\/lookalikes-02 +package@[0-9a-f]{12} +manual at verify +\d{4}-\d{2}-\d{2}$/m);
+  expect(text.out).toContain("\n  plan: `lookalikes`, no deviations. Competitor variant off.\n");
+  expect(text.out.trimEnd().split("\n").at(-1)).toMatch(/^next: gw show (acme\/lookalikes-01|globex\/lookalikes-02)$/);
+  const narrow = gw80("blueprint", "show", "lookalikes").out;
+  expect(narrow.split("\n").filter((l) => l.length > 80)).toEqual([]);
 
   // gw blueprints gains the usage count.
   expect(gw("blueprints").out).toMatch(/^lookalikes\s+shipped\s+2 plays\s+closed-won lookalikes$/m);
+  const listed = gw80("blueprints").out.trimEnd().split("\n");
+  expect(listed[0]).toMatch(/^\d+ blueprints Decompose can match \(\d+ shipped, 0 your own\)$/);
+  expect(listed.filter((l) => l.length > 80)).toEqual([]);
+  expect(listed.at(-1)).toBe("next: gw blueprint show lookalikes   # the plays that used it");
   const list = JSON.parse(gw("blueprints", "--json").out) as { blueprints: Array<{ id: string; uses: number }> };
   expect(list.blueprints.find((b) => b.id === "lookalikes")?.uses).toBe(2);
 });
@@ -125,12 +139,13 @@ test("a play recorded before versions shows 'version unknown', never a made-up h
   setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), blueprint: "lookalikes", stage: "build" }), "stopped", "Stopped by a person");
   const [use] = blueprintUsage(t.f, "lookalikes");
   expect(use).toMatchObject({ play: "acme/old", version: null, current: null, outcome: "abandoned", stage: "build", deviation: null });
-  expect(gw("blueprint", "show", "lookalikes").out).toMatch(/^ {2}acme\/old {2}version unknown {2}abandoned at build {2}/m);
+  expect(gw("blueprint", "show", "lookalikes").out).toMatch(/^acme\/old +version unknown +abandoned at build +/m);
 
   const bad = gw("blueprint", "show", "lookalike");
   expect(bad.code).not.toBe(0);
   expect(bad.err).toContain('No blueprint "lookalike"');
   expect(bad.err).toContain("gw blueprint show lookalikes");
+  expect(bad.err.trimEnd().split("\n").at(-1)).toBe("next: gw blueprints");
   expect(gw("blueprint", "nope").err).toContain('Unknown blueprint subcommand "nope"');
 });
 
