@@ -15,6 +15,8 @@ Then open Claude Code and say **"set up Greenware"**. From there you talk and it
 
 You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Real workspaces need a Clay account; [Herdr](https://herdr.dev) is optional.
 
+**No Clay account yet?** Run `gw demo`, then [step by step in twin mode](#step-by-step-in-twin-mode). Both run on a simulated Clay with recorded agents: no Clay account, no Claude Code login and no cost. `gw start` sets up a factory for real Clay workspaces and real agents, so it asks you to sign in to Clay.
+
 ### What the installer does
 
 1. **Bun**, if it's missing ([bun.sh](https://bun.sh)).
@@ -49,11 +51,11 @@ Pin a release with `curl -fsSL greenware.sh | sh -s -- v0.12.0`.
 
 1. **Tools:** Claude Code, the Clay CLI (installed for you if missing) and Herdr (optional).
 2. **See it work:** a one-minute demo of a full play on a simulated Clay.
-3. **Your factory:** one folder that holds your clients and plays (for example `~/factory`). With Herdr, it also links the plugin and offers to trust the factory folder in Claude Code so stage panes don't stop at the trust prompt.
+3. **Your factory:** one folder that holds your clients and plays (for example `~/factory`). A factory `gw start` creates is live: real agents (`runner: headless`, or `herdr` when Herdr is installed) on real Clay workspaces (`clay: live`). With Herdr, it also links the plugin and offers to trust the factory folder in Claude Code so stage panes don't stop at the trust prompt. To stay on the twin, make the factory yourself first (`gw init ~/twin-factory --runner scripted --clay twin`, then `cd` into it); `gw start` run inside it skips the Clay CLI and uses the twin.
 4. **Your first client:** Clay sign-in, research of the company and its workspace, and its standards.
 5. **Your first play:** picked from the research's recommendations, or in your own words.
 
-You click one link (the Clay sign-in) and make the decisions. `gw start` needs a terminal; without one it prints the same steps as commands.
+You click one link (the Clay sign-in) and make the decisions. `gw start` needs a terminal; without one it prints the same steps as commands. Leave a question blank to stop; it prints the command to run next, and `gw start` again resumes there.
 
 ## The demo: gw demo
 
@@ -67,21 +69,27 @@ One whole play on the Clay twin with scripted agents, in `~/.greenware/demo`. No
 Demo: a full play on a simulated Clay workspace (no account, no cost).
 
   Idea      "lookalikes off last 45 days of closed-won, routed to AEs"
+            makes:    workflow (blueprint lookalikes)
             does:     Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach
             starts:   Weekly schedule over the closed-won-last-45-days segment
             results:  Audiences: pending_ae_review; Rep task to seed AE
   Clarify   2 questions only you can answer, e.g. "Which hard ICP filters must every lookalike pass (geography, headcount band)?"
             → you'd answer them (or take the defaults); the demo takes the defaults
   Gate A    Research → Spec → Plan done: a spec, a pass/fail contract, the workflow graph and its credit cost
-            → you approve the plan and budget (Gate A); the demo approves
+            → you approve the plan and budget (Gate A); the demo explicitly waives its missing holdout
   Gate B    Build → Verify → Audit done: built through the Clay CLI, tested against the contract, audited
             → you approve publishing this exact version (Gate B); the demo approves
   Done      Published (sequences never launched) and documented for the client
+
+Everything the play wrote is in ~/.greenware/demo/plays/acme/lookalikes
+  spec.md · contract.json · plan.md · workflow.mmd · verification.md · audit.md · deliverables/
 ```
+
+Each run of `gw demo` starts the demo folder over. To keep a play and drive it yourself, follow the next section.
 
 ## Step by step in twin mode
 
-The same play, one command at a time, on a factory of your own. Twin mode needs no Clay account and makes no model calls.
+The same play, one command at a time, on a factory of your own. Twin mode needs no Clay account and makes no model calls. Run it in one terminal: the `export` lasts only as long as that shell.
 
 ```bash
 export GW_TWIN_WORKSPACE=seeded           # the sample play reuses a saved audience; a new twin workspace starts empty
@@ -97,7 +105,13 @@ gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no hol
 gw status                                    # the board
 ```
 
-`GW_TWIN_WORKSPACE=seeded` gives the twin workspace the saved closed-won audience and the Active Customer field the sample play reuses, as `gw demo` does. Without it the twin starts empty, like a fresh Clay workspace, and Gate A refuses the plan because it reuses an audience the workspace doesn't have. The twin factory has no holdout data, so Gate A refuses a bare approval until you waive the missing holdout with a reason, and Gate B then asks for `--accept-unverified` with a reason, because that holdout never passed (`gw demo` does the same). With a real client, import the holdout with `gw client gold` instead.
+What each step prints, and what to ignore:
+
+- `gw init` names the factory it made. If you already have one (from `gw start`, say), it adds `Your remembered factory stays …`: that's fine, because `gw` uses the factory in the folder you're in, and the `cd` puts you there.
+- `gw client add` suggests `gw client research acme` next. Skip it here: the sample play needs only the client and its twin workspace. Research, standards and the rest of [onboarding](/guides/onboarding) are for real clients.
+- At Gate A the plan prices the workflow at about 320 credits a run and warns that testing it would cross the factory's 500-credit ceiling. On the twin with recorded agents nothing is spent, so the warning doesn't stop this walk. On a live factory, read it before you approve.
+
+`GW_TWIN_WORKSPACE=seeded` gives the twin workspace the saved closed-won audience and the Active Customer field the sample play reuses, as `gw demo` does. Without it the twin starts empty, like a fresh Clay workspace, and Gate A refuses the plan: `plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`. Export it and approve again; Gate A re-reads the workspace. A client whose workspace facts were read while it was empty (`gw client research` or `gw client refresh`) fails earlier, at Plan; see [troubleshooting](/reference/troubleshooting#the-twin-sample-play-is-missing-its-closed-won-audience). The twin factory has no holdout data, so Gate A refuses a bare approval until you waive the missing holdout with a reason, and Gate B then asks for `--accept-unverified` with a reason, because that holdout never passed (`gw demo` does the same). With a real client, import the holdout with `gw client gold` instead.
 
 `gw status` at the end:
 
@@ -112,7 +126,7 @@ Everything the play wrote is in `plays/acme/lookalikes-01/`: `spec.md`, `contrac
 You can also switch an existing factory to the twin for one command with environment variables: `GW_RUNNER=scripted GW_CLAY=twin gw …`. They override `factory.yaml` without editing it, and only the exact values work: `GW_CLAY` is `live` or `twin`, `GW_RUNNER` is `headless`, `herdr` or `scripted`. Anything else (`TWIN`, `1`) stops the command with exit 2 instead of quietly staying live. `gw herdr setup` saves only `runner: herdr` to `factory.yaml`; a `GW_CLAY` set in your shell is never written into it.
 :::
 
-When you're ready for real agents, set `runner: headless` (each stage is a `claude -p` session under your own Claude Code login) or `runner: herdr`, and `clay: live` for your real workspace. Then [onboard a client](/guides/onboarding).
+Run the walk again any time with a new `--id`. When you're ready for real agents, set `runner: headless` (each stage is a `claude -p` session under your own Claude Code login) or `runner: herdr`, and `clay: live` for your real workspace. Then [onboard a client](/guides/onboarding).
 
 ### From a clone
 

@@ -33,6 +33,14 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. `gw help <command>` prints that command's usage.
 
+### `GW_CLAY must be one of live, twin` (exit 2)
+
+`GW_CLAY` and `GW_RUNNER` take only their exact values: `GW_CLAY` is `live` or `twin`; `GW_RUNNER` is `headless`, `herdr` or `scripted`. `TWIN`, `1` or `true` stop every command instead of quietly running live. Fix or unset the variable.
+
+### `gw start` asks to sign in to Clay, but you have no account
+
+A factory `gw start` creates is live. To try Greenware without Clay, run `gw demo`, then make a twin factory and walk the sample play: [step by step in twin mode](/install#step-by-step-in-twin-mode). `gw start` run inside a twin factory skips the Clay CLI and uses the twin.
+
 ### "Greenware X is available"
 
 A newer release is out: run `gw upgrade`. The check runs at most once a day; turn it off with `GW_NO_UPDATE_CHECK=1`. `gw version --check` checks right now.
@@ -194,6 +202,30 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
+
+### "Gate A needs gold data"
+
+```txt
+gw: Gate A needs gold data: A2: provide gold/closed_won.csv as a readable regular file in this client's gold/ directory (not a link). Supply the data or approve with --waive-gold "<reason>".
+```
+
+The contract has a holdout assertion and the client has no holdout to score it. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve with `--waive-gold "<reason>"` to leave that assertion unverified. The twin walkthrough always waives it, since the twin has no holdout data.
+
+### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
+
+A holdout you waived at Gate A stays unverified, so Gate B won't publish on a bare approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+
+### Gate A warns the plan is "above this factory's hard ceiling"
+
+The plan's credits per run, times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
+
+### The twin sample play is missing its closed-won audience
+
+The sample play reuses a saved closed-won audience that only the seeded twin has. At Gate A (`plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`): `export GW_TWIN_WORKSPACE=seeded` and approve again. At Plan, with the play in `manual` (`plan.md "## Audiences" names audseg_closedwon45d, which isn't in the workspace (workspace.json)`), the client's workspace facts were read from the empty twin: `export GW_TWIN_WORKSPACE=seeded`, `gw client refresh <client>`, then `gw retry <client>/<play>`.
+
+### "has no standards.proposed.json"
+
+`gw client standards <client> --accept` has no proposal to adopt. On a live factory, run `gw client research <client>` first. On the scripted twin, research proposes no standards, so this appears even after research: twin plays don't need standards, so skip the step, or set one with `gw client standard`.
 
 ### "is not waiting at Gate A"
 
