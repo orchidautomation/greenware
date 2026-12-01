@@ -1,0 +1,40 @@
+src/runner/herdr.ts
+  s_3dce857128cba9::t_3394a1c7836055 4,126-136,140-144,172,180,197,199
+test/herdr-layout.test.ts
+  s_3dce857128cba9::t_876e0211bb1a5f 1-208
+src/herdr/cli.ts
+  s_3dce857128cba9::t_7fe61742f28744 146-165
+docs/cookbook/10-herdr-power-use.md
+  s_3dce857128cba9::t_2972ed21b3559c 30
+docs/guides/herdr.mdx
+  s_3dce857128cba9::t_2972ed21b3559c 59,61-71,73-77
+docs/reference/troubleshooting.mdx
+  s_3dce857128cba9::t_516456e98e0ee4 145-148
+src/herdr/watch.ts
+  s_3dce857128cba9::t_b43d95af8b933b 307-309,311-314
+  s_3dce857128cba9::t_180b1dda4e463c 18
+  s_3dce857128cba9::t_40f6aea2d3e51d 310
+src/herdr/maestro.ts
+  s_3dce857128cba9::t_3faa4166b1855b 12,167,169
+src/herdr/layout.ts
+  s_3dce857128cba9::t_3faa4166b1855b 5,7,53-129,136-137
+test/fake-herdr.ts
+  s_3dce857128cba9::t_4035ebfa5f2787 23-32,49-51,58-65,68-72
+  s_3dce857128cba9::t_7fe61742f28744 5-6,46-48,52-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "ac02defd414896f128823e8426b0dff1b3a0fd82",
+  "prompts": {},
+  "sessions": {
+    "s_3dce857128cba9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e39ac523-4289-4e0a-b1ae-50c7123e14c4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
