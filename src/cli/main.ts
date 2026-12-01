@@ -155,6 +155,12 @@ Usage:
   gw models [--json]                the model and effort each agent runs with, and which factory.yaml key set it
   gw blueprints [--json]            the blueprints Decompose can match: the shipped ones plus the factory's own
                                     (<factory>/blueprints/<id>/blueprint.md; a factory one with a shipped id replaces it)
+  gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
+                                    draft a blueprint from a play that passed Gate B, with the client's ids, names,
+                                    domain, emails and answers replaced by {{placeholders}}; prints the draft and what
+                                    was replaced. --accept (at a terminal) saves <factory>/blueprints/<id>/blueprint.draft.md
+                                    and scrub-report.md; rename the draft to blueprint.md once it reads right.
+                                    Revises the blueprint the play used; --as <id> names a new one
 
 Herdr (runner=herdr): every client is a workspace, every play a tab, every stage a live Claude Code pane.
   gw herdr setup                    check Herdr, link the Greenware plugin, install the Factory view
@@ -762,6 +768,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         paneId: process.env.HERDR_PANE_ID,
       });
       return 0;
+    }
+    case "blueprint": {
+      if (p.command !== "blueprint promote") throw unknownSubcommand("blueprint", p.command.split(" ")[1]);
+      const { blueprintPromote } = await import("./blueprint-promote.ts");
+      return blueprintPromote(f, p, existingPlay(f, need(p.positional[0], "play")), io);
     }
     case "herdr":
       return herdrCommand(f, p.command.slice("herdr ".length), p.positional);

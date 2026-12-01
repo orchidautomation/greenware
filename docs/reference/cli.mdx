@@ -146,6 +146,23 @@ gw blueprints [--json]
 
 The blueprints Decompose can match: the ones Greenware ships plus your factory's own, one line each with its id, where it comes from (`shipped`, `factory`, or `factory, replaces shipped`) and its title. A factory blueprint is a folder `<factory>/blueprints/<id>/blueprint.md`, shared by every client in the factory; one with the same id as a shipped blueprint replaces it for that factory's plays. Each play's context snapshot copies the set its stages saw and records each blueprint's source in `.greenware/context/blueprints/index.json`. `gw update` never touches `<factory>/blueprints/`. `--json`: `{factoryDir, blueprints:[{id, title, source: "package"|"factory", dir, overrides}]}`.
 
+### gw blueprint promote
+
+```bash
+gw blueprint promote <client>/<play> [--as <id>] [--accept] [--json]
+```
+
+Drafts a blueprint from a workflow play that passed Gate B, so other clients' plays can reuse its shape. By default the draft revises the blueprint the play used; `--as <id>` names a new one. The draft is built from the play's breakdown, plan (audiences, nodes, gates, cost, function reuse), graph, contract statements, intake questions and declared deviations. Every client-specific value is replaced by code, not by an agent:
+
+- Clay ids (`audseg_`, `wf_`, `t_`, `f_`, `ws_`, …) → `{{audience id 1}}`, `{{table id 2}}`, …
+- the play's answers → `{{Q1}}`, … (the intake question that supplies the value)
+- emails → `{{email}}`, and the name in a `first.last@` address (or the client's CLAUDE.md) → `{{person}}`, as are the people who approved the play's gates
+- the client's name, id and Clay workspace name → `{{client}}`; its domain → `{{client domain}}`; the play id → `{{play}}`
+
+A final check runs the same detectors over the draft and refuses to save if anything is left. Answers too short to replace safely (a bare "No") are listed for you to check. Names written out with no address anywhere can't be found by code: read the draft before you accept it.
+
+Without `--accept` it prints the draft and each replacement (with the original value, at your terminal only) and writes nothing. `--accept` needs a terminal and saves `<factory>/blueprints/<id>/blueprint.draft.md` plus `scrub-report.md` (placeholders, where they come from and how often, never the originals). A draft is inert: `gw blueprints` and Decompose read only `blueprint.md`, so edit the `{{fill in: …}}` lines and rename it when it reads right. An existing draft is never overwritten. A play that hasn't passed Gate B, was rejected there, or whose verified artifacts changed after approval is refused with the reason.
+
 ## Clients
 
 ### gw client add
