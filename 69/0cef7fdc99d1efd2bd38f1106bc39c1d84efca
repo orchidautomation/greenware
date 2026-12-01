@@ -1,0 +1,21 @@
+test/blueprint-usage.test.ts
+  s_debab57b29420f::t_e4eef7b11a4a12 2,146-159
+src/core/blueprint-usage.ts
+  s_debab57b29420f::t_1587162742b4a1 37-38,97,118-124,127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "690cef7fdc99d1efd2bd38f1106bc39c1d84efca",
+  "prompts": {},
+  "sessions": {
+    "s_debab57b29420f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "81182415-cf86-4433-9454-322cb6e81405",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
