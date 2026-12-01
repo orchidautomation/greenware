@@ -1,0 +1,23 @@
+docs/cookbook/11-claude-code-skills.md
+  s_09d98ce9edabc3::t_6db2915e317f7f 27,43-44,68-73,77,102-103,108
+claude-plugin/skills/greenware-guide/SKILL.md
+  s_09d98ce9edabc3::t_aa7cc255aee4f7 3-4,9,13,23,30,32,55-62
+docs/guides/claude-code.mdx
+  s_09d98ce9edabc3::t_6db2915e317f7f 27,36-38,44-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "2c66ce04130bf8581896b9a497df461dcb696041",
+  "prompts": {},
+  "sessions": {
+    "s_09d98ce9edabc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c94acfae-96f8-4d18-a95f-dba7ffcce204",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
