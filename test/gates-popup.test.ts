@@ -70,8 +70,8 @@ test("a gates popup approves the plan it showed when nothing changed", async () 
 
 test("the gates popup shows the credit-ceiling warning the board shows, before the person approves", async () => {
   const ref = await atGateA();
-  // The scripted plan costs ~320 credits/run; Verify must test 3 real rows, so a 500-credit ceiling can't cover it.
-  t.f.config.maxCreditsPerPlay = 500;
+  // The scripted plan costs ~40 credits/run; Verify must test 3 real rows, so a 100-credit ceiling can't cover it.
+  t.f.config.maxCreditsPerPlay = 100;
   const log = console.log;
   const lines: string[] = [];
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
