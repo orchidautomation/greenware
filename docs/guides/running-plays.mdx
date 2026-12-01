@@ -5,7 +5,7 @@ sidebar:
   icon: play
 ---
 
-For a workflow play, you start it, answer what only you can answer, approve the plan and the tested draft, and step in only when it stops for you. Every command takes the play as `<client>/<play>`. Everything here works from plain `gw` in a terminal or a script; you never need Herdr or Claude Code open. For scripts, cron and CI, see [Script it](#script-it-json-and-exit-codes) and [Headless in cron and CI](/cookbook/09-headless-cron-and-ci).
+For a workflow play, you start it, answer what only you can answer, approve the plan and the tested draft, and step in only when it stops for you. Every command takes the play as `<client>/<play>`. Everything here works from plain `gw` in a terminal or a script; you never need Herdr or Claude Code open. For scripts, cron and CI, see [Script it](#script-it-json-and-exit-codes) and [Headless in cron and CI](/cookbook/headless-cron-and-ci).
 
 :::tip[Following along on the twin]
 This page assumes an onboarded client. To try every command here without a Clay account, make a twin factory first, exactly as in [Install](/install#step-by-step-in-twin-mode):
@@ -329,7 +329,7 @@ acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "<the
 acme/tam-01	waiting_human	gw questions acme/tam-01
 ```
 
-[Headless in cron and CI](/cookbook/09-headless-cron-and-ci#your-own-loop) has a complete loop built on this.
+[Headless in cron and CI](/cookbook/headless-cron-and-ci#your-own-loop) has a complete loop built on this.
 
 ### The board
 
