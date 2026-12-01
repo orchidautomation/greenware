@@ -1,0 +1,21 @@
+test/gold-hint.test.ts
+  s_7490ae0b542a8d::t_71af3cce0c5c5a 1-29
+src/core/coverage.ts
+  s_7490ae0b542a8d::t_b536f0a6a3b7fe 2,51-52,54,94-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5ca493da214797587acc8cbf440b19cdd107543e",
+  "prompts": {},
+  "sessions": {
+    "s_7490ae0b542a8d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2c24ab6-6324-4a3a-b58d-cf95dfb2b2e5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
