@@ -1,0 +1,59 @@
+src/cli/main.ts
+  s_d3435c5a3ec66d::t_4c60bcbc6086d1 871-872,927,992,997
+  s_d3435c5a3ec66d::t_9a01b6c2d54eab 884,929
+  s_d3435c5a3ec66d::t_0fa824a4c93e57 919,925-926,928,983,991,993
+  s_d3435c5a3ec66d::t_732c9543a00223 585-589,591-593
+  s_d3435c5a3ec66d::t_c271e38c4f0f9c 1073-1074,1093,1105,1107-1110
+  s_d3435c5a3ec66d::t_e4f43980cd6e75 594,905,1066
+  s_d3435c5a3ec66d::t_09d5642dd87339 883,888-898,900,903-904,906,908-918,920-924,980-982,984-990,994,996
+  s_d3435c5a3ec66d::t_fa587834f5408a 867-870,873-874,937,942,954,1023,1028-1030,1033-1035,1039-1052,1064-1065,1067-1072,1079,1085-1091,1094-1104,1106
+  s_d3435c5a3ec66d::t_0c1dc4109f373d 590
+test/client-output.test.ts
+  s_d3435c5a3ec66d::t_c2d6355a1ff699 1-76,78-101,103-104,106-144,147
+  s_d3435c5a3ec66d::t_e4f43980cd6e75 77,102
+  s_d3435c5a3ec66d::t_08630db64e7baf 105,145-146
+src/cli/client-setup.ts
+  s_d3435c5a3ec66d::t_2eecca2dd51294 159,182
+  s_d3435c5a3ec66d::t_197a867411ec9d 3,9-12,149-158,160,180
+src/core/readiness.ts
+  s_d3435c5a3ec66d::t_20ef325be2ff60 19-20,82,88,99,108,112,121,132,146,156,164
+test/cli-run.test.ts
+  s_d3435c5a3ec66d::t_b384f500491299 179-182
+docs/reference/cli.mdx
+  s_d3435c5a3ec66d::t_b5e3276262d6da 314-315,317-327
+src/cli/doctor.ts
+  s_d3435c5a3ec66d::t_984b17674d7a30 11,184,220,244-249,251-258,260-286,290-297,299
+  s_d3435c5a3ec66d::t_6f18dab6f3b1c0 163
+  s_d3435c5a3ec66d::t_de6d097d7ce9bb 288-289
+  s_d3435c5a3ec66d::t_2eecca2dd51294 250
+  s_d3435c5a3ec66d::t_edbf195baf31dd 287
+test/cli.test.ts
+  s_d3435c5a3ec66d::t_6f18dab6f3b1c0 731
+  s_d3435c5a3ec66d::t_b384f500491299 604,687
+  s_d3435c5a3ec66d::t_f0f9897df71aa8 469-470
+test/format.test.ts
+  s_d3435c5a3ec66d::t_bb64cf84c0bbf5 39-47
+  s_d3435c5a3ec66d::t_5d976252a3ef40 27-38
+  s_d3435c5a3ec66d::t_092976ec542c43 2,48-64
+src/cli/format.ts
+  s_d3435c5a3ec66d::t_bb64cf84c0bbf5 110-140
+  s_d3435c5a3ec66d::t_092976ec542c43 142,145-146
+  s_d3435c5a3ec66d::t_6a28084f9234fc 141,143-144,147-149
+  s_d3435c5a3ec66d::t_6c2acdf6ee8dda 80-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "bfca66d642f49d24aae16fa5064c022b546caa73",
+  "prompts": {},
+  "sessions": {
+    "s_d3435c5a3ec66d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b8d90b1-ae3e-4777-89fe-ea78febfc618",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
