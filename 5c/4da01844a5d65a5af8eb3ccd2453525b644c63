@@ -1,0 +1,27 @@
+docs/guides/onboarding.mdx
+  ai_agent 179-180,187
+test/play.test.ts
+  s_76ce49297a6008::t_7d2aced119af86 263-274
+test/readiness.test.ts
+  s_76ce49297a6008::t_2596efbcdc9413 66-75
+src/core/readiness.ts
+  s_76ce49297a6008::t_c33e1405acbc21 9,185-194
+src/core/engine.ts
+  s_76ce49297a6008::t_c33e1405acbc21 912-915
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5c4da01844a5d65a5af8eb3ccd2453525b644c63",
+  "prompts": {},
+  "sessions": {
+    "s_76ce49297a6008": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18d2f2ed-ca97-4b3b-a4e3-b8f27b9d995c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
