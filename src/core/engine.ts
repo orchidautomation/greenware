@@ -45,7 +45,8 @@ import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCov
 import { writeAtomic } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
+import { blockedBuildStop } from "./blocked-build.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -358,6 +359,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const warning = gateCreditWarning(f, moved, "A");
     const request = loadPrereqs(dir)?.fieldBudgetRequest;
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
+    const todos = pendingBuildTodos(f, moved);
     const notes = [
       message,
       counts,
@@ -365,6 +367,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
+      todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
@@ -633,6 +636,13 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);
 }
 
+/** End a Build attempt that stopped on a person's to-do: the play is blocked with the to-do and what to do, once. */
+function stopBlockedBuild(f: Factory, ref: PlayRef, run: Run, key: AttemptKey, stop: { message: string; key: string | null }, sessionId?: string): PlayState {
+  const play = finishAttempt(f, ref, run, key, "blocked", [stop.message], sessionId);
+  appendEvent(f, ref, "note", { buildBlocked: { todo: stop.key } }, "build");
+  return setStatus(f, play, "blocked", stop.message);
+}
+
 /** Trailing consecutive flawed attempts of the current stage (its retry budget for this visit). */
 function trailingFlawed(play: PlayState): number {
   let n = 0;
@@ -811,10 +821,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
+  // A Build that stopped on a person's to-do is a stop for the person, not a failed validation: no retry.
+  const blockedStop = blockedBuildStop(f, play, recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso());
+  if (blockedStop && "message" in blockedStop) return stopBlockedBuild(f, ref, run, key, blockedStop, result.sessionId);
+
   let errors: string[];
   try {
     errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
     if (!errors.length) errors = answerErrors;
+    if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
     if (!errors.length && play.stage === "plan") {
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];

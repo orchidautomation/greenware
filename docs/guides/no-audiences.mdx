@@ -53,7 +53,7 @@ Workflows can't create tables or write table rows, so an idea like "write the re
 {"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
 ```
 
-Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it as "to do before you approve"), `build`, `verify`, `gate_b` or `launch`.
+Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it under "Do these before you approve", and approving confirms it), `build` (listed there too; approving needs `--ack-todo <key>` for it, and Build stops as `blocked` until it's done), `verify`, `gate_b` or `launch`.
 
 ## Suppression lists
 

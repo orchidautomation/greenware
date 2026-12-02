@@ -16,7 +16,7 @@ import { requireSubstance } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -136,6 +136,8 @@ export interface GateDecision {
   byRuling?: boolean;
   /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
   maxFanout?: number;
+  /** Gate A workflow approval only: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). */
+  ackTodos?: string[];
 }
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
@@ -318,6 +320,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
   }
+  if (d.ackTodos?.length) {
+    if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow at Gate A.");
+    if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--ack-todo is the person's word that they've seen their to-do: it requires a person at the terminal, outside a play stage.");
+  }
   let rows: string[] = [];
   if (d.rows) {
     // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
@@ -369,6 +375,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const errors = (workflow ? (["spec", "plan"] as const) : (["spec"] as const)).flatMap((stage) => validateStage(stage, dir, f.config, refString(ref), state.deliverable, true));
     if (errors.length) throw new FactoryError(`Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "));
   }
+  // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
+  const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), d.ackTodos ?? [], refString(ref)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
@@ -425,9 +433,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedLive,
     tableConsent,
     maxFanout: d.maxFanout,
+    acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
@@ -605,6 +614,25 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string): vo
 }
 
 /**
+ * The keys the person acknowledged, checked against the pending to-dos Build needs: every one must be named, and
+ * nothing else may be (a typo or a to-do that isn't Build's would otherwise read as consent nobody gave).
+ */
+function acknowledgeBuildTodos(pending: PersonTodo[], acked: string[], ref: string): string[] {
+  const named = [...new Set(acked.map((x) => x.trim()))];
+  const extra = named.filter((k) => !pending.some((x) => x.key === k));
+  if (extra.length) {
+    throw new FactoryError(`--ack-todo names ${extra.join(", ")}, which ${extra.length === 1 ? "isn't a pending to-do" : "aren't pending to-dos"} Build needs${pending.length ? ` (those are: ${pending.map((x) => x.key).join(", ")})` : " (this plan has none)"}.`);
+  }
+  const open = pending.filter((x) => !named.includes(x.key));
+  if (open.length) {
+    throw new FactoryError(
+      `Gate A: Build needs ${open.length === 1 ? "a to-do" : "to-dos"} only you can do, and stops without ${open.length === 1 ? "it" : "them"}: ${open.map((x) => `${x.key}: ${x.what}`).join("; ")}. Do ${open.length === 1 ? "it" : "them"} before Build runs, and approve with ${open.map((x) => `--ack-todo ${x.key}`).join(" ")} to say you've seen ${open.length === 1 ? "it" : "them"}; if Build runs first, it stops on ${open.length === 1 ? "it" : "them"} and gw retry ${ref} runs it again once done.`,
+    );
+  }
+  return named;
+}
+
+/**
  * Why a standing --approve can never apply to this play, or null. A standing approval authorizes a Plan limit change
  * and nothing else: it can't waive gold data, a field budget or existing-table consent, or answer a pending ruling.
  * `answersRulings`: the ruling being given replaces needs-ruling.md, so that file isn't a blocker yet.
@@ -618,6 +646,8 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   const prereqs = loadPrereqs(playDir(f, ref));
   if (prereqs?.fieldBudgetRequest) return "prereqs.json asks for a field budget waiver, which needs your explicit approval";
   if (prereqs?.existingTables.length) return "prereqs.json uses existing tables, which need your explicit --allow-table consent";
+  const todos = pendingBuildTodos(f, ref);
+  if (todos.length) return `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do (${todos.map((x) => x.key).join(", ")}), which need your explicit --ack-todo`;
   return null;
 }
 

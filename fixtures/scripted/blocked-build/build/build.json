@@ -1,0 +1,7 @@
+{
+  "blocked": true,
+  "prereq": "signal.news",
+  "blockedReason": "No Audiences News signal exists in the workspace (gw clay signals list shows none), so the trigger has nothing to listen to",
+  "personAction": "Create the Audiences News signal, paused, in Clay",
+  "workflowId": null
+}

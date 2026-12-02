@@ -281,6 +281,28 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
 
+### "Gate A: Build needs a to-do only you can do"
+
+```txt
+gw: Gate A: Build needs a to-do only you can do, and stops without it: signal.news: Create the Audiences News signal PAUSED in Clay, so Build can listen to it. Do it before Build runs, and approve with --ack-todo signal.news to say you've seen it; if Build runs first, it stops on it and gw retry acme/news-lookalikes-01 runs it again once done.
+```
+
+The plan lists a to-do in `prereqs.json` (`external`, `neededBy: build`) that only a person can do, such as creating a signal or a sequencer campaign. Nothing was approved or created. Do it, then approve with `--ack-todo <key>` for each to-do the error names. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
+
+### A play is `blocked` at Build: "Build stopped on your to-do"
+
+```txt
+acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
+  · do this: Create the Audiences News signal, paused, in Clay
+  · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
+    so the trigger has nothing to listen to
+  · once it's done, gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+```
+
+Build found that something only a person can do isn't done, so it built nothing and wrote a blocked `build.json` (`"blocked": true` with `blockedReason`). That's a stop, not a failed validation: the agent ran once and won't run again on its own. Read `build.md`, do the to-do in Clay, then run `gw retry <client>/<play>`. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy. A blocked `build.json` never counts as a built workflow, whatever else it holds.
+
+If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
+
 ### "Gate A needs gold data"
 
 ```txt

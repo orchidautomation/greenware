@@ -1,0 +1,18 @@
+{
+  "fields": [
+    {"entityType":"companies","name":"[GREENWARE] Play","dataType":"text","purpose":"Latest live play id"},
+    {"entityType":"companies","name":"[GREENWARE] Play Status","dataType":"text","purpose":"Last-write receipt across plays"},
+    {"entityType":"companies","name":"[GREENWARE] {{ledgerPlay}}: Status","dataType":"text","purpose":"This play's review segment and latest outcome"},
+    {"entityType":"companies","name":"[GREENWARE] Play At","dataType":"date","purpose":"Cross-play cooldown"},
+    {"entityType":"companies","name":"[GREENWARE] Play Mode","dataType":"text","purpose":"Mode of the latest production write"},
+    {"entityType":"companies","name":"[GREENWARE] Play Receipt","dataType":"text","purpose":"Run id for the review card"}
+  ],
+  "audiences": [
+    {"entityType":"companies","name":"[GREENWARE] {{ledgerPlay}}: qualified","description":"Candidates awaiting AE review","role":"output","expectedCount":"0 → grows","filter":"field:[GREENWARE] {{ledgerPlay}}: Status=held:pending_ae_review"}
+  ],
+  "records": [],
+  "external": [
+    {"key":"signal.news","what":"Create the Audiences News signal PAUSED in Clay, so Build can listen to it","neededBy":"build"},
+    {"key":"slack.channel","what":"Create the #ae-lookalikes Slack channel","neededBy":"launch"}
+  ]
+}

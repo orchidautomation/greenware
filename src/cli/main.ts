@@ -126,11 +126,13 @@ Decide
         [--allow-table source:t_ID | destination:t_ID]
         [--waive-field-budget <token>] [--waive-gold "<reason>" |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
-        [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
-        [--json]
+        [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
+        [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
+      --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
+      (prereqs.json, neededBy build); Gate A refuses until each is named
       --max-fanout <N> (workflow A): the most items one input fans out to;
       prices a fan-out graph's Verify test runs at floor × N against the credit
       ceiling
@@ -1134,6 +1136,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
+          ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
         });
       } catch (e) {

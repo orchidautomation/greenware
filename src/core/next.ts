@@ -16,7 +16,8 @@ import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
+import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
  * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>`, and
@@ -215,6 +216,10 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const tables = loadPrereqs(playDir(f, play))?.existingTables ?? [];
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
         const tableNote = tables.length ? `; the plan asks to use ${tables.map((u) => `${u} (${u.startsWith("source:") ? "reads its rows" : "a CSV they import by hand"})`).join(", ")}: ask the user about each exact use, and put only the ones they approve in --allow-table` : "";
+        // A to-do Build needs is the person's to acknowledge, one by one: placeholders, never the keys filled in for them.
+        const todos = pendingBuildTodos(f, play);
+        const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
+        const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
         const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
@@ -233,18 +238,18 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
-            command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,
+            command: `gw approve ${ref} --gate A${tableFlags}${todoFlags} --comment "<the user's rulings>"${waiver}`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${fanOutNote}`,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${todoNote}${fanOutNote}`,
             review,
             alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>"`, needsHuman: true, reason: "replan with the rulings, then review the replan at Gate A" }],
           };
         }
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate A${tableFlags}${waiver}`,
+          command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${fanOutNote}`,
+          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}${fanOutNote}`,
           review,
           alternatives: [reject],
         };
@@ -359,6 +364,16 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       }
       if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
         return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
+      }
+      if (play.status === "blocked" && play.stage === "build" && msg.startsWith(BUILD_BLOCKED)) {
+        // Build stopped on a to-do only a person can do: retrying before it's done only stops again.
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `${cut(msg.split(" · ").filter((x) => !x.startsWith("once it's done")).map((x) => x.replace(/\.$/, "")).join("; "), 300)}. Only the user can do this: once they have, retry runs Build again`,
+          review: existing(f, play, ["build.md", "prereqs.json"]),
+        };
       }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {

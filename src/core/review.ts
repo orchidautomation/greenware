@@ -10,7 +10,7 @@ import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.t
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, personTodos } from "./setup.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
@@ -73,9 +73,17 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     for (const use of prereqs.existingTables) lines.push({ text: `    ${use}: ${use.startsWith("source:") ? "reads rows from it" : "a CSV the person imports by hand"}`, tone: "warn" });
   }
   if (prereqs.fieldBudgetRequest) lines.push({ text: `  asks for a field-budget exception: ${cut(prereqs.fieldBudgetRequest)}`, tone: "warn" });
-  // A gate_a item is something the person does before approving: they confirm it by approving.
-  for (const x of prereqs.external.filter((x) => x.neededBy === "gate_a")) lines.push({ text: `  to do before you approve: ${x.key}: ${cut(x.what)}`, tone: "warn" });
-  for (const x of prereqs.external.filter((x) => x.neededBy !== "gate_a")) lines.push({ text: `  for a person, needed by ${x.neededBy}: ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
+  // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
+  const todos = personTodos(f, play);
+  const soon = todos.filter((x) => (x.neededBy === "gate_a" || x.neededBy === "build") && !x.done);
+  if (soon.length) {
+    lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
+    for (const x of soon) lines.push({ text: `  ${x.key} (${x.neededBy === "gate_a" ? "approving confirms it" : `Build needs it: approve with --ack-todo ${x.key}`}): ${cut(x.what)}`, tone: "warn" });
+  }
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build"))) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build");
+  for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}`, tone: "dim" });
   return lines;
 }
 

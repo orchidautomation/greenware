@@ -252,8 +252,25 @@ export const BuildRecord = z.object({
   notes: z.string().optional(),
   /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
+  /** A Build that stopped on a person's to-do writes BuildBlocked instead: whatever else such a file holds, it never counts as built. */
+  blocked: z.literal(false, { error: () => "a build.json with \"blocked\": true is a stop on a person's to-do, never a built workflow" }).optional(),
 });
 export type BuildRecord = z.infer<typeof BuildRecord>;
+
+/**
+ * build.json when Build stopped because a person's to-do it needs isn't done (a signal to create, an id only a person
+ * has). The engine stops the play as blocked, names the to-do and what the person does, and never retries the agent.
+ */
+export const BuildBlocked = z.object({
+  blocked: z.literal(true),
+  /** Why Build can't go on, in a sentence a person reads in `gw show`. */
+  blockedReason: z.string().trim().min(1, "blockedReason must say why Build stopped"),
+  /** The prereqs.json `external` key of the to-do Build is waiting on. */
+  prereq: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "prereq must be a prereqs.json external key, e.g. signal.news").optional(),
+  /** What the person does: a command or a short instruction. Defaults to the to-do's own text. */
+  personAction: z.string().trim().min(1).optional(),
+});
+export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
@@ -532,6 +549,8 @@ export const Approval = z.object({
   acceptUnverified: z.string().min(1).optional(),
   /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
   acceptFailed: z.string().min(1).optional(),
+  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Not a claim they're done. */
+  acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

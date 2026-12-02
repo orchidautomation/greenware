@@ -24,6 +24,26 @@ export function loadPrereqs(dir: string): Prereqs | null {
   return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
 }
 
+/** A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done. */
+export type PersonTodo = Prereqs["external"][number] & { done: boolean };
+
+/**
+ * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
+ * for the same key and wording (an earlier Gate A approval confirmed a gate_a one; `gw todo done` will record the
+ * rest); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine.
+ */
+export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
+  const prereqs = loadPrereqs(playDir(f, ref));
+  if (!prereqs) return [];
+  const setup = loadSetup(f, ref);
+  return prereqs.external.map((x) => ({ ...x, done: !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done") }));
+}
+
+/** The to-dos Build needs that aren't done: approving Gate A is refused until the person names each in --ack-todo. */
+export function pendingBuildTodos(f: Factory, ref: PlayRef): PersonTodo[] {
+  return personTodos(f, ref).filter((x) => x.neededBy === "build" && !x.done);
+}
+
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");

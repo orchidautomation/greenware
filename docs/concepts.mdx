@@ -108,7 +108,7 @@ An approval is bound to a hash of what you reviewed: `spec.md`, `contract.json` 
 
 When the planner needs a ruling (it writes `needs-ruling.md`, a requirement is blocked, or `requirements.json` can't be read), Gate A requires your rulings as `--comment`. Your answers to Clarify's questions bind the play: a requirement that contradicts one fails Research, one where your answer contradicts a client standard is blocked for your ruling, and a plan that doesn't follow one must say so under "Deviations from your answers" and ask for your ruling. See [Running plays](/guides/running-plays#gate-a).
 
-**A person's to-dos.** What Greenware can't do for you, such as creating a Clay table or a campaign, is listed in `prereqs.json` `external` with when it is needed (`gate_a` before you approve, then `build`, `verify`, `gate_b` or `launch`). Gate A shows each one.
+**A person's to-dos.** What Greenware can't do for you, such as creating a Clay table or a campaign, is listed in `prereqs.json` `external` with when it is needed (`gate_a` before you approve, then `build`, `verify`, `gate_b` or `launch`). Gate A shows each one, and lists those due before Build under "Do these before you approve, or Build will stop". Approving confirms a `gate_a` one. A `build` one needs your `--ack-todo <key>` to approve, and if Build runs before it's done, Build stops as `blocked` on it (once, with what to do) instead of failing; `gw retry` runs it again once you've done it.
 
 ## Contract
 
