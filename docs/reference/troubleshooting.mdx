@@ -45,6 +45,26 @@ A factory `gw start` creates is live. To try Greenware without Clay, run `gw dem
 
 A newer release is out: run `gw upgrade`. The check runs at most once a day; turn it off with `GW_NO_UPDATE_CHECK=1`. `gw version --check` checks right now.
 
+### `push declined due to repository rule violations` after a client change
+
+The factory repo's `main` takes changes only through pull requests, and the change was committed on `main`. Move it to a branch (`git branch client/<id>/<change>`, then `git reset --hard origin/main` once the branch holds it), push the branch and open a pull request. Next time add `--branch` to the client command; see [When main takes only pull requests](/guides/factory-in-git#when-main-takes-only-pull-requests).
+
+### `--branch needs a clean working tree`
+
+`--branch` commits only what the command writes, so it starts from a clean tree. The message names the uncommitted or untracked files: commit or stash them, then run the command again. Nothing was changed.
+
+### `--branch … isn't a git repo`, `has no commits yet` or `HEAD is detached`
+
+`--branch` makes a git branch from your current one. Put the factory in git first ([Your factory in git](/guides/factory-in-git)), or switch to the branch the pull request should go into (`git switch main`). Without git, run the command without `--branch`.
+
+### `--branch … doesn't keep clients/<id>/.clay/ … out of git`
+
+The repo's `.gitignore` would let a Clay login into the commit. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+
+### "The command failed on branch client/…"
+
+The client command failed after `--branch` made its branch, and left partial changes there. Your original branch is as it was. Either fix what the error names and commit on that branch, or drop the changes and go back with the commands it printed.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned

@@ -60,6 +60,37 @@ To check one path, use `git check-ignore -v <path>`. It prints the rule that kee
 - **If a client leaves,** archive the client folder in git history, delete it from the working tree, and remove its Clay login.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.
 
+## When main takes only pull requests
+
+Many orgs protect a repo's `main` with a rule like "Changes must be made through a pull request". Then a client-level change (a standard, a decision, refreshed workspace facts) can't be pushed to `main`; it goes up as its own small pull request. `gw doctor` says so when the signed-in `gh` can see the rule:
+
+```text
+✓ factory git                git@github.com:<org>/<agency>-factory.git · main takes changes only through pull requests: make client-level changes on their own branch with --branch (gw client decide <id> <key> "<value>" --branch), then push it and open a pull request
+```
+
+Add `--branch` to the command. gw makes a `client/<id>/<change>` branch, writes and commits the change there, and switches you back, so `main`'s working tree is as it was. It prints the push and pull-request commands and never runs them:
+
+```text
+$ gw client decide acme outreach.sequencer "instantly" --note "AEs already use it" --branch
+acme: outreach.sequencer = instantly (you, 2026-12-02). Every stage reads it from decisions.md.
+
+✓ Committed on client/acme/decide-outreach.sequencer (089c659): clients/acme/decisions.jsonl, clients/acme/decisions.md
+  You're back on main, unchanged. To open the pull request (gw doesn't push):
+  git push -u origin client/acme/decide-outreach.sequencer
+  gh pr create --base main --head client/acme/decide-outreach.sequencer --fill
+```
+
+`--branch` works on `gw client research`, `functions`, `refresh`, `standard`, `standards --accept`, `decide` and `precedent --forget`. The branch is named after the change (`standard-customer.definition`, `standards-accept`, `refresh`, …), with `-2`, `-3` added when that name is taken. It commits only what the command wrote under `clients/<id>/`.
+
+It refuses, changing nothing, when:
+
+- the factory isn't a git repo, has no commits yet, or HEAD is detached (switch to the branch the pull request should go into);
+- the working tree has uncommitted or untracked changes, so the branch would hold more than this change (commit or stash them first);
+- git has no name and email for you;
+- the repo's `.gitignore` doesn't keep `clients/<id>/.clay/` (the Clay login) out.
+
+If the command itself fails, a branch with nothing on it is deleted and you're back where you were. If it left partial changes, you stay on its branch with them, and gw prints how to drop them and go back. If a command ever changes a file outside the client's folder, you also stay on the branch, so that file doesn't land on `main`.
+
 ## A teammate joins
 
 A teammate, or your own second machine, needs three things git doesn't carry: the signing secret, a remembered factory and the Clay logins.

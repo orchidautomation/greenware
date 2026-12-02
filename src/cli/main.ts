@@ -180,7 +180,7 @@ Clients
         [--workspace-id <id>] [--clay-config-home <path>]
       add a client to the factory
   gw client research <id> [--domain <company.com>] [--model <m>]
-        [--skip-functions]
+        [--skip-functions] [--branch]
       onboard: research the company and its workspace
       (read-only), then write CLAUDE.md (or CLAUDE.proposed.md) and
       research/brief.md
@@ -191,30 +191,35 @@ Clients
       without a terminal)
   gw client pin <id>
       pin the workspace the client's Clay login uses
-  gw client functions <id> [--model <m>] [--force]
+  gw client functions <id> [--model <m>] [--force] [--branch]
       shortlist the workspace's Clay functions
       which to reuse for which job, which to avoid (clients/<id>/functions.md)
   gw client status <id> [--json]
       the onboarding checklist and the next command
       (what's done, what's missing)
-  gw client refresh <id>
+  gw client refresh <id> [--branch]
       re-read workspace facts into workspace.json
       (audiences, counts, field ids)
   gw client standard <id> <key> --rule "..." [--impl "..."]
-        [--golden "companies:123=excluded as customer;people:456=…"]
+        [--golden "companies:123=excluded as customer;people:456=…"] [--branch]
       set an always-on client standard
       (versioned; every plan must map it)
-  gw client standards <id> [--accept]
+  gw client standards <id> [--accept [--branch]]
       the client's standards
       --accept adopts onboarding's proposals
-  gw client decide <id> <key> "<value>" [--note "..."]
+  gw client decide <id> <key> "<value>" [--note "..."] [--branch]
       record a client decision
       (latest per key wins; agents read decisions.md)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
+      --branch (here and on research, functions, refresh, standard,
+      standards --accept, precedent --forget): for a factory whose main takes
+      only pull requests; commits the change on its own client/<id>/<change>
+      branch, leaves your branch as it was, and prints the git push and
+      gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client precedent <id> [--forget <key>]... [--json]
+  gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
       (answers.md): verified requirements and answers marked --standing,
       recorded when a play's Gate B is approved; --forget removes one
@@ -1282,7 +1287,32 @@ function yesNeedsTerminal(command: string): string {
   return `--yes needs a terminal: a person confirms this, and an agent never does. Ask the user to run this in their own terminal and answer its prompt:\n  ${command}`;
 }
 
-async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io): Promise<number> {
+/**
+ * What `--branch` names and commits for a client-level write: the `<change>` of `client/<id>/<change>` and the
+ * commit subject. Null for a form that writes nothing (standards without --accept, precedent without --forget).
+ */
+/** The client subcommands that take --branch. */
+const BRANCH_SUBCOMMANDS = new Set(["research", "functions", "refresh", "standard", "standards", "decide", "precedent"]);
+
+function branchChange(sub: string, cid: string, p: Parsed): { slug: string; title: string } | null {
+  const key = p.positional[1] ?? "";
+  // Lazy: each subcommand reads only the flags its own spec declares.
+  const changes: Record<string, () => { slug: string; title: string } | null> = {
+    standard: () => ({ slug: `standard-${key}`, title: `${cid}: standard ${key}` }),
+    standards: () => (p.bool("accept") ? { slug: "standards-accept", title: `${cid}: adopt the proposed standards` } : null),
+    decide: () => ({ slug: `decide-${key}`, title: `${cid}: decide ${key}` }),
+    precedent: () => {
+      const forget = p.list("forget");
+      return forget.length ? { slug: `precedent-forget-${forget[0]}`, title: `${cid}: forget precedent ${forget.join(", ")}` } : null;
+    },
+    functions: () => ({ slug: "functions", title: `${cid}: shortlist Clay functions` }),
+    refresh: () => ({ slug: "refresh", title: `${cid}: refresh workspace facts` }),
+    research: () => ({ slug: "research", title: `${cid}: onboarding research` }),
+  };
+  return changes[sub]?.() ?? null;
+}
+
+async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
   const sub = p.command.slice("client ".length);
   const id = p.positional[0];
   const { dim, green, nextCommand, playStatusWord, red, table, termWidth, wrap, wrapCommand, yellow } = await import("./format.ts");
@@ -1357,6 +1387,21 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   const cid = id;
   loadClient(f, cid);
+  // Only the subcommands that write client files declare --branch (src/cli/args.ts); the rest never read it.
+  if (!onBranch && BRANCH_SUBCOMMANDS.has(sub) && p.bool("branch")) {
+    const change = branchChange(sub, cid, p);
+    if (!change) throw new UsageError(`--branch commits a change, and gw client ${sub} without ${sub === "standards" ? "--accept" : "--forget"} changes nothing.`);
+    const { branchOutcomeLines, onClientBranch } = await import("../core/git-branch.ts");
+    const { result, outcome } = await onClientBranch(
+      f.root,
+      { client: cid, ...change, command: `gw client ${sub} ${cid}` },
+      () => clientCommand(f, p, need, io, true),
+      (message) => console.error(`gw: ${message}`),
+    );
+    console.log("");
+    for (const line of branchOutcomeLines(outcome)) console.log(line);
+    return result;
+  }
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
     console.log(`${green("✓")} ${client.id} → Clay workspace ${workspace.name ? `${workspace.name} · ` : ""}${workspace.id}`);

@@ -118,11 +118,34 @@ export function factoryGitCheck(f: Factory, run: (cmd: string, args: string[]) =
   const remote = run("git", ["-C", root, "remote", "get-url", "origin"]).stdout.trim();
   if (!remote) return { name, ok: null, detail: "a git repo with no remote: teammates can't pull it", fix: `cd ${root} && gh repo create <org>/<name>-factory --private --source . --push` };
   const gh = run("gh", ["auth", "status"]).status === 0;
+  let protectedNote = "";
   if (gh && /github\.com/.test(remote)) {
-    const visibility = run("gh", ["repo", "view", "--json", "visibility", "-q", ".visibility"]).stdout.trim().toUpperCase();
-    if (visibility === "PUBLIC") return { name, ok: false, detail: `${remote} is PUBLIC: client context, standards and play artifacts are visible to anyone`, fix: "gh repo edit --visibility private --accept-visibility-change-consequences (run in the factory)" };
+    const [visibility = "", defaultBranch = ""] = run("gh", ["repo", "view", "--json", "visibility,defaultBranchRef", "-q", '.visibility + " " + .defaultBranchRef.name']).stdout.trim().split(/\s+/);
+    if (visibility.toUpperCase() === "PUBLIC") return { name, ok: false, detail: `${remote} is PUBLIC: client context, standards and play artifacts are visible to anyone`, fix: "gh repo edit --visibility private --accept-visibility-change-consequences (run in the factory)" };
+    const how = protectedBranch(run, defaultBranch);
+    if (how) protectedNote = ` · ${defaultBranch} ${how}: make client-level changes on their own branch with --branch (gw client decide <id> <key> "<value>" --branch), then push it and open a pull request`;
   }
-  return { name, ok: true, detail: `${remote}${gh ? "" : " · gh isn't signed in, so draft PRs at Gate A need: gh auth login"}` };
+  return { name, ok: true, detail: `${remote}${gh ? "" : " · gh isn't signed in, so draft PRs at Gate A need: gh auth login"}${protectedNote}` };
+}
+
+/**
+ * How the GitHub remote protects its default branch, read with the signed-in gh: "takes changes only through pull
+ * requests" (a ruleset's pull_request rule, the GitHub #150 case), "is protected" (classic branch protection),
+ * or null when it isn't, or when gh can't tell (offline, no access, an old gh): doctor then says nothing.
+ */
+function protectedBranch(run: (cmd: string, args: string[]) => { status: number | null; stdout: string }, branch: string): string | null {
+  if (!/^[\w./-]+$/.test(branch)) return null;
+  const rules = run("gh", ["api", `repos/{owner}/{repo}/rules/branches/${branch}`]);
+  if (rules.status === 0) {
+    try {
+      const list = JSON.parse(rules.stdout) as Array<{ type?: string }>;
+      if (Array.isArray(list) && list.some((r) => r?.type === "pull_request")) return "takes changes only through pull requests";
+    } catch {
+      /* unreadable: fall through to the classic check */
+    }
+  }
+  const classic = run("gh", ["api", `repos/{owner}/{repo}/branches/${branch}`, "--jq", ".protected"]);
+  return classic.status === 0 && classic.stdout.trim() === "true" ? "is protected" : null;
 }
 
 /**
