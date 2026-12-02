@@ -1,0 +1,39 @@
+test/searches.test.ts
+  s_6b345ffa4f33fb::t_73de84d75db526 6,13,88-89
+src/core/workspace.ts
+  s_6b345ffa4f33fb::t_3809c7e8df820e 110-112,117,121,130-131,146-147
+src/core/readiness.ts
+  s_6b345ffa4f33fb::t_3809c7e8df820e 140
+docs/reference/cli.mdx
+  s_6b345ffa4f33fb::t_cbe40ecba07b09 238
+src/core/context.ts
+  s_6b345ffa4f33fb::t_3809c7e8df820e 69
+src/cli/main.ts
+  s_6b345ffa4f33fb::t_3809c7e8df820e 1402,1424
+docs/guides/onboarding.mdx
+  s_6b345ffa4f33fb::t_cbe40ecba07b09 80-81
+test/workspace-facts.test.ts
+  s_6b345ffa4f33fb::t_0a174674b72ba2 58,127-155
+docs/reference/troubleshooting.mdx
+  s_6b345ffa4f33fb::t_cbe40ecba07b09 85-86
+test/native-pipelines.test.ts
+  s_6b345ffa4f33fb::t_c01aca19742221 174
+test/field-budget.test.ts
+  s_6b345ffa4f33fb::t_c01aca19742221 1,69-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5090b866e6fb1c7cc1024fc09e6bc6f48d0a86df",
+  "prompts": {},
+  "sessions": {
+    "s_6b345ffa4f33fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2367fe2-5f54-4cf6-9d09-b49410d64590",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
