@@ -1,0 +1,46 @@
+docs/guides/no-audiences.mdx
+  s_47eff9ff29cb2f::t_dfd5b661605f66 46-55
+src/core/validate.ts
+  s_47eff9ff29cb2f::t_86d248f72b01e8 137
+  s_47eff9ff29cb2f::t_a2b2d644b8c9ed 377
+  s_47eff9ff29cb2f::t_fe89bb186687af 331
+  s_47eff9ff29cb2f::t_b18808f11cc8f4 114,125-127,132,136,138-150,159,285,314,326,334,360,376,381-382
+  s_47eff9ff29cb2f::t_b36f688a1604e7 155,176,190,220-233
+  s_47eff9ff29cb2f::t_48edc947fd4251 356,371,373
+prompts/stages/clarify.md
+  s_47eff9ff29cb2f::t_9e750541a13ca1 10
+test/plan-validation.test.ts
+  s_47eff9ff29cb2f::t_a2b2d644b8c9ed 119
+  s_47eff9ff29cb2f::t_86d248f72b01e8 1-3,5-86,88,97-118,120-124
+  s_47eff9ff29cb2f::t_ba856d1f849dd4 4,87,89-96
+prompts/stages/plan.md
+  s_47eff9ff29cb2f::t_6c827fff8c03dc 13,16-19,29
+prompts/stages/decompose.md
+  s_47eff9ff29cb2f::t_6c827fff8c03dc 14
+src/core/review.ts
+  s_47eff9ff29cb2f::t_48edc947fd4251 73-75
+docs/concepts.mdx
+  s_47eff9ff29cb2f::t_4fcc93a2574d75 110
+docs/guides/running-plays.mdx
+  s_47eff9ff29cb2f::t_4fcc93a2574d75 135-136
+src/core/schemas.ts
+  s_47eff9ff29cb2f::t_eb6c40dba5e8e0 397-400,420
+docs/reference/troubleshooting.mdx
+  s_47eff9ff29cb2f::t_dfd5b661605f66 81-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "baaa9276b3d696b53da39ae6d493572dcad94b31",
+  "prompts": {},
+  "sessions": {
+    "s_47eff9ff29cb2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "720ff678-69dc-4a37-94d1-aadb2d366cb0",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
