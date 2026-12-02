@@ -49,6 +49,17 @@ export type RequiresInput = z.infer<typeof RequiresInput>;
 export const Precedes = z.object({ first: z.string().trim().min(1), then: z.string().trim().min(1) });
 export type Precedes = z.infer<typeof Precedes>;
 
+/**
+ * A write switch (ORCHID-296): the function writes to a system of record only when every input named here holds
+ * the real boolean given (e.g. `Production: true` and `Dry Run: false`). A plan calling it must pass every input
+ * explicitly, as a real boolean, at the opposite value (dry run); going live is a golive.md edit after Verify.
+ */
+export const WriteSwitch = z.object({
+  function: FunctionId,
+  writesWhen: z.record(z.string().trim().min(1), z.boolean()).refine((o) => Object.keys(o).length > 0, { message: "needs at least one switch input" }),
+});
+export type WriteSwitch = z.infer<typeof WriteSwitch>;
+
 export const Standard = z.object({
   key: z.string().regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/),
   rule: z.string().min(1),
@@ -58,6 +69,7 @@ export const Standard = z.object({
   /** Optional machine-checked constraints; absent on a prose-only standard, so its file is unchanged. */
   requiresInput: z.array(RequiresInput).min(1).optional(),
   precedes: z.array(Precedes).min(1).optional(),
+  writeSwitch: z.array(WriteSwitch).min(1).optional(),
   version: z.number().int().positive(),
   by: z.string(),
   at: z.string(),
@@ -116,6 +128,20 @@ export function parseRequiresInput(spec: string, regex = false): RequiresInput {
   return { function: m[1]!, input: m[2], matches: m[3], ...(regex ? { regex: true as const } : {}) };
 }
 
+/** Parse `--write-switch "wf_crmsave:Production=true,Dry Run=false"`: each input and the real boolean that turns writes on. */
+export function parseWriteSwitch(spec: string): WriteSwitch {
+  const bad = () => new FactoryError(`--write-switch ${JSON.stringify(spec)} must look like wf_crmsave:Production=true,Dry Run=false (function id, then each switch input and the real boolean, true or false, that turns writes on)`);
+  const m = /^\s*(?:(?:function|workflow):)?((?:t|wf)_[A-Za-z0-9]+)\s*:\s*(.+?)\s*$/.exec(spec);
+  if (!m) throw bad();
+  const writesWhen: Record<string, boolean> = {};
+  for (const part of m[2]!.split(",")) {
+    const a = /^\s*([^=]+?)\s*=\s*(true|false)\s*$/.exec(part);
+    if (!a || a[1]! in writesWhen) throw bad();
+    writesWhen[a[1]!] = a[2] === "true";
+  }
+  return { function: m[1]!, writesWhen };
+}
+
 /** Parse `--precedes "t_freecheck before findymail"`. */
 export function parsePrecedes(spec: string): Precedes {
   const m = /^\s*(.+?)\s+before\s+(.+?)\s*$/.exec(spec);
@@ -135,6 +161,7 @@ export function setStandard(
     /** Given: replace the list. Omitted: keep the previous version's. */
     requiresInput?: RequiresInput[];
     precedes?: Precedes[];
+    writeSwitch?: WriteSwitch[];
     /** Drop every machine-checked constraint (the standard becomes prose-only). */
     clearConstraints?: boolean;
     by?: string;
@@ -148,6 +175,7 @@ export function setStandard(
   const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
   const requiresInput = keep(s.requiresInput, prev?.requiresInput);
   const precedes = keep(s.precedes, prev?.precedes);
+  const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
   const next = Standard.parse({
     key: s.key,
     rule: rule.trim(),
@@ -155,6 +183,7 @@ export function setStandard(
     golden: s.golden ?? prev?.golden ?? [],
     ...(requiresInput?.length ? { requiresInput } : {}),
     ...(precedes?.length ? { precedes } : {}),
+    ...(writeSwitch?.length ? { writeSwitch } : {}),
     version: (prev?.version ?? 0) + 1,
     by: s.by ?? process.env.USER ?? "human",
     at: nowIso(),
@@ -165,13 +194,21 @@ export function setStandard(
   return next;
 }
 
+/** A switch's inputs as backticked `Input: value` pairs, at the values that turn writes on (`writes`) or keep the dry run. */
+export function switchLine(w: WriteSwitch, writes: boolean): string {
+  return Object.entries(w.writesWhen)
+    .map(([input, on]) => `\`${input}: ${writes ? on : !on}\``)
+    .join(", ");
+}
+
 /** How standards.md (what every stage reads) states a standard's machine-checked constraints. */
 export function constraintLines(s: Standard): string {
   const req = (s.requiresInput ?? []).map(
     (c) => `- Requires: every node that calls \`${c.function}\` passes \`${c.input}: ${c.regex ? "<value>" : c.matches}\`${c.regex ? `, the value matching /^(?:${c.matches})$/` : " exactly"} (write it in that node under ## Primitives, and quote it in this standard's ## Standards row)\n`,
   );
   const order = (s.precedes ?? []).map((c) => `- Order: \`${c.first}\` runs before \`${c.then}\` on every path of workflow.mmd (quote the \`${c.first}\` node in this standard's ## Standards row)\n`);
-  return [...req, ...order].join("");
+  const switches = (s.writeSwitch ?? []).map((w) => `- Write switch: \`${w.function}\` writes only when ${switchLine(w, true)}. Plans start in dry run: every node that calls it passes ${switchLine(w, false)} (real booleans, never "true" in quotes), the ## Standards row quotes those values, and contract.json has a deterministic \`switch:${w.function}\` assertion that Verify proves in dry run. Writes go on only as a golive.md edit\n`);
+  return [...req, ...order, ...switches].join("");
 }
 
 export function renderStandards(f: Factory, clientId: string): void {

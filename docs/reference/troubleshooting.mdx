@@ -111,6 +111,19 @@ The client has a standard with a constraint (`gw client standards <id>`; set wit
 - `no node in the graph names t_freecheck`: the node that must run first is missing.
 - `can't be n/a` / `row must quote, in backticks, …`: once the plan calls the function (or has the guarded node), the `## Standards` row must show the satisfying value or node, not "n/a".
 
+### Plan fails on a write switch: "isn't a real boolean", "turns writes on", "without the switch input"
+
+```txt
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: "true"` to wf_crmsave01, which isn't a real boolean. Clay doesn't turn text or other values into a boolean, so the switch must be the literal `Production: false` (no quotes)
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: true` to wf_crmsave01, which turns writes on. A play starts in dry run (`Production: false`, `Dry Run: true`); turning writes on is a golive.md edit, after Verify's dry run
+contract.json needs an assertion tagged switch:wf_crmsave01 (its statement starts with the tag, kind deterministic): Verify runs wf_crmsave01's path in dry run (`Production: false`, `Dry Run: true`) and proves from the run's nodes that nothing was written
+```
+
+The function writes to the client's system of record behind a write switch (a standard set with `gw client standard … --write-switch`, or a `- Write switch:` line in `functions.md`). The plan must pass every switch input in every node that calls it, each as its own backticked `Input: value`, as a real boolean at its dry-run value, and the contract needs a deterministic `switch:<function id>` assertion. Plan gets one retry with the error; if it still fails, reject it naming the switch. Two related errors:
+
+- `golive.md: the go-live edit of … sets it to text`: the go-live flip must be the real boolean (`false → true`), not `"true"`.
+- `functions.md: "…" has a "- Write switch:" line that can't be read`: the client's `functions.md` names a switch the engine can't parse. Fix that line by hand (`- Write switch: \`Production\`=true, \`Dry Run\`=false`, in an entry with a `- Id:` line), then `gw retry`.
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).

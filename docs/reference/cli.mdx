@@ -246,7 +246,7 @@ acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/
 ```bash
 gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
   [--requires-input "<function id>:<input>=<exact value>"] [--requires-input-regex "<function id>:<input>=<regex>"]
-  [--precedes "<first> before <then>"] [--clear-constraints]
+  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--clear-constraints]
 ```
 
 Sets an always-on client standard. Each change is a new version; every plan must map it. `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`.
@@ -260,6 +260,8 @@ A standard can also carry constraints Plan checks for you, so a plan that breaks
 
 - `--requires-input "t_abc123:Persona buckets=A, B, C"`: every plan node that calls function `t_abc123` (or a `wf_…` workflow function) must pass the input `Persona buckets` with exactly `A, B, C`. `--requires-input-regex` takes a regular expression the whole value must match instead.
 - `--precedes "t_freecheck before findymail"`: in the plan's graph (`workflow.mmd`), every path to the node naming `findymail` must pass the node naming `t_freecheck` first. Each side is a function id or text in the node's label.
+
+- `--write-switch "wf_crmsave:Production=true,Dry Run=false"`: the function writes to a system of record only when every listed input holds the real boolean given. A plan that calls it must pass every switch input explicitly, as a real boolean (`true`/`false`, never `"true"`), at its dry-run value (`Production: false`, `Dry Run: true`), and its contract needs a deterministic `switch:wf_crmsave` assertion that Verify proves in dry run. Writes go on only through `golive.md`. The same switch can be declared on the function's entry in `functions.md` instead (`- Write switch: \`Production\`=true, \`Dry Run\`=false`).
 
 Each flag is repeatable. Given, a flag replaces that list; left out, the previous version's constraints carry over, and `--rule` may be left out when only the constraints of an existing standard change. `--clear-constraints` makes the standard prose-only again. A malformed value is refused with an example (exit 1).
 

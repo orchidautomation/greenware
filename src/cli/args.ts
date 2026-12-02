@@ -59,7 +59,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client functions": { value: ["model"], boolean: ["force"], positionals: ["<id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { positionals: ["<id>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes"], boolean: ["clear-constraints"], positionals: ["<id>", "<key>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["accept"], positionals: ["<id>"] },
   "client decide": { value: ["note"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },

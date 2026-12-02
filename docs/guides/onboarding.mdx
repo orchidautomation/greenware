@@ -133,6 +133,39 @@ workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run befo
 
 The plan's `## Standards` row for each one must quote the value or node that satisfies it. Use `--requires-input-regex` for a pattern, `--clear-constraints` to drop them; see [`gw client standard`](/reference/cli#gw-client-standard).
 
+### Functions that write to a system of record
+
+A function that saves to the client's CRM usually has a kill switch: it writes only when, say, `Production` is the real boolean `true` and `Dry Run` is `false`. Clay doesn't turn text into a boolean, so a play that passes the text `"true"` never writes, and one that passes `Production: true` but leaves out `Dry Run` might. Declare the switch, and every play has to start in dry run:
+
+```bash
+gw client standard acme crm.writes \
+  --rule "CRM writes only behind the save function's switch; plays start in dry run" \
+  --write-switch "wf_crmsave01:Production=true,Dry Run=false"
+```
+
+```txt
+✓ acme: crm.writes v1 set. Every plan must map it; Verify runs its 0 golden record(s).
+  Plan fails a plan that breaks these:
+  - Write switch: `wf_crmsave01` writes only when `Production: true`, `Dry Run: false`
+```
+
+Or put it on the function's entry in `clients/acme/functions.md`, which every play reads:
+
+```md
+### save_to_crm
+- Id: `wf_crmsave01`
+- Write switch: `Production`=true, `Dry Run`=false
+```
+
+Plan then fails a plan that leaves out a switch input, passes anything but a real boolean, or turns writes on, for example:
+
+```txt
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: "true"` to wf_crmsave01, which isn't a real boolean. Clay doesn't turn text or other values into a boolean, so the switch must be the literal `Production: false` (no quotes)
+plan.md: standard `crm.writes` (v1): node 12 calls wf_crmsave01 without the switch input `Dry Run`. Pass every switch input explicitly, as a real boolean, starting in dry run: `Production: false`, `Dry Run: true`
+```
+
+The contract carries a `switch:wf_crmsave01` assertion: Verify runs that path in dry run and shows nothing was written. Writes go on only through `golive.md`, after Audit, and the first bounded live run (a few named records once it's published) is yours.
+
 ## 5. Optional extras
 
 `gw client status` marks these optional, but each one makes plays better.
