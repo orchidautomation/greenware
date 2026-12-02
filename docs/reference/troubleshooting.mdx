@@ -78,6 +78,18 @@ The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client l
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
 
+### Plan fails on a Clay table: "with no id yet"
+
+The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
+
+### Plan fails on `neededBy`
+
+`neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).
+
+### Plan fails on an `## Audiences` row that isn't an audience
+
+Only the first `| Role | Audience | Origin | Expected count |` table in `## Audiences` is read, and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+
 ### A play waits at Plan: "needs 1 suppression list"
 
 On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:

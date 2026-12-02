@@ -70,7 +70,9 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     for (const use of prereqs.existingTables) lines.push({ text: `    ${use}: ${use.startsWith("source:") ? "reads rows from it" : "a CSV the person imports by hand"}`, tone: "warn" });
   }
   if (prereqs.fieldBudgetRequest) lines.push({ text: `  asks for a field-budget exception: ${cut(prereqs.fieldBudgetRequest)}`, tone: "warn" });
-  for (const x of prereqs.external) lines.push({ text: `  for a person, needed by ${x.neededBy}: ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  // A gate_a item is something the person does before approving: they confirm it by approving.
+  for (const x of prereqs.external.filter((x) => x.neededBy === "gate_a")) lines.push({ text: `  to do before you approve: ${x.key}: ${cut(x.what)}`, tone: "warn" });
+  for (const x of prereqs.external.filter((x) => x.neededBy !== "gate_a")) lines.push({ text: `  for a person, needed by ${x.neededBy}: ${x.key}: ${cut(x.what)}`, tone: "dim" });
   return lines;
 }
 
