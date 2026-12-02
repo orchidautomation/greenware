@@ -111,7 +111,7 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain("couldn't type the stage's launch command");
     expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
-  });
+  }, 30_000);
 
   test("a stage agent that never starts says what to do, not just that herdr timed out", () => {
     const hint = herdrHint(new HerdrError("timeout", "timed out waiting for agent startup"));

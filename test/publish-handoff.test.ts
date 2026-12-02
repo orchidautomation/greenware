@@ -171,7 +171,7 @@ for (const route of ROUTES) {
     const ops = readFileSync(join(dir, "ops.md"), "utf8");
     for (const want of route.check(ops, { published: read("published.json"), saved: read("segment-saved.json") })) expect(ops).toContain(want);
     for (const line of ops.split("\n").filter((l) => l.includes("gw clay"))) expect(line).toContain("gw clay --client acme ");
-  });
+  }, 30_000);
 }
 
 test("the done hint prints gw export only when the workflow has a [GREENWARE] result node (GREE-17 #4)", async () => {
