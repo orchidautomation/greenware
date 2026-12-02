@@ -48,7 +48,7 @@ import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { GOLIVE_FILE } from "./freeze.ts";
+import { goLiveEdits } from "./golive.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -397,7 +397,8 @@ function gateBMessage(f: Factory, play: PlayState): string {
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
-  const goLive = play.goLive === "done" && play.testedDraft ? ` (go-live pass applied golive.md; the tested draft was ${play.testedDraft.snapshotId})` : "";
+  const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
+  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
   return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
@@ -419,8 +420,7 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
-  // The go-live read-back keeps its own evidence window (the runs on the tested draft), so it takes no checkpoint.
-  const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
+  const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
   const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
   return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
@@ -467,10 +467,6 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
     play = confirmFixes(f, play, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
   }
-  if (play.stage === "verify" && play.goLive === "applying") {
-    // Go-live read-back passed: Audit already passed on the test-mode draft, so go straight to Gate B.
-    return moveOn(f, savePlay(f, { ...play, stage: "audit", goLive: "done" }));
-  }
   if (play.stage === "audit") {
     const ruled = carryRulings(f, play, humanFindings(f, play));
     play = ruled.play;
@@ -512,25 +508,11 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): PlaySt
     .map((p) => awaitSuppressionLists(f, p) ?? moveOn(f, p));
 }
 
-/** The plan's go-live edits, if it declared any (golive.md, written at Plan and approved at Gate A). */
-export const GOLIVE = GOLIVE_FILE;
-
 /**
- * Audit passed (or a person accepted its findings). If the plan declared go-live edits that haven't been
- * applied, send Build back once to apply exactly those (not counted as a build loop); otherwise Gate B.
+ * Audit passed (or a person accepted its findings): Gate B. The plan's go-live edits (golive.md) are not
+ * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
-  const golive = join(playDir(f, play), GOLIVE);
-  if (play.goLive !== "done" && existsSync(golive)) {
-    writeAtomic(
-      join(playDir(f, play), "feedback", `golive-${Date.now()}.md`),
-      `# Go-live pass\n\nApply exactly the edits in golive.md to the draft, and nothing else. Read back every node you change.\n\n${readFileSync(golive, "utf8")}\n`,
-    );
-    const snap = snapshotOf(f, play);
-    if (!snap) return setStatus(f, play, "blocked", "Cannot apply go-live edits without the tested snapshot");
-    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso(), draftNodes: snap.draftNodes, triggerSettings: snap.triggerSettings, workflowSettings: snap.workflowSettings } });
-    return setStatus(f, back, "ready", "Go-live pass: applying golive.md before Gate B");
-  }
   return moveOn(f, play);
 }
 
@@ -614,6 +596,19 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   return fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared);
 }
 
+/**
+ * A play an older Greenware left in its go-live pass (golive.md applied to the draft before Gate B). Go-live edits
+ * now wait for Publish, so Build sets the draft back to its tested values, and Verify and Audit run again on it.
+ */
+function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
+  writeAtomic(
+    join(playDir(f, play), "feedback", `golive-restore-${Date.now()}.md`),
+    "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
+  );
+  appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined });
+}
+
 /** A deterministic engine stage (no agent). */
 function runSystemStage(f: Factory, ref: PlayRef): PlayState {
   let play = loadPlay(f, ref);
@@ -673,6 +668,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   let play = loadPlay(f, ref);
   const held = holdLegacyContract(f, play);
   if (held) return held;
+  if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);

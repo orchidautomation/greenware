@@ -18,9 +18,6 @@ import { snapshotOf } from "./snapshot.ts";
  * trigger settings) and re-reads them at Gate B and Publish.
  */
 
-/** The go-live edits Gate A approved; the go-live pass may change only what this file names. */
-export const GOLIVE_FILE = "golive.md";
-
 type Settings = Record<string, unknown>;
 type Fingerprints = NonNullable<SnapshotRecord["draftNodes"]>;
 type ReadStage = "build" | "publish" | "human";
@@ -182,36 +179,4 @@ export function recordMissingAudienceFilters(f: Factory, ref: PlayRef): string |
   const { mac: _mac, ...record } = setup as typeof setup & { mac?: string };
   writeJson(join(playDir(f, ref), "setup.json"), signRecord(f.root, { ...record, audienceFilters } as unknown as Record<string, unknown>));
   return null;
-}
-
-/**
- * The go-live pass applies exactly golive.md. Every node and trigger that differs from the tested draft must be
- * named in golive.md, the wiring may not change, and no node may be added or removed. Without a baseline (a
- * play that was mid go-live when it upgraded) nothing is compared.
- */
-export function goLiveDiff(
-  tested: { draftNodes?: Fingerprints; triggerSettings?: Record<string, Settings>; workflowSettings?: Settings },
-  now: DraftFreeze,
-  golive: string,
-): string[] {
-  if (!tested.draftNodes) return [];
-  const named = (id: string, name: string) => golive.includes(id) || (name.length > 0 && golive.includes(name));
-  const errors: string[] = [];
-  for (const [id, node] of Object.entries(now.draftNodes)) {
-    const before = tested.draftNodes[id];
-    if (!before) errors.push(`go-live added node ${id} (${node.name}); golive.md may only edit existing nodes`);
-    else if (before.hash !== node.hash && id === EDGES) errors.push("go-live changed the graph's edges; golive.md edits node fields, not wiring");
-    else if (before.hash !== node.hash && !named(id, node.name || before.name)) errors.push(`go-live changed node ${id} (${node.name}), which golive.md does not name`);
-  }
-  for (const [id, node] of Object.entries(tested.draftNodes)) if (!now.draftNodes[id]) errors.push(`go-live removed node ${id} (${node.name}); golive.md may only edit existing nodes`);
-  for (const { id, text } of triggerDrift(tested.triggerSettings ?? {}, now.triggerSettings)) {
-    if (!golive.includes(id)) errors.push(`go-live: ${text}, and golive.md does not name trigger ${id}`);
-  }
-  const squash = (text: string) => text.toLowerCase().replace(/[^a-z]/g, "");
-  for (const key of WORKFLOW_SETTINGS) {
-    if (tested.workflowSettings && !isDeepStrictEqual(tested.workflowSettings[key], now.workflowSettings[key]) && !squash(golive).includes(squash(key))) {
-      errors.push(`go-live changed the workflow's ${key} (${short(tested.workflowSettings[key])} → ${short(now.workflowSettings[key])}), and golive.md does not name it`);
-    }
-  }
-  return errors;
 }

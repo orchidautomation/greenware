@@ -23,6 +23,7 @@ import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
+import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 
@@ -382,6 +383,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const acceptance = gateBAcceptanceError(coverage, d);
     if (acceptance) throw new FactoryError(acceptance);
     standingHoldouts = coverage.holdoutsDecision;
+  }
+  if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
+    // Publish applies golive.md after this approval; a file it can't read as edits would go live as nobody approved.
+    const edits = goLiveEdits(f, ref);
+    if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`);
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publishing adds a workflow; it never replaces one. Anything of this client's that stays live next to it is the person's call.

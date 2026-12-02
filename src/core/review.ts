@@ -13,6 +13,7 @@ import { humanAnswered } from "./requirements.ts";
 import { loadPrereqs } from "./setup.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -46,7 +47,7 @@ function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T):
 export function gateReviewFiles(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
   const dir = playDir(f, play);
   const bound = gateArtifacts(play.deliverable, gate).map((x) => x.replace(/\?$/, ""));
-  const extra = play.deliverable !== "workflow" ? [] : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd"];
+  const extra = play.deliverable !== "workflow" ? [] : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd", "golive.md"];
   return [...new Set([...bound, ...extra])].filter((x) => existsSync(join(dir, x)));
 }
 
@@ -186,6 +187,8 @@ export interface GateBReport {
   mismatches: string[];
   /** Records that are missing or unreadable. */
   problems: string[];
+  /** Workflows: what goes live, from golive.md and the signed snapshot (Publish applies the edits after approval). */
+  goLive?: GoLiveView;
 }
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
@@ -238,6 +241,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     }
   }
   const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
+  const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snapshotOf(f, play)) : undefined;
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
@@ -252,8 +256,12 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     otherRulings: rulings.other,
     coverage,
-    mismatches: verification.value ? findMismatches(dir, verification.value, auditValue, contract.value, publishes) : [],
-    problems,
+    mismatches: [
+      ...(verification.value ? findMismatches(dir, verification.value, auditValue, contract.value, publishes) : []),
+      ...(play?.deliverable === "workflow" ? goLiveClaims(dir, loadGoLive(dir)?.edits ?? []) : []),
+    ],
+    problems: goLive?.problem ? [...problems, goLive.problem] : problems,
+    ...(goLive ? { goLive } : {}),
   };
 }
 
@@ -262,7 +270,8 @@ const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
 
 export function gateBLines(r: GateBReport): ReviewLine[] {
   const lines: ReviewLine[] = [];
-  if (r.publishesSnapshotId) lines.push({ text: `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
+  if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
+  if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : undefined }));
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

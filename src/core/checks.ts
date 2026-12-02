@@ -17,7 +17,9 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, GOLIVE_FILE, onlyCutDrift, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { goLiveBuildErrors, goLiveEdits } from "./golive.ts";
+import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
 
@@ -151,10 +153,12 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   if (typeof freeze === "string") return [freeze];
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
-  if (play.goLive === "applying" && play.testedDraft?.workflowId === wf) {
-    const golive = join(dir, GOLIVE_FILE);
-    const diff = goLiveDiff(play.testedDraft, freeze, existsSync(golive) ? readFileSync(golive, "utf8") : "");
-    if (diff.length) return diff.map((e) => `${e}; the go-live pass applies exactly golive.md and nothing else. Undo it, or reject at Gate B to revise the plan`);
+  if (play.deliverable === "workflow") {
+    // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
+    const edits = goLiveEdits(f, play);
+    if (typeof edits === "string") return [`${edits}. Reopen Gate A to revise the plan: gw reopen ${refString(play)} --gate A --comment "rewrite golive.md as edits"`];
+    const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits);
+    if (goLive.length) return goLive;
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
@@ -535,7 +539,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   };
   const dir = playDir(f, play);
   const approval = loadApproval(f, play, "B");
-  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean) => {
+  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
     writeJson(join(dir, "published.json"), {
       workflowId: snap.workflowId,
       publishedSnapshotId: confirmed.publishedSnapshotId,
@@ -544,27 +548,51 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       publishedAt: nowIso(),
       approvedBy: approval?.by ?? null,
       sequencesLaunched: false,
+      ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
     const publishedLine = recovered
-      ? `Published from snapshot ${snap.snapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
-      : `Published version: ${version?.number ?? "?"} from snapshot ${snap.snapshotId}`;
+      ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
+      : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
+    const wentLive = applied.length
+      ? `\n## Went live as\n\nThe tested draft was snapshot ${snap.snapshotId}. After Gate B, Publish applied golive.md's edits and read each one back from Clay after publishing:\n\n${applied.map((a) => `- ${a.edit} (${a.target}; reads back ${JSON.stringify(a.readBack)})`).join("\n")}\n`
+      : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
     );
     return { ok: true, versionNumber: version?.number ?? null } as const;
   };
+  const edits = goLiveEdits(f, play);
+  if (typeof edits === "string") return { ok: false, error: `${edits}; nothing was changed or published. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
+  // The go-live edits are applied to the draft just before publishing, so what goes live is a later snapshot than the one tested.
+  const journal = edits.length && approval ? goLiveJournal(f, play, approval.artifactHash) : null;
+  const goesLive = edits.length ? journal?.goLiveSnapshotId : snap.snapshotId;
   // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.
   const before = readWorkflow();
   if (typeof before === "string") return { ok: false, error: before };
-  if (before.publishedSnapshotId === snap.snapshotId) return record(before, null, true);
-  const drift = draftDrift(f, play, "publish", snap);
-  if (drift.length) return { ok: false, error: driftError(drift) };
-  const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
-  const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
-  if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
-    return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` };
+  if (goesLive && before.publishedSnapshotId === goesLive) {
+    if (!edits.length) return record(before, null, true);
+    const back = readBackPublished(f, play, snap.workflowId, edits);
+    if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, goesLive, back) };
+    return record(before, null, true, back.applied);
+  }
+  // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
+  const tested = (): string | null => {
+    const drift = draftDrift(f, play, "publish", snap);
+    if (drift.length) return driftError(drift);
+    const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+    const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
+    return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
+  };
+  let publishing = snap.snapshotId;
+  if (!edits.length) {
+    const why = tested();
+    if (why) return { ok: false, error: why };
+  } else {
+    const prepared = applyGoLive(f, play, snap, approval!.artifactHash, edits, tested);
+    if (typeof prepared === "string") return { ok: false, error: prepared };
+    publishing = prepared.goLiveSnapshotId;
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
@@ -583,10 +611,21 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${retry}.` };
   if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${retry}.` };
   const claimed = out?.workflow?.publishedSnapshotId;
-  if (after.publishedSnapshotId !== snap.snapshotId || (claimed && claimed !== after.publishedSnapshotId)) {
-    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not the snapshot ${snap.snapshotId} Gate B approved. Nothing was recorded; inspect the workflow in Clay.` };
+  if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
+    const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
+    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. Nothing was recorded; inspect the workflow in Clay.` };
   }
-  return record(after, out?.publishedVersion ?? null, false);
+  if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
+  // What went live is read back from Clay, never assumed from the edit having been sent.
+  const back = readBackPublished(f, play, snap.workflowId, edits);
+  if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, publishing, back) };
+  return record(after, out?.publishedVersion ?? null, false, back.applied);
+}
+
+/** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */
+function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
+  const why = typeof back === "string" ? `the go-live read-back failed (${back})` : `the go-live read-back differs: ${back.errors.join("; ")}`;
+  return `${workflowId} is published at snapshot ${snapshotId}, but ${why}. Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again`;
 }
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */

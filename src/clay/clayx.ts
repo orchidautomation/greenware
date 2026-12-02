@@ -87,6 +87,12 @@ export interface ClayCallOptions {
   engineSubmission?: true;
   /** The engine's Run search step paging the search handle it just created (only `searches query-mode run <id>`). */
   engineSearchId?: string;
+  /**
+   * Publish applying golive.md after Gate B: only `workflows nodes update <approved workflow> <node> --input <json>`
+   * and `workflows triggers update <trigger of it> --input <json>`, only for a workflow play running Publish with a
+   * current Gate B approval. In-process only: `gw clay` never sets it.
+   */
+  engineGoLive?: true;
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -800,6 +806,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
       : null;
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
+  } else if (o.engineGoLive) {
+    const why = goLiveEditDenial(o, command, args, classified.help === true);
+    if (why) return deny(EXIT_DENIED, "go_live_edit_denied", why, { retryable: false, hint: "Only Publish applies golive.md, after Gate B, to the approved draft." });
   } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
     !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
     return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: classHint("gated") });
@@ -1409,6 +1418,23 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 }
 
 /** The only path from Greenware to the Clay CLI. */
+/**
+ * Why the engine's go-live edit may not run, or null. Exactly one node or trigger update of the draft Gate B
+ * approved, while that play runs Publish: no other command, flag, workflow, trigger or stage.
+ */
+function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
+  if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
+  const play = loadPlay(o.factory, o.play);
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
+  const snap = snapshotOf(o.factory, o.play);
+  if (!snap) return "snapshot.json is missing or was not written by the engine";
+  const input = (i: number) => args[i] === "--input" && typeof args[i + 1] === "string";
+  if (command === "workflows nodes update" && args.length === 7 && args[3] === snap.workflowId && /^[A-Za-z0-9_-]+$/.test(args[4] ?? "") && input(5)) return null;
+  if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) return null;
+  return "a go-live edit is one `workflows nodes update <approved workflow> <node> --input <json>` or `workflows triggers update <its trigger> --input <json>`";
+}
+
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
   if (o.stage !== "build" || !o.play) return dispatch(args, o);
   const c = classify(args);

@@ -112,8 +112,9 @@ export const PlayState = z.object({
   blockedAtResearch: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
   /**
-   * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
-   * test-mode constant to production), Verify reads them back, and the play goes to Gate B.
+   * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
+   * it now: Publish applies golive.md after Gate B (src/core/golive.ts), and a play found "applying" is sent back to
+   * Build to restore the tested values.
    */
   goLive: z.enum(["applying", "done"]).optional(),
   testedDraft: z.object({

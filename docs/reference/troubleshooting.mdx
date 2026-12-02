@@ -114,7 +114,29 @@ Clay is holding a test run for approval and Verify may not approve credit spend.
 
 ### `go_live_no_spend` (exit 77)
 
-A test run, node test or seeding was tried during the go-live pass. The draft is in production mode, so the call is refused. To test again, reject Gate B to Build.
+A test run, node test or seeding was tried for a play an older Greenware left in its go-live pass (go-live edits applied before Gate B). `gw run` sends such a play back to Build, which sets the tested values back (`feedback/golive-restore-*.md`); Verify and Audit then run again. Go-live edits now apply only at Publish, after Gate B.
+
+### `go_live_edit_denied` (exit 77)
+
+Something other than Publish tried to make a go-live edit. Only the engine's Publish step applies `golive.md`, after Gate B, to the approved draft; no stage or `gw clay` command can. Approve Gate B and let the play publish.
+
+### Plan or Gate B: "golive.md … has an arrow but is not an edit"
+
+Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play planned with an older free-form `golive.md` is refused at Gate B: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`.
+
+### Build fails: "already holds the go-live value"
+
+The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to production). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
+
+### Publish is `blocked` on a go-live edit
+
+Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
+
+- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B`, then re-verify and re-approve.
+- "go-live changed more than golive.md names": something besides the edited values changed (another node, a trigger setting, the workflow's settings). Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B.
+- "Clay refused …": Clay rejected an edit (a network error, a bad path). Nothing was published; `gw retry` resumes, skipping edits already applied.
+- "go-live read-back failed": Clay answered an edit but the value read back differs. Nothing was published; inspect the draft in Clay, then reopen Gate B.
+- "is published at snapshot …, but the go-live read-back differs": the publish happened and the live workflow doesn't hold a go-live value. It is live as it stands: fix it or unpublish it in Clay, then `gw retry` reads it back again.
 
 ### `stage_permission_denied` (exit 77)
 

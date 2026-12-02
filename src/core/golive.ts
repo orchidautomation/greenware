@@ -1,0 +1,354 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { ClayCallResult } from "../clay/clayx.ts";
+import type { Factory } from "./factory.ts";
+import { canonical } from "./integrity.ts";
+import { playDir, type PlayRef } from "./play.ts";
+import type { SnapshotRecord } from "./schemas.ts";
+import { loadSetup } from "./setup.ts";
+
+/**
+ * Go-live edits: what must change between the tested draft and the published workflow (a run mode set to
+ * production, a schedule's end date). Plan writes them in golive.md, Gate A approves them, the tested draft
+ * never holds them, Gate B shows exactly what will go live, and Publish (the engine, after Gate B) applies them,
+ * reads each one back and checks that nothing else changed before it publishes.
+ *
+ * Every golive.md line with an arrow is one edit, in one of two shapes (values are JSON):
+ *   - node "<node name>" <path>: <from> → <to>
+ *   - trigger <triggerType> <path>: <from> → <to>
+ * A node path is read inside the node as `workflows graph get --mode full` returns it; a trigger path inside
+ * `workflows triggers get`. Other lines are prose and are ignored.
+ */
+
+export const GOLIVE_FILE = "golive.md";
+
+export type GoLiveTarget = { kind: "node"; name: string } | { kind: "trigger"; triggerType: string };
+
+export interface GoLiveEdit {
+  /** 1-based line in golive.md. */
+  line: number;
+  target: GoLiveTarget;
+  path: string[];
+  from: unknown;
+  to: unknown;
+}
+
+export interface GoLivePlan {
+  edits: GoLiveEdit[];
+  errors: string[];
+}
+
+/** Top-level keys an edit may not touch: identity, wiring and status are never a go-live change. */
+const FORBIDDEN: Record<GoLiveTarget["kind"], string[]> = {
+  node: ["id", "nodeId", "nodeType", "incomingEdges"],
+  trigger: ["id", "workflowNodeId", "triggerType", "status", "webhookUrl", "outputSchema"],
+};
+
+const ARROW = /→|->/;
+const NODE_LINE = /^\s*(?:[-*]\s+)?node\s+"([^"]+)"\s+(\S+?)\s*:\s*(.*)$/;
+const TRIGGER_LINE = /^\s*(?:[-*]\s+)?trigger\s+([a-z][a-z0-9_]*)\s+(\S+?)\s*:\s*(.*)$/;
+
+/** Split "<from> → <to>" at the first arrow outside a JSON string. */
+function splitArrow(text: string): [string, string] | null {
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+      continue;
+    }
+    if (c === '"') quoted = true;
+    else if (text.startsWith("→", i)) return [text.slice(0, i).trim(), text.slice(i + 1).trim()];
+    else if (text.startsWith("->", i)) return [text.slice(0, i).trim(), text.slice(i + 2).trim()];
+  }
+  return null;
+}
+
+function json(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const describeTarget = (t: GoLiveTarget) => (t.kind === "node" ? `node "${t.name}"` : `trigger ${t.triggerType}`);
+export const editLabel = (e: GoLiveEdit) => `${describeTarget(e.target)} ${e.path.join(".")}`;
+export const show = (v: unknown) => (v === undefined ? "(unset)" : JSON.stringify(v));
+export const editLine = (e: GoLiveEdit) => `${editLabel(e)}: ${show(e.from)} → ${show(e.to)}`;
+
+/** Read golive.md's edits. Every line with an arrow must be a well-formed edit, so no edit is silently dropped. */
+export function parseGoLive(text: string): GoLivePlan {
+  const edits: GoLiveEdit[] = [];
+  const errors: string[] = [];
+  const lines = text.split("\n");
+  const shape = 'write each edit as `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`';
+  lines.forEach((raw, i) => {
+    if (!ARROW.test(raw)) return;
+    const at = `golive.md line ${i + 1}`;
+    const node = NODE_LINE.exec(raw);
+    const trigger = node ? null : TRIGGER_LINE.exec(raw);
+    const m = node ?? trigger;
+    if (!m) return void errors.push(`${at} has an arrow but is not an edit (${JSON.stringify(raw.trim().slice(0, 120))}); ${shape}. Every line with an arrow is read as an edit`);
+    const target: GoLiveTarget = node ? { kind: "node", name: m[1]! } : { kind: "trigger", triggerType: m[1]! };
+    const path = m[2]!.split(".");
+    if (path.some((p) => !p)) return void errors.push(`${at}: path "${m[2]}" has an empty segment`);
+    if (FORBIDDEN[target.kind].includes(path[0]!)) return void errors.push(`${at}: ${path[0]} is not a go-live change (a ${target.kind} edit may not touch ${FORBIDDEN[target.kind].join(", ")})`);
+    const parts = splitArrow(m[3]!);
+    if (!parts) return void errors.push(`${at}: ${shape}`);
+    const from = json(parts[0]);
+    const to = json(parts[1]);
+    if (!from.ok || !to.ok) return void errors.push(`${at}: from and to must be JSON values (strings in double quotes, e.g. "test" → "production"); got ${JSON.stringify(parts[0])} → ${JSON.stringify(parts[1])}`);
+    if (isDeepStrictEqual(from.value, to.value)) return void errors.push(`${at}: from and to are the same value, so nothing changes`);
+    edits.push({ line: i + 1, target, path, from: from.value, to: to.value });
+  });
+  for (let i = 0; i < edits.length; i++) {
+    for (let j = i + 1; j < edits.length; j++) {
+      const a = edits[i]!;
+      const b = edits[j]!;
+      if (describeTarget(a.target) !== describeTarget(b.target)) continue;
+      const n = Math.min(a.path.length, b.path.length);
+      if (a.path.slice(0, n).join(".") === b.path.slice(0, n).join(".")) errors.push(`golive.md lines ${a.line} and ${b.line} edit the same value (${editLabel(a)} and ${editLabel(b)}); write one edit`);
+    }
+  }
+  if (!edits.length && !errors.length) errors.push(`golive.md names no edit; ${shape}, or delete golive.md when nothing changes at go-live`);
+  return { edits, errors };
+}
+
+/** golive.md in a play folder, or null when the plan declared none. */
+export function loadGoLive(dir: string): GoLivePlan | null {
+  const p = join(dir, GOLIVE_FILE);
+  return existsSync(p) ? parseGoLive(readFileSync(p, "utf8")) : null;
+}
+
+/** golive.md's edits for a play the engine is about to act on; a file that can't be read is the error. */
+export function goLiveEdits(f: Factory, ref: PlayRef): GoLiveEdit[] | string {
+  const plan = loadGoLive(playDir(f, ref));
+  if (!plan) return [];
+  return plan.errors.length ? `golive.md can't be applied as written: ${plan.errors.join("; ")}` : plan.edits;
+}
+
+export const MISSING = Symbol("missing");
+
+/** The value at a path, or MISSING when a key on the way isn't there. */
+export function valueAt(obj: unknown, path: string[]): unknown {
+  let v: unknown = obj;
+  for (const key of path) {
+    if (v === null || typeof v !== "object" || !Object.hasOwn(v as object, key)) return MISSING;
+    v = (v as Record<string, unknown>)[key];
+  }
+  return v;
+}
+
+/** A missing key reads as null, so `null → "2027-01-31"` sets an end date that isn't there yet. */
+export function holds(obj: unknown, path: string[], value: unknown): boolean {
+  const v = valueAt(obj, path);
+  return isDeepStrictEqual(v === MISSING ? null : v, value);
+}
+
+export const shown = (obj: unknown, path: string[]) => {
+  const v = valueAt(obj, path);
+  return v === MISSING ? "(unset)" : show(v);
+};
+
+/**
+ * A copy of `obj` with the value at `path` replaced (MISSING deletes the key). The parent of the last key must
+ * exist: an edit changes a value, it doesn't invent structure.
+ */
+export function withValueAt(obj: unknown, path: string[], value: unknown): unknown {
+  const copy = structuredClone(obj) as Record<string, unknown>;
+  let parent: unknown = copy;
+  for (const key of path.slice(0, -1)) {
+    parent = (parent as Record<string, unknown> | null)?.[key];
+    if (parent === null || typeof parent !== "object") throw new Error(`no ${path.slice(0, -1).join(".")} to hold ${path.at(-1)}`);
+  }
+  const last = path.at(-1)!;
+  if (value === MISSING) delete (parent as Record<string, unknown>)[last];
+  else (parent as Record<string, unknown>)[last] = value;
+  return copy;
+}
+
+/** Fields Clay recomputes on any write; they say nothing about what goes live. */
+const VOLATILE = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
+export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Array.isArray(obj) ? Object.fromEntries(Object.entries(obj).filter(([k]) => !VOLATILE.has(k))) : obj);
+
+// ---------- Reading the draft ----------
+
+export type Read = (args: string[]) => ClayCallResult;
+
+export interface DraftView {
+  /** Each node as `graph get --mode full` returns it (`body`, which the snapshot's fingerprint hashes). */
+  nodes: Array<{ id: string; name: string; body: Record<string, unknown> }>;
+  triggers: Array<{ id: string; triggerType: string; settings: Record<string, unknown> }>;
+}
+
+export function readDraft(read: Read, workflowId: string): DraftView | string {
+  const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+  const body = graph.json as { summary?: { triggers?: { id?: unknown; triggerType?: unknown }[] }; nodes?: Record<string, unknown>[] } | undefined;
+  if (graph.exitCode !== 0 || !Array.isArray(body?.nodes) || !Array.isArray(body?.summary?.triggers)) return `cannot read the draft's graph (graph get exit ${graph.exitCode})`;
+  const nodes: DraftView["nodes"] = [];
+  for (const n of body.nodes) {
+    const id = n.id ?? n.nodeId;
+    if (typeof id !== "string") return "the draft has a node without an id";
+    nodes.push({ id, name: typeof n.name === "string" ? n.name : "", body: n });
+  }
+  const triggers: DraftView["triggers"] = [];
+  for (const t of body.summary.triggers) {
+    if (typeof t.id !== "string") return "the draft has a trigger without an id";
+    const got = read(["workflows", "triggers", "get", t.id]);
+    if (got.exitCode !== 0 || !got.json || typeof got.json !== "object") return `cannot read trigger ${t.id} (triggers get exit ${got.exitCode})`;
+    const settings = got.json as Record<string, unknown>;
+    triggers.push({ id: t.id, triggerType: String(settings.triggerType ?? t.triggerType ?? ""), settings });
+  }
+  return { nodes, triggers };
+}
+
+export type Resolved = { edit: GoLiveEdit; kind: "node"; id: string; body: Record<string, unknown> } | { edit: GoLiveEdit; kind: "trigger"; id: string; body: Record<string, unknown> };
+
+/** Each edit's one target in the draft, or why it has none. */
+export function resolve(draft: DraftView, edits: GoLiveEdit[]): Resolved[] | string[] {
+  const out: Resolved[] = [];
+  const errors: string[] = [];
+  for (const edit of edits) {
+    const t = edit.target;
+    const found = t.kind === "node"
+      ? draft.nodes.filter((n) => n.name === t.name).map((n) => ({ id: n.id, body: n.body }))
+      : draft.triggers.filter((x) => x.triggerType === t.triggerType).map((x) => ({ id: x.id, body: x.settings }));
+    if (found.length !== 1) {
+      errors.push(`golive.md line ${edit.line} names ${describeTarget(t)}, and the draft has ${found.length === 0 ? "none" : `${found.length} (${found.map((x) => x.id).join(", ")})`}; an edit needs exactly one`);
+      continue;
+    }
+    out.push({ edit, kind: t.kind, ...found[0]! });
+  }
+  return errors.length ? errors : out;
+}
+
+/**
+ * After Build: every go-live edit's target exists in the draft and still holds its tested value. A draft that
+ * already holds the go-live value is refused: go-live edits are applied by Publish, after Gate B, never earlier.
+ */
+export function goLiveBuildErrors(read: Read, workflowId: string, edits: GoLiveEdit[]): string[] {
+  if (!edits.length) return [];
+  const draft = readDraft(read, workflowId);
+  if (typeof draft === "string") return [`go-live check: ${draft}`];
+  const resolved = resolve(draft, edits);
+  if (typeof resolved[0] === "string") return (resolved as string[]).map((e) => `${e}. Build the node and trigger names golive.md uses`);
+  const errors: string[] = [];
+  for (const r of resolved as Resolved[]) {
+    const { edit } = r;
+    if (holds(r.body, edit.path, edit.to) && !holds(r.body, edit.path, edit.from)) {
+      errors.push(`${editLabel(edit)} already holds the go-live value ${show(edit.to)}. Go-live edits are applied by Publish after Gate B, never in the draft: set it back to the tested value ${show(edit.from)}`);
+    } else if (!holds(r.body, edit.path, edit.from)) {
+      errors.push(`${editLabel(edit)} is ${shown(r.body, edit.path)}, but golive.md (line ${edit.line}) says the tested draft holds ${show(edit.from)}. Build it so that path holds ${show(edit.from)}, or reject at Gate B to revise the plan`);
+    } else if (edit.path.length > 1 && valueAt(r.body, edit.path.slice(0, -1)) === MISSING) {
+      errors.push(`${editLabel(edit)}: the draft has no ${edit.path.slice(0, -1).join(".")} for Publish to set ${edit.path.at(-1)} in`);
+    }
+  }
+  return errors;
+}
+
+// ---------- Gate B: what will go live ----------
+
+export interface GoLiveView {
+  /** golive.md can't be read as edits (an older free-form file): Gate B refuses until it is rewritten. */
+  problem: string | null;
+  edits: string[];
+  runMode: string;
+  triggers: Array<{ id: string; type: string; audience: string | null; schedule: string | null; batch: string | null; endDate: string | null }>;
+}
+
+const RUN_MODE = /run[\s_-]*mode/i;
+
+function formatSchedule(config: unknown): { schedule: string | null; endDate: string | null } {
+  if (config === null || config === undefined) return { schedule: null, endDate: null };
+  const c = config as { recurrenceType?: string; value?: Record<string, unknown> };
+  const v = c.value ?? {};
+  const end = typeof v.endDate === "string" ? v.endDate : null;
+  const from = [typeof v.startDate === "string" ? `from ${v.startDate}` : "", typeof v.timezone === "string" ? `(${v.timezone})` : ""].filter(Boolean).join(" ");
+  if (c.recurrenceType === "simple" && typeof v.periodUnit === "string") return { schedule: `${v.periodUnit}${from ? ` ${from}` : ""}`, endDate: end };
+  if (c.recurrenceType === "custom" && typeof v.customPeriodType === "string") {
+    const at = Array.isArray(v.timesOfDay) ? ` at ${v.timesOfDay.join(", ")}` : "";
+    return { schedule: `every ${v.customPeriodInterval ?? 1} ${v.customPeriodType}${at}${from ? ` ${from}` : ""}`, endDate: end };
+  }
+  const text = canonical(config);
+  return { schedule: text.length > 120 ? `${text.slice(0, 117)}...` : text, endDate: end };
+}
+
+/**
+ * What Gate B approves going live: the tested snapshot's triggers with golive.md's edits applied, the run mode
+ * the edits set, and every edit from → to. Read from golive.md and the engine-signed snapshot, never from a
+ * stage's notes.
+ */
+export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null): GoLiveView {
+  const plan = loadGoLive(playDir(f, ref));
+  const edits = plan && !plan.errors.length ? plan.edits : [];
+  const problem = plan?.errors.length ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply` : null;
+  const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || (e.target.kind === "node" && RUN_MODE.test(e.target.name)));
+  const runMode = runEdits.length
+    ? runEdits.map((e) => `${show(e.to)} (tested as ${show(e.from)}; ${editLabel(e)})`).join("; ")
+    : "as tested: golive.md changes no run mode";
+  let ids: Map<string, string> = new Map();
+  try {
+    ids = new Map(Object.entries(loadSetup(f, ref)?.audiences ?? {}).map(([name, id]) => [id, name]));
+  } catch {
+    // An unreadable setup.json only costs the audience's name here; the id is still shown.
+  }
+  const triggers = Object.entries(snap?.triggerSettings ?? {}).map(([id, tested]) => {
+    let settings: Record<string, unknown> = tested;
+    const type = String(tested.triggerType ?? "trigger");
+    for (const e of edits) {
+      if (e.target.kind !== "trigger" || e.target.triggerType !== type) continue;
+      try {
+        settings = withValueAt(settings, e.path, e.to) as Record<string, unknown>;
+      } catch {
+        // goLiveBuildErrors refused this at Build; the view shows the tested value.
+      }
+    }
+    const segment = typeof settings.segmentId === "string" ? settings.segmentId : typeof settings.audienceId === "string" ? settings.audienceId : null;
+    const { schedule, endDate } = formatSchedule(settings.scheduleConfig);
+    const batch = type !== "audience_scheduled" ? null
+      : settings.batchProcessing && typeof settings.batchProcessing === "object" && typeof (settings.batchProcessing as { batchSize?: unknown }).batchSize === "number"
+        ? `${(settings.batchProcessing as { batchSize: number }).batchSize} per run`
+        : "none: every run processes the whole segment";
+    return { id, type, audience: segment ? `${ids.get(segment) ?? "audience"} (${segment})` : null, schedule, batch, endDate };
+  });
+  return { problem, edits: edits.map(editLine), runMode, triggers };
+}
+
+export function goLiveLines(v: GoLiveView): string[] {
+  const lines = [v.edits.length ? `Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):` : "Will go live as (no golive.md: the tested draft, unchanged):"];
+  lines.push(`  Run mode: ${v.runMode}`);
+  for (const t of v.triggers) {
+    lines.push(`  Trigger ${t.type} (${t.id})${t.audience ? ` · audience ${t.audience}` : ""}`);
+    if (t.schedule !== null || t.type.includes("scheduled")) lines.push(`    Schedule: ${t.schedule ?? "none"} · end date: ${t.endDate ?? "none"}`);
+    if (t.batch) lines.push(`    Batch: ${t.batch}`);
+  }
+  for (const e of v.edits) lines.push(`  Go-live edit: ${e}`);
+  return lines;
+}
+
+/**
+ * Lines in a stage's notes that state a go-live value as if the draft held it. Verify and Audit test the
+ * test-mode draft; what goes live is the engine's to say (goLiveView), so such a line is flagged at Gate B.
+ */
+export function goLiveClaims(dir: string, edits: GoLiveEdit[]): string[] {
+  const out: string[] = [];
+  for (const file of ["verification.md", "audit.md"]) {
+    const p = join(dir, file);
+    if (!existsSync(p)) continue;
+    readFileSync(p, "utf8").split("\n").forEach((line, i) => {
+      const low = line.toLowerCase();
+      for (const e of edits) {
+        const value = (typeof e.to === "string" ? e.to : JSON.stringify(e.to)).toLowerCase();
+        const names = [e.path.at(-1)!, ...(e.target.kind === "node" ? [e.target.name] : [])].map((x) => x.toLowerCase());
+        if (value.length >= 2 && low.includes(value) && names.some((n) => low.includes(n))) {
+          out.push(`${file} line ${i + 1} states go-live state ("${line.trim().slice(0, 100)}"), but the tested draft holds ${editLabel(e)} = ${show(e.from)}; what goes live is the "Will go live as" block, applied by Publish after approval`);
+          break;
+        }
+      }
+    });
+  }
+  return out;
+}

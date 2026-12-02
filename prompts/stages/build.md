@@ -29,4 +29,6 @@ For an Audiences ledger, map the shared fields in `05-field-lessons.md` P1 and t
    7. When `.greenware/context/client/workspace.json` says `audiencesAvailable: false`: use no `gw clay audiences` command and no Write to Audiences node. Each suppression list in `plan.md` becomes a code node named `[GREENWARE] suppress: <name>` whose `code` is `.greenware/context/client/suppression/<name>.py` **verbatim** (input `domain` or `email`; outputs `suppressed`, `key`). The workflow ends in a code node named `[GREENWARE] result` whose output holds the columns of `deliverables/results.csv`, on every route, including rejections. The validator checks `build.json` for it.
 5. Write `build.md` with `## Built` (what exists and where, in plain English), `## Deviations from plan` (and why), and `## Open issues` (anything Verify should look at hard).
 
+**`golive.md` is never yours to apply.** Build every value it names with its tested (`from`) value, under the node names it uses: Publish applies the go-live (`to`) values after Gate B. The engine fails Build when an edit's node or trigger is missing, or already holds the go-live value. On a fix loop, never switch a value to production to test it.
+
 After you stop, the engine validates the graph itself and records the exact snapshot for review.

@@ -1,3 +1,4 @@
+import { loadGoLive } from "./golive.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
@@ -457,6 +458,12 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
   else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
 }
 
+/** golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it can apply. */
+function checkGoLive(dir: string, errors: string[]): void {
+  const plan = loadGoLive(dir);
+  if (plan) errors.push(...plan.errors);
+}
+
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
@@ -562,6 +569,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
+      checkGoLive(dir, errors);
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {

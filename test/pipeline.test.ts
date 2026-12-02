@@ -194,44 +194,6 @@ describe("the full factory on the Clay twin", () => {
     expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
   }, 30_000);
 
-  test("go-live pass: after Audit, Build applies golive.md once (not a build loop), Verify reads back, Audit is skipped", async () => {
-    t = tempFactory();
-    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
-    await advance(t.f, ref, { runner: scripted });
-    acceptAllDefaults(t.f, ref);
-    const planWithGolive = withOverrides({
-      plan: async (ctx) => {
-        const r = await scripted.runStage(ctx);
-        writeFileSync(join(ctx.dir, "golive.md"), "- Find similar companies: description → 'Go-live read-back fixture'\n");
-        return r;
-      },
-    });
-    await advance(t.f, ref, { runner: planWithGolive });
-    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Test the go-live read-back without holdouts" });
-    const seen: string[] = [];
-    const prompts: Record<string, string> = {};
-    const tracking = withOverrides(
-      Object.fromEntries(
-        ["build", "verify", "audit"].map((st) => [
-          st,
-          async (ctx: StageContext) => {
-            seen.push(st);
-            prompts[`${st}${seen.filter((x) => x === st).length}`] = ctx.prompt;
-            return scripted.runStage(ctx);
-          },
-        ]),
-      ),
-    );
-    const play = await advance(t.f, ref, { runner: tracking, maxSteps: 20 });
-    expect(seen).toEqual(["build", "verify", "audit", "build", "verify"]);
-    expect(play.stage).toBe("gate_b");
-    expect(play.goLive).toBe("done");
-    expect(play.buildLoops).toBe(0);
-    expect(prompts.build2).toContain("This is the go-live pass");
-    expect(prompts.verify2).toContain("Run no test runs and no node tests");
-    expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((x) => x.startsWith("golive-"))).toBe(true);
-  }, 30_000);
-
   test("gw accept: a person accepts what Audit stopped on and the play goes to Gate B, noted there", async () => {
     t = tempFactory();
     const ref = await toGateA();

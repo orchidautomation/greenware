@@ -192,7 +192,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
-A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
+A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, the play goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B.
 
 ## Gate B
 
@@ -209,7 +209,32 @@ gw approve acme/lookalikes-01 --gate B
 
 On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
 
-Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+### What will go live
+
+When the plan changes something at go-live (a run mode, a batch size, a schedule window), `golive.md` lists each change as an edit, and `gw show` prints exactly what approving puts live. It reads this from `golive.md` and the engine-signed snapshot, never from the agents' notes:
+
+```txt
+Approving publishes snapshot snap_twin25 with golive.md's edits applied by Publish (draft sequences are never launched)
+Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):
+  Run mode: as tested: golive.md changes no run mode
+  Trigger audience_scheduled (trg_twin2)
+    Schedule: daily from 2026-12-07T09:00:00Z (America/New_York) · end date: 2027-01-31
+    Batch: 50 per run
+  Go-live edit: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50
+  Go-live edit: trigger audience_scheduled batchProcessing: null → {"batchSize":50}
+  Go-live edit: trigger audience_scheduled scheduleConfig: null → {"recurrenceType":"simple","value":{…,"endDate":"2027-01-31"}}
+```
+
+`Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 3 go-live edits from golive.md (see "Will go live as")`.
+
+Each edit in `golive.md` is one line, with JSON values (Plan writes it; Gate A approves it):
+
+```md
+- node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50
+- trigger audience_scheduled batchProcessing: null → {"batchSize": 50}
+```
+
+Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. With a `golive.md`, it first checks the draft is exactly the one you approved, applies each edit, reads each one back, and checks that nothing but those values changed; then it publishes and reads every edit back from Clay again. Any difference stops Publish (`blocked`) and names the value: before publishing, nothing goes live; after, the workflow is live as it stands and the message says so. `published.json` records each edit and the value Clay read back, and `ops.md` lists them under "Went live as". Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 
