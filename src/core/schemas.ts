@@ -394,7 +394,10 @@ export const SegmentCount = z.strictObject({
   mac: z.string(),
 });
 
-const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id>"))
+/** When a person must have done an `external` prerequisite: before Gate A approval, Build, Verify, Gate B, or go-live. */
+export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as const;
+const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: gate_a = a person does it before approving the plan, build = before Build starts, verify = before Verify, gate_b = before approving the build, launch = after approval, before go-live (e.g. "neededBy":"launch")` });
+const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
@@ -414,7 +417,7 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
     .default([]),
   external: z
-    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: z.enum(["build", "verify", "gate_b", "launch"]) }))
+    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy }))
     .default([]),
 }).superRefine((p, ctx) => {
   const fields = new Map<string, string>();

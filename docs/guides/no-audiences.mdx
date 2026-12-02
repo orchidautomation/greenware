@@ -45,6 +45,16 @@ Each shipped blueprint names its own no-Audiences path: where its runs start, wh
 
 Validation enforces this. Without Audiences, Decompose must name the run export and may not leave a destination "unresolved"; Plan's audience table takes the roles source, suppression and output with origins `csv`, `webhook`, `schedule`, `search`, `list` or `export`; and Build's `build.json` must contain a `[GREENWARE] result` node.
 
+## Results meant for a Clay table
+
+Workflows can't create tables or write table rows, so an idea like "write the results to a `[GREENWARE] accounts` Clay table" never goes to the table directly. The plan sends results to the run export and lists the table as a to-do for a person. When the table doesn't exist yet it has no id, so it stays out of `existingTables`. `prereqs.json` carries:
+
+```json
+{"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
+```
+
+Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it as "to do before you approve"), `build`, `verify`, `gate_b` or `launch`.
+
 ## Suppression lists
 
 A suppression list is a set of domains or emails every play for the client must never reach. Without Audiences, it lives in the factory:

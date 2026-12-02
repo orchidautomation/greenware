@@ -112,7 +112,7 @@ export const RESULT_NODE = "[GREENWARE] result";
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
     if (TABLE_DESTINATION.test(d) && !MANUAL_TABLE_IMPORT.test(d)) {
-      errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table. Without a named existing table and Gate A consent, tables are inventory only. Use "Existing Clay table t_ID (manual import)" for a human handoff; never create a table or write its rows.`);
+      errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table, and workflows can't create tables or write their rows (tables are inventory only). Write "${RESULTS_EXPORT}" instead, and say under ## Unknowns that a person creates the table and imports the CSV; if the table already exists, write "Existing Clay table t_ID (manual import)" with its real id.`);
     }
   }
   if (!audiencesUnavailable(dir)) return;
@@ -123,23 +123,41 @@ function checkDestinations(dir: string, destinations: string[], errors: string[]
   if (!destinations.some((d) => /run export|results\.csv/i.test(d))) errors.push(`breakdown.json: without Audiences, destinations must include "${RESULTS_EXPORT}"`);
 }
 
+/** The `prereqs.json` `external` key of a person's to-do to create a Clay table that has no id yet: `table.<name>`. */
+const TABLE_TODO_KEY = /^table[.-]/;
+
 export function tablePlanErrors(dir: string, uses: string[]): string[] {
   const errors: string[] = [];
   if (existsSync(join(dir, "breakdown.json"))) {
     const breakdown = checkJson(dir, "breakdown.json", Breakdown, errors);
+    const unnamed: string[] = [];
     for (const destination of breakdown?.destinations ?? []) {
       if (!TABLE_DESTINATION.test(destination)) continue;
       const id = MANUAL_TABLE_IMPORT.exec(destination)?.[1];
-      if (!id || !uses.includes(`destination:${id}`)) errors.push(`prereqs.json: "${destination}" needs a named manual import and a matching destination:t_ID in existingTables`);
+      if (id) {
+        if (!uses.includes(`destination:${id}`)) errors.push(`prereqs.json: "${destination}" needs a named manual import and a matching destination:t_ID in existingTables: add "destination:${id}" (the person approves it at Gate A with --allow-table destination:${id})`);
+      } else unnamed.push(destination.slice(0, 80));
+    }
+    // A table that doesn't exist yet has no id to import into: results go to the run export and a person creates the table.
+    if (unnamed.length) {
+      let todos = 0;
+      try {
+        todos = (JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")) as { external?: Array<{ key?: unknown }> }).external?.filter((x) => TABLE_TODO_KEY.test(String(x.key))).length ?? 0;
+      } catch {
+        /* the schema check reports a missing or broken prereqs.json */
+      }
+      if (todos < unnamed.length) {
+        errors.push(`prereqs.json: the breakdown asks for results in ${unnamed.length} Clay table${unnamed.length === 1 ? "" : "s"} with no id yet (${unnamed.join("; ")}), and workflows can't create tables or write rows. Send results to the run export (deliverables/results.csv) and add one person's to-do per table to "external", e.g. {"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}; leave it out of existingTables. A table that already exists is named "Existing Clay table t_ID (manual import)" with destination:t_ID in existingTables.`);
+      }
     }
   }
   const path = join(dir, "plan.md");
   if (existsSync(path)) {
-    for (const row of section(readFileSync(path, "utf8"), "## Audiences").split("\n")) {
+    for (const row of audienceRows(section(readFileSync(path, "utf8"), "## Audiences"))) {
       const [role, , origin] = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
       if (!/^table\b/i.test(origin ?? "")) continue;
       const id = /^table: (t_[A-Za-z0-9]+)$/.exec(origin!)?.[1];
-      if (role !== "source" || !id || !uses.includes(`source:${id}`)) errors.push('plan.md: a table origin must be a source row with origin "table: t_ID" and matching source:t_ID in prereqs.json existingTables');
+      if (role !== "source" || !id || !uses.includes(`source:${id}`)) errors.push('plan.md: a table origin must be a source row with origin "table: t_ID" (a real Clay table id) and matching "source:t_ID" in prereqs.json existingTables, e.g. | source | Closed-won table | table: t_abc123 | ~40 |');
     }
   }
   return errors;
@@ -156,7 +174,7 @@ const SAVED_SEGMENT_ID = /\b(?:audseg|seg)_[A-Za-z0-9_]+/g;
 /** The saved audiences a plan reuses, with the role and expected count its row gives them. */
 export function planExistingAudiences(planText: string): Array<{ id: string; role: string; expected: string }> {
   const found = new Map<string, { id: string; role: string; expected: string }>();
-  for (const row of section(planText, "## Audiences").split("\n")) {
+  for (const row of audienceRows(section(planText, "## Audiences"))) {
     const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
     if (audienceOrigin(cells[2] ?? "") !== "existing") continue;
     for (const id of cells.slice(1, 3).join(" ").match(SAVED_SEGMENT_ID) ?? []) {
@@ -170,7 +188,7 @@ const SUPPRESSION_REF = /suppression\/([a-z0-9][a-z0-9-]*)/;
 
 /** The factory suppression lists a no-Audiences plan applies (its `suppression/<name>` rows). */
 export function planSuppressionLists(planText: string): string[] {
-  const rows = section(planText, "## Audiences").split("\n").filter((l) => /^\|\s*suppression\s*\|/i.test(l.trim()));
+  const rows = audienceRows(section(planText, "## Audiences")).filter((l) => /^\|\s*suppression\s*\|/i.test(l));
   return [...new Set(rows.map((r) => SUPPRESSION_REF.exec(r)?.[1]).filter((x): x is string => !!x))];
 }
 
@@ -200,8 +218,20 @@ function audienceCells(row: string): string[] {
 }
 
 /** The data rows of a `## Audiences` section (no header or divider). */
-function audienceRows(body: string): string[] {
-  return body.split("\n").filter((l) => /^\|/.test(l.trim()) && !/^\|\s*-/.test(l.trim()) && !/^\|\s*role\s*\|/i.test(l.trim()));
+export function audienceRows(body: string): string[] {
+  const lines = body.split("\n").map((l) => l.trim());
+  const isRow = (l: string) => l.startsWith("|");
+  // The table is the first one whose header starts `Role | Audience`; with no such header, the first table of the section.
+  // Any other table in the section (a cut breakdown, a numbered list of tables) is the plan's own notes, never audience rows.
+  let start = lines.findIndex((l) => /^\|\s*role\s*\|\s*audience\s*\|/i.test(l));
+  if (start < 0) start = lines.findIndex(isRow);
+  if (start < 0) return [];
+  const rows: string[] = [];
+  for (let i = start; i < lines.length && isRow(lines[i]!); i++) {
+    const l = lines[i]!;
+    if (!/^\|\s*:?-/.test(l) && !/^\|\s*role\s*\|/i.test(l)) rows.push(l);
+  }
+  return rows;
 }
 
 /** The data-plan origin kind an Origin cell leads with (csv, webhook, …), or null. */
@@ -249,7 +279,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
   if (!body) return; // the heading check reports a missing section
   const rows = audienceRows(body);
   if (!rows.length) {
-    errors.push('plan.md "## Audiences" needs a table: Role | Audience | Origin | Expected count');
+    errors.push('plan.md "## Audiences" needs a table with the header | Role | Audience | Origin | Expected count |, e.g. | source | Closed-won accounts | existing: audseg_abc123 | ~40 |. Only the first table is read; put any other table elsewhere in the plan');
     return;
   }
   if (planDescribesData(dir)) {
@@ -275,7 +305,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     const [rawRole = "", audience = "", origin = ""] = cells;
     const role = rawRole.toLowerCase();
     if (!AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number])) {
-      errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")}`);
+      errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")} (first cell of each row of the | Role | Audience | Origin | Expected count | table; a second table here is not read, so put other tables outside this section or below the first)`);
     }
     const ids = audience.match(SAVED_SEGMENT_ID) ?? [];
     for (const id of ids) {
@@ -287,15 +317,15 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     // With no saved segment the table may describe data instead, but only as a whole: say so.
     const alternative = segments ? "" : `; with no saved segment in this workspace, the table may instead describe the play's data, with every row's origin starting ${NO_AUDIENCE_ORIGINS.join(", ")}`;
     if (!kind) {
-      errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")${alternative}`);
+      errors.push(`plan.md "## Audiences": the origin of "${audience}" must start with ${AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}"), e.g. "existing: audseg_abc123", "new" or "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
     } else if (kind === "new" && prereqs) {
       const name = audience.replace(/^`|`$/g, "");
       const entry = prereqs.audiences.find((a) => a.name === name);
       if (!entry || ((role === "source" || role === "suppression") && !entry.query)) {
-        errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry with a DSL query and AST (only new staging/held/output fields can use a symbolic filter)");
+        errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry (\"audiences\") with that exact name, a \"query\" (count from companies where …) and a \"filter\" AST (only new staging/held/output audiences on a field this plan creates may use \"filter\":\"field:<field name>=<value>\" with no query)");
       }
     } else if (kind === "existing" && !ids.length) {
-      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id (audseg_…) in its Audience cell; Gate A reads it back and counts it`);
+      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | existing | ~40 |; Gate A reads it back and counts it`);
     } else if (kind === "net-new" && !cells.slice(1).some((c) => NET_NEW_REASON_FIELD.test(c))) {
       errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
     }
@@ -317,11 +347,11 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
     const r = role.toLowerCase();
     const kind = dataOrigin(origin);
     if (!NO_AUDIENCE_ROLES.includes(r as (typeof NO_AUDIENCE_ROLES)[number])) {
-      errors.push(`plan.md "## Audiences": role "${role}" needs Audiences, which ${why}; use ${NO_AUDIENCE_ROLES.join(", ")}`);
+      errors.push(`plan.md "## Audiences": role "${role}" needs Audiences, which ${why}; use ${NO_AUDIENCE_ROLES.join(", ")} (e.g. | source | Weekly signups | csv: signups.csv | ~40 |)`);
       continue;
     }
     if (!kind) {
-      errors.push(`plan.md "## Audiences": without Audiences, the origin of "${what}" must start with ${NO_AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}")`);
+      errors.push(`plan.md "## Audiences": without Audiences, the origin of "${what}" must start with ${NO_AUDIENCE_ORIGINS.join(", ")} (got "${origin.slice(0, 40)}"), e.g. "search: Find leads", "csv: weekly upload", "list: suppression/customers" or "export: deliverables/results.csv"`);
       continue;
     }
     if (/audseg_/.test(what)) errors.push(`plan.md "## Audiences": "${what}" is an audience, which ${why}`);
@@ -332,18 +362,18 @@ function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
       if (kind === "webhook" || kind === "csv") continue;
       // A list the client hasn't saved yet is not a flaw in the plan: the engine stops the play for a person
       // to save it (planSuppressionLists), with no agent retry. Here only the form is checked.
-      if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression) or delivered with the records (origin webhook or csv)`);
+      if (kind !== "list") errors.push(`plan.md "## Audiences": suppression "${what}" must be a factory list (origin list, from gw client suppression: | suppression | Customers | list: suppression/customers | 900 |) or delivered with the records (origin webhook or csv)`);
       // planSuppressionLists reads the whole row, so the name may sit in the Audience or the Origin cell.
-      else if (!SUPPRESSION_REF.test(`${what} ${origin}`)) errors.push(`plan.md "## Audiences": suppression "${what}" must name its list as suppression/<name>`);
+      else if (!SUPPRESSION_REF.test(`${what} ${origin}`)) errors.push(`plan.md "## Audiences": suppression "${what}" must name its list as suppression/<name>, e.g. | suppression | Customers | list: suppression/customers | 900 |`);
     }
   }
-  if (!source) errors.push('plan.md "## Audiences" has no source (what the workflow runs on: csv, webhook, schedule or search)');
-  if (!exported) errors.push(`plan.md "## Audiences" needs an output row with origin export (${RESULTS_EXPORT})`);
+  if (!source) errors.push('plan.md "## Audiences" has no source (what the workflow runs on), e.g. | source | Weekly signups | csv: signups.csv | ~40 | (origin csv, webhook, schedule or search)');
+  if (!exported) errors.push(`plan.md "## Audiences" needs an output row with origin export (the run export): | output | [GREENWARE] result | export: deliverables/results.csv | ~25 per run |. Results meant for a Clay table go here too; the table is a person's to-do in prereqs.json external (key table.<name>)`);
   const prereqs = join(dir, "prereqs.json");
   try {
     const p = JSON.parse(readFileSync(prereqs, "utf8")) as { audiences?: unknown[]; fields?: unknown[] };
-    if (p.audiences?.length) errors.push(`prereqs.json: lists audiences, which ${why}; leave audiences empty`);
-    if (p.fields?.length) errors.push(`prereqs.json: lists Audiences fields, which ${why}; leave fields empty`);
+    if (p.audiences?.length) errors.push(`prereqs.json: lists audiences, which ${why}; write "audiences": []`);
+    if (p.fields?.length) errors.push(`prereqs.json: lists Audiences fields, which ${why}; write "fields": []`);
   } catch {
     /* the schema check reports a missing or broken prereqs.json */
   }
