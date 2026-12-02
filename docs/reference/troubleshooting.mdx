@@ -88,6 +88,14 @@ A workspace.json that was never collected is also collected before a stage start
 
 The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
 
+### Plan fails: "not a callable workflow function"
+
+```txt
+plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with `gw client functions <client>`; if the workflow exists but isn't published as a function, publish it with `clay workflows groups publish-as-function` (a published workflow alone isn't callable)
+```
+
+Plan named a workflow function (`wf_…`) that isn't in the client's function catalog, the play's copy of `clients/<id>/functions.json`. Three causes: the id is wrong or invented, the function was created after the catalog was last read, or the workflow is published but was never made callable. Clay only lists workflows made with `clay workflows groups publish-as-function` as functions. Refresh with `gw client functions <id>` and `gw retry` the play; if the id still fails, publish the workflow as a function in Clay first, or let Plan design the nodes itself. Table function ids (`t_…`) that aren't in the catalog fail the same way, with "which is not in the client's function catalog".
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).

@@ -68,9 +68,14 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   return r.data;
 }
 
+/** A function id as a plan writes it: a table function `t_…` or a workflow function `wf_…`, bare or `function:`/`workflow:` prefixed. */
+const FUNCTION_ID = /\b(?:function:|workflow:)?((?:t|wf)_[A-Za-z0-9]{6,})\b/g;
+
 /**
  * Plans name the client functions they reuse in `## Function reuse`. When the play's context holds the
- * client's function catalog, every function id there must exist in it: no invented ids.
+ * client's function catalog, every function id there must exist in it: no invented ids. `functions list`
+ * lists only callable functions, so a workflow there was published as a function; one that isn't there
+ * either doesn't exist, was renamed, or was never made callable (`clay workflows groups publish-as-function`).
  */
 function checkFunctionReuse(dir: string, errors: string[]): void {
   const plan = join(dir, "plan.md");
@@ -79,13 +84,18 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
   let known: Set<string>;
   try {
     const cat = JSON.parse(readFileSync(catalogFile, "utf8")) as { functions?: Array<{ id: string }> };
-    known = new Set((cat.functions ?? []).map((x) => x.id));
+    known = new Set((cat.functions ?? []).map((x) => String(x.id).replace(/^(?:function|workflow):/, "")));
   } catch {
     return;
   }
   const body = section(readFileSync(plan, "utf8"), "## Function reuse");
-  for (const id of new Set([...body.matchAll(/\b(?:function:)?(t_[A-Za-z0-9]{6,})\b/g)].map((m) => m[1]!))) {
-    if (!known.has(id)) errors.push(`plan.md: "## Function reuse" names ${id}, which is not in the client's function catalog (functions.json)`);
+  for (const id of new Set([...body.matchAll(FUNCTION_ID)].map((m) => m[1]!))) {
+    if (known.has(id)) continue;
+    if (id.startsWith("wf_")) {
+      errors.push(
+        `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`,
+      );
+    } else errors.push(`plan.md: "## Function reuse" names ${id}, which is not in the client's function catalog (functions.json)`);
   }
 }
 
