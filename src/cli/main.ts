@@ -206,7 +206,7 @@ Clients
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"] [--clear-constraints]
       set an always-on client standard
-      (versioned; every plan must map it; constraints fail plans that break them)
+      (versioned; every plan must map it and meet its constraints)
   gw client standards <id> [--accept]
       the client's standards
       --accept adopts onboarding's proposals
