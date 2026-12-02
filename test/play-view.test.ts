@@ -77,3 +77,24 @@ test("the question being asked is marked, and answered ones show the person's wo
   expect(after).toContain("  ✓ Q3 yes");
   expect(() => markAsking(t.f, play, "Q3")).toThrow("isn't an open question");
 });
+
+test("the view shows the board's progress strip with the stage in words, and the legend only where it fits", async () => {
+  const play = await clarifyWaiting();
+  const wide = renderPlay(t.f, play, { color: false, driving: true, width: 100, height: 60 });
+  expect(wide).toContain("✓?·········· Clarify · 2 of 12");
+  expect(wide).toContain("✓ done  ◐ working  ? asks you  ⛨ gate  ✗ stopped  · to do");
+  // No three-letter stage codes the person would have to decode.
+  expect(wide).not.toMatch(/DEC\s+CLA/);
+  const narrow = renderPlay(t.f, play, { color: false, driving: true, width: 40, height: 60 });
+  expect(narrow).toContain("✓?·········· Clarify · 2 of 12");
+  expect(narrow).not.toContain("◐ working");
+});
+
+test("questions wrap instead of being cut with an ellipsis, and the cost line is in words", async () => {
+  const play = await clarifyWaiting();
+  const view = renderPlay(t.f, play, { color: false, driving: true, width: 40, height: 80 });
+  expect(view).not.toContain("…");
+  // A command is never cut, so it may run past a very narrow pane; prose always fits.
+  for (const l of view.split("\n").filter((x) => !/^\s+gw /.test(x))) expect([l, l.length <= 40]).toEqual([l, true]);
+  expect(view.replace(/\s+/g, " ")).toMatch(/cost .*credits? spent/);
+});

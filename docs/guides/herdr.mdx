@@ -69,7 +69,7 @@ Each client gets a workspace named `gw:<client>` the first time one of its plays
 ```
 
 - **Maestro** (left): a Claude Code session about this play. Ask it "what are you asking me?" or "summarize Gate A". It needs Claude Code signed in. With `herdr.maestro: false` there is no maestro, and the viewer takes the left.
-- **Viewer** (right, top): the play's stage strip, how the agent read your idea, its open questions with their defaults, the gate summary when it's at a gate, and recent activity. It also drives the play: close it and the play stops advancing until `gw herdr open <client>/<play>` brings it back.
+- **Viewer** (right, top): the play's progress strip and the current stage in words (the same strip as the board), how the agent read your idea, its open questions, the gate summary when it's at a gate, and recent activity. Prose wraps to the pane instead of being cut off, and commands are never cut, so you can copy them. It also drives the play: close it and the play stops advancing until `gw herdr open <client>/<play>` brings it back.
 - **Working pane** (right, under the viewer; right of it without a maestro): the stage's Claude Code agent. There is at most one. It opens when a stage starts, titled `working · Plan (attempt 1)`, and closes when the stage finishes, so the viewer gets the column back. You never need it for a decision, but you can watch it or type into it to steer.
 
 When a stage fails, its pane stays open and its title changes to `stopped · Plan (attempt 1)`, so you can see what the agent did. It closes when you move on: `gw retry` opens the next attempt in the same place, and accepting, rejecting or answering past it closes it at the next gate or question. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
@@ -87,6 +87,16 @@ The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own b
 A stage you've passed shows `✓`. The current stage shows the play's state: `◐` running, `?` questions waiting for you, `⛨` at a gate, `✗` needs a manual fix, `⊘` blocked. A `·` is a stage still to do. The legend above the list repeats this. The inbox (`2`) groups the questions under each play, with what each holds up and its default.
 
 In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
+
+The viewer's header reads the same way, with the legend under it when the pane is wide enough:
+
+```txt
+acme/la-01
+lookalikes off last 45 days of closed-won, routed to AEs
+
+✓✓✓✓✓⛨······ Gate A · 6 of 12
+✓ done  ◐ working  ? asks you  ⛨ gate  ✗ stopped  · to do
+```
 
 A play that needs you (questions, a gate, a failure) shows as **blocked** in the Agents sidebar, with the reason.
 
