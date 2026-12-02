@@ -96,6 +96,21 @@ plan.md: "## Function reuse" names wf_missing123, which is not a callable workfl
 
 Plan named a workflow function (`wf_…`) that isn't in the client's function catalog, the play's copy of `clients/<id>/functions.json`. Three causes: the id is wrong or invented, the function was created after the catalog was last read, or the workflow is published but was never made callable. Clay only lists workflows made with `clay workflows groups publish-as-function` as functions. Refresh with `gw client functions <id>` and `gw retry` the play; if the id still fails, publish the workflow as a function in Clay first, or let Plan design the nodes itself. Table function ids (`t_…`) that aren't in the catalog fail the same way, with "which is not in the client's function catalog".
 
+### Plan fails on a standard's constraint: "requires every node that calls …" or "requires … to run before …"
+
+```txt
+plan.md: standard `persona.buckets` (v1) requires every node that calls t_abc123 to pass `Persona buckets: A, B, C`; node 4 under "## Primitives" doesn't. Write it in that node, in backticks, as `Persona buckets: <value>`
+plan.md: standard `persona.buckets` (v1): node 4 passes `Persona buckets: A, B` to t_abc123, but the standard requires exactly "A, B, C"
+workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run before findymail on every path, but Trigger → Findymail email reaches "Findymail email" without passing it
+```
+
+The client has a standard with a constraint (`gw client standards <id>`; set with `gw client standard … --requires-input` or `--precedes`), and the plan breaks it. Plan gets one retry with the error, which usually fixes it. If it still fails, the play stops in `manual`: either the plan is wrong (reject it with the standard named), or the standard is (change it with `gw client standard`, then `gw retry`). Related errors:
+
+- `"## Function reuse" marks t_… as used, but no node under "## Primitives" names it`: the node that calls the function must name its id, so the input can be checked.
+- `"## Primitives" names findymail, but workflow.mmd has no node for it`: an ordered node can't be folded into another one in the graph; draw it on its own.
+- `no node in the graph names t_freecheck`: the node that must run first is missing.
+- `can't be n/a` / `row must quote, in backticks, …`: once the plan calls the function (or has the guarded node), the `## Standards` row must show the satisfying value or node, not "n/a".
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).

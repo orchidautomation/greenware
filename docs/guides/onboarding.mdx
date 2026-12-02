@@ -110,6 +110,29 @@ gw client standard acme customer.definition \
 
 `--golden` adds golden records: real records every play must handle right, as `<entity>:<record id>=<expected>` pairs separated by `;`. Plans map each standard in `## Standards`, and the contract needs an assertion tagged `std:<key>` that runs its golden records.
 
+Some rules are exact enough for the engine to check, so they don't rest on a reviewer catching them at Gate A. Give the standard a constraint:
+
+```bash
+# Every call to the person-verification function passes the client's persona buckets (blank means every bucket).
+gw client standard acme persona.buckets \
+  --rule "Pass the persona buckets to person verification; blank widens the audience to every bucket" \
+  --requires-input "t_abc123:Persona buckets=A, B, C"
+
+# The free read-only check runs before the paid enrichment, on every path.
+gw client standard acme enrich.free-first \
+  --rule "A free read-only check runs before any paid enrichment" \
+  --precedes "t_freecheck before findymail"
+```
+
+Plan then fails a plan whose node calling `t_abc123` doesn't pass `` `Persona buckets: A, B, C` `` (or passes something else), or whose `workflow.mmd` reaches the Findymail node without the check, for example:
+
+```txt
+plan.md: standard `persona.buckets` (v1) requires every node that calls t_abc123 to pass `Persona buckets: A, B, C`; node 4 under "## Primitives" doesn't. Write it in that node, in backticks, as `Persona buckets: <value>`
+workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run before findymail on every path, but Trigger → Has domain → Findymail email reaches "Findymail email" without passing it
+```
+
+The plan's `## Standards` row for each one must quote the value or node that satisfies it. Use `--requires-input-regex` for a pattern, `--clear-constraints` to drop them; see [`gw client standard`](/reference/cli#gw-client-standard).
+
 ## 5. Optional extras
 
 `gw client status` marks these optional, but each one makes plays better.

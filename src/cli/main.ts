@@ -202,8 +202,11 @@ Clients
       (audiences, counts, field ids)
   gw client standard <id> <key> --rule "..." [--impl "..."]
         [--golden "companies:123=excluded as customer;people:456=…"]
+        [--requires-input "t_abc123:Persona buckets=A, B, C"]
+        [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
+        [--precedes "t_freecheck before findymail"] [--clear-constraints]
       set an always-on client standard
-      (versioned; every plan must map it)
+      (versioned; every plan must map it; constraints fail plans that break them)
   gw client standards <id> [--accept]
       the client's standards
       --accept adopts onboarding's proposals
@@ -1441,21 +1444,39 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { parseGolden, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, setStandard } = await import("../core/standards.ts");
+    const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const golden = p.list("golden").flatMap((g) => g.split(";")).filter((g) => g.trim()).map(parseGolden);
+    const requiresInput = [...p.list("requires-input").map((x) => parseRequiresInput(x)), ...p.list("requires-input-regex").map((x) => parseRequiresInput(x, true))];
+    const precedes = p.list("precedes").map(parsePrecedes);
+    const constrained = requiresInput.length > 0 || precedes.length > 0 || p.bool("clear-constraints");
+    // A new standard needs its rule; an existing one keeps it when only its constraints change.
+    const rule = p.str("rule") ?? (constrained && loadStandards(f, cid).some((x) => x.key === key) ? undefined : need(p.str("rule"), '--rule "<the rule>"'));
     const s = setStandard(f, cid, {
-      key: need(p.positional[1], "standard key (e.g. customer.definition)"),
-      rule: need(p.str("rule"), '--rule "<the rule>"'),
+      key,
+      rule,
       implementation: p.str("impl"),
       golden: golden.length ? golden : undefined,
+      requiresInput: requiresInput.length ? requiresInput : undefined,
+      precedes: precedes.length ? precedes : undefined,
+      clearConstraints: p.bool("clear-constraints"),
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
+    const lines = constraintLines(s).trim();
+    if (lines) console.log(`  Plan fails a plan that breaks these:\n${lines.split("\n").map((l) => `  ${l.replace(/ \(write it in.*\)$| \(quote the .*\)$/, "")}`).join("\n")}`);
     return 0;
   }
   if (sub === "standards") {
     const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
-    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[] }>) =>
-      table(["STANDARD", "VER", "RULE", "GOLDEN"], all.map((x) => [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none")]), { flex: 2 });
+    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[] }>) =>
+      table(
+        ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
+        all.map((x) => {
+          const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0);
+          return [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
+        }),
+        { flex: 2 },
+      );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid);

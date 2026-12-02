@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
+import { checkStandardConstraints } from "./standard-constraints.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
@@ -572,6 +573,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
+      // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
+      errors.push(...checkStandardConstraints(dir));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
