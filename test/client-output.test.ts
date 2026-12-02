@@ -97,7 +97,7 @@ test("client standards, decisions and precedent: a count, a table, and where the
   styled(gw("client", "standards", "acme").out, "acme has no standards yet.", 'gw client standard acme customer.definition --rule "…"');
   gw("client", "standard", "acme", "customer.definition", "--rule", "Paying customer: Salesforce Account.Type = Customer and an active contract this quarter");
   const std = styled(gw("client", "standards", "acme").out, "acme has 1 standard; every plan must map each one.", 'gw client standard acme reach.company.exclude --rule "…"');
-  expect(std.find((l) => l.startsWith("customer.definition"))).toMatch(/^customer\.definition\s+v1\s+Paying customer: .*…\s+none$/);
+  expect(std.find((l) => l.startsWith("customer.definition"))).toMatch(/^customer\.definition\s+v1\s+Paying customer: .*…\s+none\s+none$/);
 
   styled(gw("client", "decisions", "acme").out, "acme has no decisions yet.", 'gw client decide acme outreach.sequencer "<tool>"');
   gw("client", "decide", "acme", "outreach.sequencer", "Outreach only", "--note", "from the kickoff");
