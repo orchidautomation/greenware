@@ -13,6 +13,7 @@ import { z } from "zod";
 import { classify } from "../clay/classes.ts";
 import { clayx } from "../clay/clayx.ts";
 import { creditEstimate } from "./credits.ts";
+import { calledFunctions, checkWorkflowFunction, driftSummary, REFRESH_FIX, schemaFields } from "./function-contracts.ts";
 import { type Factory, listClients, loadClient } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
@@ -36,6 +37,8 @@ export interface PlayCheck {
   workflowId: string;
   items: InboxItem[];
   error?: string;
+  /** What the check couldn't compare (a called function's contract, say), so silence is never read as "fine". */
+  notes?: string[];
 }
 
 export interface ClientCheck {
@@ -47,7 +50,7 @@ export interface ClientCheck {
 const CacheFile = z.object({
   client: z.string(),
   checkedAt: z.string(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional() })),
 });
 
 export const checkCachePath = (f: Factory, client: string) => join(f.root, ".greenware", "check", `${client}.json`);
@@ -219,6 +222,47 @@ export function checkPlay(f: Factory, play: PlayState, pub: Published, now: Date
   return items;
 }
 
+/**
+ * The functions a published play's workflow calls (ORCHID-293): for each workflow function, whether its published
+ * contract still matches what its workflow returns. Drift is a `drift` item per function; a function that can't be
+ * compared, or a graph that can't be read, is a note. Table functions have no Return node to compare.
+ */
+export function checkPlayFunctions(f: Factory, play: PlayState, pub: Published): { items: InboxItem[]; notes: string[] } {
+  const ref = refString(play);
+  const read = reader(f, play.client);
+  let graph: unknown;
+  try {
+    graph = read(["workflows", "graph", "get", pub.workflowId, "--mode", "full"]);
+  } catch (e) {
+    return { items: [], notes: [`couldn't read ${pub.workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`] };
+  }
+  const items: InboxItem[] = [];
+  const notes: string[] = [];
+  for (const fn of calledFunctions(graph).filter((x) => x.kind === "workflow_function")) {
+    let name = fn.id;
+    let outputs: string[];
+    try {
+      const detail = read(["functions", "get", `workflow:${fn.id}`]) as { name?: string; outputSchema?: unknown } | undefined;
+      name = detail?.name ?? fn.id;
+      outputs = schemaFields(detail?.outputSchema);
+    } catch (e) {
+      notes.push(`couldn't compare the function ${fn.id} (node "${fn.node}"): its published contract couldn't be read: ${(e as Error).message}`);
+      continue;
+    }
+    const c = checkWorkflowFunction(read, fn.id, outputs);
+    if (c.status === "unknown") notes.push(`couldn't compare the function ${name} (${fn.id}) with its workflow: ${c.reason}`);
+    if (c.status !== "drift") continue;
+    items.push({
+      client: play.client, play: ref, key: `drift:${ref}:fn:${fn.id}`, kind: "drift",
+      title: `calls ${name}, whose published contract drifted: ${driftSummary(c)}; ${REFRESH_FIX}`,
+      facts: `+${c.returnedNotInContract.join(",")}|-${c.inContractNotReturned.join(",")}`,
+      next: `gw clay --client ${play.client} functions get workflow:${fn.id}`,
+      detail: `A play can only map outputs the contract lists, and Clay won't update it on publish. Compared with ${c.comparedWith}.`,
+    });
+  }
+  return { items, notes };
+}
+
 /** Check every published workflow of one client and cache the result. A play that can't be read is recorded with why. */
 export function checkClient(f: Factory, client: string, opts: { now?: Date } = {}): ClientCheck {
   const plays: PlayCheck[] = [];
@@ -226,7 +270,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
     const pub = published(f, play);
     if (!pub) continue;
     try {
-      plays.push({ play: refString(play), workflowId: pub.workflowId, items: checkPlay(f, play, pub, opts.now) });
+      const items = checkPlay(f, play, pub, opts.now);
+      // A workflow that's off runs nothing, so what its functions return doesn't matter until it's back on.
+      const fns = items.some((x) => x.kind === "off") ? { items: [], notes: [] } : checkPlayFunctions(f, play, pub);
+      plays.push({ play: refString(play), workflowId: pub.workflowId, items: [...items, ...fns.items], ...(fns.notes.length ? { notes: fns.notes } : {}) });
     } catch (e) {
       plays.push({ play: refString(play), workflowId: pub.workflowId, items: [], error: (e as Error).message });
     }

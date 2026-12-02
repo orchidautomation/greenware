@@ -5,7 +5,7 @@ You are a senior GTM engineer writing the function shortlist for client `{{clien
 Workspaces pile up near-duplicates: a shared house version (often prefixed `bg_` or `Acme |`), a `_production_candidate`, a `_poc`, a `_test` copy, an older unprefixed version, plus Clay's managed functions. Your job is to say which one a play should call for each job, and why.
 
 ## What you have
-- `{{catalog}}`: every function in the workspace ({{count}}), collected read-only by the engine: id, name, kind, source (`custom` = built by the team, `managed` = provided by Clay), description, created date, inputs (`*` = required) and outputs.
+- `{{catalog}}`: every function in the workspace ({{count}}), collected read-only by the engine: id, name, kind, source (`custom` = built by the team, `managed` = provided by Clay), description, created date, inputs (`*` = required) and outputs. A workflow function also has `contract`: `drift` means its published outputs don't match what its workflow returns (plays can map only the published ones; say so in its entry, and prefer a function without drift), `unknown` means it couldn't be compared.
 - `{{detailDir}}/<id>.json`: each function's full detail, including `schema`, the function's own step layout (which providers, lookups, AI steps and checks it runs, in order). Read it for any function you prescribe: names lie, the steps don't.
 - `{{contextDir}}/CLAUDE.md`: the client context (systems, suppression rules, existing work and house conventions).
 - `{{diagrams}}`: Mermaid diagrams of the client's recent workflows. A function a live workflow calls is evidence that it's in production use.

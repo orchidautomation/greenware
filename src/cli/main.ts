@@ -874,9 +874,14 @@ async function main(argv: string[], io: Io): Promise<number> {
         const { INBOX_KINDS } = await import("../core/inbox.ts");
         const counts = INBOX_KINDS.filter((k) => found.some((x) => x.kind === k)).map((k) => `${found.filter((x) => x.kind === k).length} ${k}`).join(", ");
         const n = r.plays.length;
+        const notes = r.plays.flatMap((x) => (x.notes ?? []).map((note) => `${x.play}: ${note}`));
+        const fine = notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : ", all fine";
         io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
-          : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : ", all fine"}`);
+          : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
         for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
+        // A called function's contract drift names the fields and the fix here, not only in the inbox (ORCHID-293).
+        for (const x of found.filter((i) => i.key.includes(":fn:"))) io.print(`  ${x.play}: ${x.title}`);
+        for (const note of notes) io.print(dim(`  ${note}`));
       }
       io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
       if (results.some((r) => r.plays.some((x) => x.items.length || x.error))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));

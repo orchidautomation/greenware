@@ -205,6 +205,7 @@ Source: `S/workflows-discover-actions/SKILL.md`, `WF/repeat-function-calls.md`, 
 
 - Discover with `clay workflows actions search` (candidates of `type: "subworkflow"`) or `clay functions list`. Inspect with `clay functions get workflow:<wfId>`.
 - Create a `subworkflow_call` node with `subworkflowId` = the candidate's `workflowId`. Wire inputs with `inputSchema` pins plus a **top-level** `inputMappingConfig`. This is the only node type that takes a top-level mapping. `outputSchema` comes from the published function, and edits to it are rejected. Outputs are at `$.result.<publishedOutput>`. The call uses the latest **published** version.
+- The published output list (the function's contract) is fixed when the workflow is converted. Re-publishing the function's workflow does **not** refresh it, so outputs added to its Return node later can't be mapped until the function is re-converted. `gw check` and `gw client functions` flag this as contract drift; when you see it, derive the value from outputs the contract does have or ask for the function to be re-converted.
 - Never select the calling workflow itself.
 
 ### 2.6 Native waterfall

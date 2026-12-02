@@ -8,6 +8,7 @@ import type { StageContext } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { bareId, type ContractCheck, compareContract, driftSummary, functionRef, isWorkflowFunction, REFRESH_FIX, schemaFields } from "./function-contracts.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 /**
@@ -39,6 +40,12 @@ export interface FunctionEntry {
   outputs: string[];
   /** Set when `functions get` failed; the entry is still listed. */
   error?: string;
+  /**
+   * Workflow functions only: the published contract compared with what the workflow returns (ORCHID-293).
+   * `drift` means plays can't map some returned fields, or map one that never comes; `unknown` says why it
+   * couldn't be compared. Absent for table functions and unreadable entries.
+   */
+  contract?: ContractCheck;
 }
 
 export interface FunctionCatalog {
@@ -47,24 +54,7 @@ export interface FunctionCatalog {
   functions: FunctionEntry[];
 }
 
-/** Catalog ids are bare (`t_…`, `wf_…`); the CLI sometimes answers `function:t_…` or `workflow:wf_…`. */
-export function bareId(id: string): string {
-  return id.replace(/^(?:function|workflow):/, "");
-}
-
-/** A workflow function (published from a workflow with `publish-as-function`), not a table function. */
-export function isWorkflowFunction(fn: { id: string; kind?: string }): boolean {
-  return fn.kind === "workflow_function" || bareId(fn.id).startsWith("wf_");
-}
-
-/**
- * The reference `clay functions get` takes for a catalog entry. Clay CLI 1.23.0 answers `not_found` for a
- * workflow function's bare id (`wf_…`) and reads it only as `workflow:wf_…`; table functions keep the bare id.
- */
-export function functionRef(fn: { id: string; kind?: string }): string {
-  const id = bareId(fn.id);
-  return isWorkflowFunction(fn) ? `workflow:${id}` : id;
-}
+export { bareId, functionRef, isWorkflowFunction } from "./function-contracts.ts";
 
 export function catalogPath(f: Factory, clientId: string): string {
   return join(clientDir(f, clientId), "functions.json");
@@ -81,12 +71,6 @@ export function loadCatalog(path: string): FunctionCatalog | null {
 
 function clay(f: Factory, client: ClientConfig, args: string[]) {
   return clayx(args, { factory: f, client, stage: "human", mode: f.config.clay });
-}
-
-function schemaFields(s: unknown, requiredMark: boolean): string[] {
-  const o = s as { properties?: Record<string, unknown>; required?: string[] } | undefined;
-  const req = new Set(o?.required ?? []);
-  return Object.keys(o?.properties ?? {}).map((k) => (requiredMark && req.has(k) ? `${k}*` : k));
 }
 
 /**
@@ -139,7 +123,44 @@ export async function collectFunctions(f: Factory, client: ClientConfig, detailD
     }
     return entry;
   });
+  await compareWorkflowContracts(f, client, functions);
   return { collectedAt: nowIso(), workspaceId: client.clayWorkspaceId, functions };
+}
+
+/**
+ * Compare each readable workflow function's contract with its workflow (read-only, a few calls at a time): the
+ * workflow's graph, its newest completed run, then that run's outputs. Plans read the result in functions.json.
+ */
+async function compareWorkflowContracts(f: Factory, client: ClientConfig, functions: FunctionEntry[]): Promise<void> {
+  const wfs = functions.filter((x) => isWorkflowFunction(x) && !x.error);
+  if (!wfs.length) return;
+  const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
+  const why = (r: { exitCode: number; stderr: string }) => `exit ${r.exitCode}${r.stderr.trim() ? `: ${r.stderr.trim().split("\n").at(-1)!.slice(0, 160)}` : ""}`;
+  const graphs = await clayxReads(wfs.map((x) => ["workflows", "graph", "get", x.id, "--mode", "full"]), o, FUNCTION_READ_CONCURRENCY);
+  const lists = await clayxReads(wfs.map((x) => ["workflows", "runs", "list", x.id, "--status", "completed", "--limit", "1"]), o, FUNCTION_READ_CONCURRENCY);
+  const latest = lists.map((r) => (r.exitCode === 0 ? (r.json as { data?: Array<{ runId?: string }> } | undefined)?.data?.[0]?.runId : undefined));
+  const withRun = latest.flatMap((id, i) => (id ? [{ i, id }] : []));
+  const runs = await clayxReads(withRun.map((x) => ["workflows", "runs", "get", x.id, "--verbose"]), o, FUNCTION_READ_CONCURRENCY);
+  wfs.forEach((fn, i) => {
+    const g = graphs[i]!;
+    if (g.exitCode !== 0) {
+      fn.contract = { status: "unknown", reason: `its workflow couldn't be read (${why(g)})` };
+      return;
+    }
+    const k = withRun.findIndex((x) => x.i === i);
+    const run = lists[i]!.exitCode !== 0 ? `runs list ${why(lists[i]!)}` : k < 0 ? null : runs[k]!.exitCode === 0 ? { id: withRun[k]!.id, detail: runs[k]!.json } : `runs get ${why(runs[k]!)}`;
+    fn.contract = compareContract(fn.outputs, g.json, run);
+  });
+}
+
+/** One line per workflow function whose contract drifted from its workflow, or couldn't be compared with it. */
+export function contractLines(catalog: FunctionCatalog): string[] {
+  return catalog.functions.flatMap((x) => {
+    const c = x.contract;
+    if (c?.status === "drift") return [`! ${x.name} (${x.id}): contract drift: ${driftSummary(c)}; ${REFRESH_FIX}.`];
+    if (c?.status === "unknown") return [`couldn't compare ${x.name} (${x.id}) with its workflow: ${c.reason}.`];
+    return [];
+  });
 }
 
 /** Body of each "### " entry under each "## " section of a shortlist. */
@@ -266,6 +287,7 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
   const catalog = await collectFunctions(f, client, join(workDir, "facts", "functions"));
   writeJson(join(workDir, "facts", "functions.json"), catalog);
   log(`  ${catalog.functions.length} functions (${catalog.functions.filter((x) => x.error).length} unreadable)`);
+  for (const l of contractLines(catalog)) log(`  ${l}`);
 
   // Nothing changed since the installed shortlist (same functions, same contracts): keep it, skip the agent.
   const catalogSha = sha256([JSON.stringify(catalog.functions)]);

@@ -88,6 +88,14 @@ A workspace.json that was never collected is also collected before a stage start
 
 The catalog lists every function from `clay functions list`, then reads each one's inputs and outputs with `clay functions get`. A function Clay wouldn't read keeps its place in `clients/<id>/functions.json` with `"error": "functions get failed (exit N)"` and no inputs or outputs, and the shortlist can say little about it. Read it yourself to see Clay's error: `gw clay --client <id> functions get t_ID` for a table function, `gw clay --client <id> functions get workflow:wf_ID` for a workflow function (Clay doesn't find a workflow function by its bare `wf_` id). gw 0.14.2 and earlier read workflow functions by their bare id, so every one showed as unreadable; upgrade. Run `gw client functions <id>` again once Clay reads it.
 
+### "contract drift: returns … but the published contract lacks it"
+
+`gw check` (a `drift` item keyed `drift:<client>/<play>:fn:<wf_ID>`) or `gw client functions` found a workflow function whose published contract doesn't match its workflow: the Return node declares, or the latest run returned, a field the contract doesn't list, or the contract lists a field the Return node no longer declares. A function's contract is fixed when its workflow is converted with `publish-as-function`; publishing the workflow again does not refresh it, and the Clay CLI has no command to edit it. Re-convert the function in Clay, then run `gw client functions <id>`. Until then, a play can't map the missing field; derive it from outputs the contract does have.
+
+### "couldn't compare … with its workflow"
+
+The check read the function's contract but couldn't compare it: its workflow couldn't be read (the error is in the line), or no single Return node was found in its graph, or the Return node declares no outputs Greenware can read. Nothing was judged fine. Read it yourself with `gw clay --client <id> workflows graph get wf_ID --mode full`. On the twin, the sample function `wf_twinfn_route` has no workflow, so this note is expected there.
+
 ### Plan fails on a Clay table: "with no id yet"
 
 The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
