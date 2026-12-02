@@ -187,12 +187,14 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   // The recorded spec cites Q1 (so validation passes) but states the default the person overrode.
   const summary = showJson(t.f, loadPlay(t.f, ref)).gate!.summary.join("\n");
-  expect(summary).toContain("Your answers, and how spec.md says it applies them:");
+  expect(summary).toContain("Your answers, and how spec.md and plan.md say they apply them:");
   expect(summary).toContain("Q1 you: US + UK, 100-500 employees");
   expect(summary).toMatch(/spec\.md: Q1, hard filters: US \+ Canada, 50-1000 employees.*doesn't repeat your answer/);
   expect(summary).toContain("Q4 you: Route by territory: AMER to Dana, EMEA to Sam");
   expect(summary).toMatch(/spec\.md: Q4, the person's answer: Route by territory: AMER to Dana, EMEA to Sam\n/);
   expect(summary).not.toMatch(/Q4, the person's answer[^\n]*doesn't repeat/);
+  // And beside the plan.md line that cites each one (ORCHID-297).
+  expect(summary).toContain("plan.md: Q4, the person's answer, applied as given: Route by territory: AMER to Dana, EMEA to Sam");
   // Every view renders the same lines.
   expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);

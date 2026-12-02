@@ -163,6 +163,19 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; use the AE
 
 Your answers to Clarify's questions bind the play. Research carries each one into `requirements.json` (the requirement lists the question ids it resolves) and the spec cites each one under Assumptions; a requirement that resolves your answer from precedent, the workspace or CLAUDE.md fails Research. When your answer contradicts a client standard, a decision or CLAUDE.md, the requirement is blocked with the conflict named, so Gate A asks you to rule: neither your answer nor the standard wins silently. Plan can't move a blocked requirement off blocked, a `requirements.json` that can't be read counts as a ruling only you can make, and a requirement that left blocked needs a ruling of yours that names its key.
 
+Plan is bound by your answers too. `plan.md` must cite each question you answered (`Q1`) where it applies your answer, or Plan fails. When the plan doesn't follow an answer, it says so under `## Deviations from your answers` and asks for your ruling in `needs-ruling.md`, so Gate A stops for you; a plan never overrides your answer on its own. `gw show` sets each of your answers beside the spec and plan lines that cite it, and marks a deviation:
+
+```txt
+Your answers, and how spec.md and plan.md say they apply them:
+  Q1 you: US + UK, 100-500 employees
+     spec.md: Q1, hard filters: US + Canada, 50-1000 employees, B2B software (default accepted).  (doesn't repeat your answer: check it applies it)
+     plan.md deviates: Q1: you said US + UK, 100-500 employees; the plan seeds from US + Canada, because every closed-won seed is North American.  (the plan doesn't follow your answer: your ruling decides)
+```
+
+and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject`.
+
+Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
+
 ### Rejecting
 
 Reject with what to change and the play goes back to Plan by default. `--to` picks the stage the correction belongs to, and every stage from there runs again on your feedback:

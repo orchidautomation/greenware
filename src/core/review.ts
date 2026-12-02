@@ -15,6 +15,7 @@ import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
+import { PLAN_DEVIATIONS } from "./validate.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -101,7 +102,9 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const at = spec.findIndex((l) => l.trim() === "## Assumptions");
   const end = spec.findIndex((l, i) => i > at && /^## /.test(l));
   const assumptions = at < 0 ? [] : spec.slice(at + 1, end < 0 ? undefined : end);
-  const lines: ReviewLine[] = [{ text: "Your answers, and how spec.md says it applies them:", tone: "heading" }];
+  const planPath = join(playDir(f, play), "plan.md");
+  const plan = existsSync(planPath) ? readFileSync(planPath, "utf8").split("\n") : null;
+  const lines: ReviewLine[] = [{ text: plan ? "Your answers, and how spec.md and plan.md say they apply them:" : "Your answers, and how spec.md says it applies them:", tone: "heading" }];
   for (const q of answers) {
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
     const said = q.answer!.trim();
@@ -111,8 +114,25 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
       const repeats = words(c).includes(words(said));
       lines.push({ text: `     spec.md: ${cut(c)}${repeats ? "" : "  (doesn't repeat your answer: check it applies it)"}`, tone: repeats ? "dim" : "warn" });
     }
+    if (plan) lines.push(...planAnswerLines(plan, q.id));
   }
   return lines;
+}
+
+/**
+ * The plan.md lines that cite one answered question (ORCHID-297), a line under "Deviations from your answers"
+ * flagged as the plan not following the answer. Like the spec lines, they are the planner's claim, for the person to
+ * check against what they said.
+ */
+function planAnswerLines(plan: string[], id: string): ReviewLine[] {
+  const at = plan.findIndex((l) => l.trim() === PLAN_DEVIATIONS);
+  const end = at < 0 ? -1 : plan.findIndex((l, i) => i > at && /^## /.test(l));
+  const deviates = (i: number) => at >= 0 && i > at && (end < 0 || i < end);
+  const cited = plan.flatMap((l, i) => (new RegExp(`\\b${id}\\b`).test(l) && !/^#/.test(l.trim()) ? [{ text: l.trim().replace(/^[-*|]\s*/, ""), i }] : []));
+  if (!cited.length) return [{ text: "     plan.md: doesn't cite it", tone: "bad" }];
+  return cited.map(({ text, i }): ReviewLine => (deviates(i)
+    ? { text: `     plan.md deviates: ${cut(text)}  (the plan doesn't follow your answer: your ruling decides)`, tone: "bad" }
+    : { text: `     plan.md: ${cut(text)}`, tone: "dim" }));
 }
 
 export function clayTarget(f: Factory, play: PlayState): string {
