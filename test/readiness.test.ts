@@ -63,3 +63,13 @@ test("proposals name absolute paths to merge by hand, and each next step says wh
   expect(byKey.decisions!.needsHuman).toBe(true);
   expect(byKey.gold!.needsHuman).toBe(true);
 });
+
+test("a client without Audiences whose standards name unsaved suppression lists shows them as a gap, with the command", () => {
+  t = tempFactory();
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "standards.md"), "- Apply `[GREENWARE] suppression: customers` and suppression/competitors.\n");
+  const item = () => clientReadiness(t.f, "acme").items.find((i) => i.key === "suppression")!;
+  expect(item().state).toBe("done"); // Audiences presumed available
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  expect(item()).toMatchObject({ state: "missing", detail: "not saved: competitors, customers", next: "gw client suppression acme competitors --csv <file>", required: false });
+});

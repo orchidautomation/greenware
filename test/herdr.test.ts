@@ -8,12 +8,12 @@ import { advance } from "../src/core/engine.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
-import { Herdr, herdrBin } from "../src/herdr/cli.ts";
+import { Herdr, HerdrError, herdrBin } from "../src/herdr/cli.ts";
 import { herdrCommand, SESSION_FILE } from "../src/herdr/commands.ts";
 import { ensurePlayTab } from "../src/herdr/layout.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
-import { HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
+import { herdrHint, HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
@@ -111,6 +111,13 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain("couldn't type the stage's launch command");
     expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
+  }, 30_000);
+
+  test("a stage agent that never starts says what to do, not just that herdr timed out", () => {
+    const hint = herdrHint(new HerdrError("timeout", "timed out waiting for agent startup"));
+    expect(hint).toContain("Open the stage pane");
+    expect(hint).toContain("gw retry");
+    expect(herdrHint(new HerdrError("pane_not_found", "no such pane"))).toBe("");
   });
 
   test("AC11: when the stage agent finishes without valid files the stage is flawed and retried in a fresh pane", async () => {
@@ -159,7 +166,7 @@ describe("AC10: the viewer reports the play to Herdr and notifies on new attenti
     const toasts = c.filter((x) => x[0] === "notification");
     expect(toasts).toHaveLength(1);
     expect(toasts[0]).toContain(`Gate A · ${refString(play)}`);
-    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-metadata").at(-1)!.join(" ")).toContain("stage=A");
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-metadata").at(-1)!.join(" ")).toContain("stage=Gate A");
   });
 
   test("a viewer that starts on a play already at a gate reports it without a toast (a restart isn't news)", async () => {

@@ -4,7 +4,8 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
-import { addClient, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
+import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
+import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -608,6 +609,23 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           if (!(e instanceof TrustError)) throw e;
           console.log(`✗ ${e.message}`);
+        }
+      }
+    }
+    if (p.bool("fix")) {
+      const root = findFactoryRoot();
+      if (root) {
+        const f = loadFactory(root);
+        const { workspaceFactsCheck } = await import("./doctor.ts");
+        const { refreshWorkspace } = await import("../core/workspace.ts");
+        for (const id of listClients(f)) {
+          if (!workspaceFactsCheck(f, id)) continue;
+          try {
+            await refreshWorkspace(f, id);
+            console.log(`✓ ${id}'s workspace.json collected again from Clay`);
+          } catch (e) {
+            console.log(`✗ Couldn't collect ${id}'s workspace.json again: ${e instanceof Error ? e.message : String(e)}`);
+          }
         }
       }
     }
@@ -1381,6 +1399,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
           next: i.next ? { command: i.next, needsHuman: i.needsHuman ?? true, reason: i.detail } : null,
         })),
         next,
+        workspaceRules: workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid),
       });
       return 0;
     }
@@ -1400,6 +1419,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
         if (i.next) shown.add(i.next);
       });
     }
+    console.log("");
+    console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
+    for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4).entries()) console.log(`${k ? "    " : "  · "}${l}`);
     console.log("");
     console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
     return 0;

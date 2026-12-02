@@ -10,7 +10,7 @@ import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -25,7 +25,7 @@ function playFolder(audiencesAvailable: boolean, lists: string[] = []) {
   const dir = join(t.f.root, "play");
   const client = join(dir, ".greenware", "context", "client");
   mkdirSync(join(client, "suppression"), { recursive: true });
-  writeFileSync(join(client, "workspace.json"), JSON.stringify({ audiences: audiencesAvailable ? { companies: [{ id: "audseg_real1" }] } : {}, audiencesAvailable }));
+  writeFileSync(join(client, "workspace.json"), JSON.stringify(wsFacts({ audiences: audiencesAvailable ? { companies: [{ id: "audseg_real1", name: "Real", description: null }] } : {}, audiencesAvailable })));
   for (const l of lists) writeFileSync(join(client, "suppression", `${l}.csv`), "domain\nacme.com\n");
   return dir;
 }
@@ -195,7 +195,7 @@ function snapshotFolder(snapshot: object | null) {
   const dir = join(t.f.root, "play");
   const client = join(dir, ".greenware", "context", "client");
   mkdirSync(client, { recursive: true });
-  if (snapshot) writeFileSync(join(client, "workspace.json"), JSON.stringify(snapshot));
+  if (snapshot) writeFileSync(join(client, "workspace.json"), JSON.stringify(wsFacts(snapshot as Record<string, unknown>)));
   return dir;
 }
 

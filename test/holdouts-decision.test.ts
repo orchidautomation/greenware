@@ -12,7 +12,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /**
  * ORCHID-281: a client's standing "no holdouts" decision (gw client decide <id> verify.holdouts "none: <reason>")
@@ -149,7 +149,7 @@ describe("onboarding offers holdouts with the exact command", () => {
     expect(gold.detail).toContain("verify.holdouts");
     expect(holdoutsOffer(t.f, "acme").join("\n")).toContain("gw client gold acme <name> --audience <audience id>");
 
-    writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+    writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
     gold = clientReadiness(t.f, "acme").items.find((i) => i.key === "gold")!;
     expect(gold.next).toBe("gw client gold acme <name> --csv <crm-export.csv>");
     expect(holdoutsOffer(t.f, "acme").join("\n")).toContain("--csv <crm-export.csv>");

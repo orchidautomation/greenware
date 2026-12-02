@@ -7,7 +7,7 @@ import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -21,7 +21,7 @@ afterEach(() => {
 async function atGateB(kind: "function" | "routine", failure: { exitCode: number; stderr: string }) {
   t = tempFactory({ gold: true });
   process.env.GW_SCENARIO = kind;
-  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: `${kind}-01` });
   const runner = () => new ScriptedRunner(kind);
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_a", status: "gate" });

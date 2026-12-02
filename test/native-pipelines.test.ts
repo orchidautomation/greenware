@@ -11,7 +11,7 @@ import { pipelineFor } from "../src/core/pipeline.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { stageCells } from "../src/cli/board.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -55,7 +55,7 @@ test("gw publishes the tested group after explicit Gate B, without publishing it
   const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "function-01" });
   const name = "acme/function-01";
   const dir = playDir(t.f, ref);
-  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   gw("function", "run", name);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   gw("function", "approve", name, "--gate", "A");
@@ -126,7 +126,7 @@ test("gw runs a routine play to done: the tested group is published as a functio
   const ref = createPlay(t.f, "acme", "Let ops run domain normalization on a list", { id: "routine-01" });
   const name = "acme/routine-01";
   const dir = playDir(t.f, ref);
-  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   gw("routine", "run", name);
   const atA = JSON.parse(gw("routine", "show", name, "--json"));
   expect(atA).toMatchObject({ deliverable: "routine", stage: "gate_a", status: "gate", next: { review: ["spec.md", "contract.json", "routine.json"] } });
@@ -171,7 +171,7 @@ test("gw runs a one-off search play to done: sized before Gate A, paged once aft
   expect(readFileSync(join(dir, "deliverables", "results.csv"), "utf8").split("\n")[0]).toContain("clay_company_id");
   expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ deliverable: "one_off_search", count: 3 });
   const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["sizing", "spend"]);
+  expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["read", "sizing", "spend"]); // read: the client's workspace facts, collected before the first stage
   expect(ledger.filter((e) => e.class === "spend").map((e) => [e.stage, e.args.slice(0, 3).join(" ")])).toEqual([["publish", "searches query-mode run"], ["publish", "searches query-mode run"]]);
   expect(JSON.parse(gw("search", "show", name, "--json")).next.reason).toContain("results.json");
 }, 30_000);

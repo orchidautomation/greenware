@@ -9,7 +9,7 @@ import { addClient, clientDir, findFactoryRoot, type Factory, initFactory, loadC
 import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
 import { acceptProposedStandards } from "../src/core/standards.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
-import { tempFactory } from "./helpers.ts";
+import { tempFactory, wsFacts } from "./helpers.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -40,7 +40,7 @@ function answers(lines: string[]): Asker & { asked: string[] } {
 function fakeResearch(f: Factory, id: string): Promise<void> {
   const dir = clientDir(f, id);
   writeFileSync(join(dir, "CLAUDE.md"), "# Acme: client context\n\nResearched.\n");
-  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiences: {}, fields: {}, recordCounts: {} }));
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify(wsFacts()));
   writeFileSync(join(dir, "functions.md"), "# Functions\n");
   writeFileSync(join(dir, "standards.proposed.json"), JSON.stringify({ standards: CORE_STANDARDS.map((key) => ({ key, rule: `rule for ${key}` })) }));
   mkdirSync(join(dir, "research"), { recursive: true });

@@ -78,6 +78,24 @@ The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client l
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
 
+### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
+
+`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
+
+A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
+
+### Plan fails on a Clay table: "with no id yet"
+
+The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
+
+### Plan fails on `neededBy`
+
+`neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).
+
+### Plan fails on an `## Audiences` row that isn't an audience
+
+Only the first `| Role | Audience | Origin | Expected count |` table in `## Audiences` is read, and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+
 ### A play waits at Plan: "needs 1 suppression list"
 
 On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
@@ -136,7 +154,9 @@ Accepting in one stage pane covers only that play. While a stage waits on the pr
 
 ### "herdr timeout: timed out waiting for agent startup"
 
-Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw upgrade`. If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
+Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw upgrade`. If it still happens, the message now ends with what to do: the stage agent never came up and nothing was written. Open the stage pane in the play's Herdr tab. If Claude Code is asking you to sign in, trust the folder or pick a theme, answer it there; otherwise run `claude` once in your terminal to confirm it starts, run `gw doctor`, then `gw retry <client>/<play>`.
+
+If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
 
 ### Every stage fails with `spawn_failed`
 
@@ -205,7 +225,7 @@ Every build loop is spent and Build could still fix the failures. `gw accept` is
 
 ### A play is in `manual` elsewhere
 
-A stage produced an invalid artifact twice. `gw logs` shows the validation errors. Fix the cause (often missing client context), then `gw retry <play>`.
+A stage produced an invalid artifact twice, even though the second attempt was shown the first one's errors. `gw show` and `gw next` now say so, and `gw logs <play>` lists every attempt's errors. A bare `gw retry` repeats the same run, so read the errors first: when the cause is in the client's files or settings (standards, decisions, a stale `workspace.json`: `gw client refresh <client>`), fix that, then `gw retry <play>`.
 
 ### A play is `blocked` with "The contract names no pathNode"
 

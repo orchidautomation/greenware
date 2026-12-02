@@ -3,7 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, FACTORY_GITIGNORE } from "../src/core/factory.ts";
 import { importGoldCsv } from "../src/core/gold.ts";
-import { MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, saveSuppressionList, suppressionLists } from "../src/core/suppression.ts";
+import { createPlay } from "../src/core/play.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
+import { MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, saveSuppressionList, suppressionLists, unsavedStandardsLists } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -85,4 +87,29 @@ test("messy CRM cells still suppress their customers: several domains in one cel
   const py = Bun.spawnSync(["python3", "-I", "-c", harness]);
   expect(py.exitCode).toBe(0);
   expect(JSON.parse(py.stdout.toString())).toEqual([true, true, true, false]);
+});
+
+test("standards that name suppression lists no one has saved are caught before Plan, only where Audiences can't hold them", () => {
+  t = tempFactory();
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "standards.md"), "- Never contact `[GREENWARE] suppression: customers`, `[GREENWARE] suppression: partners-investors` or suppression/competitors. Suppression: every list we own.\n");
+  expect(unsavedStandardsLists(t.f, "acme")).toEqual([]); // no workspace facts: Audiences presumed available
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiencesAvailable: true }));
+  expect(unsavedStandardsLists(t.f, "acme")).toEqual([]);
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  expect(unsavedStandardsLists(t.f, "acme")).toEqual(["competitors", "customers", "partners-investors"]);
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", csv("c.csv", "domain\na.com\n")));
+  expect(unsavedStandardsLists(t.f, "acme")).toEqual(["competitors", "partners-investors"]);
+});
+
+test("Clarify's prompt tells the agent to ask for the unsaved lists; other stages' prompts don't", () => {
+  t = tempFactory();
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "standards.md"), "- Apply `[GREENWARE] suppression: customers`.\n");
+  writeFileSync(join(dir, "workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+  const play = createPlay(t.f, "acme", "tiered TAM");
+  const clarify = renderStagePrompt(t.f, play, "clarify", []);
+  expect(clarify).toContain("`suppression/customers`");
+  expect(clarify).toContain("gw client suppression acme <name> --csv <file>");
+  expect(renderStagePrompt(t.f, play, "decompose", [])).not.toContain("aren't saved yet");
 });

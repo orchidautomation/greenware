@@ -1,6 +1,6 @@
 import type { Factory } from "../core/factory.ts";
 import { nextStep } from "../core/next.ts";
-import { PIPELINE, pipelineFor } from "../core/pipeline.ts";
+import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
 import type { PlayState, PlayStatus } from "../core/schemas.ts";
 import { hyperlink, playUrl } from "../herdr/chrome.ts";
@@ -36,6 +36,18 @@ export function stageCells(play: PlayState): string[] {
 /** The stage cells as one strip, a glyph per stage: "✓✓✓✓✗·······" (a stage not on this play's route is "–"). */
 export function stageStrip(play: PlayState): string {
   return stageCells(play).map((c) => (c === " " ? "·" : c)).join("");
+}
+
+/** What the stage strip's marks mean. Each mark keeps its word when the legend wraps. */
+export const STRIP_LEGEND = ["✓ done", "◐ working", "? asks you", "⛨ gate", "✗ stopped", "· to do"];
+
+/** One play's place in the pipeline, in words: "Gate A · 6 of 12", or just "Gate A" in `room` columns. */
+export function stageWords(play: PlayState, cells: string[], room: number): string {
+  const on = cells.filter((c) => c !== "–");
+  const at = play.status === "done" ? on.length : on.findIndex((c) => c !== "✓") + 1;
+  const title = stageDef(play.stage, play.deliverable).title;
+  const full = `${title} · ${Math.max(1, at)} of ${on.length}`;
+  return full.length <= room ? full : title;
 }
 
 /** Plays in board order: what needs someone first (manual, blocked), then waiting on a person, then the rest. */

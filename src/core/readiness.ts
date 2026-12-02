@@ -4,8 +4,10 @@ import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
+import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
 import { loadStandards } from "./standards.ts";
+import { unsavedStandardsLists } from "./suppression.ts";
 
 /**
  * Onboarding readiness (`gw client status <id>`): the definition of a fully onboarded client, as a
@@ -127,15 +129,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
   add({ key: "brief", label: "Research brief", title: "Research brief (recommended plays, kickoff questions)", required: false, state: has("research/brief.md") ? "done" : "missing", detail: has("research/brief.md") ? `${ageDays(join(dir, "research/brief.md"))} days old` : "none", next: has("research/brief.md") ? undefined : `gw client research ${clientId}` });
+  const wsProblem = has("workspace.json") ? workspaceFileProblem(join(dir, "workspace.json")) : null;
   const note = has("workspace.json") ? workspaceNote(join(dir, "workspace.json")) : null;
   add({
     key: "workspace",
     label: "Workspace facts",
     title: "Workspace facts (audiences, record counts, field ids)",
     required: true,
-    state: has("workspace.json") ? (ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
-    detail: has("workspace.json") ? `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}` : "none",
-    next: !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
+    state: has("workspace.json") ? (wsProblem || ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
+    detail: has("workspace.json") ? (wsProblem ? `can't be used: ${wsProblem}` : `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}`) : "none",
+    next: wsProblem ? `gw client refresh ${clientId}` : !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
   add({
     key: "functions",
@@ -180,6 +183,17 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     state: decisions.some((d) => d.key === "outreach.sequencer") ? "done" : "missing",
     detail: decisions.length ? decisions.map((d) => d.key).join(", ") : "none",
     next: decisions.some((d) => d.key === "outreach.sequencer") ? undefined : `gw client decide ${clientId} outreach.sequencer "<tool>"`,
+  });
+  // Lists the standards name that a plan without Audiences can only apply once saved: found now, not when Plan stops on them.
+  const unsaved = unsavedStandardsLists(f, clientId);
+  add({
+    key: "suppression",
+    label: "Suppression lists",
+    title: "Suppression lists the standards name (needed without Audiences)",
+    required: false,
+    state: unsaved.length ? "missing" : "done",
+    detail: unsaved.length ? `not saved: ${unsaved.join(", ")}` : "none needed, or all saved",
+    next: unsaved.length ? `gw client suppression ${clientId} ${unsaved[0]} --csv <file>` : undefined,
   });
   const gold = has("gold") ? readdirSync(join(dir, "gold")).filter((x) => x.endsWith(".jsonl")) : [];
   const noHoldouts = gold.length ? null : holdoutsDecision(f, clientId);

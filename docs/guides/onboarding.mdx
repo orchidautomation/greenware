@@ -68,7 +68,18 @@ It writes:
 
 Options: `--domain <company.com>` if the client was added without one, `--model <m>` to pick the research model.
 
-Refresh pieces later:
+Refresh pieces later. `workspace.json` is written by gw only: never edit it or add notes to it (a file gw didn't write is collected again from Clay, and `gw doctor` flags it). `gw client status acme` ends with the **workspace rules** the facts turn into, for example:
+
+```txt
+Workspace rules (every stage of every play for this client gets these)
+  · This plan has no Audiences: describe the play's data in ## Audiences with csv / webhook / schedule / search / list / export rows, and use no audseg_ ids or `gw clay audiences …` calls.
+  · Clay workflows can't write table rows: results go to the run export deliverables/results.csv; a [GREENWARE] Clay table is a manual import a person does.
+  · Whether Find leads is enabled is unknown: name it as an assumption for Gate A to confirm, and prefer a csv, webhook or schedule start.
+```
+
+When the facts file is the only thing missing, `gw client status` points at `gw client refresh acme`, not a full research run.
+
+Refresh:
 
 ```bash
 gw client refresh acme      # re-read workspace facts into workspace.json
@@ -176,13 +187,15 @@ An onboarded client with only the optional extras left looks like this:
     next: gw client standard acme customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"
 ✗ Decisions (sequencer, read-backs, budget, alert channel) (optional): none
     next: gw client decide acme outreach.sequencer "<tool>"
+✗ Suppression lists the standards name (needed without Audiences) (optional): not saved: competitors, customers
+    next: gw client suppression acme competitors --csv <file>
 ✗ Holdouts for backtests (Verify only) (optional): none
     next: gw client gold acme <name> --audience <audience id>
 
 acme is ready for plays: gw idea acme "<raw ask>"
 ```
 
-`✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
+The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
 ## What lives where
 
@@ -190,7 +203,7 @@ acme is ready for plays: gw idea acme "<raw ask>"
 
 | File | What | Written by |
 | --- | --- | --- |
-| `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding) |
+| `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding); gw only, never by hand |
 | `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |

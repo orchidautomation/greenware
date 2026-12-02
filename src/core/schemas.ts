@@ -394,7 +394,10 @@ export const SegmentCount = z.strictObject({
   mac: z.string(),
 });
 
-const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id>"))
+/** When a person must have done an `external` prerequisite: before Gate A approval, Build, Verify, Gate B, or go-live. */
+export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as const;
+const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: gate_a = a person does it before approving the plan, build = before Build starts, verify = before Verify, gate_b = before approving the build, launch = after approval, before go-live (e.g. "neededBy":"launch")` });
+const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
@@ -414,7 +417,7 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
     .default([]),
   external: z
-    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: z.enum(["build", "verify", "gate_b", "launch"]) }))
+    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy }))
     .default([]),
 }).superRefine((p, ctx) => {
   const fields = new Map<string, string>();
@@ -670,3 +673,27 @@ export const FactoryConfig = configObject({
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
+
+/**
+ * clients/<id>/workspace.json: the facts `gw client refresh` collects from Clay. gw is the only writer.
+ * Strict: a file with an unknown key (a hand-written `note`) or a wrong type fails and is re-collected.
+ * The capability fields default to unknown (null); they are never guessed.
+ */
+export const WorkspaceFactsSchema = z
+  .object({
+    collectedAt: z.string().min(1),
+    workspaceId: z.string().nullable(),
+    recordCounts: z.record(z.string(), z.number().nullable()),
+    audiences: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), description: z.string().nullable() }).strict())),
+    fields: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), dataType: z.string() }).strict())),
+    audiencesAvailable: z.boolean(),
+    audiencesUnavailable: z.string().optional(),
+    /** Whether the plan has the Find leads trigger. null = unknown: the Clay CLI can't say. */
+    findLeadsEnabled: z.boolean().nullable().default(null),
+    /** A fixed Clay fact: workflows can't write rows into a table. */
+    workflowsCanWriteTableRows: z.literal(false).default(false),
+    /** The Clay plan tier, when readable. null = unknown: the Clay CLI doesn't expose it. */
+    planTier: z.string().nullable().default(null),
+  })
+  .strict();
+export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;

@@ -307,7 +307,8 @@ export function applySetup(
       existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
       audienceCounts,
       records,
-      external: prereqs.external.map((x) => ({ ...x, status: "pending", value: null })),
+      // A gate_a to-do is something the person does before approving, so approving Gate A confirms it.
+      external: prereqs.external.map((x) => (x.neededBy === "gate_a" ? { ...x, status: "done" as const, value: "confirmed at Gate A" } : { ...x, status: "pending" as const, value: null })),
     });
     writeJson(join(dir, "setup.json"), signRecord(f.root, setup as unknown as Record<string, unknown>));
     appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");

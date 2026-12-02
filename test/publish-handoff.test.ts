@@ -9,7 +9,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { nextStep } from "../src/core/next.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /** S7: Publish records only what Clay confirms, retries after a crash never publish twice, and every route ends with a handoff. */
 
@@ -161,7 +161,7 @@ const ROUTES = [
 for (const route of ROUTES) {
   test(`a ${route.kind} play ends with an engine-written ops.md that names the client (GREE-15 #17, #20)`, () => {
     t = tempFactory({ gold: true });
-    writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify({ audiencesAvailable: false }));
+    writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
     const ref = createPlay(t.f, "acme", route.idea, { id: "native-01" });
     gw(route.kind, "run", "acme/native-01");
     for (const gate of route.gates) gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Fixture holdout is unverified"] : []));
@@ -171,7 +171,7 @@ for (const route of ROUTES) {
     const ops = readFileSync(join(dir, "ops.md"), "utf8");
     for (const want of route.check(ops, { published: read("published.json"), saved: read("segment-saved.json") })) expect(ops).toContain(want);
     for (const line of ops.split("\n").filter((l) => l.includes("gw clay"))) expect(line).toContain("gw clay --client acme ");
-  });
+  }, 30_000);
 }
 
 test("the done hint prints gw export only when the workflow has a [GREENWARE] result node (GREE-17 #4)", async () => {

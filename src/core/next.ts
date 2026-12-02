@@ -373,6 +373,16 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
       }
+      if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
+        // The agent was shown these errors and still couldn't clear them, so a bare retry repeats the same run.
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: false,
+          reason: `${title} failed validation after the agent saw the errors (${firstError(play)}). Read them all with gw logs; if the cause is in the client's files or settings (standards, decisions, gw client refresh), fix that first, then retry`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" }],
+        };
+      }
       return {
         action: "retry",
         command: `gw retry ${ref}`,

@@ -5,6 +5,7 @@ import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
@@ -72,6 +73,12 @@ export function renderStagePrompt(
   }
   if (play.goLive === "applying" && stage === "verify") {
     prompt += `\n\n## This is the go-live read-back\n\nBuild just applied the plan's go-live edits (\`golive.md\`). Read back that each one is in the draft and that nothing else changed (compare with the previous snapshot). **Run no test runs and no node tests:** the draft is now in production mode, and \`gw clay\` refuses them, and test-data seeding too (\`go_live_no_spend\`). Carry earlier verdicts forward unless a go-live edit affects them.\n`;
+  }
+  if (stage === "clarify") {
+    const unsaved = unsavedStandardsLists(f, play.client, dirs.client);
+    if (unsaved.length) {
+      prompt += `\n\n## Suppression lists the standards name that aren't saved yet\n\nThis client's standards require ${unsaved.map((n) => `\`suppression/${n}\``).join(", ")}, and its Clay plan has no Audiences, so Plan can only apply lists saved with \`gw client suppression ${play.client} <name> --csv <file>\`. None of these is saved. Ask one P0 human question that names them and asks the person to save each now (the command is above) or say which to leave out, so Plan doesn't stop on them later. Don't assume them.\n`;
+    }
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;

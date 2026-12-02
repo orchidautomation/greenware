@@ -27,6 +27,8 @@ initech: Audiences unavailable on this Clay plan, so audience lists, record coun
 ✓ Workspace facts (audiences, record counts, field ids): 0 days old; Audiences unavailable on this Clay plan
 ```
 
+Every stage of every play for this client then gets the rule "This plan has no Audiences: describe the play's data in `## Audiences` with csv / webhook / schedule / search / list / export rows" (see `workspace-rules.md` in the stage context, or the end of `gw client status`), and the Plan check reads the same fact. Never write `workspace.json` by hand: a copy gw didn't write is collected again from Clay.
+
 This applies only when **every** Audiences read fails **and** every failure is `plan_upgrade_required`. Auth errors, network errors and mixed failures still fail the refresh and write nothing.
 
 ## How plays change
@@ -42,6 +44,16 @@ This applies only when **every** Audiences read fails **and** every failure is `
 Each shipped blueprint names its own no-Audiences path: where its runs start, which suppression lists it expects and what goes in the export. The [blueprint catalog](/reference/blueprints) lists them all. Most plays have one. The ad-sync half of `abm-ad-sync` has none, because it syncs an Audiences segment, and Decompose says so. For a full play walked end to end without Audiences, see the cookbook's [A workspace without Audiences](/cookbook/no-audiences).
 
 Validation enforces this. Without Audiences, Decompose must name the run export and may not leave a destination "unresolved"; Plan's audience table takes the roles source, suppression and output with origins `csv`, `webhook`, `schedule`, `search`, `list` or `export`; and Build's `build.json` must contain a `[GREENWARE] result` node.
+
+## Results meant for a Clay table
+
+Workflows can't create tables or write table rows, so an idea like "write the results to a `[GREENWARE] accounts` Clay table" never goes to the table directly. The plan sends results to the run export and lists the table as a to-do for a person. When the table doesn't exist yet it has no id, so it stays out of `existingTables`. `prereqs.json` carries:
+
+```json
+{"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
+```
+
+Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it as "to do before you approve"), `build`, `verify`, `gate_b` or `launch`.
 
 ## Suppression lists
 
@@ -66,6 +78,10 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 - `gw client suppression initech` lists the saved lists.
 
 Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the factory `.gitignore` keeps out of git, like holdouts.
+
+### Lists your standards name, caught at Clarify
+
+When a client's `standards.md` names lists such as `[GREENWARE] suppression: customers` or `suppression/competitors` and none is saved yet, Clarify asks one question up front: save each now (`gw client suppression <client> <name> --csv <file>`) or say which to leave out. Plan then doesn't stop on them later. Clients whose plan has Audiences are never asked: a saved audience holds the list there.
 
 ### A plan that names a list you haven't saved
 
