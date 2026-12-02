@@ -11,7 +11,7 @@ import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { type NowOptions, nowLines } from "./now.ts";
+import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
 
@@ -66,6 +66,25 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
     creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
     creditsAtLeast: estimates.some((e) => e?.atLeast),
   };
+}
+
+/**
+ * The row the board's cursor starts on (ORCHID-303): the first play with questions or at a gate, else one that
+ * stopped on a failure (manual, blocked), else a running one, else the most recently active (its last update).
+ * 0 on an empty board.
+ */
+export function initialSelection(rows: BoardRow[]): number {
+  const first = (statuses: string[]) => rows.findIndex((r) => statuses.includes(r.play.status));
+  for (const statuses of [["waiting_human", "gate"], ["manual", "blocked"], ["running", "ready"]]) {
+    const i = first(statuses);
+    if (i >= 0) return i;
+  }
+  return rows.reduce((best, r, i) => (Date.parse(r.play.updatedAt) > Date.parse(rows[best]!.play.updatedAt) ? i : best), 0);
+}
+
+/** The refs of the board's running plays (the header's "running" count: running or about to run its next stage). */
+export function runningRefs(rows: BoardRow[]): string[] {
+  return rows.filter((r) => r.play.status === "running" || r.play.status === "ready").map((r) => r.ref);
 }
 
 export const DETAIL_TABS = ["Now", "Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
@@ -134,9 +153,16 @@ function markdownBlock(md: string, width: number): DetailLine {
 
 /**
  * The detail panel's lines for one tab. `width` is the panel's inner width in columns: documents fit their tables
- * to it and the graph fits its drawing to it. `now` tells the Now tab where it sits (beside the inbox or on its own).
+ * to it and the graph fits its drawing to it. `now` tells the Now tab where it sits (beside the inbox or on its own)
+ * and which plays are running. A stopped play's tabs all start by saying who stopped it and what is running.
  */
 export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80, now: NowOptions = {}): DetailLine[] {
+  const lines = tabLines(f, play, tab, width, now);
+  const banner = tab === "Now" ? [] : stoppedBanner(f, play, now.running);
+  return banner.length ? [...banner, { text: "" }, ...lines] : lines;
+}
+
+function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, now: NowOptions): DetailLine[] {
   const dir = playDir(f, play);
   switch (tab) {
     case "Now":

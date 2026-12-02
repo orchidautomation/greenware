@@ -50,7 +50,10 @@ export function stageWords(play: PlayState, cells: string[], room: number): stri
   return full.length <= room ? full : title;
 }
 
-/** Plays in board order: what needs someone first (manual, blocked), then waiting on a person, then the rest. */
+/**
+ * Plays in board order: what needs someone first (manual, blocked), then waiting on a person (questions, a gate),
+ * then running, then stopped, then done; each group keeps the plays' own order.
+ */
 export function boardOrder(plays: PlayState[]): PlayState[] {
   return plays.map((p, i) => ({ p, i })).sort((a, b) => attentionRank(a.p) - attentionRank(b.p) || a.i - b.i).map((x) => x.p);
 }

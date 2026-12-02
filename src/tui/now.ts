@@ -218,6 +218,25 @@ function published(f: Factory, play: PlayState): DetailLine[] {
 export interface NowOptions {
   /** Now sits beside the board's inbox, which already lists the play's open questions. */
   besideInbox?: boolean;
+  /** The refs of the board's running plays, named when the selected play is stopped. */
+  running?: string[];
+}
+
+/**
+ * What a stopped play says at the top of the detail pane (ORCHID-303): who stopped it and why, from the note
+ * `gw stop` records (its status message when there is none), and the running play, so a stopped play under the
+ * cursor doesn't make a busy board look idle. Nothing for any other status.
+ */
+export function stoppedBanner(f: Factory, play: PlayState, running: string[] = []): DetailLine[] {
+  if (play.status !== "stopped") return [];
+  const note = [...readEvents(f, play)].reverse().find((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped);
+  const stop = note ? ((note.data as { stopped: { by?: string; comment?: string } }).stopped) : null;
+  const who = stop?.by && stop.comment ? `Stopped by ${stop.by}: ${stop.comment}` : (play.statusMessage ?? "Stopped by a person").split("\n")[0]!.trim();
+  const others = running.filter((r) => r !== refString(play));
+  return [
+    { text: `■ ${who.replace(/\.$/, "")}. Nothing runs until it's resumed.`, tone: "bad" },
+    ...(others.length ? [{ text: `◐ Running now: ${others.join(", ")} (listed above)`, tone: "work" as const }] : []),
+  ];
 }
 
 /** The Now panel for one play. */
@@ -236,7 +255,7 @@ export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: No
     case "done":
       return published(f, play);
     case "stopped":
-      return [{ text: "■ Stopped by a person. Nothing runs until it's resumed.", tone: "dim" }, { text: "" }, ...nextLines(f, play)];
+      return [...stoppedBanner(f, play, opts.running), { text: "" }, ...nextLines(f, play)];
     case "retired":
       return [{ text: "✕ Retired: off the active board, its files kept.", tone: "dim" }];
   }

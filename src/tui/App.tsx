@@ -12,7 +12,7 @@ import { answerQuestion } from "../core/questions.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, loadBoard, PRIORITY_WORDS } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -73,7 +73,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [model, setModel] = createSignal<BoardModel>(loadBoard(f, Date.now(), props.client));
   const [tick, setTick] = createSignal(0);
   const [view, setView] = createSignal<View>(props.client ? "client" : "board");
-  const [sel, setSel] = createSignal(0);
+  // The cursor starts on the play that matters now, not the first row (ORCHID-303).
+  const [sel, setSel] = createSignal(initialSelection(model().rows));
   const [inboxSel, setInboxSel] = createSignal(0);
   const [tab, setTab] = createSignal<DetailTab>("Now");
   const [mode, setMode] = createSignal<Mode>({ kind: "normal" });
@@ -139,7 +140,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     tick();
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
-    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox" }) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
+    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
   });
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;

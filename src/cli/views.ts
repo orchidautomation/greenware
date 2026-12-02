@@ -281,9 +281,12 @@ export function statusCell(play: PlayState): string {
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
-/** Order for the board: what needs someone first, finished plays last. */
+/**
+ * Order for the board and `gw status`: what needs someone first, then what is running, then plays a person
+ * stopped, finished plays last (ORCHID-303: an old stopped play no longer leads the list).
+ */
 export function attentionRank(play: PlayState): number {
-  return { manual: 0, blocked: 0, waiting_human: 1, gate: 1, stopped: 2, running: 3, ready: 3, done: 5, retired: 6 }[play.status];
+  return { manual: 0, blocked: 0, waiting_human: 1, gate: 1, running: 2, ready: 2, stopped: 3, done: 5, retired: 6 }[play.status];
 }
 
 /** Placeholders written for agents ("<the user's reason>") read as the person's own when a person sees them. */

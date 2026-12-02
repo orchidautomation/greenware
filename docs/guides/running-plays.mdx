@@ -338,7 +338,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 `gw board` opens a full-screen terminal board (`--plain` prints it once). It keeps your terminal's own background and colors, dark or light. Pick a play on the left and the right shows what it needs now:
 
-- **1 Plays:** what needs you first. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why. A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
+- **1 Plays:** what needs you first (stopped on a failure, questions, a gate), then what's running, then plays someone stopped, then finished ones, the same order as `gw status`. The cursor starts on the play that matters now: one with questions or at a gate, else one stopped on a failure, else a running one, else the one active most recently. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why. A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
 - **2 Inbox:** the open questions, grouped under each play. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
 - **3 Gates:** `a` approves, `x` rejects with a comment.
 - **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
@@ -355,7 +355,29 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did; in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
+| Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |
+
+A factory with a play someone stopped, one running and one finished opens on the running play, listed first. Press `j` to the stopped one and every tab starts by saying who stopped it, why, and what is running instead; here on its Contract tab, in a 110 × 32 pane:
+
+```txt
+ greenware  ◐ 1 running  ? 0 questions  ⛨ 0 at a gate  ✗ 0 stopped  ✓ 1 done  ~0 cr/run · 0 cr spent in tests
+ 1 Board  2 Inbox (0)  3 Gates (0)
+╭─ Plays ────────────────────────────────────╮╭─ acme/la-01 ─────────────────────────────────────────────────╮
+│ ✓ done ◐ working ? asks you ⛨ gate         ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost          │
+│ ✗ stopped · to do                          ││■ Stopped by sam: Client paused the project. Nothing runs     │
+│                                            ││until it's resumed.                                           │
+│  acme/la-02                                ││◐ Running now: acme/la-02 (listed above)                      │
+│  ✓✓◐········· Research · 3 of 12           ││                                                              │
+│  running · Research                        ││No contract yet. Spec writes it; it is frozen at Gate A.      │
+│                                            ││                                                              │
+│▸ acme/la-01                                ││                                                              │
+│  ■··········· Decompose · 1 of 12          ││                                                              │
+│  stopped · Stopped by sam                  ││                                                              │
+│                                            ││                                                              │
+│  acme/la-03                                ││                                                              │
+│  ✓✓✓✓✓✓✓✓✓✓✓✓ Decompose · 12 of 12         ││                                                              │
+```
 
 At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
 
