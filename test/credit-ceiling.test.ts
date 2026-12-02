@@ -193,7 +193,8 @@ test("every Build attempt starts without the last attempt's node-test marker (GR
     return scripted.runStage(ctx);
   } }, maxSteps: 1 });
   expect(seen).toBeUndefined();
-});
+  // A whole play from idea to Build: ~2s locally, over 5s on CI runners (like the other full-pipeline tests).
+}, 30_000);
 
 test("Gate A puts the plan estimate next to the cap and flags estimate × minRealRowsPerAssertion above it (GREE-13 #9)", () => {
   t = tempFactory();
