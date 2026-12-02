@@ -84,6 +84,10 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### `gw client functions` says "N functions (M unreadable)"
+
+The catalog lists every function from `clay functions list`, then reads each one's inputs and outputs with `clay functions get`. A function Clay wouldn't read keeps its place in `clients/<id>/functions.json` with `"error": "functions get failed (exit N)"` and no inputs or outputs, and the shortlist can say little about it. Read it yourself to see Clay's error: `gw clay --client <id> functions get t_ID` for a table function, `gw clay --client <id> functions get workflow:wf_ID` for a workflow function (Clay doesn't find a workflow function by its bare `wf_` id). gw 0.14.2 and earlier read workflow functions by their bare id, so every one showed as unreadable; upgrade. Run `gw client functions <id>` again once Clay reads it.
+
 ### Plan fails on a Clay table: "with no id yet"
 
 The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).

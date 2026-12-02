@@ -47,9 +47,23 @@ export interface FunctionCatalog {
   functions: FunctionEntry[];
 }
 
-/** Catalog ids are bare (`t_…`); the CLI sometimes answers `function:t_…`. */
+/** Catalog ids are bare (`t_…`, `wf_…`); the CLI sometimes answers `function:t_…` or `workflow:wf_…`. */
 export function bareId(id: string): string {
-  return id.replace(/^function:/, "");
+  return id.replace(/^(?:function|workflow):/, "");
+}
+
+/** A workflow function (published from a workflow with `publish-as-function`), not a table function. */
+export function isWorkflowFunction(fn: { id: string; kind?: string }): boolean {
+  return fn.kind === "workflow_function" || bareId(fn.id).startsWith("wf_");
+}
+
+/**
+ * The reference `clay functions get` takes for a catalog entry. Clay CLI 1.23.0 answers `not_found` for a
+ * workflow function's bare id (`wf_…`) and reads it only as `workflow:wf_…`; table functions keep the bare id.
+ */
+export function functionRef(fn: { id: string; kind?: string }): string {
+  const id = bareId(fn.id);
+  return isWorkflowFunction(fn) ? `workflow:${id}` : id;
 }
 
 export function catalogPath(f: Factory, clientId: string): string {
@@ -94,7 +108,7 @@ export async function collectFunctions(f: Factory, client: ClientConfig, detailD
   const unique = [...new Map(listed.slice(0, MAX_FUNCTIONS).map((fn) => [bareId(fn.id), fn])).entries()];
   // One `functions get` per function, a few at a time: each is its own CLI process (~1.5 s of startup).
   const details = await clayxReads(
-    unique.map(([id]) => ["functions", "get", id]),
+    unique.map(([id, fn]) => ["functions", "get", functionRef({ id, kind: fn.kind })]),
     { factory: f, client, stage: "human", mode: f.config.clay },
     FUNCTION_READ_CONCURRENCY,
   );
