@@ -205,7 +205,8 @@ Clients
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"]
-        [--write-switch "wf_crmsave:Production=true,Dry Run=false"] [--clear-constraints]
+        [--write-switch "wf_crmsave:Production=true,Dry Run=false"]
+        [--clear-constraints]
       set an always-on client standard
       (versioned; every plan must map it and meet its constraints)
   gw client standards <id> [--accept]
