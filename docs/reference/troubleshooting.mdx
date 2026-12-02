@@ -124,6 +124,19 @@ The function writes to the client's system of record behind a write switch (a st
 - `golive.md: the go-live edit of … sets it to text`: the go-live flip must be the real boolean (`false → true`), not `"true"`.
 - `functions.md: "…" has a "- Write switch:" line that can't be read`: the client's `functions.md` names a switch the engine can't parse. Fix that line by hand (`- Write switch: \`Production\`=true, \`Dry Run\`=false`, in an entry with a `- Id:` line), then `gw retry`.
 
+### Plan fails on golden records: "can't hold record test samples"
+
+```txt
+plan.md: the trigger (audience_signal) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 101); Clay refuses them ("Only audience triggers hold record test samples"; only audience_segment and audience_scheduled take them). Add an audience_segment or audience_scheduled entry point Verify can run them on, or test the gate logic instead: make the std:customer.definition assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)
+```
+
+The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: an `audience_signal`, a `webhook`, a `csv_upload`, a schedule. Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
+
+- Add a segment entry point (an `audience_segment` or `audience_scheduled` trigger) that Verify can load the golden records on.
+- Change the `std:<key>` assertion in `contract.json` to a node test of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each golden record's fields as the inputs.
+
+If it still fails, the play stops in `manual`: reject the plan with one of those two fixes named. The check reads the trigger from the plan's `## Primitives` "Trigger" item and its `## Build steps` `triggers create` line; a plan that also has a segment trigger passes.
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).

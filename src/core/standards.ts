@@ -277,6 +277,13 @@ function contractAssertions(dir: string): Array<{ statement: string; kind?: stri
 const escapeRe = (x: string) => x.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
 const squash = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
 const names = (id: number) => new RegExp(`\\b${id}\\b`);
+/** A statement tagged `std:<key>` (the tag starts it), not `std:<key>.more` or `std:<key>-more`. */
+const stdTag = (key: string) => new RegExp("^[\\s`*_]*std:" + escapeRe(key) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])");
+
+/** The contract assertions tagged `std:<key>`, with their statement, evidence and tool as one text. */
+export function stdAssertions(dir: string, key: string): Array<{ statement: string; kind?: string; text: string }> {
+  return contractAssertions(dir).filter((a) => stdTag(key).test(a.statement));
+}
 
 export type StandardsMode =
   /** A workflow, function or routine: applied standards with golden records need a tagged contract assertion. */
@@ -325,8 +332,7 @@ export function checkStandards(dir: string, text: string, file: "plan.md" | "spe
       continue;
     }
     if (mode !== "assertion" || !s.golden.length) continue;
-    const tag = new RegExp("^[\\s`*_]*std:" + escapeRe(s.key) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])");
-    const tagged = assertions.filter((a) => tag.test(a.statement));
+    const tagged = assertions.filter((a) => stdTag(s.key).test(a.statement));
     if (!tagged.length) {
       errors.push(`contract.json needs an assertion tagged std:${s.key} (its statement starts with the tag) that runs its golden records (${golden})`);
       continue;

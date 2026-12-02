@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
-import { checkStandards } from "./standards.ts";
-import { checkStandardConstraints } from "./standard-constraints.ts";
+import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
+import { checkStandardConstraints, primitiveNodes } from "./standard-constraints.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
@@ -468,6 +469,37 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
   else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
 }
 
+/**
+ * Golden records against the plan's trigger (GitHub #161). Verify loads a standard's golden records as record rows
+ * (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on an `audience_signal` (or a
+ * webhook, a CSV, a schedule) Clay refuses them and Verify ends with no real rows. So when every trigger the plan
+ * declares (the `## Primitives` "Trigger" item, the `## Build steps` `triggers create` line) can't hold record
+ * samples, each applied standard with golden records needs its `std:` assertion to test the gate logic directly
+ * (`nodes test` or `code test` with the record's fields as inputs). A plan whose trigger type can't be read is left
+ * to Verify; a plan with any segment trigger passes.
+ */
+export function checkGoldenTrigger(dir: string, planText: string): string[] {
+  const triggerText = [
+    ...primitiveNodes(planText).filter((n) => /^[\s`*_]*trigger\b/i.test(n.text)).map((n) => n.text),
+    ...section(planText, "## Build steps").split("\n").filter((l) => /\btriggers create\b/.test(l)),
+  ].join("\n");
+  const triggers = triggerTypesIn(triggerText);
+  if (!triggers.length || triggers.some(holdsRecordSamples)) return [];
+  const errors: string[] = [];
+  for (const s of standardsIn(dir)) {
+    if (!s.golden.length || !standardApplies(planText, s.key)) continue;
+    if (stdAssertions(dir, s.key).some((a) => /\b(nodes|code) test\b/.test(a.text))) continue;
+    const golden = s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ");
+    errors.push(
+      `plan.md: the trigger (${triggers.join(", ")}) can't hold record test samples, so Verify can't load the golden records of std:${s.key} (${golden}); ` +
+        `Clay refuses them ("${RECORD_SAMPLE_REFUSAL}"; only ${RECORD_SAMPLE_TRIGGERS.join(" and ")} take them). ` +
+        `Add an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} entry point Verify can run them on, or test the gate logic instead: ` +
+        `make the std:${s.key} assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)`,
+    );
+  }
+  return errors;
+}
+
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
@@ -575,6 +607,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
+      // Golden records Verify can only load on a segment trigger (GitHub #161).
+      if (existsSync(join(dir, "plan.md"))) errors.push(...checkGoldenTrigger(dir, readFileSync(join(dir, "plan.md"), "utf8")));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
