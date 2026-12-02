@@ -285,6 +285,20 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 
 A holdout you waived at Gate A stays unverified, so Gate B won't publish on a bare approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
 
+### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
+
+When the play reached Gate B, the engine read from Clay the saved audience each trigger will run on and found it differs from the one the plan named: it was renamed (`"<old name>" → "<new name>"`), its filter is no longer the cut Gate A saved, it no longer exists, or the trigger runs on an audience the plan doesn't name (`runs on audience "…" (…), which the plan doesn't name`). It doesn't block approval. Open the audience in Clay (`gw clay --client <client> audiences get <audience id>`): if it is the one you want to run, approve; if not, put it back in Clay, or reject to Build (`--to build`) to point the trigger at the right one, or to Plan (`--to plan`) for a new cut. A changed Gate A filter is still refused at approval, with the command that restores it.
+
+Gate B says "could not read the trigger's audience from Clay" when the read failed, so it couldn't compare. Read it yourself with the command above before you approve; nothing else about the approval changes.
+
+### Document is `blocked`: "Document needs the live trigger and its audience"
+
+Before Document writes the operator docs, the engine reads the published workflow's triggers and their audiences from Clay, so the docs describe what runs rather than what the plan said. The read failed (Clay unreachable, or a read refused). Nothing was written. Once Clay answers, `gw retry <client>/<play>`.
+
+### Document fails: "README.md must describe the audience the workflow runs on"
+
+The README doesn't name the live audience the engine read into `audience-live.json`. It must contain each audience's name, id, member count written as `<count> records`, and its `filterText` as is (spacing may differ). Document retries once with the error; if it lands in `manual`, the usual cause is a README written from `plan.md` after the audience was renamed or re-cut in Clay. Retry with `gw retry <client>/<play>`.
+
 ### Gate A warns the plan is "above this factory's hard ceiling"
 
 The plan's credits per run (one run for one input record), times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. A plan written before v0.13.0 may have priced a whole batch as one run; if its per-run figure is really a week's volume, ask Plan to restate it per record. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.

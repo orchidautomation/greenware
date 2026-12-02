@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClayUnavailableError } from "../clay/clayx.ts";
+import { clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
@@ -8,7 +8,7 @@ import { snapshotVersion } from "./blueprints.ts";
 import { prepareStageContext } from "./context.ts";
 import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
-import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
+import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, legacyContractMessage } from "./upgrade.ts";
@@ -49,6 +49,7 @@ import { loadPrereqs } from "./setup.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits } from "./golive.ts";
+import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -380,10 +381,20 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     ].filter(Boolean).join("");
     const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
+    const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${audience}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");
+}
+
+/** The audience each trigger will run on, read from Clay as a person's read, beside the plan's (live-audience.ts). */
+function audienceAtGateB(f: Factory, play: PlayState): string {
+  try {
+    return gateBAudienceNote(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay }));
+  } catch (e) {
+    return ` · could not read the trigger's audience from Clay (${(e as Error).message})`;
+  }
 }
 
 function gateBMessage(f: Factory, play: PlayState): string {
@@ -760,6 +771,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       const message = (e as Error).message;
       play = finishAttempt(f, ref, run, key, "blocked", [message]);
       return setStatus(f, play, "blocked", message);
+    }
+  }
+  if (play.stage === "document" && play.deliverable === "workflow") {
+    // The operator docs describe the audience the published workflow runs on, read from Clay now, not the plan's.
+    const snap = snapshotOf(f, play);
+    const why = snap
+      ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
+      : "Document needs the published workflow's id, but snapshot.json is missing";
+    if (why) {
+      play = finishAttempt(f, ref, run, key, "blocked", [why]);
+      return setStatus(f, play, "blocked", `${why}. Check Clay is reachable, then gw retry ${refString(play)}`);
     }
   }
   if (play.stage === "clarify") restoreFollowUpRound(f, play);

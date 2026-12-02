@@ -1,4 +1,5 @@
 import { loadGoLive } from "./golive.ts";
+import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
@@ -646,6 +647,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       else if (!/^\s*(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b/m.test(readFileSync(mmd, "utf8").replace(/^\s*%%.*$/gm, ""))) errors.push("deliverables/workflow.mmd must be a Mermaid flowchart (start with flowchart LR or graph TD)");
       // The role briefs (ORCHID-279): sections, a flow picture, and every field the plan writes in the admin's.
       errors.push(...validateBriefs(dir));
+      // The audience the published workflow runs on, as the engine read it from Clay (ORCHID-299).
+      errors.push(...liveAudienceDocErrors(dir, readme));
       break;
     }
     default:

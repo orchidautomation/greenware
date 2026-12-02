@@ -87,7 +87,7 @@ Decompose classifies the deliverable and the engine records it in the signed pla
 | Audit | `audit.json`, `audit.md` | mid | read |
 | **Gate B** | your approval | | none |
 | Publish | `published.json`, `ops.md` | engine step, no agent | read, gated (publish) |
-| Document | `deliverables/README.md`, `deliverables/briefs/` (decision maker, CRM admin, reps) | mid | read |
+| Document | `deliverables/README.md`, `deliverables/briefs/` (decision maker, CRM admin, reps); the engine first records the live trigger audiences in `audience-live.json`, which the README must name | mid | read |
 
 Each stage's output is checked by deterministic code (`src/core/validate.ts`), never by an LLM. An invalid artifact makes the attempt `flawed` (a Clay read the engine itself couldn't complete, such as a rate limit or a network error during the segment count or the evidence check, makes it `blocked` instead, and `gw retry` re-runs only the check): the stage runs once more with the validation errors, and if that fails too the play goes to `manual`. There is no fallback that hides a failed stage.
 

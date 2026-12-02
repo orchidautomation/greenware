@@ -14,6 +14,7 @@ import { loadPrereqs } from "./setup.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
+import { audienceLine, recordedAudiences } from "./live-audience.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -242,6 +243,11 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   }
   const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
   const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snapshotOf(f, play)) : undefined;
+  // The audience each trigger will run on, as the engine read it from Clay when the play reached Gate B (live-audience.ts).
+  const recorded = goLive ? recordedAudiences(dir) : null;
+  const audiences = recorded?.at === "gate_b" ? recorded : null;
+  if (goLive && audiences) goLive.triggers = goLive.triggers.map((t) => ({ ...t, live: audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine) }));
+  if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
@@ -259,6 +265,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     mismatches: [
       ...(verification.value ? findMismatches(dir, verification.value, auditValue, contract.value, publishes) : []),
       ...(play?.deliverable === "workflow" ? goLiveClaims(dir, loadGoLive(dir)?.edits ?? []) : []),
+      ...(audiences?.audiences.flatMap((a) => a.mismatches) ?? []),
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),

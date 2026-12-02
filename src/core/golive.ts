@@ -256,7 +256,7 @@ export interface GoLiveView {
   problem: string | null;
   edits: string[];
   runMode: string;
-  triggers: Array<{ id: string; type: string; audience: string | null; schedule: string | null; batch: string | null; endDate: string | null }>;
+  triggers: Array<{ id: string; type: string; audience: string | null; schedule: string | null; batch: string | null; endDate: string | null; live?: string[] }>;
 }
 
 const RUN_MODE = /run[\s_-]*mode/i;
@@ -274,6 +274,28 @@ function formatSchedule(config: unknown): { schedule: string | null; endDate: st
   }
   const text = canonical(config);
   return { schedule: text.length > 120 ? `${text.slice(0, 117)}...` : text, endDate: end };
+}
+
+/** The saved audience a trigger runs on (`segmentId`, or `audienceId`), or null. */
+export function triggerAudience(settings: Record<string, unknown>): string | null {
+  return typeof settings.segmentId === "string" ? settings.segmentId : typeof settings.audienceId === "string" ? settings.audienceId : null;
+}
+
+/** The tested snapshot's triggers as they will go live: golive.md's trigger edits applied to the recorded settings. */
+export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[]): Array<{ id: string; type: string; settings: Record<string, unknown> }> {
+  return Object.entries(snap?.triggerSettings ?? {}).map(([id, tested]) => {
+    let settings: Record<string, unknown> = tested;
+    const type = String(tested.triggerType ?? "trigger");
+    for (const e of edits) {
+      if (e.target.kind !== "trigger" || e.target.triggerType !== type) continue;
+      try {
+        settings = withValueAt(settings, e.path, e.to) as Record<string, unknown>;
+      } catch {
+        // goLiveBuildErrors refused this at Build; the view shows the tested value.
+      }
+    }
+    return { id, type, settings };
+  });
 }
 
 /**
@@ -295,18 +317,8 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
   } catch {
     // An unreadable setup.json only costs the audience's name here; the id is still shown.
   }
-  const triggers = Object.entries(snap?.triggerSettings ?? {}).map(([id, tested]) => {
-    let settings: Record<string, unknown> = tested;
-    const type = String(tested.triggerType ?? "trigger");
-    for (const e of edits) {
-      if (e.target.kind !== "trigger" || e.target.triggerType !== type) continue;
-      try {
-        settings = withValueAt(settings, e.path, e.to) as Record<string, unknown>;
-      } catch {
-        // goLiveBuildErrors refused this at Build; the view shows the tested value.
-      }
-    }
-    const segment = typeof settings.segmentId === "string" ? settings.segmentId : typeof settings.audienceId === "string" ? settings.audienceId : null;
+  const triggers = goLiveTriggers(snap, edits).map(({ id, type, settings }) => {
+    const segment = triggerAudience(settings);
     const { schedule, endDate } = formatSchedule(settings.scheduleConfig);
     const batch = type !== "audience_scheduled" ? null
       : settings.batchProcessing && typeof settings.batchProcessing === "object" && typeof (settings.batchProcessing as { batchSize?: unknown }).batchSize === "number"
@@ -324,6 +336,7 @@ export function goLiveLines(v: GoLiveView): string[] {
     lines.push(`  Trigger ${t.type} (${t.id})${t.audience ? ` · audience ${t.audience}` : ""}`);
     if (t.schedule !== null || t.type.includes("scheduled")) lines.push(`    Schedule: ${t.schedule ?? "none"} · end date: ${t.endDate ?? "none"}`);
     if (t.batch) lines.push(`    Batch: ${t.batch}`);
+    for (const l of t.live ?? []) lines.push(`    ${l}`);
   }
   for (const e of v.edits) lines.push(`  Go-live edit: ${e}`);
   return lines;

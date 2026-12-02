@@ -227,6 +227,24 @@ Will go live as (golive.md applied by Publish after you approve; the tested draf
 
 `Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 3 go-live edits from golive.md (see "Will go live as")`.
 
+#### The audience it will run on
+
+When the play reaches Gate B, the engine reads from Clay the saved audience each trigger will run on (after `golive.md`'s edits), with its member count, and records it in `audience-live.json`. `gw show` prints it under the trigger. A person can rename or re-cut an audience after Plan, so Greenware compares it with the audience the plan named (the cut Gate A created, or an existing audience the plan reuses) and flags any difference, as a `!` line in `gw show` and on the Gate B status line:
+
+```txt
+Will go live as (no golive.md: the tested draft, unchanged):
+  Run mode: as tested: golive.md changes no run mode
+  Trigger audience_scheduled (trg_twin2) · audience [GREENWARE] lookalikes-01: qualified (audseg_twin1)
+    Schedule: none · end date: none
+    Batch: none: every run processes the whole segment
+    Audience in Clay: "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1) · 0 records
+! audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1)
+```
+
+The trigger line names the audience as Gate A recorded it; `Audience in Clay` is what Clay holds now. The status line ends with the same `· audience changed since Plan: …`.
+
+The same check flags a trigger on an audience the plan doesn't name (`runs on audience "…" (…), which the plan doesn't name`), one Clay no longer has, and a filter that is no longer the cut Gate A saved. When the audience matches the plan, nothing is flagged. A difference doesn't stop you approving: check that the audience in Clay is the one you want to run, then approve (a changed Gate A filter is still refused at approval, as before; see [Troubleshooting](/reference/troubleshooting)).
+
 Each edit in `golive.md` is one line, with JSON values (Plan writes it; Gate A approves it):
 
 ```md
@@ -234,7 +252,14 @@ Each edit in `golive.md` is one line, with JSON values (Plan writes it; Gate A a
 - trigger audience_scheduled batchProcessing: null → {"batchSize": 50}
 ```
 
-Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. With a `golive.md`, it first checks the draft is exactly the one you approved, applies each edit, reads each one back, and checks that nothing but those values changed; then it publishes and reads every edit back from Clay again. Any difference stops Publish (`blocked`) and names the value: before publishing, nothing goes live; after, the workflow is live as it stands and the message says so. `published.json` records each edit and the value Clay read back, and `ops.md` lists them under "Went live as". Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. With a `golive.md`, it first checks the draft is exactly the one you approved, applies each edit, reads each one back, and checks that nothing but those values changed; then it publishes and reads every edit back from Clay again. Any difference stops Publish (`blocked`) and names the value: before publishing, nothing goes live; after, the workflow is live as it stands and the message says so. `published.json` records each edit and the value Clay read back, and `ops.md` lists them under "Went live as". Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Before Document's agent starts, the engine reads the published workflow's triggers and their audiences from Clay into `audience-live.json`, and the README must name each one as Clay has it now: its name, id, member count (written as `<count> records`) and filter. A README that describes the audience from the plan alone fails validation. If Clay can't be read, Document stops (`blocked`) rather than write the docs from the plan; `gw retry` once Clay answers. In the example above, the README reads:
+
+```md
+Runs on the saved audience **[GREENWARE] lookalikes-01: AE review queue** (`audseg_twin1`): 0 records as of 2026-12-02T20:01:11.425Z.
+Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1).
+```
+
+followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 
