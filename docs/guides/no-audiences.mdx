@@ -27,6 +27,8 @@ initech: Audiences unavailable on this Clay plan, so audience lists, record coun
 ✓ Workspace facts (audiences, record counts, field ids): 0 days old; Audiences unavailable on this Clay plan
 ```
 
+Every stage of every play for this client then gets the rule "This plan has no Audiences: describe the play's data in `## Audiences` with csv / webhook / schedule / search / list / export rows" (see `workspace-rules.md` in the stage context, or the end of `gw client status`), and the Plan check reads the same fact. Never write `workspace.json` by hand: a copy gw didn't write is collected again from Clay.
+
 This applies only when **every** Audiences read fails **and** every failure is `plan_upgrade_required`. Auth errors, network errors and mixed failures still fail the refresh and write nothing.
 
 ## How plays change

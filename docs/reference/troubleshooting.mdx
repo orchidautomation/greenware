@@ -78,6 +78,10 @@ The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client l
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
 
+### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
+
+`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
+
 ### A play waits at Plan: "needs 1 suppression list"
 
 On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:

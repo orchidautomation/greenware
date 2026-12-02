@@ -10,7 +10,7 @@ import { currentAnswers, renderRequirementsMermaid, validateRequirements } from 
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -77,7 +77,7 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   t = tempFactory();
   const dir = join(t.f.root, "play");
   mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
-  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: { companies: [{ id: "audseg_real1" }] } }));
+  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_real1", name: "Real", description: null }] } })));
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
@@ -99,7 +99,7 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   expect(check("| driver | `audseg_real1` | existing | 1 |")).toContainEqual(expect.stringContaining('role "driver" must be one of'));
   // A plan without Audiences can't use one at all (the data-plan rules apply, test/no-audiences.test.ts); the
   // empty list it couldn't read is never used to call an id missing.
-  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: {}, audiencesAvailable: false }));
+  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   const without = check("| source | `audseg_ghost9` | existing | 40 |");
   expect(without).toContainEqual(expect.stringContaining("must start with csv, webhook"));
   expect(without.join(" ")).not.toContain("isn't in the workspace");
@@ -109,7 +109,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   t = tempFactory();
   const dir = join(t.f.root, "play");
   mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
-  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify({ audiences: { companies: [{ id: "audseg_real1" }] } }));
+  writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_real1", name: "Real", description: null }] } })));
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
   writeFileSync(join(dir, "prereqs.json"), "{}");

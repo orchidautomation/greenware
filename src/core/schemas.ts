@@ -670,3 +670,27 @@ export const FactoryConfig = configObject({
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
+
+/**
+ * clients/<id>/workspace.json: the facts `gw client refresh` collects from Clay. gw is the only writer.
+ * Strict: a file with an unknown key (a hand-written `note`) or a wrong type fails and is re-collected.
+ * The capability fields default to unknown (null); they are never guessed.
+ */
+export const WorkspaceFactsSchema = z
+  .object({
+    collectedAt: z.string().min(1),
+    workspaceId: z.string().nullable(),
+    recordCounts: z.record(z.string(), z.number().nullable()),
+    audiences: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), description: z.string().nullable() }).strict())),
+    fields: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), dataType: z.string() }).strict())),
+    audiencesAvailable: z.boolean(),
+    audiencesUnavailable: z.string().optional(),
+    /** Whether the plan has the Find leads trigger. null = unknown: the Clay CLI can't say. */
+    findLeadsEnabled: z.boolean().nullable().default(null),
+    /** A fixed Clay fact: workflows can't write rows into a table. */
+    workflowsCanWriteTableRows: z.literal(false).default(false),
+    /** The Clay plan tier, when readable. null = unknown: the Clay CLI doesn't expose it. */
+    planTier: z.string().nullable().default(null),
+  })
+  .strict();
+export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;

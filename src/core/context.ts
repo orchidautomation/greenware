@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
@@ -7,6 +7,7 @@ import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.t
 import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
+import { readWorkspaceFacts, workspaceRulesMarkdown } from "./workspace.ts";
 import type { PlayState } from "./schemas.ts";
 
 export interface StageContextDirs {
@@ -65,6 +66,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     cpSync(join(src, name), join(dirs.client, name), { recursive: true, filter: (path) => !PROPOSED.test(basename(path)) });
   }
   writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
+  writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(readWorkspaceFacts(join(dirs.client, "workspace.json"))));
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;
   if (existsSync(skills)) cpSync(skills, dirs.claySkills, {

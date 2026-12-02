@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { clayConfigHome, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { join } from "node:path";
+import { clayConfigHome, clientDir, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
+import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
@@ -173,6 +175,12 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
   return checks;
 }
 
+/** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
+export function workspaceFactsCheck(f: Factory, id: string): Check | null {
+  const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
+  return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: `gw doctor --fix (or gw client refresh ${id}) collects it again from Clay` } : null;
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -235,6 +243,8 @@ export function runDoctor(): Check[] {
   for (const id of clients) {
     const c = loadClient(f, id);
     const home = clayConfigHome(f, c);
+    const facts = workspaceFactsCheck(f, id);
+    if (facts) checks.push(facts);
     if (f.config.clay === "twin") {
       checks.push({ name: `client ${id}`, ok: true, detail: "twin mode (no Clay login needed)" });
       continue;

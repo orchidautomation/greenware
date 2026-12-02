@@ -10,6 +10,7 @@ import { validateBriefs } from "./briefs.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
+import { readWorkspaceFacts } from "./workspace.ts";
 import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
@@ -93,12 +94,12 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
  * (workspace.json `audiencesAvailable: false`, in the play's context snapshot).
  */
 export function audiencesUnavailable(dir: string): boolean {
-  const ws = join(dir, ".greenware", "context", "client", "workspace.json");
-  try {
-    return (JSON.parse(readFileSync(ws, "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable === false;
-  } catch {
-    return false;
-  }
+  return readWorkspaceFacts(contextWorkspace(dir))?.audiencesAvailable === false;
+}
+
+/** The play's snapshot of the client's workspace.json. Facts come only through workspace.ts, as the stage rules do. */
+function contextWorkspace(dir: string): string {
+  return join(dir, ".greenware", "context", "client", "workspace.json");
 }
 
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
@@ -214,12 +215,8 @@ function dataOrigin(cell: string): (typeof NO_AUDIENCE_ORIGINS)[number] | null {
  * unreadable one, or one that lists none (a workspace that was never researched, or whose Audiences are empty).
  */
 function hasSavedSegments(dir: string): boolean {
-  try {
-    const w = JSON.parse(readFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), "utf8")) as { audiences?: Record<string, unknown[]> };
-    return Object.values(w.audiences ?? {}).some((a) => Array.isArray(a) && a.length > 0);
-  } catch {
-    return false;
-  }
+  const w = readWorkspaceFacts(contextWorkspace(dir));
+  return Object.values(w?.audiences ?? {}).some((a) => a.length > 0);
 }
 
 /**
@@ -261,16 +258,13 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
   }
   const segments = hasSavedSegments(dir);
   let known: Set<string> | null = null;
-  const ws = join(dir, ".greenware", "context", "client", "workspace.json");
-  if (existsSync(ws)) {
+  const facts = readWorkspaceFacts(contextWorkspace(dir));
+  // A plan without Audiences leaves the list empty because it couldn't be read: there is nothing to check ids against.
+  if (facts?.audiencesAvailable) {
+    known = new Set(Object.values(facts.audiences).flatMap((a) => a.map((x) => x.id)));
+    const res = join(dir, ".greenware", "context", "client", "resources.json");
     try {
-      const w = JSON.parse(readFileSync(ws, "utf8")) as { audiences?: Record<string, Array<{ id: string }>>; audiencesAvailable?: boolean };
-      // A plan without Audiences leaves the list empty because it couldn't be read: there is nothing to check ids against.
-      if (w.audiencesAvailable !== false) {
-        known = new Set(Object.values(w.audiences ?? {}).flatMap((a) => a.map((x) => x.id)));
-        const res = join(dir, ".greenware", "context", "client", "resources.json");
-        if (existsSync(res)) for (const r of (JSON.parse(readFileSync(res, "utf8")) as { resources?: Array<{ id: string }> }).resources ?? []) known.add(r.id);
-      }
+      if (existsSync(res)) for (const r of (JSON.parse(readFileSync(res, "utf8")) as { resources?: Array<{ id: string }> }).resources ?? []) known.add(r.id);
     } catch {
       known = null;
     }

@@ -49,3 +49,19 @@ esac
   chmodSync(bin, 0o755);
   return bin;
 }
+
+/** A schema-valid workspace.json body (what gw writes), with `over` laid on top. Fixtures use this, never a hand-rolled shape. */
+export function wsFacts(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    collectedAt: "2026-01-01T00:00:00.000Z",
+    workspaceId: "ws_demo",
+    recordCounts: {},
+    audiences: {},
+    fields: {},
+    audiencesAvailable: true,
+    findLeadsEnabled: null,
+    workflowsCanWriteTableRows: false,
+    planTier: null,
+    ...over,
+  };
+}

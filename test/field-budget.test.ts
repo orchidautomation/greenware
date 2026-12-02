@@ -14,7 +14,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { rewriteOutputs, type TempFactory, tempFactory } from "./helpers.ts";
+import { rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });
@@ -120,12 +120,12 @@ test("Plan counts distinct new fields across entities, not existing fields or re
     write(join(dir, "prereqs.json"), { fields, fieldBudgetRequest });
     return validateStage("plan", dir, t.f.config, "acme/p");
   };
-  const audiences = { companies: [{ id: "audseg_closedwon45d" }] };
+  const audiences = { companies: [{ id: "audseg_closedwon45d", name: "Closed won", description: null }] };
   expect(plan([...shared, ...five])).toEqual([]);
   expect(plan([...shared, ...five, { ...status, entityType: "people" }])).toEqual([]);
   expect(plan([...shared, ...six]).join(" ")).toContain("field budget 6/5");
   expect(plan([...shared, ...six], request)).toEqual([]);
-  write(join(client, "workspace.json"), { audiences, fields: { companies: [{ name: six[5]!.name, dataType: "text", id: "audf_existing" }] } });
+  write(join(client, "workspace.json"), wsFacts({ audiences, fields: { companies: [{ name: six[5]!.name, dataType: "text", id: "audf_existing" }] } }));
   expect(plan([...shared, ...six])).toEqual([]);
   write(join(client, "resources.json"), { resources: [{ kind: "field", entityType: "companies", name: "[GREENWARE] Previous", play: "acme/p" }] });
   expect(plan([...shared, ...six]).join(" ")).toContain("field budget 6/5");
@@ -134,7 +134,7 @@ test("Plan counts distinct new fields across entities, not existing fields or re
   expect(shared.every((f) => isSharedLedgerField(f.name))).toBe(true);
   expect(isSharedLedgerField("[GREENWARE] Old Play Status")).toBe(false);
   expect(() => Prereqs.parse({ fields: [{ ...status, dataType: "number" }] })).toThrow(/requires data type text/);
-  write(join(client, "workspace.json"), { audiences, fields: { companies: [{ name: five[0]!.name, dataType: "text", id: "audf_t" }, { name: five[1]!.name, dataType: "unknown", id: "audf_u" }] } });
+  write(join(client, "workspace.json"), wsFacts({ audiences, fields: { companies: [{ name: five[0]!.name, dataType: "text", id: "audf_t" }, { name: five[1]!.name, dataType: "unknown", id: "audf_u" }] } }));
   write(join(client, "resources.json"), { resources: [] });
   expect(plan([{ ...five[0]!, dataType: "number" }, { ...five[1]!, dataType: "number" }]).join(" ")).toContain("data type clash: companies:[GREENWARE] Key 1 already exists as text, not number");
   expect(plan([{ ...five[0]!, dataType: "number" }, five[1]!]).join(" ")).toContain("data type clash");
@@ -290,7 +290,7 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   const ref = await atGate("drift");
   const dir = playDir(t.f, ref);
   const inventory = join(dir, ".greenware", "context", "client", "workspace.json");
-  write(inventory, { audiences: { companies: [{ id: "audseg_closedwon45d" }] }, fields: { companies: [{ id: "old", name: six[0]!.name, dataType: "text" }] } });
+  write(inventory, { audiences: { companies: [{ id: "audseg_closedwon45d", name: "Closed won", description: null }] }, fields: { companies: [{ id: "old", name: six[0]!.name, dataType: "text" }] } });
   write(join(dir, "prereqs.json"), { fields: [...shared, ...six] });
   dropOutputAudience(dir);
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
