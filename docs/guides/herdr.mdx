@@ -18,7 +18,7 @@ sidebar:
 
 ## Set up
 
-You need a factory with at least one client first. If you don't have one, run `gw start` (or follow [Onboarding](/guides/onboarding)), then come back here.
+You need a factory with at least one client first. If you don't have one, run `gw start` (or follow [Onboarding](/guides/onboarding)), then come back here. You also need Herdr 0.9.4 or newer.
 
 The installer links the plugin and adds its keys when Herdr is installed first. Then start Herdr, and from your factory in another terminal (or a Herdr pane):
 
@@ -29,6 +29,7 @@ cd ~/factory && gw herdr setup
 
 `gw herdr setup`:
 
+- checks the Herdr version first: an older Herdr than 0.9.4 is refused before anything changes (see below),
 - links the Greenware plugin (when Herdr is running),
 - points the plugin's popups, keys and startup hook at this factory (see [Which factory the popups open](#which-factory-the-popups-open)),
 - records which Herdr session it set up: the startup hook reopens your plays only there, so another session (a named test session, say) never opens this factory's tabs or rewrites their ids,
@@ -37,6 +38,13 @@ cd ~/factory && gw herdr setup
 - asks before adding Greenware's sidebar rows and tab-bar counter to Herdr's `config.toml`, and before turning on toasts (see [Herdr's chrome](#herdrs-chrome)),
 - prints the key bindings if your Herdr config has none, and names any Greenware key another binding disables,
 - reports whether Claude Code trusts the factory folder, and at a terminal offers to trust it.
+
+On a Herdr older than 0.9.4, setup stops with exit 1 and changes nothing (no plugin link, no factory recorded, the runner left as it was). `gw doctor` and the installer behind `gw update` name the same minimum:
+
+```text
+$ gw herdr setup
+gw: Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. Nothing was set up; update Herdr (https://herdr.dev), then run gw herdr setup.
+```
 
 If it printed key bindings, add them to Herdr's `config.toml` (the path is in the message; they're also in [`examples/herdr/keys.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/keys.toml)), then make the running Herdr read them:
 
@@ -260,4 +268,4 @@ herdr:
 
 Each stage's permission rules go in a settings file under the factory's private `.greenware/stages/` folder, and the pane gets a short `claude --settings <file> …` line. No agent can edit its own rules there, and the line stays well under the ~1 KB a fresh macOS shell accepts. If Herdr can't type the line because the shell isn't ready, Greenware retries for up to 15 seconds, then fails the stage with the reason.
 
-Greenware needs Herdr 0.9.0 or newer; `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently. If Herdr updated itself while its server kept running, Greenware finds the new binary on its own. See [Troubleshooting](/reference/troubleshooting#herdr).
+Greenware needs Herdr 0.9.4 or newer, since older Herdr can cut a launch line silently and the stage then hangs. `gw doctor`, `gw herdr setup` and the installer all check that one minimum, which is also the plugin's `min_herdr_version`. If Herdr updated itself while its server kept running, Greenware finds the new binary on its own. See [Troubleshooting](/reference/troubleshooting#herdr).

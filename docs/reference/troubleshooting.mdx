@@ -158,6 +158,20 @@ Older Greenware typed a long `claude …` line into the pane, and a fresh macOS 
 
 If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
 
+### "Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports"
+
+Greenware needs Herdr 0.9.4 or newer: older Herdr can cut a stage's launch command silently, and the stage then hangs. `gw doctor` shows this as a note on the `herdr` row, `gw herdr setup` refuses with exit 1 and changes nothing, and the installer (also what `gw update` runs) skips linking the plugin and says why:
+
+```text
+  · Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. The Greenware plugin isn't linked; update Herdr (https://herdr.dev), then run gw herdr setup.
+```
+
+Update Herdr from [herdr.dev](https://herdr.dev), then run `gw herdr setup` in your factory.
+
+### "Couldn't link the Herdr plugin" or "Herdr couldn't link the Greenware plugin"
+
+The installer says "Herdr isn't running" when that's the cause; start `herdr`, then run `gw herdr setup`. Otherwise both messages quote what Herdr answered (for example `plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0`). Fix what it names, then run `gw herdr setup` again.
+
 ### Every stage fails with `spawn_failed`
 
 Herdr updated itself while its server kept running, so the binary path panes inherit pointed at a deleted file. Greenware 0.7.0 and later find the updated binary on their own; on older versions, restart Herdr.

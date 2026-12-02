@@ -22,7 +22,7 @@ You need macOS or Linux and [Claude Code](https://code.claude.com) signed in. Re
 1. **Bun**, if it's missing ([bun.sh](https://bun.sh)).
 2. **The CLI:** the newest release goes in `~/.greenware/app`, with a `gw` launcher in `~/.local/bin` (added to your shell's PATH if needed).
 3. **Claude Code** (if installed): adds the release as the `greenware` plugin marketplace and installs `greenware@greenware`. Restart Claude Code or run `/reload-plugins`. See [Claude Code plugin](/guides/claude-code).
-4. **Herdr** (if installed): links the Greenware plugin and adds its keys when your Herdr config has none: `prefix+i` idea, `prefix+u` questions, `prefix+y` gates, `prefix+m` board. It leaves out any key your config already binds, since Herdr would disable the second binding. See [Herdr](/guides/herdr).
+4. **Herdr** (if installed): links the Greenware plugin (Herdr 0.9.4 or newer; an older Herdr gets a note naming the version, and the plugin isn't linked) and adds its keys when your Herdr config has none: `prefix+i` idea, `prefix+u` questions, `prefix+y` gates, `prefix+m` board. It leaves out any key your config already binds, since Herdr would disable the second binding. See [Herdr](/guides/herdr).
 5. **The Clay CLI**, if `clay` isn't already there: installed with Bun into `~/.greenware/clay-cli` (no Node, no sudo).
 6. Offers to run `gw start` if setup hasn't happened. Rerunning the installer recognizes an existing factory with valid client logins and remembers that setup in the factory, outside the app directory it replaces.
 
