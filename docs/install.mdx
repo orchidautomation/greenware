@@ -51,7 +51,7 @@ Pin a release with `curl -fsSL greenware.sh | sh -s -- v0.14.2`.
 
 1. **Tools:** Claude Code, the Clay CLI (installed for you if missing) and Herdr (optional).
 2. **See it work:** a one-minute demo of a full play on a simulated Clay.
-3. **Your factory:** one folder that holds your clients and plays (for example `~/factory`). A factory `gw start` creates is live: real agents (`runner: headless`, or `herdr` when Herdr is installed) on real Clay workspaces (`clay: live`). With Herdr, it also links the plugin and offers to trust the factory folder in Claude Code so stage panes don't stop at the trust prompt. To stay on the twin, make the factory yourself first (`gw init ~/twin-factory --runner scripted --clay twin`, then `cd` into it); `gw start` run inside it skips the Clay CLI and uses the twin.
+3. **Your factory:** one folder that holds your clients and plays (for example `~/factory`). A factory `gw start` creates is live: real agents (`runner: headless`, or `herdr` when Herdr is installed) on real Clay workspaces (`clay: live`). With Herdr, it also links the plugin and offers to trust the factory folder in Claude Code so stage panes don't stop at the trust prompt. A Herdr older than 0.9.4 is named and left out: the factory runs headless until you update Herdr and run `gw herdr setup`. To stay on the twin, make the factory yourself first (`gw init ~/twin-factory --runner scripted --clay twin`, then `cd` into it); `gw start` run inside it skips the Clay CLI and uses the twin.
 4. **Your first client:** Clay sign-in, research of the company and its workspace, and its standards.
 5. **Your first play:** picked from the research's recommendations, or in your own words.
 
