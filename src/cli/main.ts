@@ -1421,7 +1421,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     console.log("");
     console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
-    for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4, "    ").entries()) console.log(`${k ? "    " : "  · "}${l}`);
+    for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4).entries()) console.log(`${k ? "    " : "  · "}${l}`);
     console.log("");
     console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
     return 0;
