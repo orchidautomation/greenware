@@ -194,6 +194,9 @@ Clients
   gw client functions <id> [--model <m>] [--force]
       shortlist the workspace's Clay functions
       which to reuse for which job, which to avoid (clients/<id>/functions.md)
+  gw client callers <id> <function-id> [--json]
+      the published plays that call a function
+      (what re-publishing it would change; no Clay call)
   gw client status <id> [--json]
       the onboarding checklist and the next command
       (what's done, what's missing)
@@ -879,8 +882,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
           : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
         for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
-        // A called function's contract drift names the fields and the fix here, not only in the inbox (ORCHID-293).
-        for (const x of found.filter((i) => i.key.includes(":fn:"))) io.print(`  ${x.play}: ${x.title}`);
+        // A called function's drift or change since Gate B names the fields and the fix here, not only in the inbox.
+        for (const x of found.filter((i) => /:fn(-changed)?:/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
         for (const note of notes) io.print(dim(`  ${note}`));
       }
       io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
@@ -1546,6 +1549,28 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "functions") {
     await runShortlist(f, cid, p.str("model"), p.bool("force"));
+    return 0;
+  }
+  if (sub === "callers") {
+    const fn = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const { functionCallers } = await import("../core/function-records.ts");
+    const { loadCheck } = await import("../core/check.ts");
+    const check = loadCheck(f, cid);
+    const callers = functionCallers(f, cid, fn, check?.plays ?? [], check?.checkedAt ?? null);
+    if (io.json) {
+      io.emit({ client: cid, function: fn, callers });
+      return 0;
+    }
+    if (!callers.length) {
+      console.log(`No published play of ${cid} calls ${fn}.`);
+      note(`Read from each play's Gate B record (function-contracts.json) and the last gw check${check ? ` (${check.checkedAt.slice(0, 10)})` : ", which hasn't run"}.`);
+      if (!check) console.log(nextCommand(`gw check ${cid}`, "find calls from plays published before Greenware recorded them"));
+      return 0;
+    }
+    console.log(`${callers.length} published play${callers.length === 1 ? "" : "s"} of ${cid} call${callers.length === 1 ? "s" : ""} ${fn}; re-publishing it changes ${callers.length === 1 ? "it" : "each of them"} on the next run:`);
+    const { table } = await import("./format.ts");
+    console.log(table(["PLAY", "STATUS", "WORKFLOW", "SEEN"], callers.map((c) => [c.play, c.status, c.workflowId ?? "?", c.source === "gate_b" ? `Gate B record, ${c.at.slice(0, 10)}` : `gw check, ${c.at.slice(0, 10)}`]), { flex: 0 }));
+    console.log(nextCommand("gw check " + cid, "after a re-publish: each caller whose function changed since Gate B"));
     return 0;
   }
   if (sub === "gold") {

@@ -20,6 +20,7 @@ import { runSearch } from "./searches.ts";
 import { draftDrift, GOLIVE_FILE, onlyCutDrift, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { recordFunctionContracts } from "./function-records.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -553,6 +554,12 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       join(dir, "ops.md"),
       `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
     );
+    // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
+    recordFunctionContracts(f, play, snap.workflowId, (args) => {
+      const r = clay(f, play, "publish", args);
+      if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
+      return r.json;
+    });
     return { ok: true, versionNumber: version?.number ?? null } as const;
   };
   // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.

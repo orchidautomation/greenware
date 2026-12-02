@@ -92,6 +92,14 @@ The catalog lists every function from `clay functions list`, then reads each one
 
 `gw check` (a `drift` item keyed `drift:<client>/<play>:fn:<wf_ID>`) or `gw client functions` found a workflow function whose published contract doesn't match its workflow: the Return node declares, or the latest run returned, a field the contract doesn't list, or the contract lists a field the Return node no longer declares. A function's contract is fixed when its workflow is converted with `publish-as-function`; publishing the workflow again does not refresh it, and the Clay CLI has no command to edit it. Re-convert the function in Clay, then run `gw client functions <id>`. Until then, a play can't map the missing field; derive it from outputs the contract does have.
 
+### "calls … which changed since Gate B … re-run Verify"
+
+`gw check` found that a function a published play calls is not the one Gate B approved: its contract (inputs or outputs, listed with `+` and `-`) changed, or, for a workflow function, its workflow was re-published (a new snapshot). A function call always runs the latest published version, so the play already runs the new one. Check its recent runs (`gw clay --client <id> workflows runs list <wf_ID>`), and re-verify with a change play (`gw idea <id> "re-verify <client>/<play> against <function>'s new version"`). Acknowledge it with `gw inbox ack` once you've checked; it comes back if the function changes again. `gw client callers <id> <function-id>` lists every play a re-publish affects.
+
+### "no recorded contract for the function(s) it calls"
+
+The play published before Greenware recorded the functions a workflow calls (`function-contracts.json`, written at Publish), so a later re-publish can't be detected. Nothing was judged fine. A play published from now on records them. If the note says the record is "incomplete", a read failed during Publish (the publish itself went through); the error is in the note.
+
 ### "couldn't compare … with its workflow"
 
 The check read the function's contract but couldn't compare it: its workflow couldn't be read (the error is in the line), or no single Return node was found in its graph, or the Return node declares no outputs Greenware can read. Nothing was judged fine. Read it yourself with `gw clay --client <id> workflows graph get wf_ID --mode full`. On the twin, the sample function `wf_twinfn_route` has no workflow, so this note is expected there.
