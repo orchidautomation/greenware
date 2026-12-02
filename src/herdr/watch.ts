@@ -222,7 +222,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   if (stopped.length) {
     const r = ["", `${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`];
     for (const x of stopped) r.push(...hang(`  ${x.id} `, x.text).map((l) => l.replace(x.id, `${c.cyan}${x.id}${c.reset}`)));
-    r.push(`  ${c.dim}accept: gw accept ${ref} --comment "<ruling>"${noBuildLoopLeft(f, play) ? "" : ` · or --fix all`}${c.reset}`);
+    r.push(`  ${c.dim}accept:${c.reset}`, `    gw accept ${ref} --comment "<ruling>"`);
+    if (!noBuildLoopLeft(f, play)) r.push(`  ${c.dim}or fix them all:${c.reset}`, `    gw accept ${ref} --fix all --comment "<ruling>"`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   if (play.status === "gate") {
