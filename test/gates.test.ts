@@ -85,7 +85,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
       ],
       audiences: [{ entityType: "people", name: "[GREENWARE] HELD LIST", description: "held rows", filter: "field:[GREENWARE] Play Outcome=held" }],
       records: [{ key: "cap.control", entityType: "companies", recordId: 101, purpose: "counters" }],
-      external: [{ key: "instantly.campaign", what: "[GREENWARE] Champion Alumni campaign", neededBy: "gate_b" }],
+      external: [{ key: "instantly.campaign", what: "[GREENWARE] Champion Alumni campaign", neededBy: "gate_b" }, { key: "table.accounts", what: "Create the Clay table [GREENWARE] accounts", neededBy: "gate_a" }],
     }),
   );
   // "Active Customer" doesn't start with [GREENWARE], so the plan can't be valid; drop it and approve.
@@ -100,6 +100,8 @@ test("approving Gate A creates the play's prerequisites through clayx and record
   expect(setup.audiences).toEqual({ "[GREENWARE] HELD LIST": "audseg_twin1" });
   expect(setup.records).toEqual({ "cap.control": 101 });
   expect(setup.external[0]).toMatchObject({ key: "instantly.campaign", status: "pending" });
+  // A gate_a to-do is done by the time the person approves: approving confirms it.
+  expect(setup.external[1]).toMatchObject({ key: "table.accounts", status: "done", value: "confirmed at Gate A" });
   const kinds = loadResources(t.f, loadClient(t.f, "acme")).map((r) => `${r.kind}:${r.stage}`);
   expect(kinds).toEqual(["field:gate_a", "audience:gate_a"]);
   expect(isGateApproved(t.f, ref, "A")).toBe(true);

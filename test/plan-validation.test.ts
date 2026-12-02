@@ -7,6 +7,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { audienceRows, planSuppressionLists, validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -17,7 +18,7 @@ function folder() {
   const dir = join(t.f.root, "play");
   const client = join(dir, ".greenware", "context", "client");
   mkdirSync(client, { recursive: true });
-  writeFileSync(join(client, "workspace.json"), JSON.stringify({ audiences: {}, audiencesAvailable: false }));
+  writeFileSync(join(client, "workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   return dir;
 }
 
