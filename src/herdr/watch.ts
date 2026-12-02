@@ -1,10 +1,10 @@
-import { STATUS_GLYPH, stageCells } from "../cli/board.ts";
-import { headline, termWidth, truncate, wrap } from "../cli/format.ts";
+import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board.ts";
+import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import type { Factory } from "../core/factory.ts";
-import { PIPELINE, STAGE_SHORT, stageDef } from "../core/pipeline.ts";
+import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -159,18 +159,29 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const width = opts.width ?? termWidth();
   const height = opts.height ?? (process.stdout.rows || 40);
   const ref = refString(play);
+  /** Prose wrapped to the pane, continuation lines hanging under the text (never cut with "…"). */
+  const hang = (lead: string, text: string) => wrapHanging(text, width - lead.length).map((l, i) => (i ? " ".repeat(lead.length) : lead) + l);
+  /** A label and the command it introduces: one line when it fits, else the command alone on the next, so it never breaks mid-word. */
+  const withCommand = (label: string, command: string) => (`  ${label} ${command}`.length <= width ? [`  ${label} ${command}`] : [`  ${label}`, `    ${command}`]);
   const one = (text: string, indent = "") => `${indent}${truncate(text, width - indent.length)}`;
   const top: string[] = [];
   // With color (a terminal), the ref is a gw:// link: Ctrl-click focuses the play (the plugin's link handler).
   top.push(`${c.bold}${opts.color === false ? one(ref) : hyperlink(playUrl(ref), one(ref))}${c.reset}`);
-  top.push(`${c.dim}${one(play.idea)}${c.reset}`, "");
-  top.push(PIPELINE.map((s) => STAGE_SHORT[s.id].padEnd(3)).join(" "));
-  top.push(stageCells(play).map((x) => x.padEnd(3)).join(" ").trimEnd());
+  top.push(...wrapHanging(play.idea, width).map((l) => `${c.dim}${l}${c.reset}`), "");
+  const cells = stageCells(play);
+  const cellTone = (x: string) => (x === "✓" ? c.green : x === "◐" ? c.cyan : x === "?" || x === "⛨" ? c.yellow : x === "✗" || x === "⊘" ? c.red : c.dim);
+  const strip = cells.map((x) => `${cellTone(x)}${x === " " ? "·" : x}${c.reset}`).join("");
+  top.push(`${strip} ${truncate(stageWords(play, cells, width - cells.length - 1), width - cells.length - 1)}`);
+  // The legend, where the pane has room for it on one line.
+  const legend = STRIP_LEGEND.join("  ");
+  if (legend.length <= width) top.push(`${c.dim}${legend}${c.reset}`);
   const glyph = STATUS_GLYPH[play.status];
   const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
   top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play)}`)}${c.reset}`);
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, `credits ${creditsShort(creditEstimate(f, play))}`, `spent ${Math.round(play.spend.actualCredits * 10) / 10}`].filter(Boolean).join(" · ");
-  top.push(`${c.dim}${one(facts)}${c.reset}`);
+  const priced = creditEstimate(f, play);
+  const spent = Math.round(play.spend.actualCredits * 10) / 10;
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not priced yet", `${spent} credit${spent === 1 ? "" : "s"} spent`].filter(Boolean).join(" · ");
+  top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);
   const open = openQuestions(questions);
@@ -184,32 +195,35 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   for (const l of nowLines(play, open.length, maestro)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
-  if (step) now.push(`  ${c.dim}next:${c.reset} ${truncate(step.command, width - 8)}`);
+  // A command is never cut: it has to paste whole.
+  if (step) now.push(...withCommand("next:", step.command).map((l) => l.replace("next:", `${c.dim}next:${c.reset}`)));
 
   // Each section with the command that shows all of it, for the overflow line when the pane cuts it short.
   const sections: Array<{ lines: string[]; more: string; unit: string }> = [];
   if (open.length) {
     const answered = personAnswers(questions);
     const asking = askingNow(f, play, questions);
-    const q: string[] = ["", `${c.bold}Questions${c.reset} ${c.dim}${open.length} open${answered.length ? ` · ${answered.length} answered` : ""}${assumed.length ? ` · ${assumedCount}` : ""}${c.reset}`];
+    const heading = `Questions ${open.length} open${answered.length ? ` · ${answered.length} answered` : ""}${assumed.length ? ` · ${assumedCount}` : ""}`;
+    const q: string[] = ["", ...wrapHanging(heading, width, "  ").map((l, i) => (i ? `${c.dim}${l}${c.reset}` : `${c.bold}Questions${c.reset}${c.dim}${l.slice("Questions".length)}${c.reset}`))];
     // In id order: what you answered (your words), the one being asked now, then the rest.
     const byId = [...answered, ...open].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
     for (const x of byId) {
       if (x.status === "answered") q.push(`  ${c.green}✓ ${x.id}${c.reset} ${c.dim}${truncate(x.answer ?? "", width - x.id.length - 5)}${c.reset}`);
-      else if (x.id === asking) q.push(`${c.yellow}→ ${x.id} ${truncate(x.question, width - x.id.length - 3)}${c.reset}`);
-      else q.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.question, width - x.id.length - 3)}`);
+      else if (x.id === asking) q.push(...hang(`→ ${x.id} `, x.question).map((l) => `${c.yellow}${l}${c.reset}`));
+      else q.push(...hang(`  ${x.id} `, x.question).map((l) => l.replace(x.id, `${c.cyan}${x.id}${c.reset}`)));
     }
-    q.push(`  ${c.dim}${truncate(`all of them, with defaults: gw questions ${ref}`, width - 2)}${c.reset}`);
-    if (assumed.length && change) q.push(...wrap(`change an assumed one: ${change}`, width, "  ").map((l) => `${c.dim}${l}${c.reset}`));
+    q.push(...withCommand("all of them, with defaults:", `gw questions ${ref}`).map((l) => `${c.dim}${l}${c.reset}`));
+    if (assumed.length && change) q.push(...withCommand("change an assumed one:", change).map((l) => `${c.dim}${l}${c.reset}`));
     sections.push({ lines: q, more: `gw questions ${ref}`, unit: "line" });
     const reading = loadReading(f, play);
-    if (reading) sections.push({ lines: ["", `${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).map((l) => one(l.trim(), "  "))], more: `gw show ${ref}`, unit: "line" });
+    if (reading) sections.push({ lines: ["", `${c.bold}How the agent read your idea${c.reset}`, ...readingLines(reading).flatMap((l) => hang("  ", l.trim()))], more: `gw show ${ref}`, unit: "line" });
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) {
     const r = ["", `${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`];
-    for (const x of stopped) r.push(`  ${c.cyan}${x.id}${c.reset} ${truncate(x.text, width - x.id.length - 3)}`);
-    r.push(`  ${c.dim}${truncate(`accept: gw accept ${ref} --comment "<ruling>"${noBuildLoopLeft(f, play) ? "" : ` · or --fix all`}`, width - 2)}${c.reset}`);
+    for (const x of stopped) r.push(...hang(`  ${x.id} `, x.text).map((l) => l.replace(x.id, `${c.cyan}${x.id}${c.reset}`)));
+    r.push(`  ${c.dim}accept:${c.reset}`, `    gw accept ${ref} --comment "<ruling>"`);
+    if (!noBuildLoopLeft(f, play)) r.push(`  ${c.dim}or fix them all:${c.reset}`, `    gw accept ${ref} --fix all --comment "<ruling>"`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   if (play.status === "gate") {
@@ -221,13 +235,13 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     if (pending.needsRuling) r.push(`  ${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
     for (const b of pending.blocked) r.push(`  ${c.red}✗${c.reset} ${truncate(`${b.key}: ${b.need}`, width - 4)}`);
     // Approving builds on the assumed answers: say how many, and how to change one, without listing them.
-    if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one: ${change}`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`));
+    if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one:`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`), `    ${change}`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   const activity: string[] = [];
   for (const e of readEvents(f, play)) {
     const said = activitySentence(e);
-    if (said) activity.push(`  ${c.dim}${localTime(e.ts)}${c.reset} ${truncate(said, width - 8)}`);
+    if (said) activity.push(...wrapHanging(said, width - 8).map((l, i) => (i ? "        " : `  ${c.dim}${localTime(e.ts)}${c.reset} `) + l));
   }
 
   // Fit the pane: status, Now and the activity header always show; sections give way from the bottom,

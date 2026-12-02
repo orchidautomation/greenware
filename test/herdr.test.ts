@@ -159,7 +159,7 @@ describe("AC10: the viewer reports the play to Herdr and notifies on new attenti
     const toasts = c.filter((x) => x[0] === "notification");
     expect(toasts).toHaveLength(1);
     expect(toasts[0]).toContain(`Gate A · ${refString(play)}`);
-    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-metadata").at(-1)!.join(" ")).toContain("stage=A");
+    expect(c.filter((x) => x[0] === "pane" && x[1] === "report-metadata").at(-1)!.join(" ")).toContain("stage=Gate A");
   });
 
   test("a viewer that starts on a play already at a gate reports it without a toast (a restart isn't news)", async () => {

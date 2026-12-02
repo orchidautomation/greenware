@@ -5,7 +5,7 @@ import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { decideGate } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
-import { stageDef } from "../core/pipeline.ts";
+import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay } from "../core/play.ts";
 import { answerQuestion } from "../core/questions.ts";
@@ -47,18 +47,6 @@ function toneColor(t: DetailLine["tone"]) {
 
 /** A span's color goes in its style: `<span>` ignores a bare `fg`, and its JSX typing leaves `fg` out of the style. */
 const tint = (fg: RGBA) => ({ fg }) as object;
-
-/** What the stage strip's marks mean, under the plays' header. Each mark keeps its word when the legend wraps. */
-const LEGEND = ["✓ done", "◐ working", "? asks you", "⛨ gate", "✗ stopped", "· to do"];
-
-/** One play's place in the pipeline, in words: "Gate A · 6 of 12", or just "Gate A" in `room` columns. */
-function stageWords(r: BoardRow, room: number): string {
-  const on = r.cells.filter((c) => c !== "–");
-  const at = r.play.status === "done" ? on.length : on.findIndex((c) => c !== "✓") + 1;
-  const title = stageDef(r.play.stage, r.play.deliverable).title;
-  const full = `${title} · ${Math.max(1, at)} of ${on.length}`;
-  return full.length <= room ? full : title;
-}
 
 /** Minutes in the largest unit that reads at a glance: 45m, 9h, 2d. */
 export function ago(min: number): string {
@@ -406,7 +394,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
           </Show>
           <Show when={view() !== "inbox"}>
             <box paddingLeft={1} flexDirection="row" flexWrap="wrap" flexShrink={0}>
-              <For each={LEGEND}>
+              <For each={STRIP_LEGEND}>
                 {(item) => (
                   <text fg={C.dim} wrapMode="none" marginRight={1}>
                     {item}
@@ -430,7 +418,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                       <text fg={C.fg} wrapMode="none">
                         {"  "}
                         <For each={r.cells}>{(cell) => <span style={tint(cellColor(cell))}>{cell === " " ? "·" : cell}</span>}</For>
-                        <span style={tint(C.fg)}>{` ${stageWords(r, leftWidth() - 5 - r.cells.length)}`}</span>
+                        <span style={tint(C.fg)}>{` ${stageWords(r.play, r.cells, leftWidth() - 5 - r.cells.length)}`}</span>
                       </text>
                       <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
                         {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play)}`, leftWidth() - 2)}

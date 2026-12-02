@@ -95,19 +95,3 @@ export function nextStage(id: StageId, kind: Deliverable = "workflow"): StageId 
   if (i === -1) throw new Error(`Stage ${id} is not in the ${kind} pipeline`);
   return route[i + 1]?.id ?? null;
 }
-
-/** Short column labels for boards. */
-export const STAGE_SHORT: Record<StageId, string> = {
-  decompose: "DEC",
-  clarify: "CLA",
-  research: "RES",
-  spec: "SPC",
-  plan: "PLN",
-  gate_a: "A",
-  build: "BLD",
-  verify: "VER",
-  audit: "AUD",
-  gate_b: "B",
-  publish: "PUB",
-  document: "DOC",
-};

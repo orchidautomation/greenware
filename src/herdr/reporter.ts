@@ -5,7 +5,7 @@
  * a Herdr hiccup never stops the driver.
  */
 import type { Factory } from "../core/factory.ts";
-import { STAGE_SHORT } from "../core/pipeline.ts";
+import { stageDef } from "../core/pipeline.ts";
 import { listPlays } from "../core/play.ts";
 import { askingNow, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -61,7 +61,7 @@ export class ChromeReporter {
       this.agent = att;
     }
 
-    const tokens = { stage: STAGE_SHORT[play.stage], status: play.status, credits, ...chrome.tokens };
+    const tokens = { stage: stageDef(play.stage, play.deliverable).title, status: play.status, credits, ...chrome.tokens };
     const meta = JSON.stringify([chrome.boardTitle, chrome.displayName, chrome.stateLabels, tokens]);
     const changed = meta !== this.meta;
     if (changed) {

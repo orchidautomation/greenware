@@ -413,8 +413,8 @@ The board as text: plays × stages and what each is waiting on. `--watch` redraw
 `run` (`{state, pid?, host?, since?, reason}`) appears while a play is `running` or a process holds it; `state` is `live`, or `stale` when nobody is running it any more. `--full` prints every play's full state instead (attempts, budgets and the rest), the shape `--json` printed in earlier releases. A play folder that can't be read is named on stderr and the command exits `1`, after printing the rest.
 
 ```txt
-PLAY                DEC CLA RES SPC PLN A   BLD VER AUD B   PUB DOC  STATUS
-acme/lookalikes-01  ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓   ✓    done
+PLAY                STAGES        STATUS
+acme/lookalikes-01  ✓✓✓✓✓✓✓✓✓✓✓✓  done
 ```
 
 ### gw show
