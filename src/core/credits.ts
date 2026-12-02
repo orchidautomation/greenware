@@ -32,7 +32,7 @@ export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMon
  * Clay trigger definition, not a workflow node, so `workflows estimate-credits` never prices it, and no read-only
  * command (signals get/list, audiences signals summary, the command catalog) shows a signal's price before it exists.
  */
-export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
+const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
 const SIGNAL_LINE = /^\s*(?:[-*]\s*)?Signal:\s*(\S+?)(?=[\s,;:.\u2014-]|$)/i;
 
 /**
@@ -73,7 +73,7 @@ export function signalPriceErrors(plan: string): string[] {
 /** One Gate A/B line per signal: its price is unknown, outside the per-run figure and outside the play's ceiling. */
 function signalLine(type: string, cap: number): string {
   return `signal: ${type}, price per result unknown until the signal is created (Clay shows no signal price before then). ` +
-    `It is not in the per-run cost, and the ${cap}-credit ceiling doesn't meter it (the ceiling caps Verify's test runs); ` +
+    `It is not in the per-run cost, and the ${cap}-credit ceiling doesn't meter it (the ceiling caps the play's workflow test runs); ` +
     `create the signal paused, read its price in Clay, then decide whether to resume it`;
 }
 

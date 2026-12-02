@@ -49,10 +49,10 @@ test("a plan with a News signal: Gate A shows one line saying its price is unkno
   expect(signal[0]!.tone).toBe("warn");
   const text = signal[0]!.text;
   expect(text).toStartWith("signal: News, price per result unknown until the signal is created");
-  // It says where the price is not: in the per-run figure, or metered by the play's ceiling (which caps Verify's test runs).
+  // It says where the price is not: in the per-run figure, or metered by the play's ceiling (which caps the play's workflow test runs).
   expect(text).toContain("not in the per-run cost");
   expect(text).toContain(`the ${t.f.config.maxCreditsPerPlay}-credit ceiling doesn't meter it`);
-  expect(text).toContain("Verify's test runs");
+  expect(text).toContain("caps the play's workflow test runs");
   expect(text).toContain("paused");
   // No second figure for the signal: the one cost line is the plan's per-run estimate, unchanged.
   const cost = lines.filter((l) => l.text.startsWith("cost:"));

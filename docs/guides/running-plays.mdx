@@ -140,7 +140,7 @@ Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the f
 
 ```txt
 cost: ~2.5/run planned · 250/month planned · hard ceiling 500 credits for the whole play
-signal: News, price per result unknown until the signal is created (Clay shows no signal price before then). It is not in the per-run cost, and the 500-credit ceiling doesn't meter it (the ceiling caps Verify's test runs); create the signal paused, read its price in Clay, then decide whether to resume it
+signal: News, price per result unknown until the signal is created (Clay shows no signal price before then). It is not in the per-run cost, and the 500-credit ceiling doesn't meter it (the ceiling caps the play's workflow test runs); create the signal paused, read its price in Clay, then decide whether to resume it
 ```
 
 Creating the signal is a person's step after publish (`gw action`, created paused); read its price in Clay before you resume it. `gw show` also lists what's there and what's next, including every answer Clarify assumed instead of asking you: `assumed: <answer> (default)`, or `(agent)` when it found the answer in your client context or Clay. To change one, reject Gate A back to Research with your answer on a `Qn:` line, so the spec and contract are rebuilt on it (a plain rejection re-runs only Plan):
