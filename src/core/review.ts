@@ -246,7 +246,12 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   // The audience each trigger will run on, as the engine read it from Clay when the play reached Gate B (live-audience.ts).
   const recorded = goLive ? recordedAudiences(dir) : null;
   const audiences = recorded?.at === "gate_b" ? recorded : null;
-  if (goLive && audiences) goLive.triggers = goLive.triggers.map((t) => ({ ...t, live: audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine) }));
+  if (goLive && audiences) {
+    goLive.triggers = goLive.triggers.map((t) => {
+      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine);
+      return live.length ? { ...t, live } : t;
+    });
+  }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
