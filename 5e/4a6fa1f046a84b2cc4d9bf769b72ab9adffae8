@@ -1,0 +1,42 @@
+docs/guides/running-plays.mdx
+  s_47eff9ff29cb2f::t_4fcc93a2574d75 135-136
+docs/reference/troubleshooting.mdx
+  s_47eff9ff29cb2f::t_dfd5b661605f66 87-98
+src/core/review.ts
+  s_47eff9ff29cb2f::t_48edc947fd4251 73-75
+docs/concepts.mdx
+  s_47eff9ff29cb2f::t_4fcc93a2574d75 111
+prompts/stages/plan.md
+  s_47eff9ff29cb2f::t_6c827fff8c03dc 13,16-19,29
+docs/guides/no-audiences.mdx
+  s_47eff9ff29cb2f::t_dfd5b661605f66 48-57
+src/core/schemas.ts
+  s_47eff9ff29cb2f::t_eb6c40dba5e8e0 397-400,420
+prompts/stages/decompose.md
+  s_47eff9ff29cb2f::t_6c827fff8c03dc 14
+prompts/stages/clarify.md
+  s_47eff9ff29cb2f::t_9e750541a13ca1 10
+src/core/validate.ts
+  s_47eff9ff29cb2f::t_fe89bb186687af 325
+  s_47eff9ff29cb2f::t_86d248f72b01e8 138
+  s_47eff9ff29cb2f::t_a2b2d644b8c9ed 371
+  s_47eff9ff29cb2f::t_b18808f11cc8f4 115,126-128,133,137,139-151,160,282,308,320,328,354,370,375-376
+  s_47eff9ff29cb2f::t_b36f688a1604e7 156,177,191,221-234
+  s_47eff9ff29cb2f::t_48edc947fd4251 350,365,367
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5e4a6fa1f046a84b2cc4d9bf769b72ab9adffae8",
+  "prompts": {},
+  "sessions": {
+    "s_47eff9ff29cb2f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "720ff678-69dc-4a37-94d1-aadb2d366cb0",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
