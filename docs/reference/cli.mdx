@@ -282,7 +282,7 @@ gw client standard acme persona.buckets --rule "Pass the persona buckets to pers
 gw client standards <id> [--accept]
 ```
 
-Lists the standards in force. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`.
+Lists the standards in force. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`.
 
 ### gw client decide
 
