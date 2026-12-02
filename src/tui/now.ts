@@ -113,13 +113,18 @@ function questions(f: Factory, play: PlayState): DetailLine[] {
     { text: `? ${plural(open.length, "question")} only you can answer.`, tone: "warn" },
     ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
     { text: "" },
-    ...open.flatMap((x): DetailLine[] => [
-      { text: `${x.id} ${x.question}` },
-      { text: `   default: ${x.default ?? "none"}`, tone: "dim" },
+    // A blank line before each question, like the inbox, so one question doesn't run into the next.
+    ...open.flatMap((x, i): DetailLine[] => [
+      ...(i ? [{ text: "" }] : []),
+      // Wrapped lines hang under the text, not back at the panel's edge.
+      { text: x.question, bullet: x.id },
+      { text: `if you skip: ${x.default ?? "none"}`, tone: "dim", indent: 3 },
     ]),
     { text: "" },
     { text: "Press 2 for the inbox: ⏎ answers, d accepts the default.", tone: "dim" },
-    { text: `next: gw answer ${ref} --defaults   # or one at a time: gw questions ${ref}`, tone: "id" },
+    // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
+    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
+    { text: `or one at a time: gw questions ${ref}`, tone: "id" },
   ];
 }
 

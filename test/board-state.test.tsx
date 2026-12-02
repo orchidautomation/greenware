@@ -68,9 +68,17 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const ref = await atClarify();
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]).toEqual({ text: "? 2 questions only you can answer.", tone: "warn" });
-    expect(text(lines)).toMatch(/^Q1 .+\n {3}default: .+/m);
+    // Each question is marked with its id; it and what happens if you skip it hang under the text when they wrap.
+    const q1 = lines.findIndex((l) => l.bullet === "Q1");
+    expect(lines[q1 + 1]).toMatchObject({ tone: "dim", indent: 3 });
+    expect(lines[q1 + 1]!.text).toStartWith("if you skip: ");
+    // A blank line between questions, like the inbox.
+    expect(lines[q1 + 2]!.text).toBe("");
+    expect(lines[q1 + 3]!.bullet).toBe("Q2");
     expect(text(lines)).toContain("Press 2 for the inbox: ⏎ answers, d accepts the default.");
-    expect(last(lines)).toStartWith("next: gw answer acme/la-01 --defaults");
+    // The two commands on their own lines, so a long ref never wraps a trailing comment mid-sentence.
+    expect(lines.at(-2)!.text).toBe("next: gw answer acme/la-01 --defaults");
+    expect(last(lines)).toBe("or one at a time: gw questions acme/la-01");
     // Now is the first tab, so it is what the board opens on.
     expect(text(detailLines(t.f, loadPlay(t.f, ref), "Now"))).toBe(text(lines));
   });
