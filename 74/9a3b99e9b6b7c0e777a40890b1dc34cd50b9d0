@@ -1,0 +1,24 @@
+src/herdr/watch.ts
+  s_1f270305e90c5c::t_6286c37fc960ff 225
+  s_1f270305e90c5c::t_ffbf5ad1d974c3 226
+test/herdr.test.ts
+  s_1f270305e90c5c::t_6286c37fc960ff 162
+src/herdr/reporter.ts
+  s_1f270305e90c5c::t_6286c37fc960ff 8,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "749a3b99e9b6b7c0e777a40890b1dc34cd50b9d0",
+  "prompts": {},
+  "sessions": {
+    "s_1f270305e90c5c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c34f402a-e515-4f5f-87b6-28b7f39602ab",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
