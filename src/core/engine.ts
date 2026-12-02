@@ -911,8 +911,10 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const kept = play.attempts.filter((a) => a.stage !== stage || a.outcome === "success");
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
-  const budget = `build loops ${(fresh.buildLoops ?? play.buildLoops)}/${f.config.maxBuildLoops}`;
-  return setStatus(f, { ...play, stage, attempts: kept, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title} (${budget})`);
+  // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
+  const inLoop = stage === "build" || stage === "verify" || stage === "audit";
+  const budget = inLoop ? ` (build loops ${(fresh.buildLoops ?? play.buildLoops)}/${f.config.maxBuildLoops})` : "";
+  return setStatus(f, { ...play, stage, attempts: kept, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 
 /**

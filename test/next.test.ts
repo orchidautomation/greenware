@@ -110,6 +110,17 @@ test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-w
   expect(nb.alternatives![0]!.command).toBe(`gw logs acme/${b.id} --json`);
 });
 
+test("a stage that failed validation after seeing its errors points at the logs and the client's files, not a bare retry", () => {
+  const p = play("spec", "manual", "Spec + Contract failed validation 2 times: spec.md is bad", {
+    attempts: [{ stage: "spec", attempt: 2, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:00Z", outcome: "flawed", errors: ["spec.md is bad"], runner: "headless" }],
+  });
+  const n = nextStep(t!.f, p);
+  expect(n).toMatchObject({ action: "retry", command: `gw retry acme/${p.id}` });
+  expect(n.reason).toContain("spec.md is bad");
+  expect(n.reason).toContain("gw logs");
+  expect(n.alternatives![0]!.command).toBe(`gw logs acme/${p.id} --json`);
+});
+
 test("Verify or Audit stopped on needs-a-human findings: sending them back to Build is an alternative", () => {
   const a = play("audit", "manual", "Needs a human: F2");
   writeFileSync(join(playDir(t!.f, a), "audit.json"), JSON.stringify({ verdict: "pass", findings: [{ area: "style", severity: "suggestion", finding: "x" }, { area: "prompts", severity: "needs_human", finding: "fit caps at 20" }] }));

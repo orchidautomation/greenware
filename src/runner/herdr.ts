@@ -106,6 +106,12 @@ function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs:
   };
 }
 
+/** What to do about a Herdr failure the person can fix (a stage agent that never started says nothing else). */
+export function herdrHint(e: HerdrError): string {
+  if (e.code !== "timeout" && !/timed out/i.test(e.message)) return "";
+  return ". The stage agent never came up, and nothing was written. Open the stage pane in the play's Herdr tab: if Claude Code is asking you to sign in, trust the folder or pick a theme, answer it there; otherwise run `claude` once in your terminal to confirm it starts, and `gw doctor`. Then `gw retry` the play";
+}
+
 /**
  * Runs each stage as a real, interactive Claude Code session in a Herdr pane next to the play's viewer.
  * The engine still validates artifacts on disk; the pane is there so a human can watch or take over.
@@ -200,7 +206,7 @@ export class HerdrRunner implements Runner {
       ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
       return { ok: true, sessionId: name };
     } catch (e) {
-      if (e instanceof HerdrError) return { ok: false, error: `herdr ${e.code}: ${e.message}` };
+      if (e instanceof HerdrError) return { ok: false, error: `herdr ${e.code}: ${e.message}${herdrHint(e)}` };
       throw e;
     }
   }

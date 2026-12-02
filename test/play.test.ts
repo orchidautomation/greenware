@@ -260,3 +260,15 @@ test("No play acme/x names the client's plays and the status command", () => {
   expect(() => loadPlay(t.f, { client: "acme", id: "x" })).toThrow("No play acme/x. acme has: p1, p2 (gw status acme).");
   expect(() => loadPlay(t.f, { client: "zed", id: "x" })).toThrow(/there is no client "zed"/);
 });
+
+test("a retry shows the build-loop budget only from Build on", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const stuck = (stage: "plan" | "verify") => {
+    const p = loadPlay(t.f, ref);
+    setStatus(t.f, { ...p, stage }, "manual", "stopped");
+    return resetForRetry(t.f, ref).statusMessage;
+  };
+  expect(stuck("plan")).toBe("Retrying Plan");
+  expect(stuck("verify")).toBe("Retrying Verify (build loops 0/3)");
+});
