@@ -1,0 +1,41 @@
+src/core/suppression.ts
+  s_76ce49297a6008::t_5266dc5467eab6 195
+  s_76ce49297a6008::t_1f2263121d7f19 178-194,196-198
+src/core/next.ts
+  s_76ce49297a6008::t_8af48314af386e 381
+  s_76ce49297a6008::t_5266dc5467eab6 376-380,382-385
+src/runner/prompt.ts
+  s_76ce49297a6008::t_1f2263121d7f19 8,77-81
+test/suppression.test.ts
+  s_76ce49297a6008::t_572bf418333ab9 6-8
+  s_76ce49297a6008::t_db6187de0ebd4e 91-115
+src/runner/herdr.ts
+  s_76ce49297a6008::t_33fb76a76bb283 109-114,209
+test/next.test.ts
+  s_76ce49297a6008::t_db6187de0ebd4e 113-123
+docs/reference/troubleshooting.mdx
+  s_76ce49297a6008::t_5198595cac11d8 139-141,210
+prompts/stages/clarify.md
+  s_76ce49297a6008::t_1f2263121d7f19 6
+test/herdr.test.ts
+  s_76ce49297a6008::t_572bf418333ab9 116-122
+  s_76ce49297a6008::t_57876eb1fcaafb 11,16
+docs/guides/no-audiences.mdx
+  s_76ce49297a6008::t_5198595cac11d8 70-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "14005fcc3f3b582b05d03054f16971338fafe081",
+  "prompts": {},
+  "sessions": {
+    "s_76ce49297a6008": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18d2f2ed-ca97-4b3b-a4e3-b8f27b9d995c",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
