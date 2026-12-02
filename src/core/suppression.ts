@@ -175,3 +175,24 @@ export function suppressionLists(f: Factory, clientId: string): string[] {
   const dir = join(clientDir(f, clientId), "suppression");
   return existsSync(dir) ? readdirSync(dir).filter((x) => x.endsWith(".csv")).map((x) => x.slice(0, -4)).sort() : [];
 }
+
+/**
+ * Suppression lists the client's standards name (`suppression: <name>` or `suppression/<name>`) that no one has
+ * saved yet. Plans without Audiences can only apply saved lists, so Clarify asks for them up front instead of Plan
+ * stopping on them later. Empty when the client's plan has Audiences (a saved audience holds them there).
+ */
+export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder = clientDir(f, clientId)): string[] {
+  let audiences = true;
+  try {
+    audiences = (JSON.parse(readFileSync(join(clientFolder, "workspace.json"), "utf8")) as { audiencesAvailable?: unknown }).audiencesAvailable !== false;
+  } catch {
+    /* no workspace facts yet */
+  }
+  if (audiences) return [];
+  const file = join(clientFolder, "standards.md");
+  if (!existsSync(file)) return [];
+  const named = new Set<string>();
+  for (const m of readFileSync(file, "utf8").matchAll(/(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi)) named.add(m[1]!.toLowerCase());
+  const saved = new Set(suppressionLists(f, clientId));
+  return [...named].filter((n) => NAME.test(n) && !saved.has(n)).sort();
+}

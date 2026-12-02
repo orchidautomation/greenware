@@ -67,6 +67,10 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 
 Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the factory `.gitignore` keeps out of git, like holdouts.
 
+### Lists your standards name, caught at Clarify
+
+When a client's `standards.md` names lists such as `[GREENWARE] suppression: customers` or `suppression/competitors` and none is saved yet, Clarify asks one question up front: save each now (`gw client suppression <client> <name> --csv <file>`) or say which to leave out. Plan then doesn't stop on them later. Clients whose plan has Audiences are never asked: a saved audience holds the list there.
+
 ### A plan that names a list you haven't saved
 
 The planner names the suppression lists the play needs. If one isn't saved yet, the play waits once instead of failing:
