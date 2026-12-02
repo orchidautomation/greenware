@@ -121,7 +121,7 @@ export function clayTarget(f: Factory, play: PlayState): string {
 
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
-  const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^fan-out:/.test(text) ? "warn" : undefined }));
+  const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^(?:fan-out|signal):/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);

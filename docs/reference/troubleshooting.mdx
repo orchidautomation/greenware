@@ -267,6 +267,18 @@ A holdout you waived at Gate A stays unverified, so Gate B won't publish on a ba
 
 The plan's credits per run (one run for one input record), times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. A plan written before v0.13.0 may have priced a whole batch as one run; if its per-run figure is really a week's volume, ask Plan to restate it per record. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
 
+### Plan fails: "states a signal's price as fact"
+
+```txt
+plan.md "## Cost estimate": "News signal: 12 credits per result, ~40 results/month." states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "Signal: News — price per result unknown until the signal is created" on its own line, and keep signal charges out of the Estimate line
+```
+
+The Clay CLI (1.23.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
+
+### Gate A says a signal's "price per result unknown until the signal is created"
+
+That is the expected line for a play that creates a signal, not an error: see [Gate A](/guides/running-plays#gate-a). The signal's charges are not in the per-run figure and not metered by `maxCreditsPerPlay`. Create the signal paused, read its price in Clay, then decide whether to resume it.
+
 ### `gw inbox` says "not checked yet" or "couldn't check"
 
 `gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
