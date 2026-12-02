@@ -139,7 +139,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     tick();
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
-    return play ? detailLines(f, play, tab(), detailWidth()) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
+    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox" }) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
   });
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;

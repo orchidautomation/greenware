@@ -9,7 +9,7 @@ import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
@@ -95,7 +95,12 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   return lines;
 }
 
-function questions(f: Factory, play: PlayState): DetailLine[] {
+/**
+ * Clarify waiting. On its own, Now lists each open question with its default. Beside the inbox (ORCHID-302),
+ * where those questions already fill the left pane, it counts them in one line and shows what the inbox
+ * doesn't: the assumed answers, how to change one, and the commands.
+ */
+function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLine[] {
   const ref = refString(play);
   if (play.stage === "plan") {
     return [
@@ -107,8 +112,35 @@ function questions(f: Factory, play: PlayState): DetailLine[] {
   const q = loadQuestions(f, play);
   const open = openQuestions(q);
   const answered = personAnswers(q).length;
-  const assumed = assumedAnswers(q).length;
+  const assumedList = assumedAnswers(q);
+  const assumed = assumedList.length;
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
+  const commands: DetailLine[] = [
+    // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
+    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
+    { text: `or one at a time: gw questions ${ref}`, tone: "id" },
+  ];
+  if (besideInbox) {
+    const change = changeAssumed(play);
+    return [
+      { text: `? ${open.length} question${open.length === 1 ? "" : "s"} waiting, answer at left.`, tone: "warn" },
+      ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
+      { text: "" },
+      ...(assumed
+        ? [
+            { text: "Assumed answers (you typed none of these)", tone: "heading" as const },
+            ...assumedList.flatMap((x, i): DetailLine[] => [
+              ...(i ? [{ text: "" }] : []),
+              { text: x.question, bullet: x.id },
+              { text: `assumed: ${x.answer ?? "none"} (${x.answeredBy === "agent" ? "agent" : "default"})`, tone: "dim", indent: 3 },
+            ]),
+            ...(change ? [{ text: "" }, { text: `change one: ${change}`, tone: "dim" as const }] : []),
+          ]
+        : [{ text: "No assumed answers yet.", tone: "dim" as const }]),
+      { text: "" },
+      ...commands,
+    ];
+  }
   return [
     { text: `? ${plural(open.length, "question")} only you can answer.`, tone: "warn" },
     ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
@@ -122,9 +154,7 @@ function questions(f: Factory, play: PlayState): DetailLine[] {
     ]),
     { text: "" },
     { text: "Press 2 for the inbox: ⏎ answers, d accepts the default.", tone: "dim" },
-    // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
-    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
-    { text: `or one at a time: gw questions ${ref}`, tone: "id" },
+    ...commands,
   ];
 }
 
@@ -185,14 +215,19 @@ function published(f: Factory, play: PlayState): DetailLine[] {
   return lines;
 }
 
+export interface NowOptions {
+  /** Now sits beside the board's inbox, which already lists the play's open questions. */
+  besideInbox?: boolean;
+}
+
 /** The Now panel for one play. */
-export function nowLines(f: Factory, play: PlayState, now = Date.now()): DetailLine[] {
+export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: NowOptions = {}): DetailLine[] {
   switch (play.status) {
     case "running":
     case "ready":
       return working(f, play, now);
     case "waiting_human":
-      return questions(f, play);
+      return questions(f, play, Boolean(opts.besideInbox));
     case "gate":
       return gate(f, play);
     case "manual":

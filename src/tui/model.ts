@@ -11,7 +11,7 @@ import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { nowLines } from "./now.ts";
+import { type NowOptions, nowLines } from "./now.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
 
@@ -134,13 +134,13 @@ function markdownBlock(md: string, width: number): DetailLine {
 
 /**
  * The detail panel's lines for one tab. `width` is the panel's inner width in columns: documents fit their tables
- * to it and the graph fits its drawing to it.
+ * to it and the graph fits its drawing to it. `now` tells the Now tab where it sits (beside the inbox or on its own).
  */
-export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80): DetailLine[] {
+export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80, now: NowOptions = {}): DetailLine[] {
   const dir = playDir(f, play);
   switch (tab) {
     case "Now":
-      return nowLines(f, play);
+      return nowLines(f, play, Date.now(), now);
     case "Spec": {
       const md = read(dir, "spec.md") ?? read(dir, "breakdown.md");
       return md ? [markdownBlock(md, width)] : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];

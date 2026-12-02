@@ -350,7 +350,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 | State | Now shows | Color |
 | --- | --- | --- |
-| Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>` | amber |
+| Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the cost per run and per month against the ceiling, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did; in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
@@ -408,7 +408,34 @@ Press `2` for the inbox. In an 80-column pane:
  ⏎ answer · d default · j/k · 1 2 3 views · n idea · q quit
 ```
 
-A narrow header leaves out the counts that are zero.
+On a screen 120 columns or wider, Now sits beside the inbox. It doesn't repeat the questions at left: it counts them and shows the answers the play would otherwise build on without you seeing them. At 160 columns:
+
+```txt
+╭─ Questions ──────────────────────────────────────────────────────────────────────────╮╭─ acme/la-01 ─────────────────────────────────────────────────────────╮
+│ acme/la-01 · 2 questions                                                             ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost                  │
+│                                                                                      ││? 2 questions waiting, answer at left.                                │
+│ ▸ Q1 · blocks the plan                                                               ││3 assumed answers                                                     │
+│   Which hard ICP filters must every lookalike pass (geography, headcount band)?      ││                                                                      │
+│   if you skip: US + Canada, 50-1000 employees, B2B software                          ││Assumed answers (you typed none of these)                             │
+│                                                                                      ││Q3 What marks an opportunity as closed-won?                           │
+│   Q2 · blocks the build                                                              ││   assumed: Opportunity stage = Closed Won (client CLAUDE.md, Systems)│
+│   Should the workflow also add the seed account's direct competitors as candidates?  ││   (agent)                                                            │
+│   if you skip: No (similar companies only)                                           ││                                                                      │
+│                                                                                      ││Q4 Who approves a lookalike?                                          │
+│                                                                                      ││   assumed: The seed account's owner AE (blueprint default; client has│
+│                                                                                      ││   no territory model) (agent)                                        │
+│                                                                                      ││                                                                      │
+│                                                                                      ││Q5 May customer names appear in the outreach copy?                    │
+│                                                                                      ││   assumed: No customer names in copy (default)                       │
+│                                                                                      ││                                                                      │
+│                                                                                      ││change one: gw answer acme/la-01 Qn "<your answer>"                   │
+│                                                                                      ││                                                                      │
+│                                                                                      ││next: gw answer acme/la-01 --defaults                                 │
+│                                                                                      ││or one at a time: gw questions acme/la-01                             │
+╰──────────────────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────╯
+```
+
+Press `1` and the same play's Now lists the questions again, since nothing else on screen shows them. A narrow header leaves out the counts that are zero.
 
 One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. The board takes these colors from your terminal's own palette and paints no background, so it looks at home in any theme. The selected play or question is marked `▸` and drawn bold in the accent color. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
 

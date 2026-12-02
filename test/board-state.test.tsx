@@ -83,6 +83,41 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(text(detailLines(t.f, loadPlay(t.f, ref), "Now"))).toBe(text(lines));
   });
 
+  test("Clarify waiting beside the inbox: a one-line count, the assumed answers and how to change one, no question list (ORCHID-302)", async () => {
+    t = tempFactory();
+    const ref = await atClarify();
+    const play = loadPlay(t.f, ref);
+    const lines = nowLines(t.f, play, Date.now(), { besideInbox: true });
+    expect(lines[0]).toEqual({ text: "? 2 questions waiting, answer at left.", tone: "warn" });
+    expect(lines[1]).toEqual({ text: "3 assumed answers", tone: "dim" });
+    // The inbox at left already shows the open questions and their defaults: none of them is repeated here.
+    const q = JSON.parse(readFileSync(join(playDir(t.f, play), "questions.json"), "utf8")) as { questions: Array<{ id: string; status: string; question: string; default: string | null }> };
+    for (const x of q.questions.filter((x) => x.status === "open")) {
+      expect(text(lines)).not.toContain(x.question);
+      expect(lines.some((l) => l.bullet === x.id)).toBe(false);
+    }
+    expect(text(lines)).not.toContain("if you skip:");
+    // Each assumed answer: the question, then what was assumed and who assumed it (the fixture: Q3, Q4 by the agent, Q5 a default).
+    expect(text(lines)).toContain("Assumed answers (you typed none of these)");
+    expect(lines.filter((l) => l.bullet).map((l) => l.bullet)).toEqual(["Q3", "Q4", "Q5"]);
+    const q5 = lines.findIndex((l) => l.bullet === "Q5");
+    expect(lines[q5 + 1]).toEqual({ text: "assumed: No customer names in copy (default)", tone: "dim", indent: 3 });
+    expect(lines[lines.findIndex((l) => l.bullet === "Q3") + 1]!.text).toEndWith("(agent)");
+    expect(text(lines)).toContain('change one: gw answer acme/la-01 Qn "<your answer>"');
+    expect(lines.at(-2)!.text).toBe("next: gw answer acme/la-01 --defaults");
+    expect(last(lines)).toBe("or one at a time: gw questions acme/la-01");
+    expect(text(detailLines(t.f, play, "Now", 80, { besideInbox: true }))).toBe(text(lines));
+  });
+
+  test("beside the inbox changes only Clarify's Now: a gate and a stopped play read the same either way", async () => {
+    t = tempFactory({ gold: true });
+    const ref = await atGateA();
+    const gate = loadPlay(t.f, ref);
+    expect(nowLines(t.f, gate, 0, { besideInbox: true })).toEqual(nowLines(t.f, gate, 0));
+    const stopped = setStatus(t.f, gate, "manual", "Build failed twice");
+    expect(nowLines(t.f, stopped, 0, { besideInbox: true })).toEqual(nowLines(t.f, stopped, 0));
+  });
+
   test("Gate A: the engine's review lines (cost, what approving creates), the assumed answers, a and x, gw approve", async () => {
     t = tempFactory({ gold: true });
     const ref = await atGateA();
@@ -173,6 +208,29 @@ test("the board renders within 100×30: the Now panel's state and its next line 
   expect(frame).toContain("Gate A: review the plan");
   expect(frame).toContain("acme/la-01");
   expect(frame).toMatchSnapshot();
+});
+
+test("the inbox view's Now doesn't repeat the questions at left; the board view's Now still lists them (ORCHID-302)", async () => {
+  t = tempFactory();
+  const ref = await atClarify();
+  const play = loadPlay(t.f, ref);
+  const q = JSON.parse(readFileSync(join(playDir(t.f, play), "questions.json"), "utf8")) as { questions: Array<{ status: string; question: string }> };
+  const firstOpen = q.questions.find((x) => x.status === "open")!.question;
+  // A fragment short enough to sit on one row of either pane.
+  const probe = firstOpen.slice(0, 24);
+  setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 160, height: 50 });
+  for (let i = 0; i < 3; i++) await setup.renderOnce();
+  const board = setup.captureCharFrame();
+  expect(board).toContain("2 questions only you can answer.");
+  expect(board.split(probe).length - 1).toBe(1);
+  setup.mockInput.pressKey("2");
+  for (let i = 0; i < 3; i++) await setup.renderOnce();
+  const inbox = setup.captureCharFrame();
+  expect(inbox).toContain("2 questions waiting, answer at left.");
+  expect(inbox).toContain("Assumed answers");
+  expect(inbox).toContain("next: gw answer acme/la-01 --defaults");
+  // The question shows once, in the inbox at left, not again in Now.
+  expect(inbox.split(probe).length - 1).toBe(1);
 });
 
 test("tabWindow keeps the active tab and its neighbours in a narrow panel, all of them in a wide one", () => {
