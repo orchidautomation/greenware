@@ -200,6 +200,37 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(goLiveCalls().map((e) => e.exitCode)).toEqual([0, 0, 0]);
   }, 60_000);
 
+  test("a go-live edit that makes Clay re-create the node's incoming edge publishes; the edge keeps its endpoints (GitHub #163)", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    const before = nodeNamed(ref, snap.workflowId, "Find similar companies").incomingEdges;
+    approveB(ref);
+    const play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play.status).toBe("done");
+    const after = nodeNamed(ref, snap.workflowId, "Find similar companies").incomingEdges;
+    expect(after.map((e: { sourceNode: string }) => e.sourceNode)).toEqual(before.map((e: { sourceNode: string }) => e.sourceNode));
+    expect(after.map((e: { id: string }) => e.id)).not.toEqual(before.map((e: { id: string }) => e.id));
+  }, 60_000);
+
+  test("an edge added after Gate B stops a resumed go-live, named by its endpoints (GitHub #163, negative)", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    approveB(ref);
+    injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+    let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    const target = nodeNamed(ref, snap.workflowId, "Suppression check");
+    const extra = nodeNamed(ref, snap.workflowId, "Find buyers by persona (max 3)");
+    const wired = [...target.incomingEdges.map(({ sourceNode }: { sourceNode: string }) => ({ sourceNode })), { sourceNode: extra.id }];
+    buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, target.id, "--input", JSON.stringify({ incomingEdges: wired })]);
+    resetForRetry(t.f, ref);
+    play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play.statusMessage).toContain("go-live changed more than golive.md names: edge Find buyers by persona (max 3) → Suppression check was added after Gate B");
+    expect(play.statusMessage).not.toContain("(Suppression check) changed"); // wiring is reported once, as an edge
+    expect(publishedId(ref, snap.workflowId)).toBeNull();
+  }, 90_000);
+
   test("a target changed after Gate B stops Publish before anything is sent or published", async () => {
     t = tempFactory();
     const { ref, snap } = await toGateB();
@@ -246,7 +277,8 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
     resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play.statusMessage).toMatch(/go-live changed more than golive\.md names: node \S+ \(Suppression check\) changed after Gate B/);
+    expect(play.statusMessage).toMatch(/go-live changed more than golive\.md names: node \S+ \(Suppression check\) changed after Gate B, and golive\.md doesn't name it: description \(unset\) → "edited after Gate B"\./);
+    expect(play.statusMessage).not.toContain("Find similar companies"); // the go-live edit re-created its edge: not a change
     expect(publishedId(ref, snap.workflowId)).toBeNull();
 
     // Put it back: the retry finishes the edits it hadn't applied and publishes once.

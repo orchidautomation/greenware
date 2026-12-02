@@ -124,6 +124,36 @@ describe("AC1-neg: invalid stage output never advances", () => {
     expect(prompts[1]).toContain("breakdown.md is missing");
   });
 
+  test("an attempt that fails with exactly the errors it was handed stops, with budget left (GitHub #163)", async () => {
+    t = tempFactory();
+    t.f.config.maxStageAttempts = 3;
+    const ref = createPlay(t.f, "acme", IDEA);
+    const runner: Runner = { name: "unchanged", runStage: async () => ({ ok: true }) };
+    const play = await advance(t.f, ref, { runner });
+    expect(play.attempts.map((a) => a.outcome)).toEqual(["flawed", "flawed"]); // not a third attempt on the same inputs
+    expect(play.status).toBe("manual");
+    expect(play.statusMessage).toMatch(/^Decompose failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass: /);
+  });
+
+  test("a different failure still retries; the first exact repeat stops (GitHub #163)", async () => {
+    t = tempFactory();
+    t.f.config.maxStageAttempts = 4;
+    const ref = createPlay(t.f, "acme", IDEA);
+    let calls = 0;
+    const runner: Runner = {
+      name: "partial",
+      async runStage(ctx) {
+        if (++calls >= 2) writeFileSync(join(ctx.dir, "breakdown.md"), "# Breakdown\n");
+        return { ok: true };
+      },
+    };
+    const play = await advance(t.f, ref, { runner });
+    expect(play.attempts.map((a) => a.outcome)).toEqual(["flawed", "flawed", "flawed"]);
+    expect(play.attempts[0]!.errors).not.toEqual(play.attempts[1]!.errors);
+    expect(play.status).toBe("manual");
+    expect(play.statusMessage).toContain("attempt 3 failed with the same errors as attempt 2");
+  });
+
   test("a runner failure (e.g. claude missing) blocks instead of retrying", async () => {
     t = tempFactory();
     const ref = createPlay(t.f, "acme", IDEA);
