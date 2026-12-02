@@ -55,7 +55,7 @@ test("client status shows a hand-written workspace.json as pending with the refr
   const item = clientReadiness(t.f, "acme").items.find((i) => i.key === "workspace")!;
   expect(item.state).toBe("pending");
   expect(item.detail).toContain("can't be used");
-  expect(item.next).toMatch(/gw client (refresh|research) acme/);
+  expect(item.next).toBe("gw client refresh acme"); // not research: the facts file is the fix, whatever else is open
 });
 
 test("the factory case: a play with a hand-written workspace.json is re-collected from Clay before Plan, and the rules reach the stage context", async () => {
@@ -123,4 +123,34 @@ test("prepareStageContext writes workspace-rules.md from the client's facts", as
   const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes off closed-won"));
   const dirs = prepareStageContext(t.f, play);
   expect(readFileSync(join(dirs.client, "workspace-rules.md"), "utf8")).toContain("Clay workflows can't write table rows");
+});
+
+test("a missing workspace.json is collected before the stage when Clay answers (twin)", async () => {
+  t = tempFactory();
+  expect(existsSync(wsPath())).toBe(false);
+  await ensureWorkspaceFacts(t.f, "acme");
+  expect(workspaceFileProblem(wsPath())).toBeNull();
+  expect(readWorkspaceFacts(wsPath())).not.toBeNull();
+});
+
+test("a missing workspace.json with Clay unreachable lets the stage run with the facts unknown, and the rules name gw client refresh", async () => {
+  t = tempFactory();
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = "/nonexistent/clay";
+  try {
+    await ensureWorkspaceFacts(t.f, "acme");
+    expect(existsSync(wsPath())).toBe(false);
+    const dirs = prepareStageContext(t.f, loadPlay(t.f, createPlay(t.f, "acme", "lookalikes off closed-won")));
+    expect(readFileSync(join(dirs.client, "workspace-rules.md"), "utf8")).toContain("gw client refresh acme");
+  } finally {
+    delete process.env.GW_CLAY_BIN;
+  }
+});
+
+test("when workspace.json is the only gap, the next step is gw client refresh, not research", () => {
+  t = tempFactory();
+  writeFileSync(join(clientDir(t.f, "acme"), "CLAUDE.md"), "# Acme\n\nA real, researched client context.\n");
+  const item = clientReadiness(t.f, "acme").items.find((i) => i.key === "workspace")!;
+  expect(item.state).toBe("missing");
+  expect(item.next).toBe("gw client refresh acme");
 });

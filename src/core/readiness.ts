@@ -137,7 +137,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     required: true,
     state: has("workspace.json") ? (wsProblem || ageDays(join(dir, "workspace.json")) > 14 ? "pending" : "done") : "missing",
     detail: has("workspace.json") ? (wsProblem ? `can't be used: ${wsProblem}` : `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}`) : "none",
-    next: !has("workspace.json") || wsProblem || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
+    next: wsProblem ? `gw client refresh ${clientId}` : !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
   add({
     key: "functions",

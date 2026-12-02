@@ -235,7 +235,7 @@ The onboarding checklist: what's done, what's missing, and the next command for 
 gw client refresh <id>
 ```
 
-Re-reads workspace facts (audiences, record counts, field ids, and what the plan allows) into `workspace.json`. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts.
+Re-reads workspace facts (audiences, record counts, field ids, and what the plan allows) into `workspace.json`. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works).
 
 ```txt
 acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/clients/acme/workspace.json

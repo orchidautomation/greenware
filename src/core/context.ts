@@ -66,7 +66,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     cpSync(join(src, name), join(dirs.client, name), { recursive: true, filter: (path) => !PROPOSED.test(basename(path)) });
   }
   writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
-  writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(readWorkspaceFacts(join(dirs.client, "workspace.json"))));
+  writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(readWorkspaceFacts(join(dirs.client, "workspace.json")), play.client));
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;
   if (existsSync(skills)) cpSync(skills, dirs.claySkills, {

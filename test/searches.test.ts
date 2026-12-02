@@ -3,14 +3,14 @@ import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { loadClient } from "../src/core/factory.ts";
+import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 let t: TempFactory;
@@ -85,6 +85,8 @@ test("stage agents can size a search but never page one; only the engine's own h
 
 test("an unknown preview is shown as unknown, and the run stops before the results quota drops under 15%", async () => {
   t.f.config.clay = "live";
+  // Facts already collected: this test checks the play's own Clay calls, not the engine's workspace read.
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts()));
   const record = (id: number) => `{"clay_company_id":${id},"name":"Co ${id}"}`;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
     "searches preview") echo '{"error":{"code":"auth_forbidden","message":"no preview scope"}}' >&2; exit 3;;

@@ -171,7 +171,7 @@ test("gw runs a one-off search play to done: sized before Gate A, paged once aft
   expect(readFileSync(join(dir, "deliverables", "results.csv"), "utf8").split("\n")[0]).toContain("clay_company_id");
   expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ deliverable: "one_off_search", count: 3 });
   const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["sizing", "spend"]);
+  expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["read", "sizing", "spend"]); // read: the client's workspace facts, collected before the first stage
   expect(ledger.filter((e) => e.class === "spend").map((e) => [e.stage, e.args.slice(0, 3).join(" ")])).toEqual([["publish", "searches query-mode run"], ["publish", "searches query-mode run"]]);
   expect(JSON.parse(gw("search", "show", name, "--json")).next.reason).toContain("results.json");
 }, 30_000);

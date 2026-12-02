@@ -82,6 +82,8 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 `clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
 
+A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
+
 ### A play waits at Plan: "needs 1 suppression list"
 
 On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:

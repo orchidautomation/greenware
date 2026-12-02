@@ -1,3 +1,4 @@
+import { clientDir } from "../src/core/factory.ts";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -65,6 +66,8 @@ test("the scripted play filters on its own status and binds writes to the signed
 }, 20_000);
 
 function fakeWorkspace(createdOverrides: Record<string, string> = {}) {
+  // The client's facts are already collected (a missing file would be collected from this fake, which has no audiences).
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_closedwon45d", name: "Closed won", description: null }] } })));
   const bin = join(t.f.root, "fake-clay");
   writeFileSync(bin, `#!/usr/bin/env bun
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
