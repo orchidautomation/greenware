@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClayUnavailableError } from "../clay/clayx.ts";
+import { clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
@@ -8,7 +8,7 @@ import { snapshotVersion } from "./blueprints.ts";
 import { prepareStageContext } from "./context.ts";
 import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
-import { clientDir, ensureShim, type Factory, FactoryError } from "./factory.ts";
+import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, legacyContractMessage } from "./upgrade.ts";
@@ -16,7 +16,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, Verification } from "./schemas.ts";
+import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -39,16 +39,19 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
+import { blockedBuildStop } from "./blocked-build.ts";
+import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { GOLIVE_FILE } from "./freeze.ts";
+import { goLiveEdits } from "./golive.ts";
+import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -355,8 +358,11 @@ function moveOn(f: Factory, play: PlayState): PlayState {
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
     const gold = missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
-    const request = loadPrereqs(dir)?.fieldBudgetRequest;
+    const prereqs = loadPrereqs(dir);
+    const request = prereqs?.fieldBudgetRequest;
+    const signals = prereqs?.signals.map((s) => s.key) ?? [];
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
+    const todos = pendingBuildTodos(f, moved);
     const notes = [
       message,
       counts,
@@ -364,6 +370,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
+      signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
+      todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
@@ -380,10 +388,20 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     ].filter(Boolean).join("");
     const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
+    const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${audience}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");
+}
+
+/** The audience each trigger will run on, read from Clay as a person's read, beside the plan's (live-audience.ts). */
+function audienceAtGateB(f: Factory, play: PlayState): string {
+  try {
+    return gateBAudienceNote(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay }));
+  } catch (e) {
+    return ` · could not read the trigger's audience from Clay (${(e as Error).message})`;
+  }
 }
 
 function gateBMessage(f: Factory, play: PlayState): string {
@@ -397,11 +415,12 @@ function gateBMessage(f: Factory, play: PlayState): string {
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
-  const goLive = play.goLive === "done" && play.testedDraft ? ` (go-live pass applied golive.md; the tested draft was ${play.testedDraft.snapshotId})` : "";
+  const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
+  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
   return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
-const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}`;
+const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
 
 /**
  * Send the play back to Build with a fix list, or stop for a human once every build loop is spent (maxBuildLoops
@@ -419,10 +438,19 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
-  // The go-live read-back keeps its own evidence window (the runs on the tested draft), so it takes no checkpoint.
-  const checkpoint = play.goLive === "applying" ? {} : { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
+  const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
   const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
   return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
+}
+
+/**
+ * Verify or Audit stops for a person's ruling. When the only findings left are ones an earlier `gw accept --fix` left
+ * unruled (this run raised nothing new and nothing Build can fix), the run passed on everything else: what was sent to
+ * Build is confirmed fixed first, as on a clean pass.
+ */
+function stopForRuling(f: Factory, play: PlayState, open: HumanFinding[], confirm: (p: PlayState) => PlayState): PlayState {
+  const passedOtherwise = open.every((x) => x.earlier) && !fixableFindings(f, play).length;
+  return setStatus(f, passedOtherwise ? confirm(play) : play, "manual", `Needs a human: ${open.map(findingLine).join(" · ").slice(0, 400)}`);
 }
 
 /** Stage-specific consequences of a valid stage result. */
@@ -461,20 +489,17 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     applyVerification(f, play);
     const ruled = carryRulings(f, play, humanFindings(f, play));
     play = ruled.play;
-    if (ruled.open.length) return setStatus(f, play, "manual", `Needs a human: ${ruled.open.map(findingLine).join(" · ").slice(0, 400)}`);
+    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
+    const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
+    if (ruled.open.length) return stopForRuling(f, play, ruled.open, confirm);
     const fixable = fixableFindings(f, play);
     if (fixable.length) return loopToBuild(f, play, "verify", fixable);
-    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
-    play = confirmFixes(f, play, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
-  }
-  if (play.stage === "verify" && play.goLive === "applying") {
-    // Go-live read-back passed: Audit already passed on the test-mode draft, so go straight to Gate B.
-    return moveOn(f, savePlay(f, { ...play, stage: "audit", goLive: "done" }));
+    play = confirm(play);
   }
   if (play.stage === "audit") {
     const ruled = carryRulings(f, play, humanFindings(f, play));
     play = ruled.play;
-    if (ruled.open.length) return setStatus(f, play, "manual", `Needs a human: ${ruled.open.map(findingLine).join(" · ").slice(0, 400)}`);
+    if (ruled.open.length) return stopForRuling(f, play, ruled.open, (p) => confirmFixes(f, p, "audit", () => true));
     const blockers = fixableFindings(f, play);
     if (blockers.length) return loopToBuild(f, play, "audit", blockers);
     return afterAuditPassed(f, confirmFixes(f, play, "audit", () => true));
@@ -512,41 +537,52 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): PlaySt
     .map((p) => awaitSuppressionLists(f, p) ?? moveOn(f, p));
 }
 
-/** The plan's go-live edits, if it declared any (golive.md, written at Plan and approved at Gate A). */
-export const GOLIVE = GOLIVE_FILE;
-
 /**
- * Audit passed (or a person accepted its findings). If the plan declared go-live edits that haven't been
- * applied, send Build back once to apply exactly those (not counted as a build loop); otherwise Gate B.
+ * Audit passed (or a person accepted its findings): Gate B. The plan's go-live edits (golive.md) are not
+ * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
-  const golive = join(playDir(f, play), GOLIVE);
-  if (play.goLive !== "done" && existsSync(golive)) {
-    writeAtomic(
-      join(playDir(f, play), "feedback", `golive-${Date.now()}.md`),
-      `# Go-live pass\n\nApply exactly the edits in golive.md to the draft, and nothing else. Read back every node you change.\n\n${readFileSync(golive, "utf8")}\n`,
-    );
-    const snap = snapshotOf(f, play);
-    if (!snap) return setStatus(f, play, "blocked", "Cannot apply go-live edits without the tested snapshot");
-    const back = savePlay(f, { ...play, stage: "build", goLive: "applying", testedDraft: { workflowId: snap.workflowId, snapshotId: snap.snapshotId, takenAt: snap.takenAt, verifiedAt: nowIso(), draftNodes: snap.draftNodes, triggerSettings: snap.triggerSettings, workflowSettings: snap.workflowSettings } });
-    return setStatus(f, back, "ready", "Go-live pass: applying golive.md before Gate B");
-  }
   return moveOn(f, play);
 }
 
+/** What one `gw accept` recorded: finding ids by what happened to them. */
+export interface RulingOutcome {
+  play: PlayState;
+  /** Needs-a-human findings accepted as they are. */
+  accepted: string[];
+  /** Needs-a-human findings sent back to Build on the person's ruling. */
+  sent: string[];
+  /** Build-fixable failures, which go back to Build with any ruling: a ruling never waves them through. */
+  buildFixable: string[];
+  /** Needs-a-human findings a --fix left unruled (play.unruled): Verify or Audit stops on them again after Build. */
+  pending: string[];
+}
+
 /**
- * A person rules on what a Verify or Audit stage stopped on (`gw accept`), in their name. `fix` names the
- * needs-a-human findings Build must fix (ids from humanFindings, or "all"): they go back to Build with the
- * ruling, as one build loop. Every other stopped-on finding is accepted. Both lists show at Gate B. Defects
- * the stage could fix itself go back to Build either way, with the ruling beside them: a ruling never waves
- * them through. A `fix` that names nothing the stage stopped on, or finds no build loop left, is refused
- * before anything is recorded.
+ * A person rules on what a Verify or Audit stage stopped on (`gw accept`), in their name. Without `fix`, every
+ * needs-a-human finding is accepted as it is. With `fix` (ids, or "all" for every needs-a-human finding), the
+ * named findings go back to Build with the ruling, as one build loop, and every needs-a-human finding it doesn't
+ * name stays unruled: it isn't accepted, it is kept in play.unruled, Verify or Audit stops on it again after Build
+ * (even when its next run doesn't raise it), and Gate B refuses approval while it is there. A --fix can name a Build-fixable failure (a blocker at Audit, a failed
+ * assertion Verify can fix): those go back to Build with any ruling anyway, so naming one rules on nothing a
+ * person must decide. A `fix` naming an id the stage didn't raise as either, or a needs-a-human finding already
+ * ruled on for this draft, or that finds no build loop left, is refused before anything is recorded. A ruling is a
+ * person's: it is refused inside a stage session.
  */
 export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
+  return acceptFindingsRuled(f, ref, d).play;
+}
+
+/** acceptFindings, with what it recorded for each finding (for the CLI's summary line). */
+export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): RulingOutcome {
+  // Stage agents are denied gw accept (src/runner/headless.ts); this refuses it wherever the deny list doesn't reach.
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
+    throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
+  }
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
-function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
+function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): RulingOutcome {
   const play = loadPlay(f, ref);
   assertNotRetired(play, "accept findings");
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
@@ -563,12 +599,27 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     throw new FactoryError(d.fix ? "Sending findings back to Build needs a comment: your ruling, which Build follows." : "Accepting findings needs a comment: what you accept and why.");
   }
   const stopped = humanFindings(f, play);
-  const ids = d.fix === "all" ? stopped.map((x) => x.id) : (d.fix ?? []).map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const repairable = buildFixableFindings(f, play);
+  const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
+  // A needs-a-human finding whose acceptance carried onto this draft (raised again unchanged) is already ruled on.
+  const ruled = (x: HumanFinding) => (play.accepted ?? []).some((r) => r.stage === play.stage && r.finding === x.id && r.findingText === x.text && r.snapshotId === snapshotId);
+  const named = d.fix === "all" ? stopped.filter((x) => !ruled(x)).map((x) => x.id) : [...new Set((d.fix ?? []).map((x) => x.trim().toUpperCase()).filter(Boolean))];
   if (d.fix) {
-    if (!stopped.length) throw new FactoryError(`${title} stopped on no needs-a-human finding, so --fix has nothing to send back to Build`);
-    const unknown = ids.filter((id) => !stopped.some((x) => x.id === id));
-    if (!ids.length || unknown.length) {
-      throw new FactoryError(`--fix takes all or ids of the findings ${title} stopped on (${stopped.map((x) => x.id).join(", ")})${unknown.length ? `; ${unknown.join(", ")} isn't one` : ""}`);
+    if (!stopped.length && !repairable.length) throw new FactoryError(`${title} stopped on no finding, so --fix has nothing to send back to Build`);
+    if (d.fix === "all" && !named.length) {
+      throw new FactoryError(`${title} stopped on no needs-a-human finding waiting on a ruling, so --fix all has nothing to send back to Build${repairable.length ? ` (Build-fixable: ${repairable.map((x) => x.id).join(", ")}; name them to send them)` : ""}`);
+    }
+    const kinds = [
+      stopped.length ? `needs a person: ${stopped.map((x) => x.id).join(", ")}` : "",
+      repairable.length ? `Build-fixable: ${repairable.map((x) => x.id).join(", ")}` : "",
+    ].filter(Boolean).join("; ");
+    const unknown = named.filter((id) => !stopped.some((x) => x.id === id) && !repairable.some((x) => x.id === id));
+    if (!named.length || unknown.length) {
+      throw new FactoryError(`--fix takes all or ids of the findings ${title} raised (${kinds})${unknown.length ? `; ${unknown.join(", ")} isn't one` : ""}`);
+    }
+    const already = stopped.filter((x) => named.includes(x.id) && ruled(x));
+    if (already.length) {
+      throw new FactoryError(`${already.map((x) => x.id).join(", ")} ${already.length === 1 ? "is" : "are"} already ruled on for this draft: a person accepted ${already.length === 1 ? "it" : "them"} and ${title} raised ${already.length === 1 ? "it" : "them"} again unchanged. --fix sends only findings still waiting on a ruling, or Build-fixable ones.`);
     }
   }
   // Failures Build can fix go back to Build with the ruling, and a spent budget has nowhere to send them: refuse before anything is recorded.
@@ -586,32 +637,66 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   const by = d.by ?? process.env.USER ?? "human";
   requireSubstance(d.comment, d.fix ? "Your ruling" : "Accepting findings");
   const comment = d.comment.trim();
-  const fixed = stopped.filter((x) => ids.includes(x.id));
-  const accepted = stopped.filter((x) => !ids.includes(x.id));
+  // Only a finding the person named is ruled on: a --fix leaves every needs-a-human finding it doesn't name pending.
+  const fixed = stopped.filter((x) => named.includes(x.id));
+  const accepted = d.fix ? [] : stopped;
+  const pending = d.fix ? stopped.filter((x) => !named.includes(x.id) && !ruled(x)) : [];
+  const fixes = [...fixable, ...fixed.map(findingLine)];
+  // A --fix always sends something back to Build (it names at least one finding): it never moves the play on toward Gate B.
+  if (d.fix && !fixes.length) throw new FactoryError("--fix named nothing Build can be sent; nothing was recorded");
   const list = (head: string, xs: HumanFinding[]) => (xs.length ? `\n\n${head}\n${xs.map((x) => `- ${findingLine(x)}`).join("\n")}` : "");
   writeAtomic(
     join(playDir(f, play), "feedback", `accepted-${play.stage}-${Date.now()}.md`),
-    `# Ruling at ${play.stage} by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${comment}${list("Accepted as they are:", accepted)}${list("Sent back to Build to fix:", fixed)}\n`,
+    `# Ruling at ${play.stage} by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${comment}${list("Accepted as they are:", accepted)}${list("Sent back to Build to fix:", fixed)}${list("Not ruled on (still waiting for a person; not accepted):", pending)}\n`,
   );
   appendEvent(
     f,
     ref,
     "note",
-    { accepted: { stage: play.stage, by, comment, stoppedOn: play.statusMessage ?? null, accepted: accepted.map((x) => x.id), fixed: fixed.map((x) => x.id) } },
+    {
+      accepted: {
+        stage: play.stage, by, comment, stoppedOn: play.statusMessage ?? null,
+        accepted: accepted.map((x) => x.id), fixed: fixed.map((x) => x.id), buildFixable: repairable.map((x) => x.id), pending: pending.map((x) => x.id),
+      },
+    },
     play.stage,
   );
   const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
   // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
-  const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
   const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
-  const acceptedNow = stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
-  const cleared = savePlay(f, { ...play, ...withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) }) });
+  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
+  // What --fix left unruled is kept until a person rules on it; whatever was ruled on now leaves the list.
+  const same = (x: HumanFinding, u: Unruled) => u.stage === play.stage && (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText);
+  const fresh = pending.filter((x) => !x.earlier);
+  const unruled = [
+    ...(play.unruled ?? []).filter((u) => ![...accepted, ...fixed, ...fresh].some((x) => same(x, u))),
+    ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, snapshotId })),
+  ];
+  const cleared = savePlay(f, {
+    ...play,
+    ...withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) }),
+    unruled: unruled.length ? unruled : undefined,
+  });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
-  const toFix = fixed.map(findingLine);
-  const fixes = [...fixable, ...toFix];
-  if (play.stage === "verify") return fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared);
-  return fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared);
+  const outcome = (next: PlayState): RulingOutcome => ({
+    play: next, accepted: accepted.map((x) => x.id), sent: fixed.map((x) => x.id), buildFixable: repairable.map((x) => x.id), pending: pending.map((x) => x.id),
+  });
+  if (play.stage === "verify") return outcome(fixes.length ? loopToBuild(f, cleared, "verify", fixes, ruling) : moveOn(f, cleared));
+  return outcome(fixes.length ? loopToBuild(f, cleared, "audit", fixes, ruling) : afterAuditPassed(f, cleared));
+}
+
+/**
+ * A play an older Greenware left in its go-live pass (golive.md applied to the draft before Gate B). Go-live edits
+ * now wait for Publish, so Build sets the draft back to its tested values, and Verify and Audit run again on it.
+ */
+function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
+  writeAtomic(
+    join(playDir(f, play), "feedback", `golive-restore-${Date.now()}.md`),
+    "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
+  );
+  appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -625,6 +710,13 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     return moveOn(f, loadPlay(f, ref));
   }
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);
+}
+
+/** End a Build attempt that stopped on a person's to-do: the play is blocked with the to-do and what to do, once. */
+function stopBlockedBuild(f: Factory, ref: PlayRef, run: Run, key: AttemptKey, stop: { message: string; key: string | null }, sessionId?: string): PlayState {
+  const play = finishAttempt(f, ref, run, key, "blocked", [stop.message], sessionId);
+  appendEvent(f, ref, "note", { buildBlocked: { todo: stop.key } }, "build");
+  return setStatus(f, play, "blocked", stop.message);
 }
 
 /** Trailing consecutive flawed attempts of the current stage (its retry budget for this visit). */
@@ -673,13 +765,27 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   let play = loadPlay(f, ref);
   const held = holdLegacyContract(f, play);
   if (held) return held;
+  if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
   const order = pipelineFor(play.deliverable).map((p) => p.id);
   if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
-    return setStatus(f, play, "blocked", "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
+    return setStatus(f, play, "blocked", gateApprovalProblem(f, ref, "A"));
+  }
+  // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
+  // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
+  if (play.stage === "build" && play.deliverable === "workflow") {
+    let stop: string | null;
+    try {
+      stop = createApprovedSignals(f, ref);
+    } catch (e) {
+      if (!(e instanceof FactoryError)) throw e;
+      stop = `${SIGNAL_STOP}${e.message}`;
+    }
+    play = loadPlay(f, ref);
+    if (stop) return setStatus(f, play, "blocked", stop);
   }
   if (def.system) {
     run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
@@ -766,6 +872,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", message);
     }
   }
+  if (play.stage === "document" && play.deliverable === "workflow") {
+    // The operator docs describe the audience the published workflow runs on, read from Clay now, not the plan's.
+    const snap = snapshotOf(f, play);
+    const why = snap
+      ? recordDocumentAudiences(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "document", play, mode: f.config.clay }), snap.workflowId)
+      : "Document needs the published workflow's id, but snapshot.json is missing";
+    if (why) {
+      play = finishAttempt(f, ref, run, key, "blocked", [why]);
+      return setStatus(f, play, "blocked", `${why}. Check Clay is reachable, then gw retry ${refString(play)}`);
+    }
+  }
   if (play.stage === "clarify") restoreFollowUpRound(f, play);
   // Clarify's first round over an existing questions.json is a re-read of the idea: the person's answers carry over.
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
@@ -793,10 +910,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
   }
 
+  // A Build that stopped on a person's to-do is a stop for the person, not a failed validation: no retry.
+  const blockedStop = blockedBuildStop(f, play, recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso());
+  if (blockedStop && "message" in blockedStop) return stopBlockedBuild(f, ref, run, key, blockedStop, result.sessionId);
+
   let errors: string[];
   try {
     errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
     if (!errors.length) errors = answerErrors;
+    if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
     if (!errors.length && play.stage === "plan") {
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];

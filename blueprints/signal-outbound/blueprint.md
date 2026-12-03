@@ -52,7 +52,7 @@ flowchart LR
 ## Gates
 - Cooldown and suppression before contact finding.
 - QA before send.
-- Signals are proposed in the handoff, never created by Build: a person runs `gw action <client>/<play> --confirm -- signals create …` (created paused), inspects it, and separately confirms `signals resume` when ready to spend. Publishing never activates a signal.
+- Signals are never created by Build. Plan puts the exact create in `prereqs.json` `signals` (with its `external` to-do); Gate A shows it, and once the person approves, the engine creates it paused and records its `sig_…` id. A signal outside the plan is a person's `gw action <client>/<play> --confirm -- signals create …` (created paused). Either way, a person inspects it and separately confirms `signals resume` when ready to spend. Publishing never activates a signal.
 
 ## Cost levers
 - Signal billing: `JobPost`, `NewHire` and intent types charge per record checked × cadence. Narrow the watched segment before slowing the cadence. `News` charges per result.

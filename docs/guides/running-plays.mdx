@@ -132,7 +132,76 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
-If the plan needs something only a person can do (enable Find leads, create a Clay table), `gw show` lists it under what approving creates: `to do before you approve: clay.find-leads: Enable Find leads` for things due before Gate A, and `for a person, needed by launch: table.accounts: …` for the rest.
+If the plan needs something only a person can do (enable Find leads, create a signal, create a Clay table), `gw show` lists it under what approving creates. Everything due before Build is under one heading, and later to-dos are listed after it:
+
+```txt
+  Do these before you approve, or Build will stop (prereqs.json, only you can do them):
+  signal.news (Build needs it: approve with --ack-todo signal.news): Create the Audiences News
+  signal PAUSED in Clay, so Build can listen to it
+  later, for a person (needed by launch): slack.channel: Create the #ae-lookalikes Slack channel
+```
+
+Approving confirms a `gate_a` to-do (`approving confirms it`). A to-do Build needs is different: Build can't make it, so approving is refused until you name it with `--ack-todo`, and nothing is created in Clay:
+
+```txt
+$ gw approve acme/news-lookalikes-01 --gate A
+gw: Gate A: Build needs a to-do only you can do, and stops without it: signal.news: Create the Audiences News signal PAUSED in Clay, so Build can listen to it. Do it before Build runs, and approve with --ack-todo signal.news to say you've seen it; if Build runs first, it stops on it and gw retry acme/news-lookalikes-01 runs it again once done.
+next: gw approve acme/news-lookalikes-01 --gate A --ack-todo "<to-do 1, once the user has seen it>"
+```
+
+Do it in Clay, then approve with `--ack-todo signal.news`. The flag records that you've seen it, not that it's done. If Build runs before it's done, Build stops once, as `blocked`, says what's missing, and waits for you instead of failing validation:
+
+```txt
+$ gw approve acme/news-lookalikes-01 --gate A --ack-todo signal.news
+✓ Approved Gate A for acme/news-lookalikes-01 (cost ~40 credits a run)
+acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
+  · do this: Create the Audiences News signal, paused, in Clay
+  · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
+    so the trigger has nothing to listen to
+  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
+    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+next: gw todo done acme/news-lookalikes-01 signal.news --value "<its value, e.g. the sig_ id, if it has one>"
+```
+
+`build.md` says what Build checked. Do the to-do in Clay, then record it, with its value when it has one (here the new signal's id). The engine writes the value, who and when into `setup.json` and signs it again, so Build reads it:
+
+```txt
+$ gw todo done acme/news-lookalikes-01 signal.news --value sig_8f2k1
+✓ Recorded signal.news done for acme/news-lookalikes-01: sig_8f2k1
+  signed into setup.json by dana at 2026-12-03 02:00 UTC; Build reads it from there
+next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which reads it from setup.json → gw retry acme/news-lookalikes-01
+```
+
+Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+
+### A signal the plan creates for you
+
+When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:
+
+```txt
+  Approving also has the engine create this signal paused, once, before Build (prereqs.json
+  signals):
+  signal.news: News "[GREENWARE] news-lookalikes-01: funding news" watching [GREENWARE]
+  news-lookalikes-01: qualified, weekly
+  clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' --input
+  '{"entityType":"ACCOUNT","segmentIds":["audience:[GREENWARE] news-lookalikes-01: qualified"]}'
+  --schedule weekly
+  Its price is unknown until it's created: read it in Clay, then decide whether to resume it.
+  Resuming spends and is yours alone (gw action acme/news-lookalikes-01 --confirm -- signals resume
+  <its td_ id>); nothing resumes, updates or deletes it for you.
+  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.
+```
+
+No `--ack-todo` is needed for it: `gw approve acme/news-lookalikes-01 --gate A` is the approval. When Build starts, the engine (never an agent) sends that one `signals create`, without `--activate`, with `audience:<name>` replaced by the id Gate A recorded. It reads the signal back, checks Clay says `Paused`, records its `sig_` id as the to-do done in `setup.json`, and only then runs Build. After that, `gw show` says what it created and how to resume it:
+
+```txt
+signals (prereqs.json, approved at Gate A)
+  signal.news: created paused by the engine after Gate A: sig_twin2 (trigger td_twin1). Read its
+  price in Clay; resuming it spends and is yours: gw action acme/news-lookalikes-01 --confirm --
+  signals resume td_twin1
+```
+
+The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
 
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
@@ -163,6 +232,19 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; use the AE
 
 Your answers to Clarify's questions bind the play. Research carries each one into `requirements.json` (the requirement lists the question ids it resolves) and the spec cites each one under Assumptions; a requirement that resolves your answer from precedent, the workspace or CLAUDE.md fails Research. When your answer contradicts a client standard, a decision or CLAUDE.md, the requirement is blocked with the conflict named, so Gate A asks you to rule: neither your answer nor the standard wins silently. Plan can't move a blocked requirement off blocked, a `requirements.json` that can't be read counts as a ruling only you can make, and a requirement that left blocked needs a ruling of yours that names its key.
 
+Plan is bound by your answers too. `plan.md` must cite each question you answered (`Q1`) where it applies your answer, or Plan fails. When the plan doesn't follow an answer, it says so under `## Deviations from your answers` and asks for your ruling in `needs-ruling.md`, so Gate A stops for you; a plan never overrides your answer on its own. `gw show` sets each of your answers beside the spec and plan lines that cite it, and marks a deviation:
+
+```txt
+Your answers, and how spec.md and plan.md say they apply them:
+  Q1 you: US + UK, 100-500 employees
+     spec.md: Q1, hard filters: US + Canada, 50-1000 employees, B2B software (default accepted).  (doesn't repeat your answer: check it applies it)
+     plan.md deviates: Q1: you said US + UK, 100-500 employees; the plan seeds from US + Canada, because every closed-won seed is North American.  (the plan doesn't follow your answer: your ruling decides)
+```
+
+and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject`.
+
+Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
+
 ### Rejecting
 
 Reject with what to change and the play goes back to Plan by default. `--to` picks the stage the correction belongs to, and every stage from there runs again on your feedback:
@@ -192,7 +274,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
-A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, Build applies the plan's `golive.md` edits, Verify reads them back, and the play goes to Gate B.
+A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, the play goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B.
 
 ## Gate B
 
@@ -209,7 +291,57 @@ gw approve acme/lookalikes-01 --gate B
 
 On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
 
-Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+### What will go live
+
+When the plan changes something at go-live (a run mode, a batch size, a schedule window), `golive.md` lists each change as an edit, and `gw show` prints exactly what approving puts live. It reads this from `golive.md` and the engine-signed snapshot, never from the agents' notes:
+
+```txt
+Approving publishes snapshot snap_twin25 with golive.md's edits applied by Publish (draft sequences are never launched)
+Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):
+  Run mode: as tested: golive.md changes no run mode
+  Trigger audience_scheduled (trg_twin2)
+    Schedule: daily from 2026-12-07T09:00:00Z (America/New_York) · end date: 2027-01-31
+    Batch: 50 per run
+  Go-live edit: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50
+  Go-live edit: trigger audience_scheduled batchProcessing: null → {"batchSize":50}
+  Go-live edit: trigger audience_scheduled scheduleConfig: null → {"recurrenceType":"simple","value":{…,"endDate":"2027-01-31"}}
+```
+
+`Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 3 go-live edits from golive.md (see "Will go live as")`.
+
+#### The audience it will run on
+
+When the play reaches Gate B, the engine reads from Clay the saved audience each trigger will run on (after `golive.md`'s edits), with its member count, and records it in `audience-live.json`. `gw show` prints it under the trigger. A person can rename or re-cut an audience after Plan, so Greenware compares it with the audience the plan named (the cut Gate A created, or an existing audience the plan reuses) and flags any difference, as a `!` line in `gw show` and on the Gate B status line:
+
+```txt
+Will go live as (no golive.md: the tested draft, unchanged):
+  Run mode: as tested: golive.md changes no run mode
+  Trigger audience_scheduled (trg_twin2) · audience [GREENWARE] lookalikes-01: qualified (audseg_twin1)
+    Schedule: none · end date: none
+    Batch: none: every run processes the whole segment
+    Audience in Clay: "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1) · 0 records
+! audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1)
+```
+
+The trigger line names the audience as Gate A recorded it; `Audience in Clay` is what Clay holds now. The status line ends with the same `· audience changed since Plan: …`.
+
+The same check flags a trigger on an audience the plan doesn't name (`runs on audience "…" (…), which the plan doesn't name`), one Clay no longer has, and a filter that is no longer the cut Gate A saved. When the audience matches the plan, nothing is flagged. A difference doesn't stop you approving: check that the audience in Clay is the one you want to run, then approve (a changed Gate A filter is still refused at approval, as before; see [Troubleshooting](/reference/troubleshooting)).
+
+Each edit in `golive.md` is one line, with JSON values (Plan writes it; Gate A approves it):
+
+```md
+- node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50
+- trigger audience_scheduled batchProcessing: null → {"batchSize": 50}
+```
+
+Publish is an engine step, not an agent: it publishes the approved snapshot with `--no-launch-sequences`, and only if the snapshot still matches. With a `golive.md`, it first checks the draft is exactly the one you approved, applies each edit, reads each one back, and checks that nothing but those values changed; then it publishes and reads every edit back from Clay again. Any difference stops Publish (`blocked`) and names the value: before publishing, nothing goes live; after, the workflow is live as it stands and the message says so. `published.json` records each edit and the value Clay read back, and `ops.md` lists them under "Went live as". Document then writes the client deliverables in `deliverables/`: the ops runbook (`README.md`) and a brief for each reader at the client (see [Explain a play to the client](#explain-a-play-to-the-client)). Before Document's agent starts, the engine reads the published workflow's triggers and their audiences from Clay into `audience-live.json`, and the README must name each one as Clay has it now: its name, id, member count (written as `<count> records`) and filter. A README that describes the audience from the plan alone fails validation. If Clay can't be read, Document stops (`blocked`) rather than write the docs from the plan; `gw retry` once Clay answers. In the example above, the README reads:
+
+```md
+Runs on the saved audience **[GREENWARE] lookalikes-01: AE review queue** (`audseg_twin1`): 0 records as of 2026-12-02T20:01:11.425Z.
+Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1).
+```
+
+followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 
@@ -229,7 +361,7 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
 | `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment "<the error, and what to change>"`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |
-| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (`--fix` sends findings back to Build), or `gw reopen` to replan |
+| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (a plain accept accepts every needs-a-human finding; `--fix <ids>` sends those findings back to Build and leaves the rest unruled), or `gw reopen` to replan |
 | `manual` or `blocked` elsewhere | `gw logs <client>/<play> --errors`, fix the cause, then `gw retry` |
 | `blocked`: "Not logged in · Please run /login" (headless runner) | Claude Code isn't signed in for this user: run `claude`, then `/login`, as the user that runs `gw` (for cron, the cron user), then `gw retry` |
 | `manual`: "failed validation 2 times: `<file>` is missing" | The stage agent didn't write its artifact twice. Read `gw logs <client>/<play> --json` for what it did, then `gw retry`; `--from <stage>` re-runs an earlier stage on purpose |
@@ -250,10 +382,51 @@ When a finding should be fixed rather than accepted, send it back to Build with 
 
 ```bash
 gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score against 20, not 60, and skip the write when the lookup failed"
-gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3; F2's batch size is fine as it is"
+gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3"
 ```
 
-The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. A plain `gw accept` is refused too when failures Build could fix remain and no loop is left (it would only send them back to a Build that can't run, and record a ruling for nothing): `gw show` then leads with `gw retry <play> --from build`, which starts a fresh budget. A finding you accepted stays accepted when a later Verify or Audit raises it again with the same id and the same words: the ruling carries to the new snapshot, and the play isn't stopped on it twice. Reword the finding, and you are asked again. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry.
+`--fix` rules only on the findings it names. A needs-a-human finding you don't name is **not** accepted: it stays unruled, and the stage stops on it again after Build, even when its next run doesn't raise it. Gate B refuses approval while one is unruled. A plain `gw accept` (no `--fix`) is the command that accepts every needs-a-human finding, and its `✓` line names each one.
+
+`--fix` also takes the id of a Build-fixable failure (a blocker at Audit, a failed assertion Verify can fix). Those go back to Build whatever you rule, so naming one sends them without ruling on anything a person must decide. Here Audit raised a blocker (F1) next to two needs-a-human findings (F2, F3), and `gw show` offers exactly that:
+
+```
+needs a human: F2: [credits] budget counts data credits only
+needs a human: F3: [style] pick the sender name
+…
+  or: gw accept acme/lookalikes-01 --fix F1 --comment "<your ruling>" (send only the Build-fixable
+  failures (F1) back to Build: the needs-a-human findings (F2, F3) stay unruled, and Audit stops on
+  them again after Build)
+```
+
+```
+$ gw accept acme/lookalikes-01 --fix F1 --comment "Add the output schema to the Claygent prompt"
+✓ Recorded your ruling on acme/lookalikes-01: Build-fixable F1 goes back to Build
+  Not ruled on: F2, F3. They wait for your ruling: the stage stops on them again after Build.
+acme/lookalikes-01 is manual (needs you) at Audit: Needs a human
+  · F3: [style] pick the sender name (raised on an earlier draft and still unruled)
+next: gw accept acme/lookalikes-01 --comment "<their words>"
+```
+
+Build fixed F1, and Verify and Audit ran again. The second Audit raised nothing, but F2 and F3 still had no ruling, so it stopped on them. Rule on them now:
+
+```
+$ gw accept acme/lookalikes-01 --comment "Data credits only is fine here; the sender is Sam"
+✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
+acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
+  · 1 assertion unverified
+  · holdout A2 waived at Gate A
+  · --accept-unverified "<reason>" required
+  · 2 findings accepted by a person
+```
+
+An id the stage didn't raise is refused with the valid ids by kind, and nothing is recorded:
+
+```
+$ gw accept acme/lookalikes-01 --fix F9 --comment "Add the output schema"
+gw: --fix takes all or ids of the findings Audit raised (needs a person: F2, F3; Build-fixable: F1); F9 isn't one
+```
+
+Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. A plain `gw accept` is refused too when failures Build could fix remain and no loop is left (it would only send them back to a Build that can't run, and record a ruling for nothing): `gw show` then leads with `gw retry <play> --from build`, which starts a fresh budget. A finding you accepted stays accepted when a later Verify or Audit raises it again with the same id and the same words: the ruling carries to the new snapshot, and the play isn't stopped on it twice. Reword the finding, and you are asked again. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry. `gw accept` is a person's command: it is refused inside a stage session, and stage agents are denied it.
 
 ### Reopen a passed gate
 

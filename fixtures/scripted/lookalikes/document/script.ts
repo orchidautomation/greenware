@@ -18,3 +18,21 @@ if (missing.length) {
   const rows = missing.map((f) => `| \`${f.name}\` (${f.entityType}) | ${f.dataType ?? "text"} | ${f.purpose} |`).join("\n");
   writeFileSync(admin, text.replace(/\n+## Created vs updated/, `\n${rows}\n\n## Created vs updated`));
 }
+
+// The audience the workflow runs on, as the engine read it from Clay (audience-live.json): never the plan's text.
+if (existsSync("audience-live.json")) {
+  const live = JSON.parse(readFileSync("audience-live.json", "utf8")) as { checkedAt: string; audiences: Array<{ audienceId: string; name: string | null; count: number | null; filterText: string | null; mismatches: string[] }> };
+  const named = live.audiences.filter((a) => a.name !== null);
+  if (named.length) {
+    const lines = named.map((a) => [
+      `Runs on the saved audience **${a.name}** (\`${a.audienceId}\`): ${a.count ?? "an unknown number of"} records as of ${live.checkedAt}.`,
+      ...a.mismatches.map((m) => `Changed since the plan: ${m}.`),
+      "",
+      "```json",
+      a.filterText ?? "",
+      "```",
+    ].join("\n"));
+    const readme = "deliverables/README.md";
+    writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## Cost/, `\n${lines.join("\n\n")}\n\n## Cost`));
+  }
+}

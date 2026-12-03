@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
+import { engineSignalLines } from "../core/engine-signals.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
@@ -28,7 +29,7 @@ import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
-import { done, landedText, refused, stoppedLine } from "./decide.ts";
+import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
@@ -126,11 +127,13 @@ Decide
         [--allow-table source:t_ID | destination:t_ID]
         [--waive-field-budget <token>] [--waive-gold "<reason>" |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
-        [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
-        [--json]
+        [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
+        [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
+      --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
+      (prereqs.json, neededBy build); Gate A refuses until each is named
       --max-fanout <N> (workflow A): the most items one input fans out to;
       prices a fan-out graph's Verify test runs at floor × N against the credit
       ceiling
@@ -149,14 +152,18 @@ Decide
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
         [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
-      Accept the findings and continue, or --fix all (or ids like A3 or F1,F2,
-      from gw show) to send those findings back to Build with your comment as
-      the ruling (one build loop of maxBuildLoops; refused when none is left);
-      the rest are accepted. A plain accept is refused too while Build-fixable
-      failures remain and no loop is left: gw retry <play> --from build starts a
-      fresh budget. Recorded in your name and tied to the snapshot it was made
-      on; Gate B shows which were accepted, which were sent to Build, and which
-      a later passing run confirmed fixed
+      Without --fix, accepts every needs-a-human finding as it is and
+      continues. --fix sends findings back to Build with your comment as the
+      ruling (one build loop of maxBuildLoops; refused when none is left): all
+      (every needs-a-human finding), or ids from gw show, Build-fixable or
+      needs-a-human, like F1 or A3,A4. Needs-a-human findings --fix doesn't
+      name stay unruled: Verify or Audit stops on them again. Build-fixable
+      failures always go back, whatever you rule; a plain accept is refused
+      while they remain and no loop is left: gw retry <play> --from build
+      starts a fresh budget. A person's command, refused in a stage session.
+      Recorded in your name and tied to the snapshot it was made on; Gate B
+      shows which were accepted, which were sent to Build, and which a later
+      passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
         [--no-run | --detach] [--json]
       void a passed gate from a stopped play
@@ -171,6 +178,11 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
+  gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+      record a to-do of yours as done
+      (prereqs.json external, after Gate A): its value (a sig_ id, a channel
+      name), who and when go into the engine-signed setup.json, where Build
+      reads them. A person's word: refused inside a play stage. Then gw retry
   gw stop <client>/<play> --comment "why" [--force] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -479,9 +491,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
   }
+  const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
+  if (signals.length) {
+    say(`\n${bold("signals")} ${dim("(prereqs.json, approved at Gate A)")}`);
+    for (const l of signals) say(block(l, "  "));
+  }
   const stopped = stoppedOn(f, play);
   if (stopped.length) say("");
-  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}`, ""));
+  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
@@ -1134,6 +1151,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
+          ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
         });
       } catch (e) {
@@ -1157,17 +1175,18 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const { acceptFindings } = await import("../core/engine.ts");
+      const { acceptFindingsRuled } = await import("../core/engine.ts");
       const fix = p.str("fix");
       const comment = need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"');
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
+      let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        acceptFindings(f, ref, { comment, fix: fixes });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes });
       } catch (e) {
         return refused(f, io, ref, e);
       }
-      const said = fixes === undefined ? done(`Accepted the findings on ${refString(ref)}`) : done(`Recorded your ruling on ${refString(ref)}: Build fixes ${fixes === "all" ? "every finding" : fixes.map((x) => x.trim().toUpperCase()).join(", ")}`);
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1214,6 +1233,30 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       if (!io.json) io.print(stoppedLine(play));
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
+    }
+    case "todo": {
+      // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
+      if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
+      const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+      const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
+      const { recordPersonTodoDone } = await import("../core/setup.ts");
+      let rec: ReturnType<typeof recordPersonTodoDone>;
+      try {
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const play = loadPlay(f, ref);
+      const n = nextStep(f, play);
+      if (io.json) {
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
+        return 0;
+      }
+      const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
+      io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      for (const line of nextLines(f, play, n)) io.print(line);
+      return 0;
     }
     case "board": {
       // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its

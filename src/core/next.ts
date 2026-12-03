@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
@@ -16,7 +16,9 @@ import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
+import { SIGNAL_STOP } from "./engine-signals.ts";
+import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
  * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>`, and
@@ -41,6 +43,7 @@ export type NextAction =
   | "wait"
   | "attend"
   | "retry"
+  | "record_todo"
   | "answer"
   | "supply_list"
   | "rule"
@@ -215,6 +218,10 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         const tables = loadPrereqs(playDir(f, play))?.existingTables ?? [];
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
         const tableNote = tables.length ? `; the plan asks to use ${tables.map((u) => `${u} (${u.startsWith("source:") ? "reads its rows" : "a CSV they import by hand"})`).join(", ")}: ask the user about each exact use, and put only the ones they approve in --allow-table` : "";
+        // A to-do Build needs is the person's to acknowledge, one by one: placeholders, never the keys filled in for them.
+        const todos = pendingBuildTodos(f, play);
+        const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
+        const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
         const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
@@ -233,20 +240,31 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           const what = [pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
-            command: `gw approve ${ref} --gate A${tableFlags} --comment "<the user's rulings>"${waiver}`,
+            command: `gw approve ${ref} --gate A${tableFlags}${todoFlags} --comment "<the user's rulings>"${waiver}`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${fanOutNote}`,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${todoNote}${fanOutNote}`,
             review,
             alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>"`, needsHuman: true, reason: "replan with the rulings, then review the replan at Gate A" }],
           };
         }
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate A${tableFlags}${waiver}`,
+          command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${fanOutNote}`,
+          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}${fanOutNote}`,
           review,
           alternatives: [reject],
+        };
+      }
+      if (play.unruled?.length) {
+        // A gw accept --fix left these for a person, and Gate B refuses approval until they're ruled on.
+        const ids = play.unruled.map((u) => `${u.stage === "verify" ? "Verify" : "Audit"} ${u.finding}`).join(", ");
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "<why>"`,
+          needsHuman: true,
+          reason: `${ids} ${play.unruled.length === 1 ? "has" : "have"} no ruling, so Gate B can't be approved: rejecting runs Verify and Audit again, and they stop for the user's ruling`,
+          review: gateReviewFiles(f, play, "B"),
         };
       }
       if (!verifiedReport(f, play)) {
@@ -280,6 +298,14 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
             return [];
           }
         })();
+        const fixableIds = (() => {
+          try {
+            // An id that also names a needs-a-human finding (a Verify assertion left unruled) would rule on it: not offered here.
+            return buildFixableFindings(f, play).map((x) => x.id).filter((id) => !ids.includes(id));
+          } catch {
+            return [];
+          }
+        })();
         const reopen: Next = { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"`, needsHuman: true, reason: "revise the contract with their ruling" };
         if (noBuildLoopLeft(f, play) && fixable.length) {
           // Every build loop is spent and Build could still fix these: accepting them is refused, and a fresh budget is the user's call.
@@ -298,15 +324,24 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
                 action: "fix_findings",
                 command: `gw accept ${ref} --fix all --comment "<their ruling>"`,
                 needsHuman: true,
-                reason: `the user rules that findings must be fixed: Build gets them with the ruling (--fix ${ids.join(",")} names some; the rest are accepted)`,
+                reason: `the user rules that every needs-a-human finding must be fixed: Build gets them with the ruling (--fix ${ids.join(",")} names some; a needs-a-human finding it doesn't name stays unruled, and ${title} stops on it again after Build)`,
               },
+              // Only the Build-fixable failures, ruling on nothing a person must decide (#160).
+              ...(fixableIds.length
+                ? [{
+                    action: "fix_findings" as const,
+                    command: `gw accept ${ref} --fix ${fixableIds.join(",")} --comment "<their ruling>"`,
+                    needsHuman: true,
+                    reason: `send only the Build-fixable failures (${fixableIds.join(", ")}) back to Build: the needs-a-human findings (${ids.join(", ")}) stay unruled, and ${title} stops on them again after Build`,
+                  }]
+                : []),
             ]
           : [];
         return {
           action: "accept_or_reopen",
           command: `gw accept ${ref} --comment "<their words>"`,
           needsHuman: true,
-          reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call`,
+          reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call${ids.length ? `, and it accepts every needs-a-human finding (${ids.join(", ")})` : ""}${fixableIds.length ? `, while the Build-fixable ones (${fixableIds.join(", ")}) go back to Build either way` : ""}`,
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
             ...fix,
@@ -359,6 +394,48 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       }
       if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
         return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
+      }
+      if (play.status === "blocked" && play.stage === "build" && msg.startsWith(BUILD_BLOCKED)) {
+        // Build stopped on a to-do only a person can do: retrying before it's done only stops again.
+        const what = cut(msg.split(" · ").filter((x) => !x.startsWith("once it's done")).map((x) => x.replace(/\.$/, "")).join("; "), 300);
+        const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${what}. Only the user can do this: once they have, retry runs Build again`, review: existing(f, play, ["build.md", "prereqs.json"]) };
+        // A stop on a listed to-do that isn't recorded yet: the user records it (with its value, such as a sig_ id) first.
+        const todo = personTodos(f, play).find((x) => x.neededBy !== "gate_a" && msg.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`));
+        if (todo?.done) {
+          const value = loadSetup(f, play)?.external.find((x) => x.key === todo.key)?.value;
+          return { ...retry, reason: `${todo.key} is recorded done${value ? ` (${cut(value, 60)})` : ""}: retry runs Build again, which reads it from setup.json` };
+        }
+        if (todo && loadSetup(f, play)) {
+          return {
+            action: "record_todo",
+            command: `gw todo done ${ref} ${todo.key} --value "<its value, e.g. the sig_ id, if it has one>"`,
+            needsHuman: true,
+            reason: `${what}. Only the user can do this: once they have, they record it (with its value, if it has one), then gw retry ${ref} runs Build again`,
+            review: retry.review,
+            alternatives: [retry],
+          };
+        }
+        return retry;
+      }
+      // The engine couldn't confirm a signal Gate A approved as created paused: the person settles it in Clay. A retry
+      // only re-reads (a create that may have reached Clay is never sent again), so lead with recording it.
+      if (play.status === "blocked" && play.stage === "build" && msg.startsWith(SIGNAL_STOP)) {
+        const key = personTodos(f, play).find((x) => x.engine && msg.includes(` ${x.key} `))?.key ?? "<key>";
+        const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}. Retry once the user has done what it says (it never resends a create that may have reached Clay)`, review: existing(f, play, ["prereqs.json"]) };
+        return /gw todo done/.test(msg)
+          ? { action: "record_todo", command: `gw todo done ${ref} ${key} --value "<its sig_ id>"`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}`, review: retry.review, alternatives: [retry] }
+          : retry;
+      }
+      // An engine-signed file was edited by hand: the engine ignores it until the edit is undone (or the gate approved again).
+      if (play.status === "blocked" && /failed signature verification/.test(msg)) {
+        const gate = /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A";
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `${cut(msg.split(". ")[0]!, 160)}: the user undoes the edit (restores the values that were changed), then retries; a to-do is recorded with gw todo done, never by hand`,
+          alternatives: [{ action: "reopen", command: `gw reopen ${ref} --gate ${gate} --comment "<the user's ruling>"`, needsHuman: true, reason: `when the edit can't be undone: review and approve Gate ${gate} again` }],
+        };
       }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {

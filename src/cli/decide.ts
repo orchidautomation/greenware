@@ -130,3 +130,25 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
   io.print(next);
   return 1;
 }
+
+/**
+ * What one `gw accept` recorded, finding by finding: accepted, sent to Build, Build-fixable (which go back with
+ * any ruling), and the needs-a-human findings a --fix left unruled, which the stage stops on again.
+ */
+export function rulingLines(
+  name: string,
+  r: { accepted: string[]; sent: string[]; buildFixable: string[]; pending: string[] },
+  width = termWidth(),
+): string[] {
+  const parts = [
+    r.accepted.length ? `accepted ${r.accepted.join(", ")} as ${r.accepted.length === 1 ? "it is" : "they are"}` : "",
+    r.sent.length ? `Build fixes ${r.sent.join(", ")}` : "",
+    r.buildFixable.length ? `Build-fixable ${r.buildFixable.join(", ")} go${r.buildFixable.length === 1 ? "es" : ""} back to Build` : "",
+  ].filter(Boolean);
+  const head = parts.length ? `Recorded your ruling on ${name}: ${parts.join("; ")}` : `Accepted what stopped ${name}`;
+  const out = [done(head, width)];
+  if (r.pending.length) {
+    out.push(yellow(`  Not ruled on: ${r.pending.join(", ")}. ${r.pending.length === 1 ? "It waits" : "They wait"} for your ruling: the stage stops on ${r.pending.length === 1 ? "it" : "them"} again after Build.`));
+  }
+  return out;
+}

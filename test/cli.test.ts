@@ -251,7 +251,7 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
 }, 120_000);
 
-test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
+test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, the other waits unruled until accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   gw("init", "--runner", "scripted", "--clay", "twin");
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
@@ -282,17 +282,23 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(JSON.parse(gw("show", "acme/p-01", "--json").out).stoppedOn.map((x: { id: string }) => x.id)).toEqual(["F1", "F2"]);
   expect(oneLine(gw("accept", "acme/p-01", "--fix", "F3", "--comment", "fix it").err)).toContain("F3 isn't one");
 
-  const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20; data credits only is fine");
-  expect(ruled.code).toBe(0);
-  expect(ruled.out).toContain("is at Gate B"); // Build → Verify → Audit ran again on the twin
+  const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20");
+  expect(ruled.out).toContain("✓ Recorded your ruling on acme/p-01: Build fixes F1");
+  expect(ruled.out).toContain("Not ruled on: F2. It waits for your ruling");
+  expect(JSON.parse(readFileSync(join(root, "plays", "acme", "p-01", "state.json"), "utf8")).accepted).toBeUndefined();
+  // Build → Verify → Audit ran again on the twin, and Audit stops on F2: nobody ruled on it.
+  expect(ruled.out).toContain("is manual (needs you) at Audit");
+  expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [credits] budget counts data credits only (raised on an earlier draft and still unruled)");
+  const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
+  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
+  expect(accepted.out).toContain("is at Gate B");
   const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
-  // F1 was sent to Build and a later passing Audit confirmed it; F2 was accepted on the draft before the rebuild, so this snapshot doesn't carry it.
-  expect(gateB.out).toContain("1 fixed on a person's ruling, confirmed by a later passing run · 1 earlier ruling on other drafts not carried");
+  // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.
   expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
-  expect(gateB.out).not.toContain("accepted by a person: Audit F2");
+  expect(gateB.out).toContain("accepted by a person: Audit F2");
   expect(gateB.out).toContain("build loops 1");
   expect(gw("help", "accept").out).toContain("--fix all|<ids>");
-}, 90_000);
+}, 150_000);
 
 test("gw reports user errors without a stack trace", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));

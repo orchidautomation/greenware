@@ -93,8 +93,9 @@ test("Gate A's review shows a gate_a prerequisite as a to-do before approving, o
     { key: "table.accounts", what: "Create the accounts table", neededBy: "launch" },
   ] }));
   const texts = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
-  expect(texts).toContain("to do before you approve: clay.find-leads: Enable Find leads");
-  expect(texts).toContain("for a person, needed by launch: table.accounts: Create the accounts table");
+  expect(texts).toContain("Do these before you approve, or Build will stop (prereqs.json, only you can do them):");
+  expect(texts).toContain("clay.find-leads (approving confirms it): Enable Find leads");
+  expect(texts).toContain("later, for a person (needed by launch): table.accounts: Create the accounts table");
 });
 
 test("results asked into Clay tables that don't exist yet route to the run export plus a person's to-do, never a dead end", () => {

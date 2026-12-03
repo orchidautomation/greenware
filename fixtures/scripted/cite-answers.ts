@@ -30,3 +30,12 @@ export function citeAnswersInSpec(): void {
   lines.splice(end, 0, ...added, ...(next < 0 || !added.length ? [] : [""]));
   writeFileSync("spec.md", lines.join("\n"));
 }
+
+/** Plan cites each answer the person gave where it applies it (ORCHID-297); the recorded plans predate the answers. */
+export function citeAnswersInPlan(): void {
+  const plan = readFileSync("plan.md", "utf8");
+  const added = humanAnswers()
+    .filter((x) => !new RegExp(`\\b${x.id}\\b`).test(plan))
+    .map((x) => `- ${x.id}, the person's answer, applied as given: ${x.answer}`);
+  if (added.length) writeFileSync("plan.md", `${plan.trimEnd()}\n\n## Your answers\n${added.join("\n")}\n`);
+}

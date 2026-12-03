@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { loadGoLive } from "./golive.ts";
+import { liveAudienceDocErrors } from "./live-audience.ts";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards } from "./standards.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
@@ -438,6 +440,40 @@ function checkHumanAnswersCited(dir: string, errors: string[]): void {
   }
 }
 
+/** The heading under which Plan declares where it doesn't follow a person's answer (prompts/stages/plan.md). */
+export const PLAN_DEVIATIONS = "## Deviations from your answers";
+
+/**
+ * A person's Clarify answers bind Plan as they bind Spec (ORCHID-297): plan.md cites each answered question by id,
+ * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person in needs-ruling.md,
+ * so Gate A stops for their ruling. A deviation a person already ruled on (a Gate A ruling in feedback/ naming the
+ * question) needs no new ruling. Citation only: whether a cited line really applies the answer is the person's to
+ * check at Gate A, where each answer is shown beside the plan lines that cite it.
+ */
+function checkPlanAnswers(dir: string, errors: string[]): void {
+  const planPath = join(dir, "plan.md");
+  if (!existsSync(planPath) || !existsSync(join(dir, "questions.json"))) return;
+  const q = checkJson(dir, "questions.json", QuestionsFile, []);
+  if (!q) return;
+  const plan = readFileSync(planPath, "utf8");
+  const deviations = section(plan, PLAN_DEVIATIONS);
+  const rulingPath = join(dir, "needs-ruling.md");
+  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
+  const feedback = join(dir, "feedback");
+  const ruled = existsSync(feedback)
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => readFileSync(join(feedback, name), "utf8")).join("\n")
+    : "";
+  const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
+  for (const x of q.questions.filter(humanAnswered)) {
+    const said = x.answer!.trim().slice(0, 60);
+    if (!cites(plan, x.id) && !cites(asked, x.id)) {
+      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in needs-ruling.md`);
+    } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
+      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so needs-ruling.md must ask for the person's ruling on ${x.id} (they answered "${said}"): a plan never overrides a person's answer on its own`);
+    }
+  }
+}
+
 /** Acceptance criteria name the contract assertion each maps to, like (A1); every id they cite must exist. */
 function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: string[]): void {
   const spec = join(dir, "spec.md");
@@ -455,6 +491,12 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
   const unmapped = items.filter((x) => !/\bA\d+\b/.test(x));
   if (!cited.length) errors.push(`spec.md: "## Acceptance criteria" must cite the contract assertion each criterion maps to, like (A1)`);
   else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
+}
+
+/** golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it can apply. */
+function checkGoLive(dir: string, errors: string[]): void {
+  const plan = loadGoLive(dir);
+  if (plan) errors.push(...plan.errors);
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
@@ -542,6 +584,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "plan": {
       checkHeadings(dir, "plan.md", errors);
+      checkPlanAnswers(dir, errors);
       // Plan is told to edit requirements.json; a file it breaks would hide Gate A's blocked requirements. The engine
       // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
       if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
@@ -562,6 +605,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
+      checkGoLive(dir, errors);
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
@@ -638,6 +682,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       else if (!/^\s*(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b/m.test(readFileSync(mmd, "utf8").replace(/^\s*%%.*$/gm, ""))) errors.push("deliverables/workflow.mmd must be a Mermaid flowchart (start with flowchart LR or graph TD)");
       // The role briefs (ORCHID-279): sections, a flow picture, and every field the plan writes in the admin's.
       errors.push(...validateBriefs(dir));
+      // The audience the published workflow runs on, as the engine read it from Clay (ORCHID-299).
+      errors.push(...liveAudienceDocErrors(dir, readme));
       break;
     }
     default:

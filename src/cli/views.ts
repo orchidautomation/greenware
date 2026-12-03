@@ -2,6 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
+import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
@@ -309,7 +310,8 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",
-    retry: play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
+    record_todo: "once you've done it, with its value",
+    retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "once you've done the to-do" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
     resume: "resumes a stopped play",
     reword: "the idea needs rewording",
     logs: "the stage's events",

@@ -84,6 +84,18 @@ export const Ruling = z.object({
 });
 export type Ruling = z.infer<typeof Ruling>;
 
+/** A needs-a-human finding nobody has ruled on yet, kept after a `gw accept --fix` that named other findings. */
+export const Unruled = z.object({
+  /** The id it had when the stage raised it (A3, F2). */
+  finding: z.string(),
+  stage: z.enum(["verify", "audit"]),
+  /** The finding as the stage worded it: a later run that raises the same words again lists it in its own report. */
+  findingText: z.string(),
+  /** The snapshot it was raised on. */
+  snapshotId: z.string().nullable(),
+});
+export type Unruled = z.infer<typeof Unruled>;
+
 /** Plays recorded before rulings were structured stored each as one line of text. */
 const rulings = (legacy: Pick<Ruling, "state">) =>
   z.array(z.preprocess((x) => (typeof x === "string" ? { finding: null, stage: /^audit\b/i.test(x) ? "audit" : "verify", text: x, snapshotId: null, ...legacy } : x), Ruling));
@@ -112,8 +124,9 @@ export const PlayState = z.object({
   blockedAtResearch: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
   /**
-   * The go-live pass: after Audit passes, Build applies exactly the plan's golive.md edits (e.g. switching a
-   * test-mode constant to production), Verify reads them back, and the play goes to Gate B.
+   * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
+   * it now: Publish applies golive.md after Gate B (src/core/golive.ts), and a play found "applying" is sent back to
+   * Build to restore the tested values.
    */
   goLive: z.enum(["applying", "done"]).optional(),
   testedDraft: z.object({
@@ -127,6 +140,11 @@ export const PlayState = z.object({
   accepted: rulings({}).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix`: "sent to Build" until a later passing run confirms them. */
   fixed: rulings({ state: "sent" }).optional(),
+  /**
+   * Needs-a-human findings a `gw accept --fix` left unruled (it named others). Each stays here until a person rules on
+   * it: the stage it came from stops on it again even when a later run doesn't raise it, and Gate B refuses approval.
+   */
+  unruled: z.array(Unruled).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -251,8 +269,25 @@ export const BuildRecord = z.object({
   notes: z.string().optional(),
   /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
+  /** A Build that stopped on a person's to-do writes BuildBlocked instead: whatever else such a file holds, it never counts as built. */
+  blocked: z.literal(false, { error: () => "a build.json with \"blocked\": true is a stop on a person's to-do, never a built workflow" }).optional(),
 });
 export type BuildRecord = z.infer<typeof BuildRecord>;
+
+/**
+ * build.json when Build stopped because a person's to-do it needs isn't done (a signal to create, an id only a person
+ * has). The engine stops the play as blocked, names the to-do and what the person does, and never retries the agent.
+ */
+export const BuildBlocked = z.object({
+  blocked: z.literal(true),
+  /** Why Build can't go on, in a sentence a person reads in `gw show`. */
+  blockedReason: z.string().trim().min(1, "blockedReason must say why Build stopped"),
+  /** The prereqs.json `external` key of the to-do Build is waiting on. */
+  prereq: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "prereq must be a prereqs.json external key, e.g. signal.news").optional(),
+  /** What the person does: a command or a short instruction. Defaults to the to-do's own text. */
+  personAction: z.string().trim().min(1).optional(),
+});
+export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
@@ -309,6 +344,29 @@ const AudiencePrereq = z.object({
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
 });
+/** The signal types `clay signals create --type` takes (clay 1.23.0 `signals create --help`). */
+export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
+/** The cadences `signals create --schedule` takes (intent types take weekly to quarterly; Clay refuses the rest). */
+export const SIGNAL_SCHEDULES = ["daily", "weekly", "biweekly", "monthly", "quarterly"] as const;
+/** A watched audience Gate A creates, named in an engine signal's `segmentIds` before it has an id: `audience:<its prereqs.json name>`. */
+export const SIGNAL_AUDIENCE_REF = /^audience:(.+)$/;
+/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
+export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
+/**
+ * A signal the engine creates paused after Gate A approves the plan (prereqs.json `signals`): exactly the
+ * `clay signals create --type <type> --name <name> --input <input> [--schedule] [--filter]` it runs, never with
+ * --activate. It satisfies the `external` to-do with the same key; resuming it (which spends) stays a person's.
+ */
+const SignalPrereq = z.strictObject({
+  key: z.string().regex(/^[a-z][a-z0-9_.-]*$/),
+  type: z.enum(SIGNAL_TYPES),
+  // One line: Gate A prints it as the exact create the person approves.
+  name: GreenwareName.max(200).refine((n) => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(n), "the signal name must be one line of plain text"),
+  input: z.record(z.string(), z.unknown()),
+  schedule: z.enum(SIGNAL_SCHEDULES).optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
+});
+export type SignalPrereq = z.infer<typeof SignalPrereq>;
 const SegmentEntity = z.enum(["people", "companies"]);
 const SegmentGolden = z.strictObject({
   standard: z.string().min(1),
@@ -419,7 +477,9 @@ export const Prereqs = z.object({
   external: z
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy }))
     .default([]),
+  signals: z.array(SignalPrereq).default([]),
 }).superRefine((p, ctx) => {
+  for (const [i, s] of p.signals.entries()) signalPrereqIssues(p, s, i).forEach((message) => ctx.addIssue({ code: "custom", path: ["signals", i], message }));
   const fields = new Map<string, string>();
   for (const [i, f] of p.fields.entries()) {
     const k = fieldKey(f.entityType, f.name);
@@ -441,6 +501,38 @@ export const Prereqs = z.object({
   }
 });
 export type Prereqs = z.infer<typeof Prereqs>;
+
+const AUDIENCE_KEY = /^(segment|audience)Ids?$/i;
+
+/**
+ * Why an engine signal in prereqs.json can't be created as written. The engine creates a signal only on this play's
+ * own audiences, so its input names them in a top-level `segmentIds` (with `entityType`), never a table, `ALL`, or
+ * an audience id anywhere else; and it satisfies one `external` to-do a person would otherwise do after Gate A.
+ */
+function signalPrereqIssues(p: { external: Array<{ key: string; neededBy: string }>; audiences: Array<{ name: string; entityType: string }>; signals: SignalPrereq[] }, s: SignalPrereq, i: number): string[] {
+  const issues: string[] = [];
+  if (p.signals.findIndex((x) => x.key === s.key) !== i) issues.push(`two signals have key ${s.key}; each to-do is created once`);
+  const todo = p.external.find((x) => x.key === s.key);
+  if (!todo) issues.push(`key ${s.key} must be the key of the "external" to-do this signal satisfies, e.g. {"key":"${s.key}","what":"Create the signal paused","neededBy":"build"}`);
+  else if (todo.neededBy === "gate_a") issues.push(`the to-do ${s.key} is needed by gate_a, but the engine creates signals after Gate A approves: use neededBy build`);
+  const entity = s.input.entityType;
+  if (entity !== "ACCOUNT" && entity !== "CONTACT") issues.push('input.entityType must be "ACCOUNT" (companies) or "CONTACT" (people)');
+  const ids = s.input.segmentIds;
+  if (!Array.isArray(ids) || !ids.length) issues.push('input.segmentIds must list the audiences it watches: "audience:<a prereqs.json audience name>" or an existing audseg_ id the plan reuses');
+  if ("tableId" in s.input || "viewId" in s.input) issues.push("the engine creates signals on this play's audiences only, never a table: drop tableId/viewId");
+  const nested = (node: unknown, top: boolean): boolean =>
+    Array.isArray(node) ? node.some((x) => nested(x, false)) : !!node && typeof node === "object" && Object.entries(node).some(([k, v]) => (!top || k !== "segmentIds") && (AUDIENCE_KEY.test(k) || nested(v, false)));
+  if (nested(s.input, true)) issues.push("name watched audiences only in the top-level input.segmentIds");
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const ref = typeof id === "string" ? SIGNAL_AUDIENCE_REF.exec(id) : null;
+    if (ref) {
+      const a = p.audiences.find((x) => x.name === ref[1]);
+      if (!a) issues.push(`${id} names no audience in this prereqs.json`);
+      else if ((a.entityType === "companies") !== (entity === "ACCOUNT")) issues.push(`${id} holds ${a.entityType}, but input.entityType is ${String(entity)}`);
+    } else if (typeof id !== "string" || !SAVED_AUDIENCE_ID.test(id)) issues.push(`segmentIds entry ${JSON.stringify(id)} must be "audience:<name>" or an audseg_ id (never ALL: the engine watches only this play's audiences)`);
+  }
+  return issues;
+}
 
 export const ClayRecordIds = z.object({ data: z.array(z.number().int().positive()) });
 export const ClayFields = z.object({ data: z.array(z.object({ id: z.string(), name: z.string() })) });
@@ -477,7 +569,16 @@ export const SetupRecord = z.object({
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
   audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
   records: z.record(z.string(), z.number()),
-  external: z.array(z.object({ key: z.string(), what: z.string(), neededBy: z.string(), status: z.enum(["pending", "done"]), value: z.string().nullable() })),
+  external: z.array(z.object({
+    key: z.string(),
+    what: z.string(),
+    neededBy: z.string(),
+    status: z.enum(["pending", "done"]),
+    value: z.string().nullable(),
+    /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
+    doneBy: z.string().optional(),
+    doneAt: z.string().optional(),
+  })),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;
 
@@ -531,6 +632,8 @@ export const Approval = z.object({
   acceptUnverified: z.string().min(1).optional(),
   /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
   acceptFailed: z.string().min(1).optional(),
+  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Not a claim they're done. */
+  acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

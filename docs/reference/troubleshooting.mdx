@@ -84,6 +84,14 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### Plan fails: "plan.md must cite Q1, which the person answered"
+
+A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `needs-ruling.md`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
+
+### Plan fails: "plan.md lists Q1 under Deviations from your answers, so needs-ruling.md must ask for the person's ruling"
+
+The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation goes in `needs-ruling.md`, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
+
 ### Plan fails on a Clay table: "with no id yet"
 
 The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
@@ -114,7 +122,29 @@ Clay is holding a test run for approval and Verify may not approve credit spend.
 
 ### `go_live_no_spend` (exit 77)
 
-A test run, node test or seeding was tried during the go-live pass. The draft is in production mode, so the call is refused. To test again, reject Gate B to Build.
+A test run, node test or seeding was tried for a play an older Greenware left in its go-live pass (go-live edits applied before Gate B). `gw run` sends such a play back to Build, which sets the tested values back (`feedback/golive-restore-*.md`); Verify and Audit then run again. Go-live edits now apply only at Publish, after Gate B.
+
+### `go_live_edit_denied` (exit 77)
+
+Something other than Publish tried to make a go-live edit. Only the engine's Publish step applies `golive.md`, after Gate B, to the approved draft; no stage or `gw clay` command can. Approve Gate B and let the play publish.
+
+### Plan or Gate B: "golive.md … has an arrow but is not an edit"
+
+Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play planned with an older free-form `golive.md` is refused at Gate B: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`.
+
+### Build fails: "already holds the go-live value"
+
+The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to production). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
+
+### Publish is `blocked` on a go-live edit
+
+Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
+
+- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B`, then re-verify and re-approve.
+- "go-live changed more than golive.md names": something besides the edited values changed (another node, a trigger setting, the workflow's settings). Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B.
+- "Clay refused …": Clay rejected an edit (a network error, a bad path). Nothing was published; `gw retry` resumes, skipping edits already applied.
+- "go-live read-back failed": Clay answered an edit but the value read back differs. Nothing was published; inspect the draft in Clay, then reopen Gate B.
+- "is published at snapshot …, but the go-live read-back differs": the publish happened and the live workflow doesn't hold a go-live value. It is live as it stands: fix it or unpublish it in Clay, then `gw retry` reads it back again.
 
 ### `stage_permission_denied` (exit 77)
 
@@ -212,12 +242,32 @@ The error names what Clay already holds (for example `field companies:[GREENWARE
 
 It stopped on something only a person can resolve. Read `verification.md` or `audit.md`, then:
 
-- `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build, and with no build loop left a plain accept is refused: use the retry below);
-- `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling; the rest are accepted. It counts against `maxBuildLoops` and is refused when none is left;
+- `gw accept <play> --comment "<your ruling>"` to accept every needs-a-human finding and continue (fixable failures still go back to Build, and with no build loop left a plain accept is refused: use the retry below);
+- `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling. A needs-a-human finding `--fix` doesn't name is not accepted: it waits for your ruling, and the stage stops on it again after Build. To send only the Build-fixable failures (a blocker at Audit) without ruling on the rest, name them: `--fix F1`. It counts against `maxBuildLoops` and is refused when none is left;
 - `gw reopen <play> --gate A --comment "<ruling>"` when the plan or contract itself was wrong (it replans and stops at Gate A for your review);
 - `gw retry <play> --from build` to rebuild with a fresh loop budget and without a ruling.
 
 A plain `gw retry` is refused while a needs-a-human finding has no ruling: it would re-run the stage and drop the stop. Add `--from verify` (or `build`) to re-run on purpose.
+
+### `--fix takes all or ids of the findings Audit raised (needs a person: F2, F3; Build-fixable: F1); F9 isn't one`
+
+`gw accept --fix` named an id the stage didn't raise as a needs-a-human or Build-fixable finding: a typo, an id from an earlier run, or a suggestion (suggestions never go to Build). Nothing was recorded. Run `gw show <client>/<play>` for the current ids and try again with one of the ids the error lists.
+
+### `F2 is already ruled on for this draft`
+
+You accepted that finding on an earlier draft, and the stage raised it again with the same words, so the acceptance carried onto this draft. `--fix` sends only findings still waiting on a ruling, or Build-fixable ones. Nothing was recorded. To change a carried ruling, reopen the contract: `gw reopen <client>/<play> --gate A --comment "<your ruling>"`.
+
+### "A ruling on what Verify or Audit stopped on must be made by a person outside a stage session"
+
+`gw accept` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in its environment. The engine sets those for stage agents, and a ruling is never an agent's to make. Nothing was recorded. If you are a person and one of them lingers in your shell from an earlier session, unset it (`unset GW_STAGE GW_PLAY GW_STAGE_PROOF`) and run the command again.
+
+### A play stops again at Audit on a finding it no longer raises: "(raised on an earlier draft and still unruled)"
+
+An earlier `gw accept --fix` named other findings and left this one unruled. It waits for a person even when the stage's next run doesn't raise it. Rule on it the usual way: `gw accept <client>/<play> --comment "<your ruling>"` to accept it, or `--fix <id>` to send it to Build.
+
+### "Gate B: Audit F3: … has no ruling"
+
+Approval is refused while a needs-a-human finding that a `gw accept --fix` left is still unruled. Nothing was approved. Reject so Verify and Audit run again and stop for your ruling: `gw reject <client>/<play> --gate B --to verify --comment "<why>"`. For a function or other native play, leave out `--to verify`.
 
 ### A play stopped with "N build loops without passing verify"
 
@@ -251,6 +301,85 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
 
+### "Gate A: Build needs a to-do only you can do"
+
+```txt
+gw: Gate A: Build needs a to-do only you can do, and stops without it: signal.news: Create the Audiences News signal PAUSED in Clay, so Build can listen to it. Do it before Build runs, and approve with --ack-todo signal.news to say you've seen it; if Build runs first, it stops on it and gw retry acme/news-lookalikes-01 runs it again once done.
+```
+
+The plan lists a to-do in `prereqs.json` (`external`, `neededBy: build`) that only a person can do, such as creating a signal or a sequencer campaign. Nothing was approved or created. Do it, then approve with `--ack-todo <key>` for each to-do the error names. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
+
+### A play is `blocked` at Build: "Build stopped on your to-do"
+
+```txt
+acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
+  · do this: Create the Audiences News signal, paused, in Clay
+  · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
+    so the trigger has nothing to listen to
+  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
+    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+```
+
+Build found that something only a person can do isn't done, so it built nothing and wrote a blocked `build.json` (`"blocked": true` with `blockedReason`). That's a stop, not a failed validation: the agent ran once and won't run again on its own. Read `build.md`, do the to-do in Clay, record it with `gw todo done <client>/<play> <key> --value "<value>"` (the value Build needs, such as the new signal's `sig_` id; leave `--value` out when there is none), then run `gw retry <client>/<play>`. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy (see the next entry). A blocked `build.json` never counts as a built workflow, whatever else it holds.
+
+If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
+
+### A play is `blocked` at Build: "Signal not created paused"
+
+The plan's `prereqs.json` `signals` lists a signal Gate A approved, and the engine couldn't confirm it created it paused, so Build's agent didn't run. The message says which case it is and what to do:
+
+```txt
+Signal not created paused: Clay created signal.news as td_live but didn't confirm it is paused (runStatus Active). Pause it now: gw action acme/news-lookalikes-01 --confirm -- signals pause td_live. Then record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01. Build won't run until it is recorded
+Signal not created paused: signal.news (td_live) reads back as Active, not Paused. Pause it now: gw action acme/news-lookalikes-01 --confirm -- signals pause td_live; gw retry acme/news-lookalikes-01 reads it again
+Signal not created paused: Clay is holding the create of signal.news for approval (aar_1): approve it in Clay (that is the one Clay prompt Gate A warned of), then record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01
+Signal not created paused: the create of signal.news failed without a clear answer (`clay signals create` was still running and was stopped; it may have finished in Clay) and may have reached Clay, so it isn't sent again. Check gw clay signals list: if "[GREENWARE] news-lookalikes-01: funding news" is there and Paused, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01
+```
+
+- **Active or not confirmed paused:** a live signal can spend. Pause it first with the `gw action … signals pause` command shown (it's this play's, so no `--acknowledge-unowned`), then do what the message says.
+- **Held for approval (`aar_…`):** approving it in Clay performs the create, paused. Then find the new signal with `gw clay signals list` and record its `sig_` id (the `signal.id`, not the `td_` trigger id) with `gw todo done`.
+- **No clear answer:** the create is never sent twice, even on `gw retry`. Look for the signal by name with `gw clay signals list`. If it's there, record it; if it isn't, create it yourself with `gw action <client>/<play> --confirm -- signals create …` (paused) and record that one.
+- **`… with a different config`:** an earlier approval of this play already created the signal, and the plan's config has changed since. The engine creates one signal per play and to-do. Keep the old one and record it, or delete it with `gw action` and create the approved one yourself, then record it.
+- **`the create was refused (…)`:** Clay or the guard refused it and nothing was created. Fix what it names (often the client's login or workspace), then `gw retry`. A refusal that names the approval or the arguments means the plan changed after Gate A: reject Gate A to replan.
+
+Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
+
+### "setup.json failed signature verification (edited by hand?)"
+
+```txt
+acme/news-lookalikes-01 is blocked at Build: setup.json failed signature verification (edited by hand?), so the
+engine ignores it and Gate A no longer counts. Undo the edit (restore the values that were changed; the signature
+covers the content, not the file's date), then gw retry acme/news-lookalikes-01. To record a person's to-do, use
+gw todo done acme/news-lookalikes-01 <key> --value "<value>", never a hand edit.
+```
+
+Someone (often an assistant following old instructions) edited `setup.json`, which the engine signs. The engine ignores a file whose signature fails, so the Gate A approval that depends on it no longer counts, and nothing after Gate A runs. Your spec, contract and plan didn't change. Put back exactly what was changed (`git diff` shows it if the factory is in git; the signature covers the content, so restoring the values is enough), then `gw retry`. If the edit was recording a to-do, record it with `gw todo done` once the file is back. If you can't undo it, `gw reopen <client>/<play> --gate A --comment "..."` and approve Gate A again, which rewrites `setup.json`. `gw todo done` refuses to record into a file in this state, so it never signs a hand edit.
+
+The same words name any engine-signed file: `approvals/A.json failed signature verification (edited by hand?)` or `approvals/B.json …` (a gate decision; undo the edit, or reopen that gate and decide again), and `snapshot.json …` at Publish (undo it, or reopen Gate B so Build records it again).
+
+### "gw todo done" refusals
+
+```txt
+gw: acme/news-lookalikes-01 has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve acme/news-lookalikes-01 --gate A with --ack-todo signal.news), then record the to-do.
+gw: acme/news-lookalikes-01 has no to-do signal.nwes. Its to-dos: signal.news, slack.channel.
+gw: clay.find-leads is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.
+gw: --value must be one line of plain text (an id, a name or a URL).
+gw: gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.
+gw: acme/news-lookalikes-01 has a live run (pid 4242 on mac.local is running it); record the to-do once it stops: gw wait acme/news-lookalikes-01.
+```
+
+Nothing was recorded. Approve Gate A first, check the key against the list (`gw show` lists a play's to-dos), shorten `--value` to the id or name (at most 500 characters), or wait for the run to stop. The stage refusal means `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is set in your shell (left over from a stage session): unset them and run it again. A stage agent can never record a person's to-do.
+
+### "… is written only by the Greenware engine" (Claude Code)
+
+```txt
+plays/acme/news-lookalikes-01/setup.json is written only by the Greenware engine, which signs it: a hand edit
+makes the engine ignore it, and that voids the play's Gate A approval. To record a person's to-do as done (and
+its value, such as a sig_ id), the person runs: gw todo done acme/news-lookalikes-01 <key> --value "<value>".
+Then gw retry acme/news-lookalikes-01.
+```
+
+The `greenware` Claude Code plugin denied a write to an engine file (see [the Claude Code guide](/guides/claude-code#engine-files-are-off-limits)). Nothing was changed. Use the command it names. Reading the file, copying it elsewhere and running `gw` are still allowed.
+
 ### "Gate A needs gold data"
 
 ```txt
@@ -262,6 +391,20 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 ### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
 
 A holdout you waived at Gate A stays unverified, so Gate B won't publish on a bare approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+
+### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
+
+When the play reached Gate B, the engine read from Clay the saved audience each trigger will run on and found it differs from the one the plan named: it was renamed (`"<old name>" → "<new name>"`), its filter is no longer the cut Gate A saved, it no longer exists, or the trigger runs on an audience the plan doesn't name (`runs on audience "…" (…), which the plan doesn't name`). It doesn't block approval. Open the audience in Clay (`gw clay --client <client> audiences get <audience id>`): if it is the one you want to run, approve; if not, put it back in Clay, or reject to Build (`--to build`) to point the trigger at the right one, or to Plan (`--to plan`) for a new cut. A changed Gate A filter is still refused at approval, with the command that restores it.
+
+Gate B says "could not read the trigger's audience from Clay" when the read failed, so it couldn't compare. Read it yourself with the command above before you approve; nothing else about the approval changes.
+
+### Document is `blocked`: "Document needs the live trigger and its audience"
+
+Before Document writes the operator docs, the engine reads the published workflow's triggers and their audiences from Clay, so the docs describe what runs rather than what the plan said. The read failed (Clay unreachable, or a read refused). Nothing was written. Once Clay answers, `gw retry <client>/<play>`.
+
+### Document fails: "README.md must describe the audience the workflow runs on"
+
+The README doesn't name the live audience the engine read into `audience-live.json`. It must contain each audience's name, id, member count written as `<count> records`, and its `filterText` as is (spacing may differ). Document retries once with the error; if it lands in `manual`, the usual cause is a README written from `plan.md` after the audience was renamed or re-cut in Clay. Retry with `gw retry <client>/<play>`.
 
 ### Gate A warns the plan is "above this factory's hard ceiling"
 

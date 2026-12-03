@@ -74,11 +74,12 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
   answer: { boolean: ["defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
-  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified", "accept-failed"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified", "accept-failed"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to", "rows"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
+  "todo done": { value: ["value"], boolean: ["json"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
@@ -110,7 +111,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {

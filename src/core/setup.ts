@@ -8,7 +8,8 @@ import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { inspectRun, withPlayLease } from "./lease.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -24,12 +25,149 @@ export function loadPrereqs(dir: string): Prereqs | null {
   return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
 }
 
+/**
+ * A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done.
+ * `engine`: a signal in prereqs.json `signals` satisfies it, which the engine creates paused before Build.
+ */
+export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number] };
+
+/**
+ * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
+ * for the same key and wording (an earlier Gate A approval confirmed a gate_a one; `gw todo done` records the
+ * rest); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine.
+ */
+export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
+  const prereqs = loadPrereqs(playDir(f, ref));
+  if (!prereqs) return [];
+  const setup = loadSetup(f, ref);
+  return prereqs.external.map((x) => {
+    const engine = prereqs.signals.find((s) => s.key === x.key);
+    return { ...x, done: !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}) };
+  });
+}
+
+/**
+ * The to-dos Build needs that aren't done: approving Gate A is refused until the person names each in --ack-todo.
+ * A signal the engine creates is not among them: approving Gate A is what authorizes it.
+ */
+export function pendingBuildTodos(f: Factory, ref: PlayRef): PersonTodo[] {
+  return personTodos(f, ref).filter((x) => x.neededBy === "build" && !x.done && !x.engine);
+}
+
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) return null;
   const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
   return verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+}
+
+/**
+ * Why a play's setup.json, which exists, isn't one the engine will read: it fails its signature (edited by hand,
+ * or another factory's secret signed it) or isn't a setup record. Null when there is none or it verifies.
+ */
+export function setupProblem(f: Factory, ref: PlayRef): string | null {
+  const p = join(playDir(f, ref), "setup.json");
+  return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
+}
+
+/** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
+function setupTextProblem(f: Factory, text: string): string | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return `setup.json isn't valid JSON (edited by hand?)`;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
+  if (!verifyRecord(f.root, raw as Record<string, unknown>)) return signatureFailure("setup.json");
+  return SetupRecord.safeParse(raw).success ? null : `setup.json is signed but isn't a setup record this version of gw reads`;
+}
+
+/** The words for an engine-signed file whose signature fails: what happened, and the likely cause. */
+export function signatureFailure(file: string): string {
+  return `${file} failed signature verification (edited by hand?)`;
+}
+
+/** The longest value `gw todo done --value` takes: an id or a short name, never a document. */
+export const TODO_VALUE_MAX = 500;
+
+export interface TodoDone {
+  key: string;
+  value: string | null;
+  by: string;
+  at: string;
+  /** The value recorded before, when the to-do was already done (a re-record replaces it). */
+  previous?: string | null;
+}
+
+/**
+ * Record a person's to-do as done in the engine-signed setup.json: its value (a `sig_…` id, a channel name, or none),
+ * who and when; the file is re-signed so Build and the gates read it. The engine's writer: it trusts its caller to be
+ * the engine or a person (`recordPersonTodoDone` is the person's path). Refuses a play Gate A hasn't set up, a
+ * setup.json whose signature fails (a forged file is never re-signed), a key the record doesn't list, and a gate_a
+ * to-do (approving Gate A is what confirms those).
+ */
+export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by: string }): TodoDone {
+  const where = refString(ref);
+  const p = join(playDir(f, ref), "setup.json");
+  if (!existsSync(p)) {
+    const listed = loadPrereqs(playDir(f, ref))?.external ?? [];
+    const todo = listed.find((x) => x.key === key);
+    if (!todo) throw new FactoryError(`${where} has no to-do ${key}. ${listed.length ? `Its to-dos: ${listed.map((x) => x.key).join(", ")}.` : "Its plan lists none."}`);
+    const ack = todo.neededBy === "build" ? ` with --ack-todo ${key}` : "";
+    throw new FactoryError(`${where} has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve ${where} --gate A${ack}), then record the to-do.`);
+  }
+  const text = readFileSync(p, "utf8");
+  const problem = setupTextProblem(f, text);
+  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${SETUP_REPAIR(where)}`);
+  const raw = JSON.parse(text) as Record<string, unknown> & { external: Array<Record<string, unknown>> };
+  const setup = SetupRecord.parse(raw);
+  const entry = setup.external.find((x) => x.key === key);
+  if (!entry) {
+    const keys = setup.external.filter((x) => x.neededBy !== "gate_a").map((x) => x.key);
+    throw new FactoryError(`${where} has no to-do ${key}. ${keys.length ? `Its to-dos: ${keys.join(", ")}.` : "It lists no to-dos a person records after Gate A."}`);
+  }
+  if (entry.neededBy === "gate_a") throw new FactoryError(`${key} is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.`);
+  const value = opts.value == null ? null : opts.value.trim();
+  if (value !== null) {
+    if (!value) throw new FactoryError("--value is empty; leave it out when the to-do has no value.");
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value)) throw new FactoryError("--value must be one line of plain text (an id, a name or a URL).");
+    if (value.length > TODO_VALUE_MAX) throw new FactoryError(`--value is ${value.length} characters; it takes at most ${TODO_VALUE_MAX} (an id, a name or a URL).`);
+  }
+  const by = opts.by.trim() || "human";
+  const at = nowIso();
+  const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
+  // Under the play's lease (re-entrant for an engine caller that holds it), so no run starts and rewrites setup.json
+  // between the read above and this write. Every other field stays exactly as the engine signed it.
+  withPlayLease(f, ref, () => {
+    const current = readFileSync(p, "utf8");
+    if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
+    const external = raw.external.map((x) => (x.key === key ? { ...x, status: "done", value, doneBy: by, doneAt: at } : x));
+    writeJson(p, signRecord(f.root, { ...raw, external }));
+    appendEvent(f, ref, "note", { todoDone: done });
+  });
+  return done;
+}
+
+/** How to recover a setup.json whose signature fails. */
+export const SETUP_REPAIR = (where: string) =>
+  `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
+
+/**
+ * `gw todo done`: a person at the terminal records their to-do done. Refused inside a play stage (an agent never
+ * marks a person's to-do done), on a retired play, and while the play's run is live (Build reads and rewrites
+ * setup.json).
+ */
+export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by?: string }): TodoDone {
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
+    throw new FactoryError("gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.");
+  }
+  const play = loadPlay(f, ref);
+  assertNotRetired(play, "record a to-do");
+  const run = inspectRun(f, play);
+  if (run.state === "live") throw new FactoryError(`${refString(ref)} has a live run (${run.reason}); record the to-do once it stops: gw wait ${refString(ref)}.`);
+  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human" });
 }
 
 const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }> = {
