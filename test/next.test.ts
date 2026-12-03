@@ -151,6 +151,17 @@ test("Audit stopped with Build-fixable and needs-a-human findings: one alternati
   expect(only.reason).toContain("the needs-a-human findings (F2, F3) stay unruled");
 });
 
+test("an id that names both an unruled needs-a-human finding and a Build-fixable one is never offered as the fix that rules on nothing", () => {
+  const v = play("verify", "manual", "Needs a human: A3", { unruled: [{ finding: "A3", stage: "verify", findingText: "Decide about held rows", snapshotId: null }] });
+  writeFileSync(
+    join(playDir(t!.f, v), "verification.json"),
+    JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A3", status: "failed", evidence: "dropped", fix: "Hold them" }, { id: "A4", status: "failed", evidence: "x", fix: "Fix A4" }] }),
+  );
+  const n = nextStep(t!.f, loadPlay(t!.f, v));
+  const only = n.alternatives!.filter((x) => x.reason.includes("send only the Build-fixable"));
+  expect(only.map((x) => x.command)).toEqual([`gw accept acme/${v.id} --fix A4 --comment "<their ruling>"`]);
+});
+
 test("Gate B with a finding a --fix left unruled: next rejects to Verify for the ruling, never approves", () => {
   const b = play("gate_b", "gate", "Gate B", { unruled: [{ finding: "F2", stage: "audit", findingText: "[credits] budget counts data credits only", snapshotId: null }] });
   const n = nextStep(t!.f, b);

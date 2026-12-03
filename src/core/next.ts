@@ -300,7 +300,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
         })();
         const fixableIds = (() => {
           try {
-            return buildFixableFindings(f, play).map((x) => x.id);
+            // An id that also names a needs-a-human finding (a Verify assertion left unruled) would rule on it: not offered here.
+            return buildFixableFindings(f, play).map((x) => x.id).filter((id) => !ids.includes(id));
           } catch {
             return [];
           }

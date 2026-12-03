@@ -370,7 +370,7 @@ describe("the full factory on the Clay twin", () => {
     const feedback = join(playDir(t.f, ref), "feedback");
     const recorded = () => (existsSync(feedback) ? readdirSync(feedback).filter((x) => x.startsWith("accepted-")) : []);
 
-    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F2", "F9"] })).toThrow("--fix takes all or ids of the findings Audit stopped on (F2, F3, F4); F9 isn't one");
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F2", "F9"] })).toThrow("--fix takes all or ids of the findings Audit raised (needs a person: F2, F3, F4); F9 isn't one");
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F1"] })).toThrow(/F1 isn't one/); // a suggestion was never stopped on
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: [] })).toThrow(/--fix takes all or ids/);
 

@@ -228,7 +228,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
       // The Build-fixable failures alone, with no ruling on the findings above (#160).
       const fixable = (() => {
         try {
-          return buildFixableFindings(f, play).map((x) => x.id);
+          // An id that also names a needs-a-human finding would rule on it: only the purely Build-fixable ones.
+          return buildFixableFindings(f, play).map((x) => x.id).filter((id) => !stopped.some((x) => x.id === id));
         } catch {
           return [];
         }
