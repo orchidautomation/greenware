@@ -9,12 +9,13 @@ import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import { activitySentence } from "../herdr/watch.ts";
 import type { DetailLine } from "./model.ts";
+import { localStamp, zoneName } from "./time.ts";
 
 /**
  * The board's Now panel (ORCHID-283): what the selected play's state needs, from the engine's own records,
@@ -23,11 +24,6 @@ import type { DetailLine } from "./model.ts";
  */
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function hhmm(ts: string): string {
-  const d = new Date(ts);
-  return Number.isNaN(d.getTime()) ? ts.slice(11, 16) : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
 
 function ago(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60000));
@@ -68,12 +64,18 @@ function contractChecklist(f: Factory, play: PlayState): DetailLine[] {
   }
 }
 
-function recentActivity(f: Factory, play: PlayState, n = 3): DetailLine[] {
+/** When the last `gw check` ran, on the board's clock: `14:20 EST`, or `Sun Nov 29 14:20 EST` on an earlier day. */
+function checkedAt(ts: string, now: number): string {
+  return `${localStamp(ts, now)} ${zoneName(ts)}`;
+}
+
+/** The last few things the play did, in the Log tab's clock: local time, the zone named, a date on an earlier day. */
+function recentActivity(f: Factory, play: PlayState, now: number, n = 3): DetailLine[] {
   const lines = readEvents(f, play).flatMap((e) => {
     const said = activitySentence(e);
-    return said ? [{ text: `${hhmm(e.ts)} ${said}`, tone: "dim" as const }] : [];
+    return said ? [{ text: `${localStamp(e.ts, now)} ${said}`, tone: "dim" as const }] : [];
   });
-  return lines.length ? [{ text: "Recent activity", tone: "heading" }, ...lines.slice(-n)] : [];
+  return lines.length ? [{ text: `Recent activity (${zoneName(now)})`, tone: "heading" }, ...lines.slice(-n)] : [];
 }
 
 function working(f: Factory, play: PlayState, now: number): DetailLine[] {
@@ -89,13 +91,18 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
     lines.push({ text: "" }, ...contractChecklist(f, play));
     lines.push({ text: `Credits spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay}`, tone: "dim" });
   }
-  const activity = recentActivity(f, play);
+  const activity = recentActivity(f, play, now);
   if (activity.length) lines.push({ text: "" }, ...activity);
   if (play.attention) lines.push({ text: "" }, ...nextLines(f, play));
   return lines;
 }
 
-function questions(f: Factory, play: PlayState): DetailLine[] {
+/**
+ * Clarify waiting. On its own, Now lists each open question with its default. Beside the inbox (ORCHID-302),
+ * where those questions already fill the left pane, it counts them in one line and shows what the inbox
+ * doesn't: the assumed answers, how to change one, and the commands.
+ */
+function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLine[] {
   const ref = refString(play);
   if (play.stage === "plan") {
     return [
@@ -107,8 +114,35 @@ function questions(f: Factory, play: PlayState): DetailLine[] {
   const q = loadQuestions(f, play);
   const open = openQuestions(q);
   const answered = personAnswers(q).length;
-  const assumed = assumedAnswers(q).length;
+  const assumedList = assumedAnswers(q);
+  const assumed = assumedList.length;
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
+  const commands: DetailLine[] = [
+    // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
+    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
+    { text: `or one at a time: gw questions ${ref}`, tone: "id" },
+  ];
+  if (besideInbox) {
+    const change = changeAssumed(play);
+    return [
+      { text: `? ${open.length} question${open.length === 1 ? "" : "s"} waiting, answer at left.`, tone: "warn" },
+      ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
+      { text: "" },
+      ...(assumed
+        ? [
+            { text: "Assumed answers (you typed none of these)", tone: "heading" as const },
+            ...assumedList.flatMap((x, i): DetailLine[] => [
+              ...(i ? [{ text: "" }] : []),
+              { text: x.question, bullet: x.id },
+              { text: `assumed: ${x.answer ?? "none"} (${x.answeredBy === "agent" ? "agent" : "default"})`, tone: "dim", indent: 3 },
+            ]),
+            ...(change ? [{ text: "" }, { text: `change one: ${change}`, tone: "dim" as const }] : []),
+          ]
+        : [{ text: "No assumed answers yet.", tone: "dim" as const }]),
+      { text: "" },
+      ...commands,
+    ];
+  }
   return [
     { text: `? ${plural(open.length, "question")} only you can answer.`, tone: "warn" },
     ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
@@ -122,9 +156,7 @@ function questions(f: Factory, play: PlayState): DetailLine[] {
     ]),
     { text: "" },
     { text: "Press 2 for the inbox: ⏎ answers, d accepts the default.", tone: "dim" },
-    // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
-    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
-    { text: `or one at a time: gw questions ${ref}`, tone: "id" },
+    ...commands,
   ];
 }
 
@@ -155,7 +187,7 @@ function stopped(f: Factory, play: PlayState): DetailLine[] {
   ];
 }
 
-function published(f: Factory, play: PlayState): DetailLine[] {
+function published(f: Factory, play: PlayState, now: number): DetailLine[] {
   const ref = refString(play);
   const dir = playDir(f, play);
   const lines: DetailLine[] = [{ text: "✓ Done.", tone: "good" }];
@@ -179,29 +211,53 @@ function published(f: Factory, play: PlayState): DetailLine[] {
     const problem = checkProblems(f, play.client).find((x) => x.play === ref);
     const checked = loadCheck(f, play.client)?.plays.some((x) => x.play === ref);
     if (problem) lines.push({ text: `The last check couldn't read it: ${headline(problem.error, 100)}`, tone: "bad" }, { text: `next: gw check ${play.client}`, tone: "id" });
-    else if (checked) lines.push({ text: `Last check: nothing wrong (${hhmm(lastChecked(f, play.client) ?? "")})`, tone: "good" });
+    else if (checked) lines.push({ text: `Last check: nothing wrong (${checkedAt(lastChecked(f, play.client) ?? "", now)})`, tone: "good" });
     else lines.push({ text: "Not checked since it was published.", tone: "dim" }, { text: `next: gw check ${play.client}`, tone: "id" });
   } else lines.push({ text: "Nothing needs you.", tone: "dim" });
   return lines;
 }
 
+export interface NowOptions {
+  /** Now sits beside the board's inbox, which already lists the play's open questions. */
+  besideInbox?: boolean;
+  /** The refs of the board's running plays, named when the selected play is stopped. */
+  running?: string[];
+}
+
+/**
+ * What a stopped play says at the top of the detail pane (ORCHID-303): who stopped it and why, from the note
+ * `gw stop` records (its status message when there is none), and the running play, so a stopped play under the
+ * cursor doesn't make a busy board look idle. Nothing for any other status.
+ */
+export function stoppedBanner(f: Factory, play: PlayState, running: string[] = []): DetailLine[] {
+  if (play.status !== "stopped") return [];
+  const note = [...readEvents(f, play)].reverse().find((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped);
+  const stop = note ? ((note.data as { stopped: { by?: string; comment?: string } }).stopped) : null;
+  const who = stop?.by && stop.comment ? `Stopped by ${stop.by}: ${stop.comment}` : (play.statusMessage ?? "Stopped by a person").split("\n")[0]!.trim();
+  const others = running.filter((r) => r !== refString(play));
+  return [
+    { text: `■ ${who.replace(/\.$/, "")}. Nothing runs until it's resumed.`, tone: "bad" },
+    ...(others.length ? [{ text: `◐ Running now: ${others.join(", ")} (listed above)`, tone: "work" as const }] : []),
+  ];
+}
+
 /** The Now panel for one play. */
-export function nowLines(f: Factory, play: PlayState, now = Date.now()): DetailLine[] {
+export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: NowOptions = {}): DetailLine[] {
   switch (play.status) {
     case "running":
     case "ready":
       return working(f, play, now);
     case "waiting_human":
-      return questions(f, play);
+      return questions(f, play, Boolean(opts.besideInbox));
     case "gate":
       return gate(f, play);
     case "manual":
     case "blocked":
       return stopped(f, play);
     case "done":
-      return published(f, play);
+      return published(f, play, now);
     case "stopped":
-      return [{ text: "■ Stopped by a person. Nothing runs until it's resumed.", tone: "dim" }, { text: "" }, ...nextLines(f, play)];
+      return [...stoppedBanner(f, play, opts.running), { text: "" }, ...nextLines(f, play)];
     case "retired":
       return [{ text: "✕ Retired: off the active board, its files kept.", tone: "dim" }];
   }
@@ -231,7 +287,7 @@ export function clientLines(f: Factory, client: string): DetailLine[] {
     const when = lastChecked(f, client);
     const unchecked = uncheckedPlays(f, client);
     const problems = checkProblems(f, client);
-    lines.push({ text: `${plural(live, "workflow")} · last checked ${when ? `${when.slice(0, 16).replace("T", " ")}` : "never"}`, tone: when ? "dim" : "warn" });
+    lines.push({ text: `${plural(live, "workflow")} · last checked ${when ? checkedAt(when, Date.now()) : "never"}`, tone: when ? "dim" : "warn" });
     for (const p of problems) lines.push({ text: `couldn't read ${p.play}: ${headline(p.error, 80)}`, tone: "bad" });
     if (unchecked.length || !when) lines.push({ text: `next: gw check ${client}`, tone: "id" });
   }
