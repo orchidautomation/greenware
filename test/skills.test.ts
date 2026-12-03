@@ -58,7 +58,9 @@ function refusal(ref: string): string | null {
   if (SUBCOMMANDS.includes(cmd) && (rest.length === 0 || rest[0] === "*")) return null; // the group itself: `gw client`, `gw client *`
   if (!SPECS[cmd] && !SUBCOMMANDS.includes(cmd)) return `no such command gw ${cmd}`;
   try {
-    parseCommand(cmd, rest, (sub) => new UsageError(`no such subcommand gw ${cmd} ${sub}`));
+    // As main does: gw action parses only the words before `--`; the rest go to Clay.
+    const args = cmd === "action" && rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
+    parseCommand(cmd, args, (sub) => new UsageError(`no such subcommand gw ${cmd} ${sub}`));
     return null;
   } catch (e) {
     const message = (e as Error).message;
@@ -88,6 +90,9 @@ test("the reference check catches a wrong command, subcommand, flag or argument"
   expect(refusal("gw stop <client>/<play> extra words")).toContain("unexpected argument");
   expect(refusal("gw approve <client>/<play> --gate A|B --detach")).toBeNull();
   expect(refusal("gw retry --from")).toBeNull();
+  expect(refusal("gw action <client>/<play> --confirm -- signals resume <td_id>")).toBeNull();
+  expect(refusal("gw action <client>/<play> --confrim -- signals resume <td_id>")).toContain("unknown flag --confrim");
+  expect(refusal("gw action <client>/<play> signals resume <td_id>")).toContain("unexpected argument");
 });
 
 test("skills point at greenware-gates as a command the user types: Claude can't invoke it", () => {

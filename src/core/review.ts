@@ -84,7 +84,8 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       const done = todos.find((x) => x.key === s.key)?.done;
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
       lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : ""}`, tone: done ? "dim" : "warn" });
-      if (!done) lines.push({ text: `    clay signals create --type ${s.type} --name '${s.name}' --input '${cut(JSON.stringify(s.input), 200)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${cut(JSON.stringify(s.filter), 120)}'` : ""}`, tone: "dim" });
+      // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
+      if (!done) lines.push({ text: `    clay signals create --type ${s.type} --name '${s.name}' --input '${JSON.stringify(s.input)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${JSON.stringify(s.filter)}'` : ""}`, tone: "dim" });
     }
     lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
