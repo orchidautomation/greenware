@@ -9,6 +9,7 @@ import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
+import { signalPriceErrors } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
@@ -606,6 +607,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
       checkGoLive(dir, errors);
+      if (existsSync(join(dir, "plan.md"))) errors.push(...signalPriceErrors(readFileSync(join(dir, "plan.md"), "utf8")));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
