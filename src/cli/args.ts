@@ -53,17 +53,18 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   init: { value: ["runner", "clay"], boolean: ["remember"], positionals: ["folder"] },
 
   "client add": { value: ["name", "domain", "workspace-id", "clay-config-home"], positionals: ["<id>"] },
-  "client research": { value: ["domain", "model"], boolean: ["skip-functions"], positionals: ["<id>"] },
+  "client research": { value: ["domain", "model"], boolean: ["skip-functions", "branch"], positionals: ["<id>"] },
   "client login": { value: ["workspace"], boolean: ["yes"], positionals: ["<id>"] },
   "client pin": { positionals: ["<id>"] },
-  "client functions": { value: ["model"], boolean: ["force"], positionals: ["<id>"] },
+  "client functions": { value: ["model"], boolean: ["force", "branch"], positionals: ["<id>"] },
+  "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
-  "client refresh": { positionals: ["<id>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden"], positionals: ["<id>", "<key>"] },
-  "client standards": { boolean: ["accept"], positionals: ["<id>"] },
-  "client decide": { value: ["note"], positionals: ["<id>", "<key>", "<value>"], rest: true },
+  "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
+  "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
+  "client decide": { value: ["note"], boolean: ["branch"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
-  "client precedent": { repeatable: ["forget"], boolean: ["json"], positionals: ["<id>"] },
+  "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
   "client list": { boolean: ["json"], positionals: [] },
@@ -74,11 +75,12 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
   answer: { boolean: ["defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
-  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified", "accept-failed"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  approve: { value: ["gate", "comment", "waive-field-budget", "waive-gold", "accept-unverified", "accept-failed"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to", "rows"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
+  "todo done": { value: ["value"], boolean: ["json"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
@@ -110,7 +112,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {

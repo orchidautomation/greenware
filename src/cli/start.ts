@@ -4,11 +4,13 @@ import { join, resolve } from "node:path";
 import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
+import { herdrBin } from "../herdr/cli.ts";
 import type { Asker } from "../herdr/interactive.ts";
+import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "../herdr/version.ts";
 import { CLAY_VERSION, clayVersion, ensureClayCli, launcherDir } from "./claycli.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
-import { bold, dim, green, nextLine, red } from "./format.ts";
+import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
 import { ttyAsker } from "./tty.ts";
 
 type Log = (line: string) => void;
@@ -30,6 +32,8 @@ export interface StartDeps {
   log?: Log;
   hasClaude?: () => boolean;
   hasHerdr?: () => boolean;
+  /** `herdr --version`'s first line, read only when Herdr is installed. */
+  herdrVersion?: () => string | null;
   hasClay?: () => boolean;
   installClay?: () => string;
   demo?: () => Promise<unknown>;
@@ -86,8 +90,12 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
         clay = true;
       }
     }
-    const herdr = (deps.hasHerdr ?? (() => has("herdr")))();
-    log(herdr ? done("Herdr: plays open as tabs with live agent panes") : dim("  · No Herdr (optional, https://herdr.dev): plays run in this terminal"));
+    const herdrInstalled = (deps.hasHerdr ?? (() => has("herdr")))();
+    // A Herdr older than the minimum is treated as absent: the factory runs headless and setup doesn't link the plugin.
+    const herdrOld = herdrInstalled ? herdrTooOld((deps.herdrVersion ?? (() => herdrVersionLine(herdrBin())))()) : null;
+    const herdr = herdrInstalled && !herdrOld;
+    if (herdrOld) log(`  ${yellow("!")} ${herdrTooOldMessage(herdrOld)}. Plays run in this terminal; ${HERDR_UPDATE_FIX}.`);
+    else log(herdr ? done("Herdr: plays open as tabs with live agent panes") : dim("  · No Herdr (optional, https://herdr.dev): plays run in this terminal"));
 
     // 2. Demo
     let root = findFactoryRoot();

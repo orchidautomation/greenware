@@ -122,6 +122,19 @@ test("seeded rows carry the origin live Clay gives them, never \"source\", and a
   expect(domains).not.toContain("northwind.example");
 });
 
+test("only segment triggers take record rows: an audience_signal refuses one with Clay's message (GitHub #161)", () => {
+  const c = twin();
+  const record = '[{"recordId":101}]';
+  for (const type of ["audience_signal", "webhook", "manual"]) {
+    const r = c("workflows", "test-data", "add", draft(c, type).wf, "--rows", record);
+    expect([type, r.code, r.error?.code, r.error?.message]).toEqual([type, 2, "validation_error", "Only audience triggers hold record test samples"]);
+  }
+  for (const type of ["audience_segment", "audience_scheduled"]) {
+    const added = c("workflows", "test-data", "add", draft(c, type).wf, "--rows", record).json.data;
+    expect(added).toEqual([expect.objectContaining({ origin: "record", record: { id: 101 } })]);
+  }
+});
+
 test("test-data run needs exactly one of --rows or --all; add needs exactly one of --rows or --count (16 #12)", () => {
   const c = twin();
   const { wf } = draft(c, "manual");

@@ -194,44 +194,6 @@ describe("the full factory on the Clay twin", () => {
     expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
   }, 30_000);
 
-  test("go-live pass: after Audit, Build applies golive.md once (not a build loop), Verify reads back, Audit is skipped", async () => {
-    t = tempFactory();
-    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
-    await advance(t.f, ref, { runner: scripted });
-    acceptAllDefaults(t.f, ref);
-    const planWithGolive = withOverrides({
-      plan: async (ctx) => {
-        const r = await scripted.runStage(ctx);
-        writeFileSync(join(ctx.dir, "golive.md"), "- Find similar companies: description → 'Go-live read-back fixture'\n");
-        return r;
-      },
-    });
-    await advance(t.f, ref, { runner: planWithGolive });
-    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Test the go-live read-back without holdouts" });
-    const seen: string[] = [];
-    const prompts: Record<string, string> = {};
-    const tracking = withOverrides(
-      Object.fromEntries(
-        ["build", "verify", "audit"].map((st) => [
-          st,
-          async (ctx: StageContext) => {
-            seen.push(st);
-            prompts[`${st}${seen.filter((x) => x === st).length}`] = ctx.prompt;
-            return scripted.runStage(ctx);
-          },
-        ]),
-      ),
-    );
-    const play = await advance(t.f, ref, { runner: tracking, maxSteps: 20 });
-    expect(seen).toEqual(["build", "verify", "audit", "build", "verify"]);
-    expect(play.stage).toBe("gate_b");
-    expect(play.goLive).toBe("done");
-    expect(play.buildLoops).toBe(0);
-    expect(prompts.build2).toContain("This is the go-live pass");
-    expect(prompts.verify2).toContain("Run no test runs and no node tests");
-    expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((x) => x.startsWith("golive-"))).toBe(true);
-  }, 30_000);
-
   test("gw accept: a person accepts what Audit stopped on and the play goes to Gate B, noted there", async () => {
     t = tempFactory();
     const ref = await toGateA();
@@ -300,7 +262,7 @@ describe("the full factory on the Clay twin", () => {
     expect(readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8")).toContain("no output schema → add one");
   }, 30_000);
 
-  test("gw accept --fix at Verify: the named needs-a-human finding goes to Build with the ruling, the other is accepted, and Gate B lists both", async () => {
+  test("gw accept --fix at Verify: the named needs-a-human finding goes to Build with the ruling, the other waits unruled until a person accepts it, and Gate B lists both", async () => {
     t = tempFactory();
     const ref = await toGateA();
     let runs = 0;
@@ -319,29 +281,38 @@ describe("the full factory on the Clay twin", () => {
     const [held, overrun] = ids as [string, string];
     expect(play.status).toBe("manual");
     expect(play.statusMessage).toContain(`${held}: Decide whether lookup-failed candidates`);
-    play = acceptFindings(t.f, ref, { comment: "Hold them for review. The overrun is simulated credits; allowance 200.", by: "sam", fix: [held.toLowerCase()] });
+    play = acceptFindings(t.f, ref, { comment: "Hold them for review.", by: "sam", fix: [held.toLowerCase()] });
     expect(play.stage).toBe("build");
     expect(play.buildLoops).toBe(1);
     expect(play.statusMessage).toContain("Back to Build: 1 verify finding to fix");
+    expect(play.accepted).toBeUndefined(); // the overrun isn't ruled on
+    expect(play.unruled?.map((u) => u.finding)).toEqual([overrun]);
     const feedback = join(playDir(t.f, ref), "feedback");
     const toBuild = readFileSync(join(feedback, fixLists(ref, "verify-")[0]!), "utf8");
     expect(toBuild).toContain(`- ${held}: Decide whether lookup-failed candidates are held or dropped`);
     expect(toBuild).toContain("Hold them for review"); // Build sees the ruling
-    expect(toBuild).not.toContain("180-credit"); // the accepted finding is not a fix
+    expect(toBuild).not.toContain("180-credit"); // the unruled finding is not a fix
     const ruling = readFileSync(join(feedback, readdirSync(feedback).find((x) => x.startsWith("accepted-verify-"))!), "utf8");
-    expect(ruling).toContain(`Accepted as they are:\n- ${overrun}: Accept or reject the 180-credit test overrun`);
     expect(ruling).toContain(`Sent back to Build to fix:\n- ${held}: Decide whether`);
+    expect(ruling).toContain(`Not ruled on (still waiting for a person; not accepted):\n- ${overrun}: Accept or reject the 180-credit test overrun`);
 
+    // The rebuilt draft passes every assertion, but the overrun still has no ruling: Verify stops on it again.
+    play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
+    expect(play).toMatchObject({ stage: "verify", status: "manual" });
+    expect(play.statusMessage).toContain(`${overrun}: Accept or reject the 180-credit test overrun (raised on an earlier draft and still unruled)`);
+    play = acceptFindings(t.f, ref, { comment: "The overrun is simulated credits; allowance 200.", by: "sam" });
+    expect(play.unruled).toBeUndefined();
     play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
     expect(play.stage).toBe("gate_b");
-    const ruledBy = "sam: Hold them for review. The overrun is simulated credits; allowance 200.";
-    expect(play.accepted).toMatchObject([{ finding: overrun, stage: "verify", text: `Verify ${overrun}: Accept or reject the 180-credit test overrun (${ruledBy})` }]);
-    expect(play.fixed).toMatchObject([{ finding: held, stage: "verify", text: `Verify ${held}: Decide whether lookup-failed candidates are held or dropped (${ruledBy})` }]);
-    // The accepted finding was ruled on before Build changed the draft; only the fix is confirmed on this snapshot.
-    expect(play.accepted![0]!.snapshotId).not.toBe(snapshotOf(t.f, play)?.snapshotId);
+    expect(play.accepted).toMatchObject([{ finding: overrun, stage: "verify", text: `Verify ${overrun}: Accept or reject the 180-credit test overrun (raised on an earlier draft and still unruled) (sam: The overrun is simulated credits; allowance 200.)` }]);
+    expect(play.fixed).toMatchObject([{ finding: held, stage: "verify", text: `Verify ${held}: Decide whether lookup-failed candidates are held or dropped (sam: Hold them for review.)` }]);
+    // The acceptance was made on the draft Gate B approves, so it shows there.
+    expect(play.accepted![0]!.snapshotId).toBe(snapshotOf(t.f, play)!.snapshotId);
+    expect(play.statusMessage).toContain("1 finding accepted by a person");
+    // The rebuilt draft passed the held finding before Verify stopped on the unruled one: the fix is confirmed on it.
+    expect(play.fixed).toMatchObject([{ finding: held, state: "fixed", fixedAt: snapshotOf(t.f, play)!.snapshotId }]);
     expect(play.statusMessage).toContain("1 fixed on a person's ruling, confirmed by a later passing run");
-    expect(play.statusMessage).toContain("1 earlier ruling on other drafts not carried");
-  }, 30_000);
+  }, 60_000);
 
   /** Audit's first run returns the end-to-end case from #16: changes_requested, three needs_human findings Build can fix, no blocker. */
   function auditNeedsHuman() {
@@ -399,7 +370,7 @@ describe("the full factory on the Clay twin", () => {
     const feedback = join(playDir(t.f, ref), "feedback");
     const recorded = () => (existsSync(feedback) ? readdirSync(feedback).filter((x) => x.startsWith("accepted-")) : []);
 
-    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F2", "F9"] })).toThrow("--fix takes all or ids of the findings Audit stopped on (F2, F3, F4); F9 isn't one");
+    expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F2", "F9"] })).toThrow("--fix takes all or ids of the findings Audit raised (needs a person: F2, F3, F4); F9 isn't one");
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: ["F1"] })).toThrow(/F1 isn't one/); // a suggestion was never stopped on
     expect(() => acceptFindings(t.f, ref, { comment: "fix it", fix: [] })).toThrow(/--fix takes all or ids/);
 

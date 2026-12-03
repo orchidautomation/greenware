@@ -51,7 +51,10 @@
   "functions": [
     { "id": "function:t_suppress", "kind": "table_function", "name": "suppression_check", "description": "Is this company a customer, open opportunity, partner or competitor? Fails closed.", "source": "custom",
       "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
-      "outputSchema": { "type": "object", "properties": { "suppressed": { "type": "boolean" }, "reason": { "type": "string", "enum": ["customer", "open_opportunity", "partner", "competitor", "none"] } } } }
+      "outputSchema": { "type": "object", "properties": { "suppressed": { "type": "boolean" }, "reason": { "type": "string", "enum": ["customer", "open_opportunity", "partner", "competitor", "none"] } } } },
+    { "id": "wf_twinfn_route", "kind": "workflow_function", "name": "route_to_owner", "description": "Finds the account owner for a company domain and says who should get the lead.", "source": "custom",
+      "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
+      "outputSchema": { "type": "object", "properties": { "owner_email": { "type": "string" }, "owner_name": { "type": "string" }, "territory": { "type": "string" } } } }
   ],
   "appAccounts": [ { "id": "aa_salesforce_demo", "app": "salesforce", "name": "Salesforce (twin)", "abilities": { "canAccess": true } } ]
 }

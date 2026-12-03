@@ -5,10 +5,10 @@ import { addResource, loadResources, workflowScope } from "../clay/resources.ts"
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
-import { isGateApproved, loadApproval } from "./gates.ts";
+import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { signRecord } from "./integrity.ts";
+import { canonical, signRecord } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
@@ -17,9 +17,12 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, GOLIVE_FILE, onlyCutDrift, goLiveDiff, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { goLiveBuildErrors, goLiveEdits } from "./golive.ts";
+import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { recordFunctionContracts } from "./function-records.ts";
 
 /**
  * Deterministic checks the engine runs itself after an agent stage. Agents claim; the engine verifies.
@@ -137,9 +140,16 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
   const rerecord = needsFreezeRecord(f, play);
+  const freeze = readDraftFreeze(f, play, wf, "build");
+  if (typeof freeze === "string") return [freeze];
   if (feedback?.buildPending && !rerecord) {
     const before = snapshotOf(f, play);
-    const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+    // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
+    // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
+    const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
+    const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
+      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
+      : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
@@ -147,14 +157,14 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
     }
   }
-  const freeze = readDraftFreeze(f, play, wf, "build");
-  if (typeof freeze === "string") return [freeze];
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
-  if (play.goLive === "applying" && play.testedDraft?.workflowId === wf) {
-    const golive = join(dir, GOLIVE_FILE);
-    const diff = goLiveDiff(play.testedDraft, freeze, existsSync(golive) ? readFileSync(golive, "utf8") : "");
-    if (diff.length) return diff.map((e) => `${e}; the go-live pass applies exactly golive.md and nothing else. Undo it, or reject at Gate B to revise the plan`);
+  if (play.deliverable === "workflow") {
+    // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
+    const edits = goLiveEdits(f, play);
+    if (typeof edits === "string") return [`${edits}. Reopen Gate A to revise the plan: gw reopen ${refString(play)} --gate A --comment "rewrite golive.md as edits"`];
+    const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits);
+    if (goLive.length) return goLive;
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
@@ -274,18 +284,42 @@ export interface HumanFinding {
   /** Verify: the assertion id (A3). Audit: F<n>, the finding's place in audit.json (F1 first). */
   id: string;
   text: string;
+  /** Raised by an earlier run and left unruled by a `gw accept --fix` (play.unruled); this run didn't raise it again. */
+  earlier?: true;
 }
 
-/** The needs-a-human findings in the result of the play's current stage (Verify or Audit). */
+/**
+ * The needs-a-human findings in the result of the play's current stage (Verify or Audit), then any a `gw accept --fix`
+ * left unruled that this result doesn't raise again: those wait for a person whatever a later run says. At Verify they
+ * keep their assertion id. At Audit they keep their F<n> unless this audit.json uses it, and are then numbered after it.
+ */
 export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   const dir = playDir(f, play);
+  let raised: HumanFinding[];
+  let taken: string[];
   if (play.stage === "verify") {
-    return readJson(join(dir, "verification.json"), Verification)
-      .verdicts.filter((x) => x.status === "failed" && x.needsHuman)
-      .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
+    raised = verdicts.filter((x) => x.status === "failed" && x.needsHuman).map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+    taken = raised.map((x) => x.id);
+  } else if (play.stage === "audit") {
+    const findings = readAudit(f, play).findings;
+    raised = findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: auditFixLine(x) }] : []));
+    taken = findings.map((_, i) => `F${i + 1}`);
+  } else return [];
+  // Verify's ids are its assertions, so the same id is the same finding; Audit's are places in the file, so its words are.
+  const again = (u: { finding: string; findingText: string }) => raised.some((x) => (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText));
+  const earlier = (play.unruled ?? []).filter((u) => u.stage === play.stage && !again(u));
+  let next = taken.length;
+  const out = [...raised];
+  for (const u of earlier) {
+    let id = u.finding;
+    if (play.stage === "audit" && (taken.includes(id) || out.some((x) => x.id === id))) {
+      do id = `F${++next}`;
+      while (taken.includes(id) || out.some((x) => x.id === id));
+    }
+    out.push({ id, text: u.findingText, earlier: true });
   }
-  if (play.stage !== "audit") return [];
-  return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}` }] : []));
+  return out;
 }
 
 /** The blockers in an audit: the loop and `gw accept` both take them from the findings' severities, never from the verdict. */
@@ -301,6 +335,20 @@ export function fixableFindings(f: Factory, play: PlayState): string[] {
       .map((x) => `${x.id}: ${x.fix ?? x.evidence}`);
   }
   return play.stage === "audit" ? auditBlockers(readAudit(f, play)).map(auditFixLine) : [];
+}
+
+/**
+ * The same Build-fixable failures as fixableFindings, with the ids `gw accept --fix` names them by: Verify's
+ * assertion id (A3), or F<n> at Audit, numbered with every other finding in audit.json (F1 first). Read-only.
+ */
+export function buildFixableFindings(f: Factory, play: PlayState): HumanFinding[] {
+  if (play.stage === "verify") {
+    return readJson(join(playDir(f, play), "verification.json"), Verification)
+      .verdicts.filter((x) => x.status === "failed" && !x.needsHuman)
+      .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+  }
+  if (play.stage !== "audit") return [];
+  return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "blocker" ? [{ id: `F${i + 1}`, text: auditFixLine(x) }] : []));
 }
 
 /** Every build loop the play may take is spent (maxBuildLoops counts fix rounds, so N loops are N rounds). */
@@ -517,7 +565,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       return { ok: false, error: (e as Error).message };
     }
   }
-  if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
+  if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
@@ -535,7 +583,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   };
   const dir = playDir(f, play);
   const approval = loadApproval(f, play, "B");
-  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean) => {
+  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
     writeJson(join(dir, "published.json"), {
       workflowId: snap.workflowId,
       publishedSnapshotId: confirmed.publishedSnapshotId,
@@ -544,27 +592,57 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       publishedAt: nowIso(),
       approvedBy: approval?.by ?? null,
       sequencesLaunched: false,
+      ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
     const publishedLine = recovered
-      ? `Published from snapshot ${snap.snapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
-      : `Published version: ${version?.number ?? "?"} from snapshot ${snap.snapshotId}`;
+      ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
+      : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
+    const wentLive = applied.length
+      ? `\n## Went live as\n\nThe tested draft was snapshot ${snap.snapshotId}. After Gate B, Publish applied golive.md's edits and read each one back from Clay after publishing:\n\n${applied.map((a) => `- ${a.edit} (${a.target}; reads back ${JSON.stringify(a.readBack)})`).join("\n")}\n`
+      : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
     );
+    // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
+    recordFunctionContracts(f, play, snap.workflowId, (args) => {
+      const r = clay(f, play, "publish", args);
+      if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
+      return r.json;
+    });
     return { ok: true, versionNumber: version?.number ?? null } as const;
   };
+  const edits = goLiveEdits(f, play);
+  if (typeof edits === "string") return { ok: false, error: `${edits}; nothing was changed or published. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
+  // The go-live edits are applied to the draft just before publishing, so what goes live is a later snapshot than the one tested.
+  const journal = edits.length && approval ? goLiveJournal(f, play, approval.artifactHash) : null;
+  const goesLive = edits.length ? journal?.goLiveSnapshotId : snap.snapshotId;
   // Read before acting: a run that died after Clay confirmed the publish must record it, never publish a second version.
   const before = readWorkflow();
   if (typeof before === "string") return { ok: false, error: before };
-  if (before.publishedSnapshotId === snap.snapshotId) return record(before, null, true);
-  const drift = draftDrift(f, play, "publish", snap);
-  if (drift.length) return { ok: false, error: driftError(drift) };
-  const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
-  const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
-  if (snaps.exitCode !== 0 || latest !== snap.snapshotId) {
-    return { ok: false, error: `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` };
+  if (goesLive && before.publishedSnapshotId === goesLive) {
+    if (!edits.length) return record(before, null, true);
+    const back = readBackPublished(f, play, snap.workflowId, edits);
+    if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, goesLive, back) };
+    return record(before, null, true, back.applied);
+  }
+  // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
+  const tested = (): string | null => {
+    const drift = draftDrift(f, play, "publish", snap);
+    if (drift.length) return driftError(drift);
+    const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+    const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
+    return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
+  };
+  let publishing = snap.snapshotId;
+  if (!edits.length) {
+    const why = tested();
+    if (why) return { ok: false, error: why };
+  } else {
+    const prepared = applyGoLive(f, play, snap, approval!.artifactHash, edits, tested);
+    if (typeof prepared === "string") return { ok: false, error: prepared };
+    publishing = prepared.goLiveSnapshotId;
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
@@ -583,10 +661,21 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${retry}.` };
   if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${retry}.` };
   const claimed = out?.workflow?.publishedSnapshotId;
-  if (after.publishedSnapshotId !== snap.snapshotId || (claimed && claimed !== after.publishedSnapshotId)) {
-    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not the snapshot ${snap.snapshotId} Gate B approved. Nothing was recorded; inspect the workflow in Clay.` };
+  if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
+    const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
+    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. Nothing was recorded; inspect the workflow in Clay.` };
   }
-  return record(after, out?.publishedVersion ?? null, false);
+  if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
+  // What went live is read back from Clay, never assumed from the edit having been sent.
+  const back = readBackPublished(f, play, snap.workflowId, edits);
+  if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, publishing, back) };
+  return record(after, out?.publishedVersion ?? null, false, back.applied);
+}
+
+/** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */
+function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
+  const why = typeof back === "string" ? `the go-live read-back failed (${back})` : `the go-live read-back differs: ${back.errors.join("; ")}`;
+  return `${workflowId} is published at snapshot ${snapshotId}, but ${why}. Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again`;
 }
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */

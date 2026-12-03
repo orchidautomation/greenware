@@ -1,0 +1,225 @@
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import { clayx } from "../clay/clayx.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { readJson, writeJson } from "./fsutil.ts";
+import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
+import type { PlayState, SnapshotRecord } from "./schemas.ts";
+import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, stable, valueAt, withValueAt } from "./golive.ts";
+
+/**
+ * Publish's half of the go-live edits (src/core/golive.ts holds the format and the Gate B view): after Gate B,
+ * the engine applies golive.md to the approved draft, reads each edit back, proves nothing else changed, and
+ * after publishing reads every edit back from Clay again.
+ */
+
+const Journal = z.object({
+  review: z.string(),
+  testedSnapshotId: z.string(),
+  /** The targeted nodes as the tested draft held them, so a retry can prove only the edited paths changed. */
+  nodes: z.record(z.string(), z.record(z.string(), z.unknown())),
+  /**
+   * Every node of the tested draft on content (graph-diff.ts `nodeContent`), read once the draft was proven to be
+   * the tested snapshot, so a refusal can show what changed. A journal from before it was kept has none.
+   */
+  draft: z.record(z.string(), z.object({ name: z.string(), body: z.record(z.string(), z.unknown()) })).optional(),
+  goLiveSnapshotId: z.string().optional(),
+});
+type Journal = z.infer<typeof Journal>;
+
+export interface AppliedEdit {
+  edit: string;
+  target: string;
+  readBack: unknown;
+}
+
+export interface GoLivePrepared {
+  goLiveSnapshotId: string;
+  applied: AppliedEdit[];
+}
+
+function journalPath(f: Factory, play: PlayState): string {
+  return join(f.root, ".greenware", "golive", play.client, `${play.id}.json`);
+}
+
+/** The go-live journal written under this Gate B approval, or null (none, or one from an earlier approval). */
+export function goLiveJournal(f: Factory, play: PlayState, review: string): Journal | null {
+  const p = journalPath(f, play);
+  if (!existsSync(p)) return null;
+  const j = readJson(p, Journal);
+  return j.review === review ? j : null;
+}
+
+export function clearGoLiveJournal(f: Factory, play: PlayState): void {
+  rmSync(journalPath(f, play), { force: true });
+}
+
+function engineCall(f: Factory, play: PlayState) {
+  const client = loadClient(f, play.client);
+  const read: Read = (args) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay });
+  const write: Read = (args) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay, engineGoLive: true });
+  return { read, write };
+}
+
+/** Every edit's target holds its go-live value right now; the errors name each one that doesn't. */
+function readBack(read: Read, workflowId: string, edits: GoLiveEdit[]): { applied: AppliedEdit[]; errors: string[] } | string {
+  const draft = readDraft(read, workflowId);
+  if (typeof draft === "string") return draft;
+  const resolved = resolve(draft, edits);
+  if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  const applied: AppliedEdit[] = [];
+  const errors: string[] = [];
+  for (const r of resolved as Resolved[]) {
+    const got = valueAt(r.body, r.edit.path);
+    if (!holds(r.body, r.edit.path, r.edit.to)) errors.push(`${editLabel(r.edit)} (${r.id}) reads back ${shown(r.body, r.edit.path)}, not ${show(r.edit.to)}`);
+    applied.push({ edit: editLine(r.edit), target: r.id, readBack: got === MISSING ? null : got });
+  }
+  return { applied, errors };
+}
+
+/**
+ * Publish's go-live step, after Gate B and before `workflows publish`: apply each golive.md edit to the draft,
+ * read each back, and prove that the draft now differs from the tested snapshot by exactly those edits. A run
+ * that stopped part-way resumes under the same approval (an edit already at its go-live value is not sent
+ * again). Returns the snapshot to publish, or why Publish must stop. Nothing here publishes.
+ */
+export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[], fresh: () => string | null): GoLivePrepared | string {
+  const { read, write } = engineCall(f, play);
+  const wf = snap.workflowId;
+  const reopen = `gw reopen ${play.client}/${play.id} --gate B`;
+  let journal = goLiveJournal(f, play, review);
+  if (!journal) {
+    // First attempt under this approval: the draft must be exactly the tested one before anything is sent.
+    const why = fresh();
+    if (why) return why;
+    const draft = readDraft(read, wf);
+    if (typeof draft === "string") return draft;
+    const resolved = resolve(draft, edits);
+    if (typeof resolved[0] === "string") return `${(resolved as string[]).join("; ")}; nothing was changed`;
+    const nodes: Journal["nodes"] = {};
+    for (const r of resolved as Resolved[]) if (r.kind === "node") nodes[r.id] = r.body;
+    const tested: NonNullable<Journal["draft"]> = Object.fromEntries(draft.nodes.map((n) => [n.id, { name: n.name, body: nodeContent(n.body) }]));
+    journal = { review, testedSnapshotId: snap.snapshotId, nodes, draft: tested };
+    mkdirSync(dirname(journalPath(f, play)), { recursive: true });
+    writeJson(journalPath(f, play), journal);
+  }
+  const draft = readDraft(read, wf);
+  if (typeof draft === "string") return draft;
+  const resolved = resolve(draft, edits);
+  if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  for (const r of resolved as Resolved[]) {
+    const { edit } = r;
+    if (holds(r.body, edit.path, edit.to)) continue;
+    if (!holds(r.body, edit.path, edit.from)) {
+      return `go-live: ${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither the tested value ${show(edit.from)} nor the go-live value ${show(edit.to)}; the draft changed after Gate B. Nothing was published: ${reopen}, then re-verify and re-approve`;
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = withValueAt(r.body, edit.path, edit.to) as Record<string, unknown>;
+    } catch (e) {
+      return `go-live: ${editLabel(edit)}: ${(e as Error).message}. Nothing was published: ${reopen}`;
+    }
+    const top = edit.path[0]!;
+    const input = JSON.stringify({ [top]: body[top] });
+    const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
+    if (sent.exitCode !== 0) return `go-live: Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)}). Nothing was published; gw retry resumes from the edits already applied`;
+  }
+  // Read back every edit, then prove nothing else moved: untargeted nodes by fingerprint, targeted nodes and
+  // triggers with their edited paths set back to the tested value, the wiring and the workflow's settings.
+  const back = readBack(read, wf, edits);
+  if (typeof back === "string") return `go-live read-back: ${back}. Nothing was published`;
+  if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. Nothing was published; inspect the draft in Clay, then ${reopen}`;
+  const after = readDraft(read, wf);
+  if (typeof after === "string") return after;
+  const extra = extraChanges(snap, journal, after, edits);
+  if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. Nothing was published: ${reopen}, then re-verify and re-approve`;
+  const workflow = read(["workflows", "get", wf]);
+  const settings = workflow.json as Record<string, unknown> | undefined;
+  for (const [key, was] of Object.entries(snap.workflowSettings ?? {})) {
+    if (workflow.exitCode !== 0 || !settings) return `cannot read ${wf}'s settings after the go-live edits (workflows get exit ${workflow.exitCode})`;
+    if (!isDeepStrictEqual(settings[key] ?? null, was)) return `the workflow's ${key} changed after Gate B (${show(was)} → ${show(settings[key] ?? null)}). Nothing was published: ${reopen}`;
+  }
+  const snaps = read(["workflows", "snapshots", "list", wf]);
+  const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
+  if (snaps.exitCode !== 0 || !latest) return `cannot read ${wf}'s snapshots after the go-live edits (exit ${snaps.exitCode})`;
+  writeJson(journalPath(f, play), { ...journal, goLiveSnapshotId: latest });
+  return { goLiveSnapshotId: latest, applied: back.applied };
+}
+
+/**
+ * What differs between the draft now and the tested snapshot, beyond golive.md's edits, each change spelled out.
+ * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
+ * a new id, or a node's recent output paths, is not a change.
+ */
+function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[]): string[] {
+  const errors: string[] = [];
+  const byNode = new Map<string, GoLiveEdit[]>();
+  const byTrigger = new Map<string, GoLiveEdit[]>();
+  const resolved = resolve(now, edits);
+  if (typeof resolved[0] === "string") return resolved as string[];
+  for (const r of resolved as Resolved[]) (r.kind === "node" ? byNode : byTrigger).set(r.id, [...((r.kind === "node" ? byNode : byTrigger).get(r.id) ?? []), r.edit]);
+  const reset = (body: unknown, list: GoLiveEdit[], original: unknown) =>
+    list.reduce((b, e) => withValueAt(b, e.path, valueAt(original, e.path) === MISSING ? MISSING : valueAt(original, e.path)), body);
+  // The draft as it would be without golive.md's edits: each edited path set back to its tested value.
+  const nodes = now.nodes.map((n) => {
+    const list = byNode.get(n.id);
+    const original = journal.nodes[n.id];
+    return list && original ? { ...n, body: reset(n.body, list, original) as Record<string, unknown> } : n;
+  });
+  // snapshot.json is engine-signed and the journal is not: the signed fingerprints decide whether a node changed,
+  // and the journal's copy of the tested draft only spells out what changed.
+  const fingerprints = Object.fromEntries(Object.entries(snap.draftNodes ?? {}).filter(([id]) => id !== "(edges)"));
+  const kept = journal.draft;
+  const wiring = kept ? edgeChanges(Object.entries(kept).map(([id, n]) => ({ id, name: n.name, body: n.body })), nodes).map((e) => `${e} after Gate B`) : [];
+  const unexplained = (n: { id: string; name: string }, what: string) =>
+    `node ${n.id} (${n.name}) ${what} (compare the node in Clay with snapshot ${snap.snapshotId}: Greenware has no record of its tested content to show the change)`;
+  for (const n of nodes) {
+    const print = fingerprints[n.id];
+    if (!print) {
+      errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
+      continue;
+    }
+    const list = byNode.get(n.id);
+    if (list) {
+      const original = journal.nodes[n.id];
+      if (!original) errors.push(`node ${n.id} (${n.name}) was not the target recorded before the edits`);
+      else if (!matchesFingerprint(print.hash, original)) errors.push(`node ${n.id} (${n.name}): the go-live journal's record of its tested value doesn't match the tested draft, so its edit can't be checked`);
+      else {
+        // Wiring is listed once for the whole graph when the tested draft was kept.
+        const rewired = edgeChanges([{ ...n, body: original }], [n]);
+        const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>), ...(kept ? [] : rewired)];
+        if (changed.length) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}: ${changed.join(", ")}`);
+        else if (rewired.length && !wiring.length) errors.push(unexplained(n, `was rewired after Gate B`));
+      }
+      continue;
+    }
+    if (matchesFingerprint(print.hash, n.body)) continue;
+    const before = kept?.[n.id];
+    const changed = before ? contentChanges(before.body, n.body) : [];
+    if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
+    else if (!before || !edgeChanges([{ ...n, body: before.body }], [n]).length || !wiring.length) errors.push(unexplained(n, "changed after Gate B, and golive.md doesn't name it"));
+  }
+  for (const [id, n] of Object.entries(fingerprints)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
+  errors.push(...wiring);
+  const testedTriggers = snap.triggerSettings ?? {};
+  for (const t of now.triggers) {
+    const was = testedTriggers[t.id];
+    if (!was) {
+      errors.push(`trigger ${t.id} was added after Gate B`);
+      continue;
+    }
+    const list = byTrigger.get(t.id) ?? [];
+    const current = stable(reset(t.settings, list, was)) as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(was), ...Object.keys(current)])].filter((k) => !isDeepStrictEqual(was[k], current[k]));
+    if (keys.length) errors.push(`trigger ${t.id} changed after Gate B (${keys.join(", ")})${list.length ? `, beyond ${list.map((e) => e.path.join(".")).join(", ")}` : ", and golive.md doesn't name it"}`);
+  }
+  for (const id of Object.keys(testedTriggers)) if (!now.triggers.some((t) => t.id === id)) errors.push(`trigger ${id} was removed after Gate B`);
+  return errors;
+}
+
+/** After `workflows publish`: every go-live edit, read back from Clay once more. */
+export function readBackPublished(f: Factory, play: PlayState, workflowId: string, edits: GoLiveEdit[]): { applied: AppliedEdit[]; errors: string[] } | string {
+  return readBack(engineCall(f, play).read, workflowId, edits);
+}

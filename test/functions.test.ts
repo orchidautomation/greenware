@@ -1,17 +1,34 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clayx } from "../src/clay/clayx.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
-import { catalogPath, collectFunctions, type FunctionCatalog, shortlistArgs, shortlistFunctions, validateShortlist } from "../src/core/functions.ts";
+import { catalogPath, collectFunctions, type FunctionCatalog, functionRef, shortlistArgs, shortlistFunctions, validateShortlist } from "../src/core/functions.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+
+// The live-mode tests below run a fake `clay` subprocess; bun's 5 s default is tight on a busy machine.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
+const originalBin = process.env.GW_CLAY_BIN;
 afterEach(() => {
   t?.cleanup();
   delete process.env.GW_FUNCTIONS_SCENARIO;
+  if (originalBin === undefined) delete process.env.GW_CLAY_BIN;
+  else process.env.GW_CLAY_BIN = originalBin;
 });
+
+/** The `functions get` references the client's ledger recorded, in call order. */
+const getsInLedger = (): string[] =>
+  readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { args: string[] })
+    .filter((e) => e.args[0] === "functions" && e.args[1] === "get")
+    .map((e) => e.args[2]!)
+    .sort();
 
 const catalog = (ids: string[]): FunctionCatalog => ({
   collectedAt: "2026-11-27T00:00:00Z",
@@ -28,9 +45,54 @@ test("collectFunctions reads the catalog with inputs (required marked) and outpu
   const c = await collectFunctions(t.f, loadClient(t.f, "acme"), join(t.f.root, "detail"));
   expect(c.functions).toEqual([
     expect.objectContaining({ id: "t_suppress", name: "suppression_check", source: "custom", inputs: ["domain*"], outputs: ["suppressed", "reason"] }),
+    expect.objectContaining({ id: "wf_twinfn_route", kind: "workflow_function", name: "route_to_owner", inputs: ["domain*"], outputs: ["owner_email", "owner_name", "territory"] }),
   ]);
-  expect(c.functions[0]!.error).toBeUndefined();
+  expect(c.functions.filter((x) => x.error)).toEqual([]);
   expect(JSON.parse(readFileSync(join(t.f.root, "detail", "t_suppress.json"), "utf8")).id).toBe("t_suppress");
+  expect(JSON.parse(readFileSync(join(t.f.root, "detail", "wf_twinfn_route.json"), "utf8")).outputs).toEqual(["owner_email", "owner_name", "territory"]);
+  // GitHub #152: a workflow function is read as workflow:<id>; a table function keeps its bare id.
+  expect(getsInLedger()).toEqual(["t_suppress", "workflow:wf_twinfn_route"]);
+});
+
+test("functionRef: workflow functions read as workflow:<id>, table functions by their bare id", () => {
+  expect(functionRef({ id: "wf_abc123", kind: "workflow_function" })).toBe("workflow:wf_abc123");
+  expect(functionRef({ id: "wf_abc123", kind: "unknown" })).toBe("workflow:wf_abc123"); // the wf_ prefix alone is enough
+  expect(functionRef({ id: "x_abc123", kind: "workflow_function" })).toBe("workflow:x_abc123"); // so is the kind
+  expect(functionRef({ id: "workflow:wf_abc123" })).toBe("workflow:wf_abc123"); // never doubled
+  expect(functionRef({ id: "t_abc123", kind: "table_function" })).toBe("t_abc123");
+  expect(functionRef({ id: "function:t_abc123", kind: "table_function" })).toBe("t_abc123");
+});
+
+test("the twin reads a workflow function only as workflow:<id>, like Clay CLI 1.23.0", () => {
+  t = tempFactory();
+  const get = (ref: string) => clayx(["functions", "get", ref], { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
+  const wf = get("workflow:wf_twinfn_route");
+  expect(wf.exitCode).toBe(0);
+  expect(Object.keys((wf.json as { outputSchema: { properties: object } }).outputSchema.properties)).toEqual(["owner_email", "owner_name", "territory"]);
+  expect(get("wf_twinfn_route").exitCode).toBe(6); // the bare id is not_found
+  expect(get("workflow:t_suppress").exitCode).toBe(6); // workflow: never reads a table function
+  expect(get("t_suppress").exitCode).toBe(0);
+  expect(get("function:t_suppress").exitCode).toBe(0);
+});
+
+test("a workflow function whose workflow:<id> read fails is still listed, with its error and no contract", async () => {
+  t = tempFactory();
+  t.f.config.clay = "live";
+  const list = JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id: "wf_live1", name: "enrich_account", kind: "workflow_function" }, { id: "function:t_live2", name: "suppress", kind: "table_function" }] });
+  const table = JSON.stringify({ workspace: { id: "ws_demo" }, id: "function:t_live2", inputSchema: { properties: { domain: {} }, required: ["domain"] }, outputSchema: { properties: { suppressed: {} } } });
+  const notFound = JSON.stringify({ error: { code: "not_found", message: "Function workflow:wf_live1 does not exist" } });
+  process.env.GW_CLAY_BIN = fakeClayBin(
+    t.f.root,
+    `  "functions list") echo '${list}';;\n  "functions get") if [ "$3" = "t_live2" ]; then echo '${table}'; else echo '${notFound}' >&2; exit 6; fi;;`,
+  );
+  const c = await collectFunctions(t.f, loadClient(t.f, "acme"));
+  expect(c.functions).toEqual([
+    expect.objectContaining({ id: "wf_live1", kind: "workflow_function", inputs: [], outputs: [], error: "functions get failed (exit 6)" }),
+    expect.objectContaining({ id: "t_live2", inputs: ["domain*"], outputs: ["suppressed"] }),
+  ]);
+  expect(c.functions[1]!.error).toBeUndefined();
+  const gets = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("functions get")).sort();
+  expect(gets).toEqual(["functions get t_live2", "functions get workflow:wf_live1"]);
 });
 
 test("a valid shortlist places every catalog function, alone or grouped", () => {
@@ -106,4 +168,44 @@ test("plan validation rejects function ids that aren't in the client's catalog",
   ]);
   writeFileSync(join(dir, "plan.md"), plan.replace(/## Function reuse[\s\S]*?(?=## Primitives)/, ""));
   expect(validateStage("plan", dir, t.f.config)).toContain('plan.md is missing the heading "## Function reuse"');
+});
+
+test("plan validation checks workflow function ids (wf_) against the catalog, in every written form", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
+  const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
+  const withRow = (cell: string) => plan.replace("| suppression_check (`t_suppress`)", `| save_to_crm (${cell}) | node 5 | the client's CRM save |\n| suppression_check (\`t_suppress\`)`);
+  const missing = (id: string) =>
+    `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`;
+
+  // No catalog: nothing to check against, as for t_ ids.
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_missing123`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+
+  const cat = catalog(["t_suppress"]);
+  cat.functions.push({ id: "wf_crmsave01", name: "save_to_crm", kind: "workflow_function", source: "custom", description: null, createdAt: null, inputs: [], outputs: [] });
+  writeFileSync(join(dir, ".greenware", "context", "client", "functions.json"), JSON.stringify(cat));
+  for (const cell of ["`wf_crmsave01`", "`function:wf_crmsave01`", "`workflow:wf_crmsave01`"]) {
+    writeFileSync(join(dir, "plan.md"), withRow(cell));
+    expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+  }
+  for (const [cell, id] of [["`wf_missing123`", "wf_missing123"], ["`function:wf_missing456`", "wf_missing456"], ["`workflow:wf_missing789`", "wf_missing789"]] as const) {
+    writeFileSync(join(dir, "plan.md"), withRow(cell));
+    expect(validateStage("plan", dir, t.f.config)).toEqual([missing(id)]);
+  }
+  // A t_ id and a wf_ id both unknown: each gets its own message (in plan order), the t_ one unchanged.
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_missing123`").replace("`t_suppress`", "`t_invented123`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([
+    missing("wf_missing123"),
+    'plan.md: "## Function reuse" names t_invented123, which is not in the client\'s function catalog (functions.json)',
+  ]);
+  // A catalog written with prefixed ids still matches a bare id in the plan.
+  cat.functions[1]!.id = "workflow:wf_crmsave01";
+  cat.functions[0]!.id = "function:t_suppress";
+  writeFileSync(join(dir, ".greenware", "context", "client", "functions.json"), JSON.stringify(cat));
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_crmsave01`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([]);
 });

@@ -56,8 +56,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const snap = snapshotOf(f, play);
   if (!snap || v.snapshotId !== snap.snapshotId) return ["Verify needs the engine-recorded draft snapshot"];
   const feedback = play.gateFeedback;
-  const tested = play.goLive === "applying" ? play.testedDraft : snap;
-  if (!tested || tested.workflowId !== snap.workflowId) return ["Go-live read-back needs the previously tested workflow"];
+  const tested = snap;
   const latest = Math.max(Date.parse(feedback?.at ?? tested.takenAt), Date.parse(tested.takenAt));
   const path = join(clientDir(f, play.client), "ledger.jsonl");
   const receipts = new Map<string, string>();
@@ -95,7 +94,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const result = results[i]!.json as
       { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
     const started = Date.parse(result?.startedAt ?? "");
-    if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || !onTested.has(runId) || !Number.isFinite(started) || started < latest || (play.goLive === "applying" && started > Date.parse(play.testedDraft!.verifiedAt))) {
+    if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || !onTested.has(runId) || !Number.isFinite(started) || started < latest) {
       errors.push(`${runId} is stale, from another draft, or has no verifiable start time`);
       continue;
     }

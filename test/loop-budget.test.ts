@@ -219,13 +219,15 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     const verify: Override = verifyWith((v) => {
       n++;
       v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "over the test ceiling", fix: "Accept or reject the 180-credit test overrun" };
-      if (n === 1) v[0] = { id: "A1", status: "failed", needsHuman: true, evidence: "dropped", fix: "Decide whether lookup-failed rows are held or dropped" };
+      if (n === 1) v[0] = { id: "A1", status: "failed", evidence: "dropped", fix: "Hold lookup-failed rows" };
     });
     let play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
     expect(play).toMatchObject({ stage: "verify", status: "manual" });
     const first = snapshotOf(t.f, play)!.snapshotId;
 
-    play = acceptFindings(t.f, ref, { comment: "Hold them. The overrun is fine, allowance 200.", fix: ["A1"], by: "sam" });
+    // A plain accept rules on A2; the Build-fixable A1 goes back to Build either way.
+    play = acceptFindings(t.f, ref, { comment: "Hold them. The overrun is fine, allowance 200.", by: "sam" });
+    expect(play.stage).toBe("build");
     expect(play.accepted?.map((x) => [x.finding, x.snapshotId])).toEqual([["A2", first]]);
 
     play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
@@ -234,7 +236,6 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     expect(second).not.toBe(first);
     expect(play.accepted?.map((x) => [x.finding, x.snapshotId])).toEqual([["A2", second]]);
     expect(play.accepted![0]!.text).toContain("allowance 200");
-    expect(play.fixed?.map((x) => [x.finding, x.state])).toEqual([["A1", "fixed"]]);
   }, 90_000);
 
   test("a finding whose text changed is asked again", async () => {
@@ -244,10 +245,10 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     const verify: Override = verifyWith((v) => {
       n++;
       v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "over the ceiling", fix: n === 1 ? "Accept or reject the 180-credit overrun" : "Accept or reject the 400-credit overrun" };
-      if (n === 1) v[0] = { id: "A1", status: "failed", needsHuman: true, evidence: "dropped", fix: "Decide about lookup-failed rows" };
+      if (n === 1) v[0] = { id: "A1", status: "failed", evidence: "dropped", fix: "Hold lookup-failed rows" };
     });
     await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
-    acceptFindings(t.f, ref, { comment: "Hold them; the overrun is fine.", fix: ["A1"], by: "sam" });
+    acceptFindings(t.f, ref, { comment: "Hold them; the overrun is fine.", by: "sam" });
     const play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
     expect(play).toMatchObject({ stage: "verify", status: "manual" });
     expect(play.statusMessage).toContain("A2: Accept or reject the 400-credit overrun");

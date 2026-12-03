@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clayx } from "../src/clay/clayx.ts";
+import { injectFault } from "../src/clay/twin-faults.ts";
+import { snapshotOf } from "../src/core/checks.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
+import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { gateBLines, gateBReport } from "../src/core/review.ts";
+import { loadSetup } from "../src/core/setup.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const scripted = new ScriptedRunner("lookalikes");
+/** The cut Gate A creates for the lookalikes plan (prereqs.json), as Plan named it. */
+const PLANNED = "[GREENWARE] lookalikes-01: qualified";
+const RENAMED = "[GREENWARE] lookalikes-01: AE review queue";
+
+function runner(over: Partial<Record<string, (ctx: StageContext) => Promise<void> | void>> = {}): Runner {
+  return {
+    name: "live-audience",
+    runStage: async (ctx) => {
+      const r = await scripted.runStage(ctx);
+      await over[ctx.stage]?.(ctx);
+      return r;
+    },
+  };
+}
+
+const call = (ref: PlayRef, stage: "human" | "build", args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage, play: ref, mode: "twin" });
+const twinState = () => join(t.f.root, ".greenware", "twin", "state.json");
+
+/** A person's edit in Clay, outside Greenware: the twin's saved audience changes under the play. */
+function editTwinAudience(id: string, change: (a: Record<string, unknown>) => Record<string, unknown> | null, add?: Record<string, unknown>) {
+  const s = JSON.parse(readFileSync(twinState(), "utf8")) as { audiences: Array<Record<string, unknown> | null> };
+  s.audiences = s.audiences.map((a) => (a && a.id === id ? change(a) : a));
+  if (add) s.audiences.push(add);
+  writeFileSync(twinState(), JSON.stringify(s));
+}
+
+/**
+ * Runs the lookalikes play to Gate B. Build points the trigger at the cut Gate A created (the scripted build leaves
+ * it on no audience); `afterBuild` stands for what a person does in Clay before Gate B.
+ */
+async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) {
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const audienceId = loadSetup(t.f, ref)!.audiences[PLANNED]!;
+  let pointed = false;
+  const build = (ctx: StageContext) => {
+    if (pointed) return;
+    pointed = true;
+    const graph = call(ctx.play, "human", ["workflows", "graph", "get", JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId, "--mode", "full"]).json as { summary: { triggers: { id: string }[] } };
+    const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: audienceId })]);
+    expect(r.exitCode).toBe(0);
+    afterBuild?.(ctx.play, audienceId);
+  };
+  const play = await advance(t.f, ref, { runner: runner({ build }), maxSteps: 20 });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  return { ref, play, audienceId };
+}
+
+const showText = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).join("\n");
+
+describe("Gate B compares the audience that will run with the plan's (ORCHID-299)", () => {
+  test("the plan's own audience, unchanged: Gate B names it from Clay and flags nothing", async () => {
+    t = tempFactory();
+    const { ref, play, audienceId } = await toGateB();
+    expect(play.statusMessage).not.toContain("changed since Plan");
+    const rec = recordedAudiences(playDir(t.f, ref))!;
+    expect(rec).toMatchObject({ at: "gate_b", audiences: [{ audienceId, name: PLANNED, count: 0, plan: { origin: "new", name: PLANNED }, mismatches: [] }] });
+    const text = showText(ref);
+    expect(text).toContain(`    Audience in Clay: "${PLANNED}" (${audienceId}) · 0 records`);
+    expect(text).not.toMatch(/^! .*audience/m);
+  }, 240_000);
+
+  test("an audience renamed after Plan is shown as changed, and approving still goes through", async () => {
+    t = tempFactory();
+    const { ref, play, audienceId } = await toGateB((_, id) => editTwinAudience(id, (a) => ({ ...a, name: RENAMED })));
+    const said = `audience changed since Plan: "${PLANNED}" → "${RENAMED}" (${audienceId})`;
+    expect(play.statusMessage).toContain(said);
+    const text = showText(ref);
+    expect(text).toContain(`! ${said}`);
+    expect(text).toContain(`    Audience in Clay: "${RENAMED}" (${audienceId}) · 0 records`);
+    // Shown, not blocked: the person approves the audience that will run.
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).not.toThrow();
+  }, 240_000);
+
+  test("a trigger on an audience the plan doesn't name, or one Clay no longer has, is flagged", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    const snap = snapshotOf(t.f, ref)!;
+    const trigger = Object.keys(snap.triggerSettings!)[0]!;
+    const read = (args: string[]) => call(ref, "human", args);
+    // What the engine reads: the snapshot's trigger settings, so point the record at another audience as Build would have.
+    const withAudience = (segmentId: string) => {
+      const p = join(playDir(t.f, ref), "snapshot.json");
+      const raw = JSON.parse(readFileSync(p, "utf8"));
+      raw.triggerSettings[trigger].segmentId = segmentId;
+      return raw;
+    };
+    const original = readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8");
+    const other = { ...(JSON.parse(readFileSync(twinState(), "utf8")).audiences.find((a: { name?: string } | null) => a?.name === PLANNED)), id: "audseg_other", name: "[GREENWARE] someone else's cut" };
+    editTwinAudience("none", (a) => a, other);
+    // snapshot.json is engine-signed; an edited one is ignored, so sign the test's copy the way the engine does.
+    const { signRecord } = await import("../src/core/integrity.ts");
+    for (const [id, expected] of [
+      ["audseg_other", `runs on audience "[GREENWARE] someone else's cut" (audseg_other), which the plan doesn't name`],
+      ["audseg_gone", "audience audseg_gone no longer exists in Clay"],
+    ] as const) {
+      const { mac: _mac, ...raw } = withAudience(id);
+      writeFileSync(join(playDir(t.f, ref), "snapshot.json"), JSON.stringify(signRecord(t.f.root, raw)));
+      expect(gateBAudienceNote(t.f, ref, read)).toBe(` · ${expected}`);
+      expect(showText(ref)).toContain(`! ${expected}`);
+    }
+    writeFileSync(join(playDir(t.f, ref), "snapshot.json"), original);
+  }, 240_000);
+});
+
+describe("Document describes the audience the published workflow runs on (ORCHID-299)", () => {
+  test("Document is blocked when Clay can't be read, then must name the live audience, not the plan's", async () => {
+    t = tempFactory();
+    const { ref, audienceId } = await toGateB((_, id) => editTwinAudience(id, (a) => ({ ...a, name: RENAMED })));
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
+
+    // Clay unreachable when Document starts: the stage stops instead of writing docs from the plan.
+    injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+    let play = await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
+    expect(play).toMatchObject({ stage: "document", status: "blocked" });
+    expect(play.statusMessage).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
+
+    // The first attempt writes the README from the plan alone (no live audience): validation names each missing fact.
+    // The retry is the scripted agent as the prompt asks, copying them from audience-live.json.
+    let attempt = 0;
+    const document = (ctx: StageContext) => {
+      if (++attempt > 1) return;
+      const p = join(ctx.dir, "deliverables", "README.md");
+      writeFileSync(p, readFileSync(p, "utf8").replace(/\nRuns on the saved audience[\s\S]*?(?=\n## Cost)/, ""));
+    };
+    resetForRetry(t.f, ref);
+    play = await advance(t.f, ref, { runner: runner({ document }), maxSteps: 10 });
+    expect(play).toMatchObject({ stage: "document", status: "done" });
+    const firstErrors = play.attempts.filter((x) => x.stage === "document" && x.outcome === "flawed").at(-1)!.errors.join(" ");
+    expect(firstErrors).toContain(`deliverables/README.md must describe the audience the workflow runs on (trigger audience_scheduled, read from Clay into ${LIVE_AUDIENCE_FILE}), but it lacks its name "${RENAMED}", its id ${audienceId}, its member count (0, written as "0 records"), its filter`);
+    const rec = recordedAudiences(playDir(t.f, ref))!;
+    expect(rec).toMatchObject({ at: "document", audiences: [{ audienceId, name: RENAMED, plan: { name: PLANNED } }] });
+    const readme = readFileSync(join(playDir(t.f, ref), "deliverables", "README.md"), "utf8");
+    expect(readme).toContain(RENAMED);
+    expect(liveAudienceDocErrors(playDir(t.f, ref), readme)).toEqual([]);
+  }, 400_000);
+
+  test("a README that writes the count without saying what it counts, or reflows the filter, is read correctly", () => {
+    t = tempFactory();
+    const dir = join(t.f.root, "doc-check");
+    const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+    mkdirSync(dir, { recursive: true });
+    const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "audf_x", operator: "Equal", value: "held" }] };
+    const { canonical } = require("../src/core/integrity.ts") as typeof import("../src/core/integrity.ts");
+    writeFileSync(join(dir, LIVE_AUDIENCE_FILE), JSON.stringify({
+      checkedAt: "2026-12-02T00:00:00Z", at: "document", workflowId: "wf_1",
+      audiences: [{ triggerId: "trg_1", triggerType: "audience_scheduled", audienceId: "audseg_1", name: "Closed-won 45d", entityType: "companies", filter, filterText: canonical(filter), count: 1234, plan: null, mismatches: [] }],
+    }));
+    const filterLines = JSON.stringify(JSON.parse(canonical(filter)), null, 2);
+    expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), 1,234 records.\n\`\`\`json\n${filterLines}\n\`\`\`\n`)).toEqual([]);
+    expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), 1234 records.\n${canonical(filter)}\n`)).toEqual([]);
+    expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), version 1234.\n${canonical(filter)}\n`).join(" ")).toContain("its member count (1234,");
+    expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), 1234 records.\n${JSON.stringify(filter).replace("Equal", "NotEqual")}\n`).join(" ")).toContain("its filter");
+    // A Gate B read is not what Document is held to.
+    writeFileSync(join(dir, LIVE_AUDIENCE_FILE), readFileSync(join(dir, LIVE_AUDIENCE_FILE), "utf8").replace('"at":"document"', '"at":"gate_b"'));
+    expect(liveAudienceDocErrors(dir, "nothing")).toEqual([]);
+  });
+});

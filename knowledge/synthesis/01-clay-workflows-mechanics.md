@@ -205,6 +205,7 @@ Source: `S/workflows-discover-actions/SKILL.md`, `WF/repeat-function-calls.md`, 
 
 - Discover with `clay workflows actions search` (candidates of `type: "subworkflow"`) or `clay functions list`. Inspect with `clay functions get workflow:<wfId>`.
 - Create a `subworkflow_call` node with `subworkflowId` = the candidate's `workflowId`. Wire inputs with `inputSchema` pins plus a **top-level** `inputMappingConfig`. This is the only node type that takes a top-level mapping. `outputSchema` comes from the published function, and edits to it are rejected. Outputs are at `$.result.<publishedOutput>`. The call uses the latest **published** version.
+- The published output list (the function's contract) is fixed when the workflow is converted. Re-publishing the function's workflow does **not** refresh it, so outputs added to its Return node later can't be mapped until the function is re-converted. `gw check` and `gw client functions` flag this as contract drift; when you see it, derive the value from outputs the contract does have or ask for the function to be re-converted.
 - Never select the calling workflow itself.
 
 ### 2.6 Native waterfall
@@ -464,7 +465,7 @@ Source: `CLI §workflows test-data *`.
 |---|---|---|
 | `test-data list <wf> [--trigger]` | Show the dataset rows | Row `origin`: `search`, `csv`, `record`, `run`, `ai`, `manual` |
 | `test-data seed <wf> [--trigger]` | Fill an **empty** dataset once from the source | About 10 search hits (may spend search credits), the first CSV rows, the first segment records, or **AI rows** for manual and webhook triggers. `seeded:false` with empty data means the source found nothing. |
-| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. |
+| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". |
 | `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with 2–3 rows.** Can need approval. |
 | `gw test-data <client>/<play> delete --rows … --confirm` | A person removes named rows from their draft | Verify asks the person and reads the dataset back. Clay may ask for its own approval. |
 

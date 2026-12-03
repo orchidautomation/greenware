@@ -6,7 +6,17 @@ import { stderrTail } from "./stderr.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "WebFetch", "WebSearch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "WebFetch", "WebSearch"];
+
+/**
+ * Files in a play folder only the engine writes: its signed records (state, approvals, setup, snapshot and the signed
+ * size and count evidence) and its logs and the person's words. The Claude Code plugin's PreToolUse hook
+ * (claude-plugin/hooks/signed-files.ts) guards the same list for a person's own sessions; a test keeps them in step.
+ */
+export const ENGINE_OWNED_PLAY_FILES = [
+  "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
+  "search-size.json", "segment-count.json", "segment-saved.json",
+] as const;
 
 /**
  * Deny rules for one stage: besides the static list, stage agents may never read or write the factory's
@@ -21,7 +31,7 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
   const protectedPaths = [`${root}/clients/**`, `${root}/.greenware/**`, `${root}/factory.yaml`];
   // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
   // .clay-recheck.json lets the next attempt skip its agent; the engine signs it too, so a planted one is ignored.
-  const engineOwned = ["state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "feedback/**", ".clay-recheck.json"].map((x) => `${ctx.dir}/${x}`);
+  const engineOwned = ENGINE_OWNED_PLAY_FILES.map((x) => `${ctx.dir}/${x}`);
   return [
     ...STAGE_DISALLOWED_TOOLS,
     ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),

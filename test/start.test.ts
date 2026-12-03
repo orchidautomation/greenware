@@ -243,3 +243,24 @@ test("recommended ideas come from the brief's Recommended plays", () => {
     t.cleanup();
   }
 });
+
+test("gw start: a Herdr older than the minimum is named, and the factory runs headless without linking the plugin (GitHub #55)", async () => {
+  process.env.GW_CLAY = "twin";
+  const home = tmp();
+  const log: string[] = [];
+  let setups = 0;
+  const code = await runStart({
+    asker: answers(["n", join(home, "f"), "globex.com", "", "n"]), // no demo; decline the Clay sign-in
+    log: (l) => log.push(l),
+    hasClaude: () => true,
+    hasClay: () => true,
+    hasHerdr: () => true,
+    herdrVersion: () => "herdr 0.8.0",
+    setupHerdr: async () => (setups++, []),
+  });
+  expect(code).toBe(0);
+  expect(log.join("\n")).toContain("Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+  expect(log.join("\n")).toContain("update Herdr (https://herdr.dev), then run gw herdr setup");
+  expect(setups).toBe(0);
+  expect(readFileSync(join(home, "f", "factory.yaml"), "utf8")).toContain("runner: headless");
+});

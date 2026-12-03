@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
+import { engineSignalLines } from "../core/engine-signals.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
@@ -28,7 +29,7 @@ import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
-import { done, landedText, refused, stoppedLine } from "./decide.ts";
+import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
@@ -126,11 +127,13 @@ Decide
         [--allow-table source:t_ID | destination:t_ID]
         [--waive-field-budget <token>] [--waive-gold "<reason>" |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
-        [--ack-live <wf_ID>]... [--max-fanout <N>] [--no-run | --detach]
-        [--json]
+        [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
+        [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
+      --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
+      (prereqs.json, neededBy build); Gate A refuses until each is named
       --max-fanout <N> (workflow A): the most items one input fans out to;
       prices a fan-out graph's Verify test runs at floor × N against the credit
       ceiling
@@ -149,14 +152,18 @@ Decide
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
         [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
-      Accept the findings and continue, or --fix all (or ids like A3 or F1,F2,
-      from gw show) to send those findings back to Build with your comment as
-      the ruling (one build loop of maxBuildLoops; refused when none is left);
-      the rest are accepted. A plain accept is refused too while Build-fixable
-      failures remain and no loop is left: gw retry <play> --from build starts a
-      fresh budget. Recorded in your name and tied to the snapshot it was made
-      on; Gate B shows which were accepted, which were sent to Build, and which
-      a later passing run confirmed fixed
+      Without --fix, accepts every needs-a-human finding as it is and
+      continues. --fix sends findings back to Build with your comment as the
+      ruling (one build loop of maxBuildLoops; refused when none is left): all
+      (every needs-a-human finding), or ids from gw show, Build-fixable or
+      needs-a-human, like F1 or A3,A4. Needs-a-human findings --fix doesn't
+      name stay unruled: Verify or Audit stops on them again. Build-fixable
+      failures always go back, whatever you rule; a plain accept is refused
+      while they remain and no loop is left: gw retry <play> --from build
+      starts a fresh budget. A person's command, refused in a stage session.
+      Recorded in your name and tied to the snapshot it was made on; Gate B
+      shows which were accepted, which were sent to Build, and which a later
+      passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
         [--no-run | --detach] [--json]
       void a passed gate from a stopped play
@@ -171,6 +178,11 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
+  gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+      record a to-do of yours as done
+      (prereqs.json external, after Gate A): its value (a sig_ id, a channel
+      name), who and when go into the engine-signed setup.json, where Build
+      reads them. A person's word: refused inside a play stage. Then gw retry
   gw stop <client>/<play> --comment "why" [--force] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -180,7 +192,7 @@ Clients
         [--workspace-id <id>] [--clay-config-home <path>]
       add a client to the factory
   gw client research <id> [--domain <company.com>] [--model <m>]
-        [--skip-functions]
+        [--skip-functions] [--branch]
       onboard: research the company and its workspace
       (read-only), then write CLAUDE.md (or CLAUDE.proposed.md) and
       research/brief.md
@@ -191,30 +203,43 @@ Clients
       without a terminal)
   gw client pin <id>
       pin the workspace the client's Clay login uses
-  gw client functions <id> [--model <m>] [--force]
+  gw client functions <id> [--model <m>] [--force] [--branch]
       shortlist the workspace's Clay functions
       which to reuse for which job, which to avoid (clients/<id>/functions.md)
+  gw client callers <id> <function-id> [--json]
+      the published plays that call a function
+      (what re-publishing it would change; no Clay call)
   gw client status <id> [--json]
       the onboarding checklist and the next command
       (what's done, what's missing)
-  gw client refresh <id>
+  gw client refresh <id> [--branch]
       re-read workspace facts into workspace.json
       (audiences, counts, field ids)
   gw client standard <id> <key> --rule "..." [--impl "..."]
         [--golden "companies:123=excluded as customer;people:456=…"]
+        [--requires-input "t_abc123:Persona buckets=A, B, C"]
+        [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
+        [--precedes "t_freecheck before findymail"]
+        [--write-switch "wf_crmsave:Production=true,Dry Run=false"]
+        [--clear-constraints] [--branch]
       set an always-on client standard
-      (versioned; every plan must map it)
-  gw client standards <id> [--accept]
+      (versioned; every plan must map it and meet its constraints)
+  gw client standards <id> [--accept [--branch]]
       the client's standards
       --accept adopts onboarding's proposals
-  gw client decide <id> <key> "<value>" [--note "..."]
+  gw client decide <id> <key> "<value>" [--note "..."] [--branch]
       record a client decision
       (latest per key wins; agents read decisions.md)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
+      --branch (here and on research, functions, refresh, standard,
+      standards --accept, precedent --forget): for a factory whose main takes
+      only pull requests; commits the change on its own client/<id>/<change>
+      branch, leaves your branch as it was, and prints the git push and
+      gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client precedent <id> [--forget <key>]... [--json]
+  gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
       (answers.md): verified requirements and answers marked --standing,
       recorded when a play's Gate B is approved; --forget removes one
@@ -479,9 +504,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
   }
+  const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
+  if (signals.length) {
+    say(`\n${bold("signals")} ${dim("(prereqs.json, approved at Gate A)")}`);
+    for (const l of signals) say(block(l, "  "));
+  }
   const stopped = stoppedOn(f, play);
   if (stopped.length) say("");
-  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}`, ""));
+  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
@@ -874,9 +904,14 @@ async function main(argv: string[], io: Io): Promise<number> {
         const { INBOX_KINDS } = await import("../core/inbox.ts");
         const counts = INBOX_KINDS.filter((k) => found.some((x) => x.kind === k)).map((k) => `${found.filter((x) => x.kind === k).length} ${k}`).join(", ");
         const n = r.plays.length;
+        const notes = r.plays.flatMap((x) => (x.notes ?? []).map((note) => `${x.play}: ${note}`));
+        const fine = notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : ", all fine";
         io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
-          : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : ", all fine"}`);
+          : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
         for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
+        // A called function's drift or change since Gate B names the fields and the fix here, not only in the inbox.
+        for (const x of found.filter((i) => /:fn(-changed)?:/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
+        for (const note of notes) io.print(dim(`  ${note}`));
       }
       io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
       if (results.some((r) => r.plays.some((x) => x.items.length || x.error))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));
@@ -1134,6 +1169,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
+          ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
         });
       } catch (e) {
@@ -1157,17 +1193,18 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const { acceptFindings } = await import("../core/engine.ts");
+      const { acceptFindingsRuled } = await import("../core/engine.ts");
       const fix = p.str("fix");
       const comment = need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"');
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
+      let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        acceptFindings(f, ref, { comment, fix: fixes });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes });
       } catch (e) {
         return refused(f, io, ref, e);
       }
-      const said = fixes === undefined ? done(`Accepted the findings on ${refString(ref)}`) : done(`Recorded your ruling on ${refString(ref)}: Build fixes ${fixes === "all" ? "every finding" : fixes.map((x) => x.trim().toUpperCase()).join(", ")}`);
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1214,6 +1251,30 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       if (!io.json) io.print(stoppedLine(play));
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
+    }
+    case "todo": {
+      // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
+      if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
+      const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+      const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
+      const { recordPersonTodoDone } = await import("../core/setup.ts");
+      let rec: ReturnType<typeof recordPersonTodoDone>;
+      try {
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const play = loadPlay(f, ref);
+      const n = nextStep(f, play);
+      if (io.json) {
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
+        return 0;
+      }
+      const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
+      io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      for (const line of nextLines(f, play, n)) io.print(line);
+      return 0;
     }
     case "board": {
       // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its
@@ -1282,7 +1343,32 @@ function yesNeedsTerminal(command: string): string {
   return `--yes needs a terminal: a person confirms this, and an agent never does. Ask the user to run this in their own terminal and answer its prompt:\n  ${command}`;
 }
 
-async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io): Promise<number> {
+/**
+ * What `--branch` names and commits for a client-level write: the `<change>` of `client/<id>/<change>` and the
+ * commit subject. Null for a form that writes nothing (standards without --accept, precedent without --forget).
+ */
+/** The client subcommands that take --branch. */
+const BRANCH_SUBCOMMANDS = new Set(["research", "functions", "refresh", "standard", "standards", "decide", "precedent"]);
+
+function branchChange(sub: string, cid: string, p: Parsed): { slug: string; title: string } | null {
+  const key = p.positional[1] ?? "";
+  // Lazy: each subcommand reads only the flags its own spec declares.
+  const changes: Record<string, () => { slug: string; title: string } | null> = {
+    standard: () => ({ slug: `standard-${key}`, title: `${cid}: standard ${key}` }),
+    standards: () => (p.bool("accept") ? { slug: "standards-accept", title: `${cid}: adopt the proposed standards` } : null),
+    decide: () => ({ slug: `decide-${key}`, title: `${cid}: decide ${key}` }),
+    precedent: () => {
+      const forget = p.list("forget");
+      return forget.length ? { slug: `precedent-forget-${forget[0]}`, title: `${cid}: forget precedent ${forget.join(", ")}` } : null;
+    },
+    functions: () => ({ slug: "functions", title: `${cid}: shortlist Clay functions` }),
+    refresh: () => ({ slug: "refresh", title: `${cid}: refresh workspace facts` }),
+    research: () => ({ slug: "research", title: `${cid}: onboarding research` }),
+  };
+  return changes[sub]?.() ?? null;
+}
+
+async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
   const sub = p.command.slice("client ".length);
   const id = p.positional[0];
   const { dim, green, nextCommand, playStatusWord, red, table, termWidth, wrap, wrapCommand, yellow } = await import("./format.ts");
@@ -1357,6 +1443,21 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   const cid = id;
   loadClient(f, cid);
+  // Only the subcommands that write client files declare --branch (src/cli/args.ts); the rest never read it.
+  if (!onBranch && BRANCH_SUBCOMMANDS.has(sub) && p.bool("branch")) {
+    const change = branchChange(sub, cid, p);
+    if (!change) throw new UsageError(`--branch commits a change, and gw client ${sub} without ${sub === "standards" ? "--accept" : "--forget"} changes nothing.`);
+    const { branchOutcomeLines, onClientBranch } = await import("../core/git-branch.ts");
+    const { result, outcome } = await onClientBranch(
+      f.root,
+      { client: cid, ...change, command: `gw client ${sub} ${cid}` },
+      () => clientCommand(f, p, need, io, true),
+      (message) => console.error(`gw: ${message}`),
+    );
+    console.log("");
+    for (const line of branchOutcomeLines(outcome)) console.log(line);
+    return result;
+  }
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
     console.log(`${green("✓")} ${client.id} → Clay workspace ${workspace.name ? `${workspace.name} · ` : ""}${workspace.id}`);
@@ -1441,21 +1542,41 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { parseGolden, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
+    const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const golden = p.list("golden").flatMap((g) => g.split(";")).filter((g) => g.trim()).map(parseGolden);
+    const requiresInput = [...p.list("requires-input").map((x) => parseRequiresInput(x)), ...p.list("requires-input-regex").map((x) => parseRequiresInput(x, true))];
+    const precedes = p.list("precedes").map(parsePrecedes);
+    const writeSwitch = p.list("write-switch").map(parseWriteSwitch);
+    const constrained = requiresInput.length > 0 || precedes.length > 0 || writeSwitch.length > 0 || p.bool("clear-constraints");
+    // A new standard needs its rule; an existing one keeps it when only its constraints change.
+    const rule = p.str("rule") ?? (constrained && loadStandards(f, cid).some((x) => x.key === key) ? undefined : need(p.str("rule"), '--rule "<the rule>"'));
     const s = setStandard(f, cid, {
-      key: need(p.positional[1], "standard key (e.g. customer.definition)"),
-      rule: need(p.str("rule"), '--rule "<the rule>"'),
+      key,
+      rule,
       implementation: p.str("impl"),
       golden: golden.length ? golden : undefined,
+      requiresInput: requiresInput.length ? requiresInput : undefined,
+      precedes: precedes.length ? precedes : undefined,
+      writeSwitch: writeSwitch.length ? writeSwitch : undefined,
+      clearConstraints: p.bool("clear-constraints"),
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
+    const lines = constraintLines(s).trim();
+    if (lines) console.log(`  Plan fails a plan that breaks these:\n${lines.split("\n").map((l) => `  ${l.replace(/ \(write it in.*\)$| \(quote the .*\)$|\. Plans start in dry run:.*$/, "")}`).join("\n")}`);
     return 0;
   }
   if (sub === "standards") {
     const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
-    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[] }>) =>
-      table(["STANDARD", "VER", "RULE", "GOLDEN"], all.map((x) => [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none")]), { flex: 2 });
+    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[] }>) =>
+      table(
+        ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
+        all.map((x) => {
+          const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0) + (x.writeSwitch?.length ?? 0);
+          return [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
+        }),
+        { flex: 2 },
+      );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid);
@@ -1541,6 +1662,28 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "functions") {
     await runShortlist(f, cid, p.str("model"), p.bool("force"));
+    return 0;
+  }
+  if (sub === "callers") {
+    const fn = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const { functionCallers } = await import("../core/function-records.ts");
+    const { loadCheck } = await import("../core/check.ts");
+    const check = loadCheck(f, cid);
+    const callers = functionCallers(f, cid, fn, check?.plays ?? [], check?.checkedAt ?? null);
+    if (io.json) {
+      io.emit({ client: cid, function: fn, callers });
+      return 0;
+    }
+    if (!callers.length) {
+      console.log(`No published play of ${cid} calls ${fn}.`);
+      note(`Read from each play's Gate B record (function-contracts.json) and the last gw check${check ? ` (${check.checkedAt.slice(0, 10)})` : ", which hasn't run"}.`);
+      if (!check) console.log(nextCommand(`gw check ${cid}`, "find calls from plays published before Greenware recorded them"));
+      return 0;
+    }
+    console.log(`${callers.length} published play${callers.length === 1 ? "" : "s"} of ${cid} call${callers.length === 1 ? "s" : ""} ${fn}; re-publishing it changes ${callers.length === 1 ? "it" : "each of them"} on the next run:`);
+    const { table } = await import("./format.ts");
+    console.log(table(["PLAY", "STATUS", "WORKFLOW", "SEEN"], callers.map((c) => [c.play, c.status, c.workflowId ?? "?", c.source === "gate_b" ? `Gate B record, ${c.at.slice(0, 10)}` : `gw check, ${c.at.slice(0, 10)}`]), { flex: 0 }));
+    console.log(nextCommand("gw check " + cid, "after a re-publish: each caller whose function changed since Gate B"));
     return 0;
   }
   if (sub === "gold") {

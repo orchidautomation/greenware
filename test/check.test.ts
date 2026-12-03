@@ -51,7 +51,7 @@ const kinds = () => listInbox(t.f).map((x) => x.kind);
 test("a healthy published workflow raises nothing, and the check is cached so gw inbox makes no Clay call", () => {
   addRuns(t.f, wf, [{ status: "completed" }, { status: "completed" }]);
   const r = checkClient(t.f, "acme");
-  expect(r.plays).toEqual([{ play: "acme/lookalikes", workflowId: wf, items: [] }]);
+  expect(r.plays).toEqual([{ play: "acme/lookalikes", workflowId: wf, items: [], functions: ["t_suppress"] }]);
   expect(existsSync(checkCachePath(t.f, "acme"))).toBe(true);
   const before = ledger().length;
   expect(listInbox(t.f)).toEqual([]);

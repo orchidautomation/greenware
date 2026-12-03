@@ -28,8 +28,8 @@ function audiencesFail(code: string, exit: number) {
   t = tempFactory();
   t.f.config.clay = "live";
   const err = JSON.stringify({ error: { code, message: `Clay said ${code}` } });
-  // The rest of the workspace reads fine: one house function, so research's shortlist has something to place.
-  const fns = JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id: "function:t_suppress", name: "suppression_check", entityType: "company" }] });
+  // The rest of the workspace reads fine: the twin's two house functions, so research's scripted shortlist places both.
+  const fns = JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id: "wf_twinfn_route", name: "route_to_owner", kind: "workflow_function" }, { id: "function:t_suppress", name: "suppression_check", entityType: "company" }] });
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "whoami"*) echo '{"workspace":{"id":"ws_demo","name":"Acme Inc"}}';;\n  "functions list") echo '${fns}';;\n  audiences*) echo '${err}' >&2; exit ${exit};;`);
 }
 

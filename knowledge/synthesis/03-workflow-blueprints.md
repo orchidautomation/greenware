@@ -211,7 +211,7 @@ flowchart LR
 
 **Intake questions:** Which signals actually preceded the client's last 20 closed-won deals (map each signal to a play in one sentence before turning it on)? Signal weights and threshold. Window length (30 days by default). Persona per signal. Event-driven or stacked? Review step (Slack approval channel, or auto-enroll for unowned accounts)? Cooldown length. The watched audience and its size, which drives signal cost.
 
-**Gates:** Cooldown and suppression come before contact finding. QA before send. Propose the signal and its watched cut in the handoff. A person runs `gw action <client>/<play> --confirm -- signals create …` to create it paused, inspects it, then separately confirms `signals resume <triggerDefinitionId>` when ready to spend. Publish never activates it.
+**Gates:** Cooldown and suppression come before contact finding. QA before send. Put the signal's exact create in `prereqs.json` `signals`, watching the play's own cut: once Gate A is approved, the engine creates it paused and records its `sig_…` id (a signal outside the plan is a person's `gw action <client>/<play> --confirm -- signals create …`). A person inspects it, then separately confirms `signals resume <triggerDefinitionId>` when ready to spend. Publish never activates it.
 
 **Cost drivers and levers:** **Signal billing.** `JobPost`, `NewHire` and the intent types charge per record checked × cadence, so narrow the watched segment before slowing the cadence. `News` charges per result. Avoid duplicate signals on the same records. Contact finding happens only past the threshold. Claygent only for accounts past the threshold.
 

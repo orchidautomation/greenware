@@ -11,13 +11,70 @@ import { snapshotOf } from "./snapshot.ts";
  * engine-signed snapshot once Build has priced the draft, and from plan.md's `Estimate:` line before that.
  */
 
+const planText = (f: Factory, ref: PlayRef): string => {
+  const path = join(playDir(f, ref), "plan.md");
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+};
+
+/** The body of plan.md's `## Cost estimate` section, or undefined when it has none. */
+const costSection = (plan: string): string | undefined => plan.split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0];
+
 /** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
 export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
-  const path = join(playDir(f, ref), "plan.md");
-  const cost = existsSync(path) ? readFileSync(path, "utf8").split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0] : undefined;
+  const cost = costSection(planText(f, ref));
   const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
   if (!totals || !totals.slice(1).every((value) => Number.isFinite(Number(value)))) return null;
   return { perRun: Number(totals[1]), perMonth: Number(totals[2]) };
+}
+
+/**
+ * The types `clay signals create --type` takes (clay 1.23.0, `clay signals create --help`). A signal is a separate
+ * Clay trigger definition, not a workflow node, so `workflows estimate-credits` never prices it, and no read-only
+ * command (signals get/list, audiences signals summary, the command catalog) shows a signal's price before it exists.
+ */
+const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
+const SIGNAL_LINE = /^\s*(?:[-*]\s*)?Signal:\s*(\S+?)(?=[\s,;:.\u2014-]|$)/i;
+
+/**
+ * The signals a plan creates, in order: each `Signal: <Type> …` line under `## Cost estimate` and each
+ * `signals create … --type <Type>` it names. Only known types; signalPriceErrors rejects the rest at Plan.
+ */
+export function planSignals(plan: string): string[] {
+  const named = (costSection(plan) ?? "").split("\n").map((l) => SIGNAL_LINE.exec(l)?.[1]);
+  const created = [...plan.matchAll(/signals create\b[^\n`]*?--type[ =]+["']?([A-Za-z]+)/g)].map((m) => m[1]);
+  const known = (t: string | undefined): t is string => SIGNAL_TYPES.some((k) => k === t);
+  return [...new Set([...named, ...created].filter(known))];
+}
+
+const SIGNAL_EXAMPLE = "Signal: News \u2014 price per result unknown until the signal is created";
+const NAMES_SIGNAL = /\bsignals?\b/i;
+const CREDIT_FIGURE = /\d+(?:\.\d+)?\s*(?:credits?\b|cr\b|(?:\/|per\b|each\b|a\b)\s*(?:result|event|article|record|hit|match)s?\b)/i;
+
+/**
+ * Plan validation: a signal's price is unknown until Clay creates the signal, so `## Cost estimate` may not state
+ * one as fact (a line naming a signal with a credit figure and no "unknown"), and a `Signal:` line must name a type
+ * `clay signals create` takes. Either way Gate A would otherwise show a figure no Clay source backs.
+ */
+export function signalPriceErrors(plan: string): string[] {
+  const errors: string[] = [];
+  for (const raw of (costSection(plan) ?? "").split("\n")) {
+    const line = raw.trim();
+    const type = SIGNAL_LINE.exec(line)?.[1];
+    if (type !== undefined && type.toLowerCase() !== "none" && !SIGNAL_TYPES.some((k) => k === type)) {
+      errors.push(`plan.md "## Cost estimate": "${line.slice(0, 80)}" names signal type "${type}", which clay signals create doesn't take (${SIGNAL_TYPES.join(", ")}); types are case-sensitive, e.g. "${SIGNAL_EXAMPLE}"`);
+    }
+    if ((type !== undefined || NAMES_SIGNAL.test(line)) && CREDIT_FIGURE.test(line) && !/\bunknown\b/i.test(line)) {
+      errors.push(`plan.md "## Cost estimate": "${line.slice(0, 80)}" states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "${SIGNAL_EXAMPLE}" on its own line, and keep signal charges out of the Estimate line`);
+    }
+  }
+  return errors;
+}
+
+/** One Gate A/B line per signal: its price is unknown, outside the per-run figure and outside the play's ceiling. */
+function signalLine(type: string, cap: number): string {
+  return `signal: ${type}, price per result unknown until the signal is created (Clay shows no signal price before then). ` +
+    `It is not in the per-run cost, and the ${cap}-credit ceiling doesn't meter it (the ceiling caps the play's workflow test runs); ` +
+    `create the signal paused, read its price in Clay, then decide whether to resume it`;
 }
 
 /** True when plan.md says the graph fans out (fan-out, or a repeat, map or fork node): its estimate is then a per-item floor. */
@@ -73,13 +130,14 @@ export function creditsShort(e: CreditEstimate | null): string {
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
   const e = creditEstimate(f, ref);
   const cap = f.config.maxCreditsPerPlay;
-  if (!e) return gate === "B" ? [`cost: no draft estimate; the hard ceiling is ${cap} credits for the whole play`] : [];
+  const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
+  if (!e) return gate === "B" ? [`cost: no draft estimate; the hard ceiling is ${cap} credits for the whole play`, ...signals] : signals;
   const lines = [`cost: ${creditsShort(e)}${e.perMonth !== null ? ` · ${e.perMonth}/month planned` : ""} · hard ceiling ${cap} credits for the whole play`];
-  if (!e.atLeast) return lines;
+  if (!e.atLeast) return [...lines, ...signals];
   if (e.maxFanout !== null && e.worstCase !== null) {
     lines.push(`fan-out: at most ${e.maxFanout} per item, as the person stated at Gate A; Verify test runs are priced at ${e.total} × ${e.maxFanout} = ${e.worstCase} credits each${e.worstCase > cap ? `, above the ${cap}-credit ceiling, so they will be refused` : ""}`);
   } else if (e.maxFanout === null) {
     lines.push(`fan-out: that figure is a per-item floor, not a total. Without a stated maximum, Verify test runs are refused; to price them, approve Gate A with --max-fanout <N> (the most items one input fans out to): each run is then priced at ${e.total ?? "the floor"} × N against the ${cap}-credit ceiling`);
   }
-  return lines;
+  return [...lines, ...signals];
 }

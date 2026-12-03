@@ -11,7 +11,8 @@ import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { nowLines } from "./now.ts";
+import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
+import { localClock, localDay, localDayKey, zoneName } from "./time.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
 
@@ -66,6 +67,25 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
     creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
     creditsAtLeast: estimates.some((e) => e?.atLeast),
   };
+}
+
+/**
+ * The row the board's cursor starts on (ORCHID-303): the first play with questions or at a gate, else one that
+ * stopped on a failure (manual, blocked), else a running one, else the most recently active (its last update).
+ * 0 on an empty board.
+ */
+export function initialSelection(rows: BoardRow[]): number {
+  const first = (statuses: string[]) => rows.findIndex((r) => statuses.includes(r.play.status));
+  for (const statuses of [["waiting_human", "gate"], ["manual", "blocked"], ["running", "ready"]]) {
+    const i = first(statuses);
+    if (i >= 0) return i;
+  }
+  return rows.reduce((best, r, i) => (Date.parse(r.play.updatedAt) > Date.parse(rows[best]!.play.updatedAt) ? i : best), 0);
+}
+
+/** The refs of the board's running plays (the header's "running" count: running or about to run its next stage). */
+export function runningRefs(rows: BoardRow[]): string[] {
+  return rows.filter((r) => r.play.status === "running" || r.play.status === "ready").map((r) => r.ref);
 }
 
 export const DETAIL_TABS = ["Now", "Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
@@ -134,13 +154,20 @@ function markdownBlock(md: string, width: number): DetailLine {
 
 /**
  * The detail panel's lines for one tab. `width` is the panel's inner width in columns: documents fit their tables
- * to it and the graph fits its drawing to it.
+ * to it and the graph fits its drawing to it. `now` tells the Now tab where it sits (beside the inbox or on its own)
+ * and which plays are running. A stopped play's tabs all start by saying who stopped it and what is running.
  */
-export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80): DetailLine[] {
+export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width = 80, now: NowOptions = {}): DetailLine[] {
+  const lines = tabLines(f, play, tab, width, now);
+  const banner = tab === "Now" ? [] : stoppedBanner(f, play, now.running);
+  return banner.length ? [...banner, { text: "" }, ...lines] : lines;
+}
+
+function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, now: NowOptions): DetailLine[] {
   const dir = playDir(f, play);
   switch (tab) {
     case "Now":
-      return nowLines(f, play);
+      return nowLines(f, play, Date.now(), now);
     case "Spec": {
       const md = read(dir, "spec.md") ?? read(dir, "breakdown.md");
       return md ? [markdownBlock(md, width)] : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
@@ -196,10 +223,14 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width =
       if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
       return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
     }
-    case "Log":
+    case "Log": {
+      // Local time, the same clock as Now, with a heading naming the day and zone whenever the day changes,
+      // so events days apart never read as time running backward (ORCHID-304).
+      const at = Date.now();
+      let day: string | null = null;
       return readEvents(f, play)
         .slice(-60)
-        .map((e) => {
+        .flatMap((e): DetailLine[] => {
           const d = e.data as Record<string, unknown>;
           const detail =
             e.type === "agent.tool"
@@ -210,8 +241,15 @@ export function detailLines(f: Factory, play: PlayState, tab: DetailTab, width =
                   ? `${String(d.from)} → ${String(d.to)}${d.message ? `  ${String(d.message)}` : ""}`
                   : JSON.stringify(d).slice(0, 100);
           const tone = e.type === "clay.call" && d.exitCode !== 0 ? "bad" : e.type === "status.changed" ? undefined : "dim";
-          return { text: `${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone, nowrap: true };
+          const line: DetailLine = { text: `${localClock(e.ts, true)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone, nowrap: true };
+          const key = localDayKey(e.ts);
+          if (!key || key === day) return [line];
+          const heading: DetailLine = { text: `${localDay(e.ts, at)} · ${zoneName(e.ts)}`, tone: "heading" };
+          const first = day === null;
+          day = key;
+          return [...(first ? [] : [{ text: "" }]), heading, line];
         });
+    }
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },

@@ -133,14 +133,28 @@ elif ! command -v herdr >/dev/null 2>&1; then
   note "Herdr not found (optional; https://herdr.dev). Run this again after installing it for the plugin."
 else
   linked="$(herdr plugin list 2>/dev/null | sed -n 's/.*greenware.*\[local:\(.*\)\].*/\1/p' | head -1 || true)"
-  if [ "$linked" = "$DEST/herdr-plugin" ]; then
+  # One minimum Herdr version: the plugin manifest's min_herdr_version (MIN_HERDR_VERSION in src/herdr/version.ts).
+  min_herdr="$(sed -n 's/^min_herdr_version *= *"\(.*\)".*/\1/p' "$DEST/herdr-plugin/herdr-plugin.toml" 2>/dev/null | head -1 || true)"
+  have_herdr="$(herdr --version 2>/dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1 || true)"
+  herdr_old=""
+  if [ -n "$min_herdr" ] && [ -n "$have_herdr" ]; then
+    herdr_old="$(awk -v a="$have_herdr" -v b="$min_herdr" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) { print "old"; exit } if (x[i] + 0 > y[i] + 0) exit } }')"
+  fi
+  if [ -n "$herdr_old" ]; then
+    note "Herdr $have_herdr is older than $min_herdr, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. The Greenware plugin isn't linked; update Herdr (https://herdr.dev), then run gw herdr setup."
+  elif [ "$linked" = "$DEST/herdr-plugin" ]; then
     say "✓ Herdr plugin linked ($DEST/herdr-plugin)"
   elif [ -n "$linked" ]; then
     note "Herdr already links greenware from $linked; left as is. To use this install: herdr plugin unlink greenware && herdr plugin link $DEST/herdr-plugin"
-  elif herdr plugin link "$DEST/herdr-plugin" >/dev/null 2>&1; then
+  elif link_err="$(herdr plugin link "$DEST/herdr-plugin" 2>&1 >/dev/null)"; then
     say "✓ Herdr plugin linked ($DEST/herdr-plugin)"
+  elif ! herdr status server 2>/dev/null | grep -q 'status: *running'; then
+    note "Couldn't link the Herdr plugin: Herdr isn't running. Later: herdr plugin link $DEST/herdr-plugin"
   else
-    note "Couldn't link the Herdr plugin (is Herdr running?). Later: herdr plugin link $DEST/herdr-plugin"
+    # Herdr answered: say what it said (its error envelope's message when it sent one).
+    why="$(printf '%s\n' "$link_err" | sed -n 's/.*"message" *: *"\([^"]*\)".*/\1/p' | head -1)"
+    [ -n "$why" ] || why="$(printf '%s\n' "$link_err" | head -1)"
+    note "Couldn't link the Herdr plugin${why:+: Herdr says \"$why\"}. Later: herdr plugin link $DEST/herdr-plugin"
   fi
   cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
   # A config we can't read and write (dotfiles kept read-only, another owner) is left alone: the keys are

@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -251,7 +251,7 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
 }, 120_000);
 
-test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, one is accepted, and Gate B shows both", () => {
+test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, the other waits unruled until accepted, and Gate B shows both", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   gw("init", "--runner", "scripted", "--clay", "twin");
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
@@ -282,17 +282,23 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(JSON.parse(gw("show", "acme/p-01", "--json").out).stoppedOn.map((x: { id: string }) => x.id)).toEqual(["F1", "F2"]);
   expect(oneLine(gw("accept", "acme/p-01", "--fix", "F3", "--comment", "fix it").err)).toContain("F3 isn't one");
 
-  const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20; data credits only is fine");
-  expect(ruled.code).toBe(0);
-  expect(ruled.out).toContain("is at Gate B"); // Build → Verify → Audit ran again on the twin
+  const ruled = gw("accept", "acme/p-01", "--fix", "f1", "--comment", "Lower the threshold to 20");
+  expect(ruled.out).toContain("✓ Recorded your ruling on acme/p-01: Build fixes F1");
+  expect(ruled.out).toContain("Not ruled on: F2. It waits for your ruling");
+  expect(JSON.parse(readFileSync(join(root, "plays", "acme", "p-01", "state.json"), "utf8")).accepted).toBeUndefined();
+  // Build → Verify → Audit ran again on the twin, and Audit stops on F2: nobody ruled on it.
+  expect(ruled.out).toContain("is manual (needs you) at Audit");
+  expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [credits] budget counts data credits only (raised on an earlier draft and still unruled)");
+  const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
+  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
+  expect(accepted.out).toContain("is at Gate B");
   const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
-  // F1 was sent to Build and a later passing Audit confirmed it; F2 was accepted on the draft before the rebuild, so this snapshot doesn't carry it.
-  expect(gateB.out).toContain("1 fixed on a person's ruling, confirmed by a later passing run · 1 earlier ruling on other drafts not carried");
+  // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.
   expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
-  expect(gateB.out).not.toContain("accepted by a person: Audit F2");
+  expect(gateB.out).toContain("accepted by a person: Audit F2");
   expect(gateB.out).toContain("build loops 1");
   expect(gw("help", "accept").out).toContain("--fix all|<ids>");
-}, 90_000);
+}, 150_000);
 
 test("gw reports user errors without a stack trace", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
@@ -489,12 +495,77 @@ test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silent
   const { herdrCheck } = await import("../src/cli/doctor.ts");
   const old = herdrCheck("herdr 0.9.3", true);
   expect(old.ok).toBeNull();
-  expect(old.detail).toContain("older than 0.9.4");
+  expect(old.detail).toContain("Herdr 0.9.3 is older than 0.9.4, the oldest Greenware supports");
   expect(old.fix).toContain("update Herdr");
   expect(herdrCheck("herdr 0.9.4", true)).toMatchObject({ ok: true, detail: "herdr 0.9.4 · server running" });
   expect(herdrCheck("herdr 0.10.0", false).ok).toBeNull();
   expect(herdrCheck("herdr 0.10.0", false).detail).not.toContain("older");
+  expect(herdrCheck("herdr 1.0.0", true).detail).not.toContain("older");
   expect(herdrCheck(null, false).detail).toBe("not installed (optional)");
+});
+
+describe("an old Herdr gets one message from doctor and herdr setup (GitHub #55)", () => {
+  const FAKE = join(import.meta.dir, "fake-herdr.ts");
+  const MIN_PLUGIN = "0.9.4"; // herdr-plugin.toml's min_herdr_version, which real Herdr enforces on plugin link
+  const withHerdr = (version: string) => {
+    root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+    expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+    const log = join(root, "herdr.log");
+    const env = {
+      HERDR_BIN_PATH: FAKE,
+      FAKE_HERDR_LOG: log,
+      FAKE_HERDR_SCRIPT: JSON.stringify({ version, minPluginVersion: MIN_PLUGIN }),
+      XDG_CONFIG_HOME: join(root, ".config"),
+      HOME: root,
+    };
+    return { env, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : "") };
+  };
+
+  test("gw herdr setup on Herdr 0.8.0 is a normal refusal with the update hint, and changes nothing", () => {
+    const { env, calls } = withHerdr("0.8.0");
+    const before = readFileSync(join(root, "factory.yaml"), "utf8");
+    const r = gwEnv(env, "herdr", "setup");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("internal error");
+    expect(r.err).toContain("gw: Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+    expect(r.err).toContain("update Herdr (https://herdr.dev)");
+    expect(calls()).not.toContain('"plugin","link"'); // refused before Herdr is asked to link anything
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(before); // runner not switched to herdr
+    expect(existsSync(join(root, ".config", "herdr", "plugins", "config", "greenware", "factory-root"))).toBe(false);
+
+    // gw doctor says the same sentence about the same Herdr.
+    const d = gwEnv(env, "doctor");
+    expect(d.out.replace(/\n {4,}/g, " ")).toContain("Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+  });
+
+  test("gw herdr setup on Herdr 0.9.4 links the plugin", () => {
+    const { env, calls } = withHerdr("0.9.4");
+    const r = gwEnv(env, "herdr", "setup");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("✓ Linked the Greenware plugin");
+    expect(calls()).toContain('"plugin","link"');
+  });
+
+  test("a plugin link Herdr refuses for another reason is still a normal error that quotes Herdr", () => {
+    // A version gw can't read gets past gw's own check; Herdr's refusal must not surface as an internal error.
+    root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+    expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+    const herdr = join(root, "fake-herdr");
+    writeFileSync(herdr, `#!/bin/sh
+case "$*" in
+  --version) echo "herdr dev-build";;
+  "status server") echo "status: running";;
+  "plugin link"*) echo '{"id":"x","error":{"code":"plugin_incompatible","message":"plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0"}}' >&2; exit 1;;
+  *) echo "";;
+esac
+`, { mode: 0o755 });
+    const r = gwEnv({ HERDR_BIN_PATH: herdr, XDG_CONFIG_HOME: join(root, ".config"), HOME: root }, "herdr", "setup");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("internal error");
+    expect(r.err).toContain("Herdr couldn't link the Greenware plugin");
+    expect(r.err).toContain("plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0");
+  });
 });
 
 test("gw init reads --flag=value (it used to make a live factory) and refuses bad values up front", () => {

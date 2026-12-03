@@ -1,6 +1,6 @@
 # Acme: function shortlist
 
-One custom function. Call it before any paid step.
+One custom table function (call it before any paid step) and one workflow function for routing.
 
 ## Use these
 ### suppression_check
@@ -14,7 +14,15 @@ One custom function. Call it before any paid step.
 - Cost: unknown
 
 ## Candidates
-None.
+### route_to_owner
+- Id: `wf_twinfn_route`
+- Status: workflow function; no live play calls it yet
+- Does: Finds the account owner for a company domain and says who should get the lead.
+- Inputs → outputs: Domain* → Owner email, Owner name, Territory
+- Use when: a play routes accounts or leads to their owner.
+- Not when: the CRM record already carries an owner.
+- Covers: owner routing
+- Cost: unknown
 
 ## Don't use
 None.
@@ -23,4 +31,4 @@ None.
 - Work email finding: no function; build a waterfall node.
 
 ## Sources
-- `clay functions list` and `clay functions get <id>` (1 function), 2026-11-27
+- `clay functions list` and `clay functions get <id>` (2 functions), 2026-11-27

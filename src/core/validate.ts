@@ -1,12 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+import { loadGoLive } from "./golive.ts";
+import { liveAudienceDocErrors } from "./live-audience.ts";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
-import { checkStandards } from "./standards.ts";
+import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
+import { checkStandardConstraints, primitiveNodes } from "./standard-constraints.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
+import { signalPriceErrors } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
@@ -68,9 +73,14 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   return r.data;
 }
 
+/** A function id as a plan writes it: a table function `t_…` or a workflow function `wf_…`, bare or `function:`/`workflow:` prefixed. */
+const FUNCTION_ID = /\b(?:function:|workflow:)?((?:t|wf)_[A-Za-z0-9]{6,})\b/g;
+
 /**
  * Plans name the client functions they reuse in `## Function reuse`. When the play's context holds the
- * client's function catalog, every function id there must exist in it: no invented ids.
+ * client's function catalog, every function id there must exist in it: no invented ids. `functions list`
+ * lists only callable functions, so a workflow there was published as a function; one that isn't there
+ * either doesn't exist, was renamed, or was never made callable (`clay workflows groups publish-as-function`).
  */
 function checkFunctionReuse(dir: string, errors: string[]): void {
   const plan = join(dir, "plan.md");
@@ -79,13 +89,18 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
   let known: Set<string>;
   try {
     const cat = JSON.parse(readFileSync(catalogFile, "utf8")) as { functions?: Array<{ id: string }> };
-    known = new Set((cat.functions ?? []).map((x) => x.id));
+    known = new Set((cat.functions ?? []).map((x) => String(x.id).replace(/^(?:function|workflow):/, "")));
   } catch {
     return;
   }
   const body = section(readFileSync(plan, "utf8"), "## Function reuse");
-  for (const id of new Set([...body.matchAll(/\b(?:function:)?(t_[A-Za-z0-9]{6,})\b/g)].map((m) => m[1]!))) {
-    if (!known.has(id)) errors.push(`plan.md: "## Function reuse" names ${id}, which is not in the client's function catalog (functions.json)`);
+  for (const id of new Set([...body.matchAll(FUNCTION_ID)].map((m) => m[1]!))) {
+    if (known.has(id)) continue;
+    if (id.startsWith("wf_")) {
+      errors.push(
+        `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`,
+      );
+    } else errors.push(`plan.md: "## Function reuse" names ${id}, which is not in the client's function catalog (functions.json)`);
   }
 }
 
@@ -438,6 +453,40 @@ function checkHumanAnswersCited(dir: string, errors: string[]): void {
   }
 }
 
+/** The heading under which Plan declares where it doesn't follow a person's answer (prompts/stages/plan.md). */
+export const PLAN_DEVIATIONS = "## Deviations from your answers";
+
+/**
+ * A person's Clarify answers bind Plan as they bind Spec (ORCHID-297): plan.md cites each answered question by id,
+ * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person in needs-ruling.md,
+ * so Gate A stops for their ruling. A deviation a person already ruled on (a Gate A ruling in feedback/ naming the
+ * question) needs no new ruling. Citation only: whether a cited line really applies the answer is the person's to
+ * check at Gate A, where each answer is shown beside the plan lines that cite it.
+ */
+function checkPlanAnswers(dir: string, errors: string[]): void {
+  const planPath = join(dir, "plan.md");
+  if (!existsSync(planPath) || !existsSync(join(dir, "questions.json"))) return;
+  const q = checkJson(dir, "questions.json", QuestionsFile, []);
+  if (!q) return;
+  const plan = readFileSync(planPath, "utf8");
+  const deviations = section(plan, PLAN_DEVIATIONS);
+  const rulingPath = join(dir, "needs-ruling.md");
+  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
+  const feedback = join(dir, "feedback");
+  const ruled = existsSync(feedback)
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => readFileSync(join(feedback, name), "utf8")).join("\n")
+    : "";
+  const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
+  for (const x of q.questions.filter(humanAnswered)) {
+    const said = x.answer!.trim().slice(0, 60);
+    if (!cites(plan, x.id) && !cites(asked, x.id)) {
+      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in needs-ruling.md`);
+    } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
+      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so needs-ruling.md must ask for the person's ruling on ${x.id} (they answered "${said}"): a plan never overrides a person's answer on its own`);
+    }
+  }
+}
+
 /** Acceptance criteria name the contract assertion each maps to, like (A1); every id they cite must exist. */
 function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: string[]): void {
   const spec = join(dir, "spec.md");
@@ -455,6 +504,43 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
   const unmapped = items.filter((x) => !/\bA\d+\b/.test(x));
   if (!cited.length) errors.push(`spec.md: "## Acceptance criteria" must cite the contract assertion each criterion maps to, like (A1)`);
   else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
+}
+
+/** golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it can apply. */
+function checkGoLive(dir: string, errors: string[]): void {
+  const plan = loadGoLive(dir);
+  if (plan) errors.push(...plan.errors);
+}
+
+/**
+ * Golden records against the plan's trigger (GitHub #161). Verify loads a standard's golden records as record rows
+ * (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on an `audience_signal` (or a
+ * webhook, a CSV, a schedule) Clay refuses them and Verify ends with no real rows. So when every trigger the plan
+ * declares (the `## Primitives` "Trigger" item, the `## Build steps` `triggers create` line) can't hold record
+ * samples, each applied standard with golden records needs its `std:` assertion to test the gate logic directly
+ * (`nodes test` or `code test` with the record's fields as inputs). A plan whose trigger type can't be read is left
+ * to Verify; a plan with any segment trigger passes.
+ */
+export function checkGoldenTrigger(dir: string, planText: string): string[] {
+  const triggerText = [
+    ...primitiveNodes(planText).filter((n) => /^[\s`*_]*trigger\b/i.test(n.text)).map((n) => n.text),
+    ...section(planText, "## Build steps").split("\n").filter((l) => /\btriggers create\b/.test(l)),
+  ].join("\n");
+  const triggers = triggerTypesIn(triggerText);
+  if (!triggers.length || triggers.some(holdsRecordSamples)) return [];
+  const errors: string[] = [];
+  for (const s of standardsIn(dir)) {
+    if (!s.golden.length || !standardApplies(planText, s.key)) continue;
+    if (stdAssertions(dir, s.key).some((a) => /\b(nodes|code) test\b/.test(a.text))) continue;
+    const golden = s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ");
+    errors.push(
+      `plan.md: the trigger (${triggers.join(", ")}) can't hold record test samples, so Verify can't load the golden records of std:${s.key} (${golden}); ` +
+        `Clay refuses them ("${RECORD_SAMPLE_REFUSAL}"; only ${RECORD_SAMPLE_TRIGGERS.join(" and ")} take them). ` +
+        `Add an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} entry point Verify can run them on, or test the gate logic instead: ` +
+        `make the std:${s.key} assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)`,
+    );
+  }
+  return errors;
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
@@ -542,6 +628,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "plan": {
       checkHeadings(dir, "plan.md", errors);
+      checkPlanAnswers(dir, errors);
       // Plan is told to edit requirements.json; a file it breaks would hide Gate A's blocked requirements. The engine
       // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
       if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
@@ -562,6 +649,12 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
+      // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
+      errors.push(...checkStandardConstraints(dir));
+      // Golden records Verify can only load on a segment trigger (GitHub #161).
+      if (existsSync(join(dir, "plan.md"))) errors.push(...checkGoldenTrigger(dir, readFileSync(join(dir, "plan.md"), "utf8")));
+      checkGoLive(dir, errors);
+      if (existsSync(join(dir, "plan.md"))) errors.push(...signalPriceErrors(readFileSync(join(dir, "plan.md"), "utf8")));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
@@ -638,6 +731,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       else if (!/^\s*(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b/m.test(readFileSync(mmd, "utf8").replace(/^\s*%%.*$/gm, ""))) errors.push("deliverables/workflow.mmd must be a Mermaid flowchart (start with flowchart LR or graph TD)");
       // The role briefs (ORCHID-279): sections, a flow picture, and every field the plan writes in the admin's.
       errors.push(...validateBriefs(dir));
+      // The audience the published workflow runs on, as the engine read it from Clay (ORCHID-299).
+      errors.push(...liveAudienceDocErrors(dir, readme));
       break;
     }
     default:

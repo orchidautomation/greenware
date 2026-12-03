@@ -92,10 +92,10 @@ gw accept acme/champions-01 --comment "A7 can't be tested before the first produ
 
 Your acceptance is recorded in your name and shown at Gate B. Accepting covers only what needs a human. Defects the stage could fix itself still go back to Build, with your ruling beside them. Accepting never waves them through.
 
-If you rule that a finding must be fixed instead, add `--fix` with `all` or the ids `gw show` lists (`A7` at Verify, `F1`, `F2` … at Audit). Those findings go back to Build with your comment as the ruling, the rest are accepted, and Gate B shows which were which. The round counts against `maxBuildLoops`, and it is refused when none is left (a plain `gw accept` is refused then too while Build could still fix a failure: `gw retry <play> --from build` starts a fresh budget):
+If you rule that a finding must be fixed instead, add `--fix` with `all` or the ids `gw show` lists (`A7` at Verify, `F1`, `F2` … at Audit). Those findings go back to Build with your comment as the ruling, and Gate B shows which were which. A needs-a-human finding you don't name isn't accepted: it waits for your ruling, and the stage stops on it again after Build. Accept it then, or in a separate `gw accept` without `--fix`. The round counts against `maxBuildLoops`, and it is refused when none is left (a plain `gw accept` is refused then too while Build could still fix a failure: `gw retry <play> --from build` starts a fresh budget):
 
 ```bash
-gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the CRM write when the lookup failed. F1 is fine as is."
+gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the CRM write when the lookup failed."
 ```
 
 ## 4. Reopening a gate that already passed

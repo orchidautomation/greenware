@@ -13,6 +13,8 @@ import { z } from "zod";
 import { classify } from "../clay/classes.ts";
 import { clayx } from "../clay/clayx.ts";
 import { creditEstimate } from "./credits.ts";
+import { calledFunctions, checkWorkflowFunction, driftSummary, REFRESH_FIX } from "./function-contracts.ts";
+import { currentFunction, loadFunctionRecord, type RecordedFunction, recordedChange } from "./function-records.ts";
 import { type Factory, listClients, loadClient } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
@@ -36,6 +38,10 @@ export interface PlayCheck {
   workflowId: string;
   items: InboxItem[];
   error?: string;
+  /** What the check couldn't compare (a called function's contract, say), so silence is never read as "fine". */
+  notes?: string[];
+  /** The function ids the play's live graph calls, for `gw client callers`. */
+  functions?: string[];
 }
 
 export interface ClientCheck {
@@ -47,7 +53,7 @@ export interface ClientCheck {
 const CacheFile = z.object({
   client: z.string(),
   checkedAt: z.string(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), functions: z.array(z.string()).optional() })),
 });
 
 export const checkCachePath = (f: Factory, client: string) => join(f.root, ".greenware", "check", `${client}.json`);
@@ -219,6 +225,63 @@ export function checkPlay(f: Factory, play: PlayState, pub: Published, now: Date
   return items;
 }
 
+/**
+ * The functions a published play's workflow calls. For each workflow function, whether its published contract still
+ * matches what its workflow returns (ORCHID-293); for every function, whether its contract or version changed since
+ * Gate B recorded it (ORCHID-294). Each finding is a `drift` item; what can't be compared is a note, never a pass.
+ */
+export function checkPlayFunctions(f: Factory, play: PlayState, pub: Published): { items: InboxItem[]; notes: string[]; functions: string[] } {
+  const ref = refString(play);
+  const read = reader(f, play.client);
+  let graph: unknown;
+  try {
+    graph = read(["workflows", "graph", "get", pub.workflowId, "--mode", "full"]);
+  } catch (e) {
+    return { items: [], notes: [`couldn't read ${pub.workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`], functions: [] };
+  }
+  const called = calledFunctions(graph);
+  const items: InboxItem[] = [];
+  const notes: string[] = [];
+  const record = loadFunctionRecord(f, play);
+  if (called.length && !record) {
+    notes.push(`no recorded contract for the ${called.length === 1 ? "function" : `${called.length} functions`} it calls (${called.map((x) => x.id).join(", ")}): it passed Gate B before Greenware recorded them, so a re-published function can't be detected`);
+  } else if (record?.error) {
+    notes.push(`its Gate B record of the functions it calls is incomplete (${record.error}), so a re-published function can't be detected`);
+  }
+  for (const fn of called) {
+    let now: RecordedFunction;
+    try {
+      now = currentFunction(read, fn);
+    } catch (e) {
+      notes.push(`couldn't compare the function ${fn.id} (node "${fn.node}"): it couldn't be read: ${(e as Error).message}`);
+      continue;
+    }
+    const was = record?.functions.find((x) => x.id === fn.id);
+    const change = was ? recordedChange(was, now) : null;
+    if (change) {
+      items.push({
+        client: play.client, play: ref, key: `drift:${ref}:fn-changed:${fn.id}`, kind: "drift",
+        title: `calls ${now.name}, which changed since Gate B: ${change.summary}; re-run Verify`,
+        facts: change.facts,
+        next: `gw idea ${play.client} "re-verify ${ref} against ${now.name}'s new version"`,
+        detail: `A function call always runs the latest published version, so this play now runs it. Gate B recorded it on ${day(record!.recordedAt)}; see it now with gw clay --client ${play.client} functions get ${fn.kind === "workflow_function" ? "workflow:" : ""}${fn.id}.`,
+      });
+    }
+    if (fn.kind !== "workflow_function") continue;
+    const c = checkWorkflowFunction(read, fn.id, now.outputs);
+    if (c.status === "unknown") notes.push(`couldn't compare the function ${now.name} (${fn.id}) with its workflow: ${c.reason}`);
+    if (c.status !== "drift") continue;
+    items.push({
+      client: play.client, play: ref, key: `drift:${ref}:fn:${fn.id}`, kind: "drift",
+      title: `calls ${now.name}, whose published contract drifted: ${driftSummary(c)}; ${REFRESH_FIX}`,
+      facts: `+${c.returnedNotInContract.join(",")}|-${c.inContractNotReturned.join(",")}`,
+      next: `gw clay --client ${play.client} functions get workflow:${fn.id}`,
+      detail: `A play can only map outputs the contract lists, and Clay won't update it on publish. Compared with ${c.comparedWith}.`,
+    });
+  }
+  return { items, notes, functions: called.map((x) => x.id) };
+}
+
 /** Check every published workflow of one client and cache the result. A play that can't be read is recorded with why. */
 export function checkClient(f: Factory, client: string, opts: { now?: Date } = {}): ClientCheck {
   const plays: PlayCheck[] = [];
@@ -226,7 +289,13 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
     const pub = published(f, play);
     if (!pub) continue;
     try {
-      plays.push({ play: refString(play), workflowId: pub.workflowId, items: checkPlay(f, play, pub, opts.now) });
+      const items = checkPlay(f, play, pub, opts.now);
+      // A workflow that's off runs nothing, so what its functions return doesn't matter until it's back on.
+      const fns = items.some((x) => x.kind === "off") ? { items: [], notes: [], functions: [] } : checkPlayFunctions(f, play, pub);
+      plays.push({
+        play: refString(play), workflowId: pub.workflowId, items: [...items, ...fns.items],
+        ...(fns.notes.length ? { notes: fns.notes } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}),
+      });
     } catch (e) {
       plays.push({ play: refString(play), workflowId: pub.workflowId, items: [], error: (e as Error).message });
     }

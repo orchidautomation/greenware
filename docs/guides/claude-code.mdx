@@ -29,7 +29,7 @@ Without the installer (skills only):
 | `greenware-idea` | "lookalikes off last 45 days of closed-won routed to AEs" | `gw idea --detach`, `gw wait` |
 | `greenware-inbox` | "what needs me", "anything broken overnight", "answer the questions" | `gw inbox`, `gw check`, `gw questions`, `gw answer`, `gw wait` |
 | `greenware-gates` | Review a play at Gate A or Gate B, then record your decision. **Only you invoke it** (`/greenware-gates`); Claude never starts it on its own | `gw show`, `gw wait`; `gw approve`, `gw reject`, `gw accept`, `gw reopen` after Claude Code asks you |
-| `greenware-unblock` | "the lookalikes play is stuck", "why did it stop?", "pause that play" | `gw show`, `gw logs`, `gw wait`; `gw retry`, `gw run`, `gw stop` after Claude Code asks you |
+| `greenware-unblock` | "the lookalikes play is stuck", "why did it stop?", "pause that play" | `gw show`, `gw logs`, `gw wait`; `gw todo done` (once you say the to-do is done and give its value), `gw retry`, `gw run`, `gw stop` after Claude Code asks you |
 
 `allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command, `gw retry`, `gw client login` or `gw client suppression`, so Claude Code asks you before each one. If Clay signs in to a workspace that doesn't look like the client's, Claude stops and gives you the `gw client login <id>` command to run in your own terminal and answer yourself: `--yes` is refused without a terminal, so it can't confirm for you.
 
@@ -50,6 +50,19 @@ To try the skills without a Clay account, ask for the demo ("show me Greenware w
 ## Stage agents don't load your skills
 
 Play stage agents disable slash commands, web tools and configured MCP servers. Client onboarding has web tools and can use the servers allowed by `agents.mcpAllow`, but has no shell or Clay access. See the [security model](/reference/security).
+
+## Engine files are off limits
+
+Some files in a factory are written only by the engine, and most are signed with the factory's secret: `setup.json`, `approvals/*.json`, `state.json` and `snapshot.json` in a play, plus `events.jsonl`, `published.json`, `feedback/`, the signed size and count evidence, each client's `ledger.jsonl` and `.greenware/secret`. A hand edit of a signed one, even to a value that looks right, makes the engine ignore it, which voids the play's approval. So the plugin has a PreToolUse hook: when Claude tries to `Write`, `Edit`, `MultiEdit` or `NotebookEdit` one of them, or to write one from the shell (a redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, or a script that writes it), the call is denied and Claude is told the command to use:
+
+```txt
+plays/acme/news-lookalikes-01/setup.json is written only by the Greenware engine, which signs it: a hand edit
+makes the engine ignore it, and that voids the play's Gate A approval. To record a person's to-do as done (and
+its value, such as a sig_ id), the person runs: gw todo done acme/news-lookalikes-01 <key> --value "<value>".
+Then gw retry acme/news-lookalikes-01.
+```
+
+Reading those files, copying them elsewhere and running `gw` are allowed. The hook ships with the plugin, so every session is guarded once the plugin is installed; it needs `bun` (installed with `gw`) and allows everything if bun is missing or the hook fails. The shell check covers the usual ways to write a file, not every one, so the engine's own error is the second line: a play stops with `setup.json failed signature verification (edited by hand?)` and says how to undo it. Stage agents get the same protection from their own deny rules (see [the security model](/reference/security)).
 
 ## Update notices
 

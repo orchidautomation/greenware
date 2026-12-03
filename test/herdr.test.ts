@@ -11,6 +11,7 @@ import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/
 import { Herdr, HerdrError, herdrBin } from "../src/herdr/cli.ts";
 import { herdrCommand, SESSION_FILE } from "../src/herdr/commands.ts";
 import { ensurePlayTab } from "../src/herdr/layout.ts";
+import { MIN_HERDR_VERSION } from "../src/herdr/version.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
 import { herdrHint, HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
@@ -212,6 +213,11 @@ describe("AC12: the Herdr plugin manifest", () => {
   test("has the required identity fields", () => {
     expect(manifest.id).toBe("greenware");
     expect(manifest.min_herdr_version).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+  test("asks Herdr for the same minimum version gw doctor and gw herdr setup check (one minimum, GitHub #55)", () => {
+    // Herdr enforces this one on `herdr plugin link`; a lower value here let 0.9.0–0.9.3 link while doctor warned.
+    expect(manifest.min_herdr_version).toBe(MIN_HERDR_VERSION);
+    expect(MIN_HERDR_VERSION).toBe("0.9.4");
     expect(manifest.platforms).toEqual(expect.arrayContaining(["linux", "macos"]));
   });
   test("every action and pane goes through bin/gw-plugin to a real gw command", () => {
