@@ -18,7 +18,7 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
-import { goLiveBuildErrors, goLiveEdits } from "./golive.ts";
+import { goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -162,7 +162,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
-    if (typeof edits === "string") return [`${edits}. Reopen Gate A to revise the plan: gw reopen ${refString(play)} --gate A --comment "rewrite golive.md as edits"`];
+    if (typeof edits === "string") return [goLiveReplanMessage(play, edits)];
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits);
     if (goLive.length) return goLive;
   }

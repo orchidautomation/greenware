@@ -11,7 +11,7 @@ import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
-import { assertionsWithoutPathNode, legacyContractMessage } from "./upgrade.ts";
+import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
@@ -50,7 +50,7 @@ import { blockedBuildStop } from "./blocked-build.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { goLiveEdits } from "./golive.ts";
+import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
@@ -774,9 +774,19 @@ function holdLegacyContract(f: Factory, play: PlayState): PlayState | null {
   return ids ? setStatus(f, play, "blocked", legacyContractMessage(f, play, ids)) : null;
 }
 
+/**
+ * A golive.md Publish can't apply (one an older Greenware planned as notes) stops the play before any stage runs,
+ * including Build's pass that leaves the old go-live pass: only a new plan fixes it (ORCHID-338). Null when fine.
+ */
+function holdOldGoLive(f: Factory, play: PlayState): PlayState | null {
+  const problem = goLiveNeedsReplan(f, play);
+  if (!problem) return null;
+  return setStatus(f, play, "blocked", goLiveReplanMessage(play, problem, { held: true }));
+}
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = loadPlay(f, ref);
-  const held = holdLegacyContract(f, play);
+  const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);

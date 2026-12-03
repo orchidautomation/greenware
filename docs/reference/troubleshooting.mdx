@@ -211,7 +211,7 @@ Clay is holding a test run for approval and Verify may not approve credit spend.
 
 ### `go_live_no_spend` (exit 77)
 
-A test run, node test or seeding was tried for a play an older Greenware left in its go-live pass (go-live edits applied before Gate B). `gw run` sends such a play back to Build, which sets the tested values back (`feedback/golive-restore-*.md`); Verify and Audit then run again. Go-live edits now apply only at Publish, after Gate B.
+A test run, node test or seeding was tried for a play an older Greenware left in its go-live pass (go-live edits applied before Gate B). `gw run` sends such a play back to Build, which sets the tested values back (`feedback/golive-restore-*.md`); Verify and Audit then run again. If its `golive.md` is free-form notes rather than edits, it stops first (see "golive.md can't be applied as written" below). Go-live edits now apply only at Publish, after Gate B.
 
 ### `go_live_edit_denied` (exit 77)
 
@@ -219,7 +219,26 @@ Something other than Publish tried to make a go-live edit. Only the engine's Pub
 
 ### Plan or Gate B: "golive.md … has an arrow but is not an edit"
 
-Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play planned with an older free-form `golive.md` is refused at Gate B: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`.
+Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play past Gate A with such a `golive.md` stops before any stage runs (next entry). One already waiting at Gate B is refused when you approve; reject it to Plan there, since reopen is for blocked plays: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits"`.
+
+### A play past Gate A is `blocked`: "golive.md can't be applied as written … No stage ran"
+
+The play was planned before Greenware 0.15.0, whose Plan wrote `golive.md` as notes (`- Run mode: test → production`). Since 0.15.0, go-live edits apply at Publish, after Gate B, and each one must be an edit Publish can apply. Greenware can't turn the notes into edits for you, so it stops the play before Build, Verify or Audit spends anything on a draft that couldn't publish:
+
+```text
+$ gw retry acme/lookalikes-01
+✓ Retrying acme/lookalikes-01 at Verify
+acme/lookalikes-01 is blocked at Verify: golive.md can't be applied as written
+next: gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+```
+
+`gw show` prints the whole message under `detail:`: which line is not an edit (`golive.md line 3 has an arrow but is not an edit ("- Run mode: test → production")`), the shape an edit takes, "No stage ran.", and the same command.
+
+Run the `next:` command: Plan runs again and rewrites `golive.md` as edits, and you approve Gate A again. `gw retry` alone stops the same way. A Build that leaves `golive.md` unreadable is refused after it runs with the same command.
+
+### "go-live changed the graph's edges" or "changed node …, which golive.md does not name"
+
+Only Greenware 0.14.2 and older print these, so the `gw` that ran the play is older than the one you upgraded to. A long-running process (a Herdr pane's driver, a cron job, `gw status --watch`) keeps the code it started with, and another install can sit earlier on `PATH`. Check with `gw version` and `which gw` in the shell that runs the play, restart anything started before the upgrade, then `gw retry <client>/<play>`.
 
 ### Build fails: "already holds the go-live value"
 

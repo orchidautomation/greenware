@@ -7,8 +7,10 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
 import { parseGoLive } from "../src/core/golive.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
@@ -361,5 +363,61 @@ describe("a play an older Greenware left in its go-live pass (ORCHID-298)", () =
     expect(seen).toEqual(["build"]);
     expect(loadPlay(t.f, ref).goLive).toBeUndefined();
     expect(readdirSync(join(playDir(t.f, ref), "feedback")).some((x) => x.startsWith("golive-restore-"))).toBe(true);
+  }, 60_000);
+});
+
+describe("a play past Gate A with a free-form golive.md from before 0.15.0 (ORCHID-338)", () => {
+  /** golive.md as 0.14 Plans wrote it: notes, with an arrow on line 3 that isn't an edit. */
+  const OLD = ["# Go-live", "", "- Run mode: test → production", ""].join("\n");
+  const FIX = 'gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"';
+  const spy = (seen: string[]): Runner => ({ name: "spy", runStage: async (ctx) => (seen.push(ctx.stage), scripted.runStage(ctx)) });
+
+  /** A play whose Gate A an older Greenware approved with that golive.md, picked up again where `over` puts it. */
+  async function pastGateAWithOldGoLive(over: Record<string, unknown>) {
+    const { ref } = await toGateA();
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+    // 0.15.0 refuses to approve a free-form golive.md, so sign the approval over it the way an older Greenware did.
+    writeFileSync(join(playDir(t.f, ref), "golive.md"), OLD);
+    const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, "A"), "utf8"));
+    writeFileSync(approvalPath(t.f, ref, "A"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
+    savePlay(t.f, { ...loadPlay(t.f, ref), status: "ready", ...over });
+    return ref;
+  }
+
+  test("left in the old go-live pass: blocked before Build runs, with the parse error and the one fix", async () => {
+    t = tempFactory();
+    const ref = await pastGateAWithOldGoLive({ stage: "verify", goLive: "applying" });
+    const seen: string[] = [];
+    const play = await advance(t.f, ref, { runner: spy(seen), maxSteps: 1 });
+    expect(seen).toEqual([]);
+    expect(play).toMatchObject({ stage: "verify", status: "blocked", goLive: "applying" });
+    expect(play.statusMessage).toContain('golive.md line 3 has an arrow but is not an edit ("- Run mode: test → production")');
+    expect(play.statusMessage).toContain("No stage ran.");
+    expect(play.statusMessage).toEndWith(FIX);
+    // gw show / gw next name the same fix, not a retry that would stop the same way.
+    expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", command: FIX, needsHuman: true });
+  }, 60_000);
+
+  test("not in the go-live pass: blocked before Build runs, and the named reopen sends it back to Plan", async () => {
+    t = tempFactory();
+    const ref = await pastGateAWithOldGoLive({ stage: "build" });
+    const seen: string[] = [];
+    const play = await advance(t.f, ref, { runner: spy(seen), maxSteps: 3 });
+    expect(seen).toEqual([]);
+    expect(play).toMatchObject({ stage: "build", status: "blocked" });
+    expect(play.statusMessage).toEndWith(FIX);
+    reopenGate(t.f, ref, { gate: "A", comment: "rewrite golive.md as edits" });
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
+  }, 60_000);
+
+  test("the post-Build check names the same fix", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB();
+    savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" });
+    // A golive.md that goes bad while Build runs (after the hold looked) is refused after Build with the same command.
+    const play = await advance(t.f, ref, { runner: runner({ build: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), OLD) }), maxSteps: 1 });
+    const errors = play.attempts.at(-1)!.errors;
+    expect(play.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
+    expect(errors.some((e) => e.includes("golive.md line 3 has an arrow but is not an edit") && e.endsWith(FIX))).toBe(true);
   }, 60_000);
 });

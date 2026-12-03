@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClayCallResult } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
 import { canonical } from "./integrity.ts";
-import { playDir, type PlayRef } from "./play.ts";
+import { playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 
@@ -128,6 +128,15 @@ export function goLiveEdits(f: Factory, ref: PlayRef): GoLiveEdit[] | string {
   const plan = loadGoLive(playDir(f, ref));
   if (!plan) return [];
   return plan.errors.length ? `golive.md can't be applied as written: ${plan.errors.join("; ")}` : plan.edits;
+}
+
+/**
+ * What to do about a golive.md that can't be read as edits, past Gate A. Plays planned before 0.15.0 wrote it as
+ * notes; only a new plan fixes that, so every place that finds it (the hold before a stage runs, the post-Build
+ * check) names the same command.
+ */
+export function goLiveReplanMessage(ref: PlayRef, problem: string, opts: { held?: boolean } = {}): string {
+  return `${problem}.${opts.held ? " No stage ran." : ""} A play planned before Greenware 0.15.0 wrote golive.md as notes; go-live edits now apply at Publish, after Gate B, and Plan writes each one as an edit. Reopen Gate A to revise the plan: gw reopen ${refString(ref)} --gate A --comment "rewrite golive.md as edits"`;
 }
 
 export const MISSING = Symbol("missing");
