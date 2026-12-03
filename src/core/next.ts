@@ -5,7 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
-import { assertionsWithoutPathNode } from "./upgrade.ts";
+import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -133,6 +133,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       needsHuman: true,
       reason: `the contract names no pathNode for ${noPathNode.join(", ")} (a play specced before v0.10.0), so Verify can't pass it and nothing runs: the user reopens Gate A to rerun Spec, Plan and Gate A, then approves again`,
       review: existing(f, play, ["contract.json"]),
+    };
+  }
+
+  // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
+  if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {
+    return {
+      action: "reopen",
+      command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"`,
+      needsHuman: true,
+      reason: "golive.md isn't a list of edits Publish can apply (a play planned before v0.15.0 wrote it as notes), so no stage runs: the user reopens Gate A so Plan rewrites golive.md as edits, then approves again",
+      review: existing(f, play, ["golive.md"]),
     };
   }
 

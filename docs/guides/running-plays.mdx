@@ -316,6 +316,14 @@ Will go live as (golive.md applied by Publish after you approve; the tested draf
 
 `Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 3 go-live edits from golive.md (see "Will go live as")`.
 
+A play planned before Greenware 0.15.0 has a `golive.md` of notes (`- Run mode: test → production`), not edits. After you upgrade, such a play past Gate A stops as `blocked` before any stage runs, and its message ends with the one fix, a new plan:
+
+```bash
+gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+```
+
+Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
+
 #### The audience it will run on
 
 When the play reaches Gate B, the engine reads from Clay the saved audience each trigger will run on (after `golive.md`'s edits), with its member count, and records it in `audience-live.json`. `gw show` prints it under the trigger. A person can rename or re-cut an audience after Plan, so Greenware compares it with the audience the plan named (the cut Gate A created, or an existing audience the plan reuses) and flags any difference, as a `!` line in `gw show` and on the Gate B status line:
