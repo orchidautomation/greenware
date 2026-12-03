@@ -141,7 +141,7 @@ The draft holds a value `golive.md` says only goes live after Gate B (for exampl
 Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
 
 - "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B`, then re-verify and re-approve.
-- "go-live changed more than golive.md names": something besides the edited values changed (another node, a trigger setting, the workflow's settings). Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B.
+- "go-live changed more than golive.md names": something besides the edited values changed (another node, an edge, a trigger setting, the workflow's settings). The message lists each change it found, for example `node nd_7 (Suppression check) changed after Gate B, and golive.md doesn't name it: description (unset) → "edited after Gate B"` or `edge Find buyers by persona (max 3) → Suppression check was added after Gate B`. Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B. Nodes are compared on their configuration and edges by the nodes they connect (with their route), so what Clay changes on its own is never listed: an edge it re-created with a new id when a node was updated, a node's recent output paths after test runs, or timestamps. A go-live started before Greenware kept the tested draft's content can name a changed node but not show its values; compare that node in Clay with the snapshot the message names.
 - "Clay refused …": Clay rejected an edit (a network error, a bad path). Nothing was published; `gw retry` resumes, skipping edits already applied.
 - "go-live read-back failed": Clay answered an edit but the value read back differs. Nothing was published; inspect the draft in Clay, then reopen Gate B.
 - "is published at snapshot …, but the go-live read-back differs": the publish happened and the live workflow doesn't hold a go-live value. It is live as it stands: fix it or unpublish it in Clay, then `gw retry` reads it back again.
@@ -277,13 +277,23 @@ Every build loop is spent and Build could still fix the failures. `gw accept` is
 
 A stage produced an invalid artifact twice, even though the second attempt was shown the first one's errors. `gw show` and `gw next` now say so, and `gw logs <play>` lists every attempt's errors. A bare `gw retry` repeats the same run, so read the errors first: when the cause is in the client's files or settings (standards, decisions, a stale `workspace.json`: `gw client refresh <client>`), fix that, then `gw retry <play>`.
 
+### "attempt 2 failed with the same errors as attempt 1"
+
+A retry was given the previous attempt's validation errors and failed with exactly those errors again, so the fix changed nothing those checks read. Another attempt would run on the same inputs, so the engine stops the play in `manual` at once, even when `maxStageAttempts` allows more attempts:
+
+```text
+manual: Build failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass: …
+```
+
+The cause is rarely the agent's output. Read every error with `gw logs <client>/<play> --errors`, fix what they point at (the client's files or settings, the plan, the draft in Clay), then `gw retry <client>/<play>`.
+
 ### A play is `blocked` with "The contract names no pathNode"
 
 The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment "<why>"`, then approve the new plan at Gate A. See [Plays in flight](/install).
 
 ### Build stops with "No Clay changes since the last rejection"
 
-After a Gate B rejection Build must change the draft, or say there is nothing to change. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
 
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 

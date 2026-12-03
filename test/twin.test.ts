@@ -47,6 +47,26 @@ describe("Clay twin reproduces the real CLI's traps", () => {
     expect(v.summary.edges.some((e: { targetNodeId: string }) => e.targetNodeId === enrich)).toBe(false);
   });
 
+  test("nodes update re-creates the node's incoming edges: same endpoints, new ids; reads show outgoingEdges (GitHub #163)", () => {
+    t = tempFactory();
+    const { wf, trigNode, enrich, cond } = buildMinimal();
+    const full = () => c(["workflows", "graph", "get", wf, "--mode", "full"]).json;
+    const before = full();
+    const enrichBefore = before.nodes.find((n: { id: string }) => n.id === enrich);
+    expect(enrichBefore.incomingEdges).toEqual([{ id: expect.stringMatching(/^wfe_/), sourceNode: trigNode }]);
+    expect(enrichBefore.outgoingEdges).toEqual([{ id: expect.stringMatching(/^wfe_/), targetNode: cond }]);
+    expect(before.summary.edges.find((e: { targetNodeId: string }) => e.targetNodeId === enrich).id).toBe(enrichBefore.incomingEdges[0].id);
+    // An update that doesn't mention edges still re-creates them, as live Clay does.
+    expect(c(["workflows", "nodes", "update", wf, enrich, "--input", '{"description":"x"}']).code).toBe(0);
+    const enrichAfter = full().nodes.find((n: { id: string }) => n.id === enrich);
+    expect(enrichAfter.incomingEdges).toEqual([{ id: expect.stringMatching(/^wfe_/), sourceNode: trigNode }]);
+    expect(enrichAfter.incomingEdges[0].id).not.toBe(enrichBefore.incomingEdges[0].id);
+    expect(enrichAfter.outgoingEdges).toEqual(enrichBefore.outgoingEdges); // its edge to Fit? wasn't touched
+    // outgoingEdges is read-side only: sending a read node back doesn't store it.
+    c(["workflows", "nodes", "update", wf, enrich, "--input", JSON.stringify({ outgoingEdges: [{ targetNode: enrich }] })]);
+    expect(full().nodes.find((n: { id: string }) => n.id === enrich).outgoingEdges).toEqual(enrichBefore.outgoingEdges);
+  });
+
   test("incomingEdges must use sourceNode (sourceNodeId is read-side only); classify is not a nodeType", () => {
     t = tempFactory();
     const wf = c(["workflows", "create", "--name", "Test workflow"]).json.id as string;

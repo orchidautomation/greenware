@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { readJson, sha256, writeJson } from "./fsutil.ts";
-import { canonical } from "./integrity.ts";
+import { readJson, writeJson } from "./fsutil.ts";
+import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, stable, valueAt, withValueAt } from "./golive.ts";
 
@@ -20,6 +20,11 @@ const Journal = z.object({
   testedSnapshotId: z.string(),
   /** The targeted nodes as the tested draft held them, so a retry can prove only the edited paths changed. */
   nodes: z.record(z.string(), z.record(z.string(), z.unknown())),
+  /**
+   * Every node of the tested draft on content (graph-diff.ts `nodeContent`), read once the draft was proven to be
+   * the tested snapshot, so a refusal can show what changed. A journal from before it was kept has none.
+   */
+  draft: z.record(z.string(), z.object({ name: z.string(), body: z.record(z.string(), z.unknown()) })).optional(),
   goLiveSnapshotId: z.string().optional(),
 });
 type Journal = z.infer<typeof Journal>;
@@ -95,7 +100,8 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     if (typeof resolved[0] === "string") return `${(resolved as string[]).join("; ")}; nothing was changed`;
     const nodes: Journal["nodes"] = {};
     for (const r of resolved as Resolved[]) if (r.kind === "node") nodes[r.id] = r.body;
-    journal = { review, testedSnapshotId: snap.snapshotId, nodes };
+    const tested: NonNullable<Journal["draft"]> = Object.fromEntries(draft.nodes.map((n) => [n.id, { name: n.name, body: nodeContent(n.body) }]));
+    journal = { review, testedSnapshotId: snap.snapshotId, nodes, draft: tested };
     mkdirSync(dirname(journalPath(f, play)), { recursive: true });
     writeJson(journalPath(f, play), journal);
   }
@@ -142,10 +148,13 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   return { goLiveSnapshotId: latest, applied: back.applied };
 }
 
-/** What differs between the draft now and the tested snapshot, beyond golive.md's edits. */
+/**
+ * What differs between the draft now and the tested snapshot, beyond golive.md's edits, each change spelled out.
+ * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
+ * a new id, or a node's recent output paths, is not a change.
+ */
 function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[]): string[] {
   const errors: string[] = [];
-  const tested = snap.draftNodes ?? {};
   const byNode = new Map<string, GoLiveEdit[]>();
   const byTrigger = new Map<string, GoLiveEdit[]>();
   const resolved = resolve(now, edits);
@@ -153,16 +162,47 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
   for (const r of resolved as Resolved[]) (r.kind === "node" ? byNode : byTrigger).set(r.id, [...((r.kind === "node" ? byNode : byTrigger).get(r.id) ?? []), r.edit]);
   const reset = (body: unknown, list: GoLiveEdit[], original: unknown) =>
     list.reduce((b, e) => withValueAt(b, e.path, valueAt(original, e.path) === MISSING ? MISSING : valueAt(original, e.path)), body);
-  for (const n of now.nodes) {
+  // The draft as it would be without golive.md's edits: each edited path set back to its tested value.
+  const nodes = now.nodes.map((n) => {
+    const list = byNode.get(n.id);
+    const original = journal.nodes[n.id];
+    return list && original ? { ...n, body: reset(n.body, list, original) as Record<string, unknown> } : n;
+  });
+  // snapshot.json is engine-signed and the journal is not: the signed fingerprints decide whether a node changed,
+  // and the journal's copy of the tested draft only spells out what changed.
+  const fingerprints = Object.fromEntries(Object.entries(snap.draftNodes ?? {}).filter(([id]) => id !== "(edges)"));
+  const kept = journal.draft;
+  const wiring = kept ? edgeChanges(Object.entries(kept).map(([id, n]) => ({ id, name: n.name, body: n.body })), nodes).map((e) => `${e} after Gate B`) : [];
+  const unexplained = (n: { id: string; name: string }, what: string) =>
+    `node ${n.id} (${n.name}) ${what} (compare the node in Clay with snapshot ${snap.snapshotId}: Greenware has no record of its tested content to show the change)`;
+  for (const n of nodes) {
+    const print = fingerprints[n.id];
+    if (!print) {
+      errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
+      continue;
+    }
     const list = byNode.get(n.id);
     if (list) {
       const original = journal.nodes[n.id];
       if (!original) errors.push(`node ${n.id} (${n.name}) was not the target recorded before the edits`);
-      else if (canonical(stable(reset(n.body, list, original))) !== canonical(stable(original))) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}`);
-    } else if (!tested[n.id]) errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
-    else if (tested[n.id]!.hash !== sha256([canonical(n.body)])) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it`);
+      else if (!matchesFingerprint(print.hash, original)) errors.push(`node ${n.id} (${n.name}): the go-live journal's record of its tested value doesn't match the tested draft, so its edit can't be checked`);
+      else {
+        // Wiring is listed once for the whole graph when the tested draft was kept.
+        const rewired = edgeChanges([{ ...n, body: original }], [n]);
+        const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>), ...(kept ? [] : rewired)];
+        if (changed.length) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}: ${changed.join(", ")}`);
+        else if (rewired.length && !wiring.length) errors.push(unexplained(n, `was rewired after Gate B`));
+      }
+      continue;
+    }
+    if (matchesFingerprint(print.hash, n.body)) continue;
+    const before = kept?.[n.id];
+    const changed = before ? contentChanges(before.body, n.body) : [];
+    if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
+    else if (!before || !edgeChanges([{ ...n, body: before.body }], [n]).length || !wiring.length) errors.push(unexplained(n, "changed after Gate B, and golive.md doesn't name it"));
   }
-  for (const id of Object.keys(tested)) if (id !== "(edges)" && !now.nodes.some((n) => n.id === id)) errors.push(`node ${id} (${tested[id]!.name}) was removed after Gate B`);
+  for (const [id, n] of Object.entries(fingerprints)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
+  errors.push(...wiring);
   const testedTriggers = snap.triggerSettings ?? {};
   for (const t of now.triggers) {
     const was = testedTriggers[t.id];

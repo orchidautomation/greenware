@@ -4,6 +4,7 @@ import { clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { signRecord } from "./integrity.ts";
 import { writeJson } from "./fsutil.ts";
@@ -62,9 +63,10 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
   for (const node of body.nodes) {
     const id = node.id ?? node.nodeId;
     if (typeof id !== "string") return "Cannot fingerprint a draft node without an id";
-    draftNodes[id] = { name: typeof node.name === "string" ? node.name : "", hash: sha256([canonical(node)]) };
+    // On content: a re-created edge or a recent run's output paths are not a change to the draft (GitHub #163).
+    draftNodes[id] = { name: typeof node.name === "string" ? node.name : "", hash: nodeFingerprint(node as Record<string, unknown>) };
   }
-  draftNodes[EDGES] = { name: "edges", hash: sha256([canonical(body.summary?.edges ?? null)]) };
+  draftNodes[EDGES] = { name: "edges", hash: sha256([canonical(edgesContent(body.summary?.edges ?? null))]) };
   const triggerSettings: Record<string, Settings> = {};
   for (const { id } of body.summary.triggers) {
     if (typeof id !== "string") return "Cannot read a trigger without an id";

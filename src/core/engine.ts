@@ -731,6 +731,19 @@ function trailingFlawed(play: PlayState): number {
   return n;
 }
 
+/**
+ * The attempt this failure repeats, or null. An attempt is handed the previous attempt's validation errors; when it
+ * fails with exactly those errors again (in any order), the fix changed nothing the checks read, and another attempt
+ * would run on the same inputs (GitHub #163). The play stops instead of spending it.
+ */
+function repeatsLastFailure(play: PlayState, errors: string[]): number | null {
+  const ran = play.attempts.filter((a) => a.stage === play.stage && a.outcome !== "interrupted");
+  const previous = ran.at(-2); // ran.at(-1) is the attempt that just failed
+  if (previous?.outcome !== "flawed" || !errors.length) return null;
+  const key = (list: string[]) => JSON.stringify([...list].sort());
+  return key(previous.errors) === key(errors) ? previous.attempt : null;
+}
+
 export interface RunStageOptions {
   runner?: Runner;
   onEvent?: StageContext["onEvent"];
@@ -950,6 +963,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
+    const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
+    if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]}`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);
       return setStatus(f, play, "ready", `${def.title} output failed validation; retrying with the errors`);

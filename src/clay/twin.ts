@@ -15,6 +15,8 @@ import { assertFilter, type EntityType, InvalidScope, matchFilter, RECORDS, runQ
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
  * It reproduces the shapes and the traps agents hit on the real CLI, with no account or credits:
  * - `nodes update` replaces `incomingEdges` wholesale (edges you leave out disappear)
+ * - edges carry `wfe_` ids on the read side, and every `nodes update` re-creates the node's incoming edges with new
+ *   ids (same endpoints); reads show each node's `outgoingEdges` too
  * - `graph validate` exits 0 with valid=false; conditionals need an `isDefaultRoute` edge;
  *   tool nodes need exactly one `tools` entry; agent nodes need a prompt
  * - `defaultTargetNodeId` passes validation but the run fails with "no default route connected"
@@ -26,7 +28,7 @@ import { assertFilter, type EntityType, InvalidScope, matchFilter, RECORDS, runQ
  * Commands it does not simulate fall back to recorded fixtures (see clayx).
  */
 
-const Edge = z.object({ sourceNode: z.string(), ruleId: z.string().optional(), routeId: z.string().optional(), isDefaultRoute: z.boolean().optional() });
+const Edge = z.object({ id: z.string().optional(), sourceNode: z.string(), ruleId: z.string().optional(), routeId: z.string().optional(), isDefaultRoute: z.boolean().optional() });
 const NodeRec = z.record(z.string(), z.unknown()).and(z.object({ id: z.string(), nodeType: z.string(), name: z.string() }));
 const Row = z.object({
   id: z.string(), origin: z.string(), label: z.string(), inputs: z.record(z.string(), z.unknown()),
@@ -60,7 +62,7 @@ const Audience = Resource.extend({ filter: Filter, description: z.string().nulla
 const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional() });
 const State = z.object({
   workspace: z.enum(["empty", "seeded"]).default("empty"),
-  seq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
+  seq: z.number().default(0), edgeSeq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
   fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
   functionApprovals: z.record(z.string(), FunctionApproval).default({}),
   routines: z.record(z.string(), z.object({ id: z.string(), type: z.literal("workflow"), name: z.string(), description: z.string().nullable() })).default({}),
@@ -234,14 +236,23 @@ const resourceCommands: Record<string, string[]> = {
   "audiences fields update": ["entity-type", "hidden"], "audiences fields delete": ["entity-type"], "audiences fields segments": ["entity-type"],
 };
 
+/** A node as Clay reads it back: its stored fields plus `outgoingEdges`, which Clay derives from the other nodes' incoming edges. */
+function nodeView(wf: Wf, n: NodeT): NodeT {
+  const outgoingEdges = wf.nodes.flatMap((m) =>
+    edgesOf(m).filter((e) => e.sourceNode === n.id).map(({ sourceNode: _s, ...e }) => ({ ...(e.id ? { id: e.id } : {}), targetNode: m.id, ...e })),
+  );
+  return { ...n, outgoingEdges } as NodeT;
+}
+
 function edgesOf(n: NodeT): z.infer<typeof Edge>[] {
   const e = (n as Record<string, unknown>).incomingEdges;
   return Array.isArray(e) ? (e as unknown[]).map((x) => Edge.parse(x)) : [];
 }
 
-function allEdges(wf: Wf): Array<{ sourceNodeId: string; targetNodeId: string; routingCriteria?: string; isDefaultRoute?: boolean }> {
+function allEdges(wf: Wf): Array<{ id?: string; sourceNodeId: string; targetNodeId: string; routingCriteria?: string; isDefaultRoute?: boolean }> {
   return wf.nodes.flatMap((n) =>
     edgesOf(n).map((e) => ({
+      ...(e.id ? { id: e.id } : {}),
       sourceNodeId: e.sourceNode,
       targetNodeId: n.id,
       routingCriteria: e.isDefaultRoute ? "default" : (e.ruleId ?? e.routeId),
@@ -342,6 +353,16 @@ export class ClayTwin {
   }
   private save(s: State) {
     writeJson(this.path, s);
+  }
+  /** Clay re-creates a node's incoming edges on every create or update: same endpoints, new edge ids. */
+  private recreateEdges(s: State, n: NodeT) {
+    const e = (n as Record<string, unknown>).incomingEdges;
+    if (!Array.isArray(e)) return;
+    (n as Record<string, unknown>).incomingEdges = e.map((x) => {
+      const { id: _old, ...edge } = x as Record<string, unknown>;
+      s.edgeSeq += 1;
+      return { id: `wfe_twin${s.edgeSeq}`, ...edge };
+    });
   }
   private id(s: State, prefix: string) {
     s.seq += 1;
@@ -874,7 +895,9 @@ export class ClayTwin {
           const r = Edge.safeParse(e);
           if (!r.success) return fail(2, "validation_error", "incomingEdges entries use { sourceNode } (sourceNodeId exists only on the read side)");
         }
-        const node = { ...spec, id: this.id(s, "nd") } as NodeT;
+        const { outgoingEdges: _out, ...fields } = spec;
+        const node = { ...fields, id: this.id(s, "nd") } as NodeT;
+        this.recreateEdges(s, node);
         w.nodes.push(node);
         this.snapshot(s, w);
         return done(ok({ nodeId: node.id, operation: "created", appliedUpdates: Object.keys(spec).map((field) => ({ field, success: true })) }));
@@ -884,16 +907,18 @@ export class ClayTwin {
         if ("exitCode" in w) return w;
         const n = w.nodes.find((x) => x.id === pos[1]);
         if (!n) return fail(6, "not_found", `No node ${pos[1]}`);
-        return ok({ node: n });
+        return ok({ node: nodeView(w, n) });
       }
       case "workflows nodes update": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         const n = w.nodes.find((x) => x.id === pos[1]);
         if (!n) return fail(6, "not_found", `No node ${pos[1]}`);
-        const spec = (input ?? {}) as Record<string, unknown>;
+        // outgoingEdges is read-only: Clay derives it from the other nodes' incoming edges.
+        const { outgoingEdges: _out, ...spec } = (input ?? {}) as Record<string, unknown>;
         // Like the real CLI: top-level fields replace; incomingEdges is a FULL replacement, not a merge.
         Object.assign(n, spec, { id: n.id });
+        this.recreateEdges(s, n);
         this.snapshot(s, w);
         return done(ok({ nodeId: n.id, operation: Object.keys(spec).length ? "updated" : "noop", appliedUpdates: Object.keys(spec).map((field) => ({ field, success: true })) }));
       }
@@ -924,7 +949,7 @@ export class ClayTwin {
             nodes: w.nodes.map((n) => ({ id: n.id, name: n.name, nodeType: n.nodeType, contentPreview: null })),
             edges: allEdges(w).map(({ isDefaultRoute: _d, ...e }) => e),
           },
-          nodes: full ? w.nodes : undefined,
+          nodes: full ? w.nodes.map((n) => nodeView(w, n)) : undefined,
         });
       }
       case "workflows graph validate": {
