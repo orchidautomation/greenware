@@ -343,6 +343,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 - **3 Gates:** `a` approves, `x` rejects with a comment.
 - **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
   - **Spec, Plan and Cost** read as formatted documents: headings, bold, `code` in the accent color, indented lists, and tables drawn as aligned columns. A table too wide for the pane becomes one block per row, `column: value`.
+  - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.
   - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea, `q` quits.
 
@@ -352,7 +353,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | --- | --- | --- |
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the cost per run and per month against the ceiling, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
-| Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did; in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
+| Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
@@ -458,6 +459,23 @@ On a screen 120 columns or wider, Now sits beside the inbox. It doesn't repeat t
 ```
 
 Press `1` and the same play's Now lists the questions again, since nothing else on screen shows them. A narrow header leaves out the counts that are zero.
+
+The Log tab of a play that waited on questions on Sunday evening and was stopped on Tuesday, on a machine in New York (`TZ=America/New_York`):
+
+```txt
+Sun Nov 29 · EST
+17:07:15           play.created   {"idea":"lookalikes off last 45 days of closed-won"}
+17:07:15 decompose status.changed ready → running  Decompose (attempt 1)
+17:07:15 decompose stage.started  {"attempt":1,"runner":"scripted"}
+…
+17:07:15 clarify   stage.ended    {"outcome":"needs_clarification","errors":[]}
+17:07:16 clarify   status.changed running → waiting_human  2 questions waiting for you (Clarify
+
+Tue Dec 1 · EST
+14:38:18 clarify   status.changed waiting_human → stopped  Client paused the project
+```
+
+In `events.jsonl` those two status changes are `2026-11-29T22:07:16Z` and `2026-12-01T19:38:18Z`. With `TZ=UTC` the same log reads `22:07:16` and `19:38:18` under `Sun Nov 29 · UTC` and `Tue Dec 1 · UTC`. A day from another year carries it: `Mon Dec 1 2025 · EST`.
 
 One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. The board takes these colors from your terminal's own palette and paints no background, so it looks at home in any theme. The selected play or question is marked `▸` and drawn bold in the accent color. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
 

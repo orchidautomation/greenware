@@ -12,6 +12,7 @@ import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
 import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
+import { localClock, localDay, localDayKey, zoneName } from "./time.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
 
@@ -222,10 +223,14 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
       return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
     }
-    case "Log":
+    case "Log": {
+      // Local time, the same clock as Now, with a heading naming the day and zone whenever the day changes,
+      // so events days apart never read as time running backward (ORCHID-304).
+      const at = Date.now();
+      let day: string | null = null;
       return readEvents(f, play)
         .slice(-60)
-        .map((e) => {
+        .flatMap((e): DetailLine[] => {
           const d = e.data as Record<string, unknown>;
           const detail =
             e.type === "agent.tool"
@@ -236,8 +241,15 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
                   ? `${String(d.from)} → ${String(d.to)}${d.message ? `  ${String(d.message)}` : ""}`
                   : JSON.stringify(d).slice(0, 100);
           const tone = e.type === "clay.call" && d.exitCode !== 0 ? "bad" : e.type === "status.changed" ? undefined : "dim";
-          return { text: `${e.ts.slice(11, 19)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone, nowrap: true };
+          const line: DetailLine = { text: `${localClock(e.ts, true)} ${(e.stage ?? "").padEnd(9)} ${e.type.padEnd(14)} ${detail}`, tone, nowrap: true };
+          const key = localDayKey(e.ts);
+          if (!key || key === day) return [line];
+          const heading: DetailLine = { text: `${localDay(e.ts, at)} · ${zoneName(e.ts)}`, tone: "heading" };
+          const first = day === null;
+          day = key;
+          return [...(first ? [] : [{ text: "" }]), heading, line];
         });
+    }
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },

@@ -2,7 +2,7 @@
  * The board shows what each play's state needs (ORCHID-283) and a client's own board (ORCHID-284): the Now
  * panel per state, the client panel, gw:// links on play refs, and the client workspace's first tab.
  */
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { testRender } from "@opentui/solid";
@@ -19,6 +19,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runningRefs, tabWindow } from "../src/tui/model.ts";
 import { clientLines, nowLines } from "../src/tui/now.ts";
+import { localClock, localDay, zoneName } from "../src/tui/time.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -416,6 +417,85 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
     const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
     const play = setStatus(t.f, loadPlay(t.f, ref), "stopped", "Stopped by ops: duplicate of la-07");
     expect(detailLines(t.f, play, "Plan", 80)[0]).toEqual({ text: "■ Stopped by ops: duplicate of la-07. Nothing runs until it's resumed.", tone: "bad" });
+  });
+});
+
+describe("the Log tab and Now share one local clock, with the day and zone named (ORCHID-304)", () => {
+  // Bun applies a TZ assignment at runtime but stops following TZ once it is deleted, so restore by assigning.
+  const savedTz = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  afterEach(() => {
+    process.env.TZ = savedTz;
+    setSystemTime();
+  });
+
+  // Two days apart in events.jsonl (GitHub #156), then a stage started late on Dec 1 in New York, which is
+  // already Dec 2 in UTC. The board's "now" is the afternoon of Dec 2.
+  const EVENTS = [
+    { ts: "2026-11-29T22:07:16Z", stage: "clarify", type: "status.changed", data: { from: "running", to: "waiting_human" } },
+    { ts: "2026-12-01T19:38:18Z", stage: "clarify", type: "status.changed", data: { from: "waiting_human", to: "stopped" } },
+    { ts: "2026-12-02T03:00:00Z", stage: "research", type: "stage.started", data: { attempt: 1 } },
+  ];
+
+  async function runningWithEvents(tz: string, events: object[] = EVENTS) {
+    process.env.TZ = tz;
+    setSystemTime(new Date("2026-12-02T20:00:00Z"));
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
+    const play = savePlay(t.f, { ...loadPlay(t.f, ref), stage: "research", status: "running" });
+    writeFileSync(join(playDir(t.f, ref), "events.jsonl"), events.map((e) => JSON.stringify({ play: "acme/la-01", ...e })).join("\n") + "\n");
+    return play;
+  }
+
+  test("New York: a day heading named EST before each day's events, local times, in order", async () => {
+    t = tempFactory();
+    const play = await runningWithEvents("America/New_York");
+    const log = detailLines(t.f, play, "Log").map((l) => l.text);
+    expect(log.map((l) => l.slice(0, 8))).toEqual(["Sun Nov ", "17:07:16", "", "Tue Dec ", "14:38:18", "22:00:00"]);
+    expect(log[0]).toBe("Sun Nov 29 · EST");
+    expect(log[3]).toBe("Tue Dec 1 · EST");
+    expect(detailLines(t.f, play, "Log")[0]!.tone).toBe("heading");
+    expect(log[5]).toMatch(/^22:00:00 research +stage\.started/);
+  });
+
+  test("UTC: the same events fall on three days, named UTC", async () => {
+    t = tempFactory();
+    const play = await runningWithEvents("UTC");
+    const log = detailLines(t.f, play, "Log").map((l) => l.text);
+    expect(log.filter((l) => / · /.test(l))).toEqual(["Sun Nov 29 · UTC", "Tue Dec 1 · UTC", "Wed Dec 2 · UTC"]);
+    expect(log.some((l) => l.startsWith("22:07:16 clarify"))).toBe(true);
+    expect(log.at(-1)).toMatch(/^03:00:00 research/);
+  });
+
+  test("Now's recent activity reads the same clock as the Log: zone in the heading, a date on an earlier day", async () => {
+    t = tempFactory();
+    let play = await runningWithEvents("America/New_York");
+    let now = text(nowLines(t.f, play));
+    expect(now).toContain("Recent activity (EST)");
+    expect(now).toContain("Sun Nov 29 17:07 Clarify waiting on you");
+    expect(now).toContain("Tue Dec 1 22:00 Research started");
+    t.cleanup();
+
+    t = tempFactory();
+    play = await runningWithEvents("UTC");
+    now = text(nowLines(t.f, play));
+    expect(now).toContain("Recent activity (UTC)");
+    expect(now).toMatch(/^03:00 Research started$/m); // today in UTC: the time alone
+    expect(text(detailLines(t.f, play, "Log"))).toMatch(/^03:00:00 research/m);
+  });
+
+  test("an event whose time can't be read keeps its raw text and starts no day", async () => {
+    t = tempFactory();
+    const play = await runningWithEvents("America/New_York", [{ ts: "garbled", stage: "research", type: "stage.started", data: {} }, ...EVENTS.slice(0, 1)]);
+    const log = detailLines(t.f, play, "Log").map((l) => l.text);
+    expect(log[0]).toMatch(/^ research +stage\.started/);
+    expect(log[1]).toBe("Sun Nov 29 · EST");
+  });
+
+  test("the day names its year when it isn't this year; summer time is EDT", () => {
+    process.env.TZ = "America/New_York";
+    setSystemTime(new Date("2026-12-02T20:00:00Z"));
+    expect(localDay("2025-12-01T15:00:00Z")).toBe("Mon Dec 1 2025");
+    expect(zoneName("2026-07-01T12:00:00Z")).toBe("EDT");
+    expect(localClock("2026-07-01T12:00:00Z", true)).toBe("08:00:00");
   });
 });
 
