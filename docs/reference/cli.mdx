@@ -261,7 +261,9 @@ acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/
 ### gw client standard
 
 ```bash
-gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"] [--branch]
+gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
+  [--requires-input "<function id>:<input>=<exact value>"] [--requires-input-regex "<function id>:<input>=<regex>"]
+  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--clear-constraints] [--branch]
 ```
 
 Sets an always-on client standard. Each change is a new version; every plan must map it. `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
@@ -271,13 +273,33 @@ gw client standard acme reach.company.exclude --rule "Never reach current custom
   --golden "companies:123=excluded as customer"
 ```
 
+A standard can also carry constraints Plan checks for you, so a plan that breaks one fails validation, naming the standard:
+
+- `--requires-input "t_abc123:Persona buckets=A, B, C"`: every plan node that calls function `t_abc123` (or a `wf_…` workflow function) must pass the input `Persona buckets` with exactly `A, B, C`. `--requires-input-regex` takes a regular expression the whole value must match instead.
+- `--precedes "t_freecheck before findymail"`: in the plan's graph (`workflow.mmd`), every path to the node naming `findymail` must pass the node naming `t_freecheck` first. Each side is a function id or text in the node's label.
+
+- `--write-switch "wf_crmsave:Production=true,Dry Run=false"`: the function writes to a system of record only when every listed input holds the real boolean given. A plan that calls it must pass every switch input explicitly, as a real boolean (`true`/`false`, never `"true"`), at its dry-run value (`Production: false`, `Dry Run: true`), and its contract needs a deterministic `switch:wf_crmsave` assertion that Verify proves in dry run. Writes go on only through `golive.md`. The same switch can be declared on the function's entry in `functions.md` instead (`- Write switch: \`Production\`=true, \`Dry Run\`=false`).
+
+Each flag is repeatable. Given, a flag replaces that list; left out, the previous version's constraints carry over, and `--rule` may be left out when only the constraints of an existing standard change. `--clear-constraints` makes the standard prose-only again. A malformed value is refused with an example (exit 1).
+
+```bash
+gw client standard acme persona.buckets --rule "Pass the persona buckets to person verification; blank widens to every bucket" \
+  --requires-input "t_abc123:Persona buckets=A, B, C"
+```
+
+```txt
+✓ acme: persona.buckets v1 set. Every plan must map it; Verify runs its 0 golden record(s).
+  Plan fails a plan that breaks these:
+  - Requires: every node that calls `t_abc123` passes `Persona buckets: A, B, C` exactly
+```
+
 ### gw client standards
 
 ```bash
 gw client standards <id> [--accept [--branch]]
 ```
 
-Lists the standards in force. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+Lists the standards in force. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client decide
 
@@ -665,7 +687,7 @@ gw test-data acme/lookalikes-01 run --rows wfts_1,wfts_2
 gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 ```
 
-Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
+Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file (Clay takes `recordId` rows only on an `audience_segment` or `audience_scheduled` trigger). For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
 If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. This is also how a held test run is approved: Verify never approves credit spend, so when it stops on a hold, run `gw test-data <client>/<play> run --approve <aar_id>` and then `gw retry`. For `run`, the approval accepts a pending `test-data run` or `runs test` request. Calls are logged as `human` with your local username; added row contents aren't logged. Runs are priced against the play's hard credit ceiling exactly like Verify's: a run, or a held request, whose estimate could cross what is left is refused, and so is `--all` or a request that doesn't say how many runs it starts. No test run starts for a play an older Greenware left in its go-live pass.
 

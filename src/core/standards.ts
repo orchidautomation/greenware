@@ -22,12 +22,54 @@ export const Golden = z.object({
   note: z.string().optional(),
 });
 
+/** A regex source that compiles. */
+function compiles(source: string): boolean {
+  try {
+    new RegExp(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A bare Clay function id: a table function `t_…` or a workflow function `wf_…`. */
+const FunctionId = z.string().regex(/^(?:t|wf)_[A-Za-z0-9]+$/, "must be a bare function id (t_… or wf_…)");
+
+/**
+ * A machine-checked constraint (ORCHID-295): every plan node that calls `function` passes `input` with this
+ * value, as `Input: value` in backticks. `matches` is exact text, or with `regex: true` a regex the whole
+ * value must match. Checked at the end of Plan (src/core/standard-constraints.ts).
+ */
+export const RequiresInput = z
+  .object({ function: FunctionId, input: z.string().trim().min(1), matches: z.string().trim().min(1), regex: z.literal(true).optional() })
+  .refine((c) => !c.regex || compiles(c.matches), { message: "matches isn't a valid regular expression", path: ["matches"] });
+export type RequiresInput = z.infer<typeof RequiresInput>;
+
+/** A machine-checked ordering: on every path of the graph to a node naming `then`, a node naming `first` runs first. */
+export const Precedes = z.object({ first: z.string().trim().min(1), then: z.string().trim().min(1) });
+export type Precedes = z.infer<typeof Precedes>;
+
+/**
+ * A write switch (ORCHID-296): the function writes to a system of record only when every input named here holds
+ * the real boolean given (e.g. `Production: true` and `Dry Run: false`). A plan calling it must pass every input
+ * explicitly, as a real boolean, at the opposite value (dry run); going live is a golive.md edit after Verify.
+ */
+export const WriteSwitch = z.object({
+  function: FunctionId,
+  writesWhen: z.record(z.string().trim().min(1), z.boolean()).refine((o) => Object.keys(o).length > 0, { message: "needs at least one switch input" }),
+});
+export type WriteSwitch = z.infer<typeof WriteSwitch>;
+
 export const Standard = z.object({
   key: z.string().regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/),
   rule: z.string().min(1),
   /** How it's implemented in this workspace: fields, functions, audiences. */
   implementation: z.string().default(""),
   golden: z.array(Golden).default([]),
+  /** Optional machine-checked constraints; absent on a prose-only standard, so its file is unchanged. */
+  requiresInput: z.array(RequiresInput).min(1).optional(),
+  precedes: z.array(Precedes).min(1).optional(),
+  writeSwitch: z.array(WriteSwitch).min(1).optional(),
   version: z.number().int().positive(),
   by: z.string(),
   at: z.string(),
@@ -78,19 +120,70 @@ export function parseGolden(spec: string): z.infer<typeof Golden> {
   return { entityType: m[1] as "people" | "companies", recordId: Number(m[2]), expect: m[3]!.trim() };
 }
 
+/** Parse `--requires-input "t_abc123:Persona buckets=A, B, C"` (or `--requires-input-regex`, where the value is a regex). */
+export function parseRequiresInput(spec: string, regex = false): RequiresInput {
+  const m = /^\s*(?:(?:function|workflow):)?((?:t|wf)_[A-Za-z0-9]+)\s*:\s*([^=]*?)\s*=\s*(.*?)\s*$/.exec(spec);
+  if (!m || !m[2] || !m[3]) throw new FactoryError(`${regex ? "--requires-input-regex" : "--requires-input"} ${JSON.stringify(spec)} must look like t_abc123:Persona buckets=A, B, C (function id, input name, then the value${regex ? " as a regex" : ""})`);
+  if (regex && !compiles(m[3])) throw new FactoryError(`--requires-input-regex ${JSON.stringify(spec)}: ${JSON.stringify(m[3])} isn't a valid regular expression`);
+  return { function: m[1]!, input: m[2], matches: m[3], ...(regex ? { regex: true as const } : {}) };
+}
+
+/** Parse `--write-switch "wf_crmsave:Production=true,Dry Run=false"`: each input and the real boolean that turns writes on. */
+export function parseWriteSwitch(spec: string): WriteSwitch {
+  const bad = () => new FactoryError(`--write-switch ${JSON.stringify(spec)} must look like wf_crmsave:Production=true,Dry Run=false (function id, then each switch input and the real boolean, true or false, that turns writes on)`);
+  const m = /^\s*(?:(?:function|workflow):)?((?:t|wf)_[A-Za-z0-9]+)\s*:\s*(.+?)\s*$/.exec(spec);
+  if (!m) throw bad();
+  const writesWhen: Record<string, boolean> = {};
+  for (const part of m[2]!.split(",")) {
+    const a = /^\s*([^=]+?)\s*=\s*(true|false)\s*$/.exec(part);
+    if (!a || a[1]! in writesWhen) throw bad();
+    writesWhen[a[1]!] = a[2] === "true";
+  }
+  return { function: m[1]!, writesWhen };
+}
+
+/** Parse `--precedes "t_freecheck before findymail"`. */
+export function parsePrecedes(spec: string): Precedes {
+  const m = /^\s*(.+?)\s+before\s+(.+?)\s*$/.exec(spec);
+  if (!m) throw new FactoryError(`--precedes ${JSON.stringify(spec)} must look like t_freecheck before findymail (the node that must run first, "before", then the node it guards)`);
+  return { first: m[1]!, then: m[2]! };
+}
+
 export function setStandard(
   f: Factory,
   clientId: string,
-  s: { key: string; rule: string; implementation?: string; golden?: Array<z.infer<typeof Golden>>; by?: string },
+  s: {
+    key: string;
+    /** Omitted: keep the current version's rule (only when the standard exists). */
+    rule?: string;
+    implementation?: string;
+    golden?: Array<z.infer<typeof Golden>>;
+    /** Given: replace the list. Omitted: keep the previous version's. */
+    requiresInput?: RequiresInput[];
+    precedes?: Precedes[];
+    writeSwitch?: WriteSwitch[];
+    /** Drop every machine-checked constraint (the standard becomes prose-only). */
+    clearConstraints?: boolean;
+    by?: string;
+  },
 ): Standard {
   loadClient(f, clientId);
   const all = loadStandards(f, clientId);
   const prev = all.find((x) => x.key === s.key);
+  const rule = s.rule ?? prev?.rule;
+  if (!rule?.trim()) throw new FactoryError(`${s.key} is a new standard: give its rule with --rule "<the rule>"`);
+  const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
+  const requiresInput = keep(s.requiresInput, prev?.requiresInput);
+  const precedes = keep(s.precedes, prev?.precedes);
+  const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
   const next = Standard.parse({
     key: s.key,
-    rule: s.rule.trim(),
+    rule: rule.trim(),
     implementation: (s.implementation ?? prev?.implementation ?? "").trim(),
     golden: s.golden ?? prev?.golden ?? [],
+    ...(requiresInput?.length ? { requiresInput } : {}),
+    ...(precedes?.length ? { precedes } : {}),
+    ...(writeSwitch?.length ? { writeSwitch } : {}),
     version: (prev?.version ?? 0) + 1,
     by: s.by ?? process.env.USER ?? "human",
     at: nowIso(),
@@ -101,6 +194,23 @@ export function setStandard(
   return next;
 }
 
+/** A switch's inputs as backticked `Input: value` pairs, at the values that turn writes on (`writes`) or keep the dry run. */
+export function switchLine(w: WriteSwitch, writes: boolean): string {
+  return Object.entries(w.writesWhen)
+    .map(([input, on]) => `\`${input}: ${writes ? on : !on}\``)
+    .join(", ");
+}
+
+/** How standards.md (what every stage reads) states a standard's machine-checked constraints. */
+export function constraintLines(s: Standard): string {
+  const req = (s.requiresInput ?? []).map(
+    (c) => `- Requires: every node that calls \`${c.function}\` passes \`${c.input}: ${c.regex ? "<value>" : c.matches}\`${c.regex ? `, the value matching /^(?:${c.matches})$/` : " exactly"} (write it in that node under ## Primitives, and quote it in this standard's ## Standards row)\n`,
+  );
+  const order = (s.precedes ?? []).map((c) => `- Order: \`${c.first}\` runs before \`${c.then}\` on every path of workflow.mmd (quote the \`${c.first}\` node in this standard's ## Standards row)\n`);
+  const switches = (s.writeSwitch ?? []).map((w) => `- Write switch: \`${w.function}\` writes only when ${switchLine(w, true)}. Plans start in dry run: every node that calls it passes ${switchLine(w, false)} (real booleans, never "true" in quotes), the ## Standards row quotes those values, and contract.json has a deterministic \`switch:${w.function}\` assertion that Verify proves in dry run. Writes go on only as a golive.md edit\n`);
+  return [...req, ...order, ...switches].join("");
+}
+
 export function renderStandards(f: Factory, clientId: string): void {
   const all = loadStandards(f, clientId);
   const body = all.length
@@ -109,7 +219,7 @@ export function renderStandards(f: Factory, clientId: string): void {
           (s) =>
             `### \`${s.key}\` (v${s.version})\n- Rule: ${s.rule}\n${s.implementation ? `- Implementation: ${s.implementation}\n` : ""}${
               s.golden.length ? `- Golden records: ${s.golden.map((g) => `${g.entityType} ${g.recordId} → ${g.expect}`).join("; ")}\n` : ""
-            }- Set by ${s.by}, ${s.at.slice(0, 10)}`,
+            }${constraintLines(s)}- Set by ${s.by}, ${s.at.slice(0, 10)}`,
         )
         .join("\n\n")
     : "None yet.";
@@ -131,7 +241,7 @@ const N_A = /^[\s`*_]*n\/a\b[\s`*_]*[:\-–—.,;]*/i;
  * that cell can switch the standard off, and only by starting with "n/a"; an "n/a" elsewhere in the row
  * (a note about a partner cut, a reason) is prose.
  */
-function mapping(text: string, key: string): { row: string; implementation: string; notApplicable: boolean; reason: string } | undefined {
+export function standardMapping(text: string, key: string): { row: string; implementation: string; notApplicable: boolean; reason: string } | undefined {
   const row = mappingRow(text, key);
   if (!row) return undefined;
   const cells = row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
@@ -144,7 +254,7 @@ function mapping(text: string, key: string): { row: string; implementation: stri
 }
 
 export function standardApplies(text: string, key: string): boolean {
-  const m = mapping(text, key);
+  const m = standardMapping(text, key);
   return !!m && !m.notApplicable;
 }
 
@@ -167,6 +277,13 @@ function contractAssertions(dir: string): Array<{ statement: string; kind?: stri
 const escapeRe = (x: string) => x.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
 const squash = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
 const names = (id: number) => new RegExp(`\\b${id}\\b`);
+/** A statement tagged `std:<key>` (the tag starts it), not `std:<key>.more` or `std:<key>-more`. */
+const stdTag = (key: string) => new RegExp("^[\\s`*_]*std:" + escapeRe(key) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])");
+
+/** The contract assertions tagged `std:<key>`, with their statement, evidence and tool as one text. */
+export function stdAssertions(dir: string, key: string): Array<{ statement: string; kind?: string; text: string }> {
+  return contractAssertions(dir).filter((a) => stdTag(key).test(a.statement));
+}
 
 export type StandardsMode =
   /** A workflow, function or routine: applied standards with golden records need a tagged contract assertion. */
@@ -189,7 +306,7 @@ export function checkStandards(dir: string, text: string, file: "plan.md" | "spe
     } catch {}
   }
   for (const s of standards) {
-    const m = mapping(text, s.key);
+    const m = standardMapping(text, s.key);
     if (!m) {
       errors.push(`${file} "## Standards" leaves out \`${s.key}\`: map it to ${file === "spec.md" ? "the deliverable" : "a node"}, or write "n/a" and why`);
       continue;
@@ -215,8 +332,7 @@ export function checkStandards(dir: string, text: string, file: "plan.md" | "spe
       continue;
     }
     if (mode !== "assertion" || !s.golden.length) continue;
-    const tag = new RegExp("^[\\s`*_]*std:" + escapeRe(s.key) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])");
-    const tagged = assertions.filter((a) => tag.test(a.statement));
+    const tagged = assertions.filter((a) => stdTag(s.key).test(a.statement));
     if (!tagged.length) {
       errors.push(`contract.json needs an assertion tagged std:${s.key} (its statement starts with the tag) that runs its golden records (${golden})`);
       continue;

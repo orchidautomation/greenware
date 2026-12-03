@@ -5,6 +5,7 @@ import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
 import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
@@ -1103,7 +1104,7 @@ export class ClayTwin {
             added.push(...draw(more.rows));
             hasMore = more.hasMore;
           } else {
-            if (given.some((r) => r.recordId !== undefined) && !trigger.triggerType.startsWith("audience_")) return bad("A recordId row needs an audience trigger");
+            if (given.some((r) => r.recordId !== undefined) && !holdsRecordSamples(trigger.triggerType)) return bad(RECORD_SAMPLE_REFUSAL);
             const entity: EntityType = trigger.settings.entityType === "CONTACT" ? "people" : "companies";
             const known = new Set(trigger.testRows.flatMap((r) => (r.record ? [r.record.id] : [])));
             for (const row of given) {

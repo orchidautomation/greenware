@@ -63,7 +63,7 @@ It writes:
 - `clients/acme/CLAUDE.md`: company, ICP, personas, systems, suppression rules, existing workflows agents must not touch, budget and sources. Every inference is marked **(confirm)**. A `CLAUDE.md` you've edited is never overwritten; the result goes to `CLAUDE.proposed.md` for you to diff.
 - `clients/acme/research/brief.md`: positioning, a critique of the ICP against the evidence, ranked buying signals, competitors, 3–5 recommended plays (each with a paste-ready `gw idea` line), and kickoff questions with defaults.
 - `clients/acme/research/deals-profile.json`, `activities-summary.json` and `signals.json`: deal stage, type and owner distributions, activity groups by type and source, and configured signals. The engine writes these after the web research step; the play's Research stage can read them, the web agent can't. Deal distributions keep the top 20 buckets per field, and activity counts are for up to 25 records per entity type, not the whole workspace. A null result means a read was unavailable, not that Clay returned no records.
-- `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage.
+- `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage. That covers table functions (`t_…`) and workflow functions (`wf_…`, also written `function:wf_…` or `workflow:wf_…`); a workflow counts only once it's published as a function (`clay workflows groups publish-as-function`), because only those are in the catalog.
 - `clients/acme/standards.proposed.json`: the standards research proposes.
 
 Options: `--domain <company.com>` if the client was added without one, `--model <m>` to pick the research model.
@@ -130,6 +130,69 @@ gw client standard acme customer.definition \
 ```
 
 `--golden` adds golden records: real records every play must handle right, as `<entity>:<record id>=<expected>` pairs separated by `;`. Plans map each standard in `## Standards`, and the contract needs an assertion tagged `std:<key>` that runs its golden records.
+
+Some rules are exact enough for the engine to check, so they don't rest on a reviewer catching them at Gate A. Give the standard a constraint:
+
+```bash
+# Every call to the person-verification function passes the client's persona buckets (blank means every bucket).
+gw client standard acme persona.buckets \
+  --rule "Pass the persona buckets to person verification; blank widens the audience to every bucket" \
+  --requires-input "t_abc123:Persona buckets=A, B, C"
+
+# The free read-only check runs before the paid enrichment, on every path.
+gw client standard acme enrich.free-first \
+  --rule "A free read-only check runs before any paid enrichment" \
+  --precedes "t_freecheck before findymail"
+```
+
+Plan then fails a plan whose node calling `t_abc123` doesn't pass `` `Persona buckets: A, B, C` `` (or passes something else), or whose `workflow.mmd` reaches the Findymail node without the check, for example:
+
+```txt
+plan.md: standard `persona.buckets` (v1) requires every node that calls t_abc123 to pass `Persona buckets: A, B, C`; node 4 under "## Primitives" doesn't. Write it in that node, in backticks, as `Persona buckets: <value>`
+workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run before findymail on every path, but Trigger → Has domain → Findymail email reaches "Findymail email" without passing it
+```
+
+The plan's `## Standards` row for each one must quote the value or node that satisfies it. Use `--requires-input-regex` for a pattern, `--clear-constraints` to drop them; see [`gw client standard`](/reference/cli#gw-client-standard).
+
+### Functions that write to a system of record
+
+A function that saves to the client's CRM usually has a kill switch: it writes only when, say, `Production` is the real boolean `true` and `Dry Run` is `false`. Clay doesn't turn text into a boolean, so a play that passes the text `"true"` never writes, and one that passes `Production: true` but leaves out `Dry Run` might. Declare the switch, and every play has to start in dry run:
+
+```bash
+gw client standard acme crm.writes \
+  --rule "CRM writes only behind the save function's switch; plays start in dry run" \
+  --write-switch "wf_crmsave01:Production=true,Dry Run=false"
+```
+
+```txt
+✓ acme: crm.writes v1 set. Every plan must map it; Verify runs its 0 golden record(s).
+  Plan fails a plan that breaks these:
+  - Write switch: `wf_crmsave01` writes only when `Production: true`, `Dry Run: false`
+```
+
+Or put it on the function's entry in `clients/acme/functions.md`, which every play reads:
+
+```md
+### save_to_crm
+- Id: `wf_crmsave01`
+- Write switch: `Production`=true, `Dry Run`=false
+```
+
+Plan then fails a plan that leaves out a switch input, passes anything but a real boolean, or turns writes on, for example:
+
+```txt
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: "true"` to wf_crmsave01, which isn't a real boolean. Clay doesn't turn text or other values into a boolean, so the switch must be the literal `Production: false` (no quotes)
+plan.md: standard `crm.writes` (v1): node 12 calls wf_crmsave01 without the switch input `Dry Run`. Pass every switch input explicitly, as a real boolean, starting in dry run: `Production: false`, `Dry Run: true`
+```
+
+The contract carries a `switch:wf_crmsave01` assertion: Verify runs that path in dry run and shows nothing was written. Writes go on only through `golive.md`, which Publish applies after you approve Gate B. Each switch input is one edit that sets a real boolean (the path uses Clay's key for the input; `Dry Run` matches `dryRun` or `dry_run`):
+
+```md
+- node "save to CRM" inputMappingConfig.Production.value: false → true
+- node "save to CRM" inputMappingConfig.dryRun.value: true → false
+```
+
+Plan fails an edit that sets a switch input to text, such as `"true"`. The first bounded live run (a few named records once it's published) is yours.
 
 ## 5. Optional extras
 

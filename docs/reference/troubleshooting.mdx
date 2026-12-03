@@ -136,6 +136,55 @@ The check read the function's contract but couldn't compare it: its workflow cou
 
 The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
 
+### Plan fails: "not a callable workflow function"
+
+```txt
+plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with `gw client functions <client>`; if the workflow exists but isn't published as a function, publish it with `clay workflows groups publish-as-function` (a published workflow alone isn't callable)
+```
+
+Plan named a workflow function (`wf_…`) that isn't in the client's function catalog, the play's copy of `clients/<id>/functions.json`. Three causes: the id is wrong or invented, the function was created after the catalog was last read, or the workflow is published but was never made callable. Clay only lists workflows made with `clay workflows groups publish-as-function` as functions. Refresh with `gw client functions <id>` and `gw retry` the play; if the id still fails, publish the workflow as a function in Clay first, or let Plan design the nodes itself. Table function ids (`t_…`) that aren't in the catalog fail the same way, with "which is not in the client's function catalog".
+
+### Plan fails on a standard's constraint: "requires every node that calls …" or "requires … to run before …"
+
+```txt
+plan.md: standard `persona.buckets` (v1) requires every node that calls t_abc123 to pass `Persona buckets: A, B, C`; node 4 under "## Primitives" doesn't. Write it in that node, in backticks, as `Persona buckets: <value>`
+plan.md: standard `persona.buckets` (v1): node 4 passes `Persona buckets: A, B` to t_abc123, but the standard requires exactly "A, B, C"
+workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run before findymail on every path, but Trigger → Findymail email reaches "Findymail email" without passing it
+```
+
+The client has a standard with a constraint (`gw client standards <id>`; set with `gw client standard … --requires-input` or `--precedes`), and the plan breaks it. Plan gets one retry with the error, which usually fixes it. If it still fails, the play stops in `manual`: either the plan is wrong (reject it with the standard named), or the standard is (change it with `gw client standard`, then `gw retry`). Related errors:
+
+- `"## Function reuse" marks t_… as used, but no node under "## Primitives" names it`: the node that calls the function must name its id, so the input can be checked.
+- `"## Primitives" names findymail, but workflow.mmd has no node for it`: an ordered node can't be folded into another one in the graph; draw it on its own.
+- `no node in the graph names t_freecheck`: the node that must run first is missing.
+- `can't be n/a` / `row must quote, in backticks, …`: once the plan calls the function (or has the guarded node), the `## Standards` row must show the satisfying value or node, not "n/a".
+
+### Plan fails on a write switch: "isn't a real boolean", "turns writes on", "without the switch input"
+
+```txt
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: "true"` to wf_crmsave01, which isn't a real boolean. Clay doesn't turn text or other values into a boolean, so the switch must be the literal `Production: false` (no quotes)
+plan.md: standard `crm.writes` (v1): node 12 passes `Production: true` to wf_crmsave01, which turns writes on. A play starts in dry run (`Production: false`, `Dry Run: true`); turning writes on is a golive.md edit, after Verify's dry run
+contract.json needs an assertion tagged switch:wf_crmsave01 (its statement starts with the tag, kind deterministic): Verify runs wf_crmsave01's path in dry run (`Production: false`, `Dry Run: true`) and proves from the run's nodes that nothing was written
+```
+
+The function writes to the client's system of record behind a write switch (a standard set with `gw client standard … --write-switch`, or a `- Write switch:` line in `functions.md`). The plan must pass every switch input in every node that calls it, each as its own backticked `Input: value`, as a real boolean at its dry-run value, and the contract needs a deterministic `switch:<function id>` assertion. Plan gets one retry with the error; if it still fails, reject it naming the switch. Two related errors:
+
+- `golive.md: the go-live edit of … sets it to text`: the go-live flip must be the real boolean (`false → true`), not `"true"`.
+- `functions.md: "…" has a "- Write switch:" line that can't be read`: the client's `functions.md` names a switch the engine can't parse. Fix that line by hand (`- Write switch: \`Production\`=true, \`Dry Run\`=false`, in an entry with a `- Id:` line), then `gw retry`.
+
+### Plan fails on golden records: "can't hold record test samples"
+
+```txt
+plan.md: the trigger (audience_signal) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 101); Clay refuses them ("Only audience triggers hold record test samples"; only audience_segment and audience_scheduled take them). Add an audience_segment or audience_scheduled entry point Verify can run them on, or test the gate logic instead: make the std:customer.definition assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)
+```
+
+The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: an `audience_signal`, a `webhook`, a `csv_upload`, a schedule. Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
+
+- Add a segment entry point (an `audience_segment` or `audience_scheduled` trigger) that Verify can load the golden records on.
+- Change the `std:<key>` assertion in `contract.json` to a node test of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each golden record's fields as the inputs.
+
+If it still fails, the play stops in `manual`: reject the plan with one of those two fixes named. The check reads the trigger from the plan's `## Primitives` "Trigger" item and its `## Build steps` `triggers create` line; a plan that also has a segment trigger passes.
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).

@@ -169,3 +169,43 @@ test("plan validation rejects function ids that aren't in the client's catalog",
   writeFileSync(join(dir, "plan.md"), plan.replace(/## Function reuse[\s\S]*?(?=## Primitives)/, ""));
   expect(validateStage("plan", dir, t.f.config)).toContain('plan.md is missing the heading "## Function reuse"');
 });
+
+test("plan validation checks workflow function ids (wf_) against the catalog, in every written form", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
+  const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
+  const withRow = (cell: string) => plan.replace("| suppression_check (`t_suppress`)", `| save_to_crm (${cell}) | node 5 | the client's CRM save |\n| suppression_check (\`t_suppress\`)`);
+  const missing = (id: string) =>
+    `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`;
+
+  // No catalog: nothing to check against, as for t_ ids.
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_missing123`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+
+  const cat = catalog(["t_suppress"]);
+  cat.functions.push({ id: "wf_crmsave01", name: "save_to_crm", kind: "workflow_function", source: "custom", description: null, createdAt: null, inputs: [], outputs: [] });
+  writeFileSync(join(dir, ".greenware", "context", "client", "functions.json"), JSON.stringify(cat));
+  for (const cell of ["`wf_crmsave01`", "`function:wf_crmsave01`", "`workflow:wf_crmsave01`"]) {
+    writeFileSync(join(dir, "plan.md"), withRow(cell));
+    expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+  }
+  for (const [cell, id] of [["`wf_missing123`", "wf_missing123"], ["`function:wf_missing456`", "wf_missing456"], ["`workflow:wf_missing789`", "wf_missing789"]] as const) {
+    writeFileSync(join(dir, "plan.md"), withRow(cell));
+    expect(validateStage("plan", dir, t.f.config)).toEqual([missing(id)]);
+  }
+  // A t_ id and a wf_ id both unknown: each gets its own message (in plan order), the t_ one unchanged.
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_missing123`").replace("`t_suppress`", "`t_invented123`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([
+    missing("wf_missing123"),
+    'plan.md: "## Function reuse" names t_invented123, which is not in the client\'s function catalog (functions.json)',
+  ]);
+  // A catalog written with prefixed ids still matches a bare id in the plan.
+  cat.functions[1]!.id = "workflow:wf_crmsave01";
+  cat.functions[0]!.id = "function:t_suppress";
+  writeFileSync(join(dir, ".greenware", "context", "client", "functions.json"), JSON.stringify(cat));
+  writeFileSync(join(dir, "plan.md"), withRow("`wf_crmsave01`"));
+  expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+});
