@@ -439,6 +439,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (gaps.length && !d.waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
   }
+  if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
+    // A gw accept --fix rules only on what it names: a needs-a-human finding it left is a person's to rule on before anything publishes.
+    const them = state.unruled.length === 1 ? "it" : "them";
+    throw new FactoryError(
+      `Gate B: ${state.unruled.map((u) => `${u.stage === "verify" ? "Verify" : "Audit"} ${u.finding}: ${u.findingText}`).join("; ")} ${state.unruled.length === 1 ? "has" : "have"} no ruling: a gw accept --fix named other findings and left ${them} for you. Reject so Verify and Audit run again and stop for your ruling on ${them}: gw reject ${refString(ref)} --gate B${state.deliverable === "workflow" ? " --to verify" : ""} --comment "<why>"`,
+    );
+  }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     if (state.deliverable === "workflow" && (!state.verifiedReportHash || reportHash(f, ref) !== state.verifiedReportHash)) throw new FactoryError("The verified report is missing, changed or predates evidence checks. Reject to Verify before approving.");
     const coverage = gateBCoverage(f, ref);

@@ -6,7 +6,7 @@ import { stderrTail } from "./stderr.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "WebFetch", "WebSearch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "WebFetch", "WebSearch"];
 
 /**
  * Files in a play folder only the engine writes: its signed records (state, approvals, setup, snapshot and the signed

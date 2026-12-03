@@ -29,7 +29,7 @@ import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
-import { done, landedText, refused, stoppedLine } from "./decide.ts";
+import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
@@ -152,14 +152,18 @@ Decide
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
         [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
-      Accept the findings and continue, or --fix all (or ids like A3 or F1,F2,
-      from gw show) to send those findings back to Build with your comment as
-      the ruling (one build loop of maxBuildLoops; refused when none is left);
-      the rest are accepted. A plain accept is refused too while Build-fixable
-      failures remain and no loop is left: gw retry <play> --from build starts a
-      fresh budget. Recorded in your name and tied to the snapshot it was made
-      on; Gate B shows which were accepted, which were sent to Build, and which
-      a later passing run confirmed fixed
+      Without --fix, accepts every needs-a-human finding as it is and
+      continues. --fix sends findings back to Build with your comment as the
+      ruling (one build loop of maxBuildLoops; refused when none is left): all
+      (every needs-a-human finding), or ids from gw show, Build-fixable or
+      needs-a-human, like F1 or A3,A4. Needs-a-human findings --fix doesn't
+      name stay unruled: Verify or Audit stops on them again. Build-fixable
+      failures always go back, whatever you rule; a plain accept is refused
+      while they remain and no loop is left: gw retry <play> --from build
+      starts a fresh budget. A person's command, refused in a stage session.
+      Recorded in your name and tied to the snapshot it was made on; Gate B
+      shows which were accepted, which were sent to Build, and which a later
+      passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
         [--no-run | --detach] [--json]
       void a passed gate from a stopped play
@@ -494,7 +498,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) say("");
-  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}`, ""));
+  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
@@ -1171,17 +1175,18 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const { acceptFindings } = await import("../core/engine.ts");
+      const { acceptFindingsRuled } = await import("../core/engine.ts");
       const fix = p.str("fix");
       const comment = need(p.str("comment"), fix === undefined ? '--comment "<what you accept and why>"' : '--comment "<your ruling, which Build follows>"');
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
+      let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        acceptFindings(f, ref, { comment, fix: fixes });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes });
       } catch (e) {
         return refused(f, io, ref, e);
       }
-      const said = fixes === undefined ? done(`Accepted the findings on ${refString(ref)}`) : done(`Recorded your ruling on ${refString(ref)}: Build fixes ${fixes === "all" ? "every finding" : fixes.map((x) => x.trim().toUpperCase()).join(", ")}`);
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);

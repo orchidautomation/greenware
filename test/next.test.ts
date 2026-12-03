@@ -130,6 +130,34 @@ test("Verify or Audit stopped on needs-a-human findings: sending them back to Bu
   expect(n.alternatives![0]!.reason).toContain("--fix F2 names some");
 });
 
+test("Audit stopped with Build-fixable and needs-a-human findings: one alternative sends only the Build-fixable ones (#160)", () => {
+  const a = play("audit", "manual", "Needs a human: F2 · F3");
+  writeFileSync(
+    join(playDir(t!.f, a), "audit.json"),
+    JSON.stringify({
+      verdict: "changes_requested",
+      findings: [
+        { area: "prompts", severity: "blocker", finding: "no output schema", fix: "add one" },
+        { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+        { area: "style", severity: "needs_human", finding: "pick the sender name" },
+      ],
+    }),
+  );
+  const n = nextStep(t!.f, loadPlay(t!.f, a));
+  // The plain accept says what it rules on: every needs-a-human finding, while the Build-fixable one goes back either way.
+  expect(n.reason).toContain("it accepts every needs-a-human finding (F2, F3), while the Build-fixable ones (F1) go back to Build either way");
+  const only = n.alternatives!.find((x) => x.command?.includes("--fix F1 "))!;
+  expect(only).toMatchObject({ action: "fix_findings", command: `gw accept acme/${a.id} --fix F1 --comment "<their ruling>"`, needsHuman: true });
+  expect(only.reason).toContain("the needs-a-human findings (F2, F3) stay unruled");
+});
+
+test("Gate B with a finding a --fix left unruled: next rejects to Verify for the ruling, never approves", () => {
+  const b = play("gate_b", "gate", "Gate B", { unruled: [{ finding: "F2", stage: "audit", findingText: "[credits] budget counts data credits only", snapshotId: null }] });
+  const n = nextStep(t!.f, b);
+  expect(n).toMatchObject({ action: "reject_gate", command: `gw reject acme/${b.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
+  expect(n.reason).toContain("Audit F2 has no ruling");
+});
+
 test("stopped needs the person's OK to resume; done has nothing to run", () => {
   const s = play("plan", "stopped", "Stopped by sam: client paused");
   expect(nextStep(t!.f, s)).toEqual({ action: "resume", command: `gw retry acme/${s.id}`, needsHuman: true, reason: "a person stopped it (client paused); resume only with their OK" });

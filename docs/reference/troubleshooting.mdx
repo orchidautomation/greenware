@@ -242,12 +242,32 @@ The error names what Clay already holds (for example `field companies:[GREENWARE
 
 It stopped on something only a person can resolve. Read `verification.md` or `audit.md`, then:
 
-- `gw accept <play> --comment "<your ruling>"` to accept the finding and continue (fixable failures still go back to Build, and with no build loop left a plain accept is refused: use the retry below);
-- `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling; the rest are accepted. It counts against `maxBuildLoops` and is refused when none is left;
+- `gw accept <play> --comment "<your ruling>"` to accept every needs-a-human finding and continue (fixable failures still go back to Build, and with no build loop left a plain accept is refused: use the retry below);
+- `gw accept <play> --fix all --comment "<your ruling>"` (or `--fix F1,F3`, ids from `gw show`) to send the findings back to Build as fixes with your ruling. A needs-a-human finding `--fix` doesn't name is not accepted: it waits for your ruling, and the stage stops on it again after Build. To send only the Build-fixable failures (a blocker at Audit) without ruling on the rest, name them: `--fix F1`. It counts against `maxBuildLoops` and is refused when none is left;
 - `gw reopen <play> --gate A --comment "<ruling>"` when the plan or contract itself was wrong (it replans and stops at Gate A for your review);
 - `gw retry <play> --from build` to rebuild with a fresh loop budget and without a ruling.
 
 A plain `gw retry` is refused while a needs-a-human finding has no ruling: it would re-run the stage and drop the stop. Add `--from verify` (or `build`) to re-run on purpose.
+
+### `--fix takes all or ids of the findings Audit raised (needs a person: F2, F3; Build-fixable: F1); F9 isn't one`
+
+`gw accept --fix` named an id the stage didn't raise as a needs-a-human or Build-fixable finding: a typo, an id from an earlier run, or a suggestion (suggestions never go to Build). Nothing was recorded. Run `gw show <client>/<play>` for the current ids and try again with one of the ids the error lists.
+
+### `F2 is already ruled on for this draft`
+
+You accepted that finding on an earlier draft, and the stage raised it again with the same words, so the acceptance carried onto this draft. `--fix` sends only findings still waiting on a ruling, or Build-fixable ones. Nothing was recorded. To change a carried ruling, reopen the contract: `gw reopen <client>/<play> --gate A --comment "<your ruling>"`.
+
+### "A ruling on what Verify or Audit stopped on must be made by a person outside a stage session"
+
+`gw accept` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in its environment. The engine sets those for stage agents, and a ruling is never an agent's to make. Nothing was recorded. If you are a person and one of them lingers in your shell from an earlier session, unset it (`unset GW_STAGE GW_PLAY GW_STAGE_PROOF`) and run the command again.
+
+### A play stops again at Audit on a finding it no longer raises: "(raised on an earlier draft and still unruled)"
+
+An earlier `gw accept --fix` named other findings and left this one unruled. It waits for a person even when the stage's next run doesn't raise it. Rule on it the usual way: `gw accept <client>/<play> --comment "<your ruling>"` to accept it, or `--fix <id>` to send it to Build.
+
+### "Gate B: Audit F3: … has no ruling"
+
+Approval is refused while a needs-a-human finding that a `gw accept --fix` left is still unruled. Nothing was approved. Reject so Verify and Audit run again and stop for your ruling: `gw reject <client>/<play> --gate B --to verify --comment "<why>"`. For a function or other native play, leave out `--to verify`.
 
 ### A play stopped with "N build loops without passing verify"
 

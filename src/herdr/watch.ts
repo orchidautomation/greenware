@@ -12,7 +12,7 @@ import type { AgentStatus, Herdr } from "./cli.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { pendingRulings } from "../core/gates.ts";
 import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
-import { noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
+import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
@@ -221,9 +221,20 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const stopped = stoppedOn(f, play);
   if (stopped.length) {
     const r = ["", `${c.bold}${stageDef(play.stage).title} needs your ruling${c.reset}`];
-    for (const x of stopped) r.push(...hang(`  ${x.id} `, x.text).map((l) => l.replace(x.id, `${c.cyan}${x.id}${c.reset}`)));
-    r.push(`  ${c.dim}accept:${c.reset}`, `    gw accept ${ref} --comment "<ruling>"`);
-    if (!noBuildLoopLeft(f, play)) r.push(`  ${c.dim}or fix them all:${c.reset}`, `    gw accept ${ref} --fix all --comment "<ruling>"`);
+    for (const x of stopped) r.push(...hang(`  ${x.id} `, `${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`).map((l) => l.replace(x.id, `${c.cyan}${x.id}${c.reset}`)));
+    r.push(`  ${c.dim}accept them all:${c.reset}`, `    gw accept ${ref} --comment "<ruling>"`);
+    if (!noBuildLoopLeft(f, play)) {
+      r.push(`  ${c.dim}or fix them all:${c.reset}`, `    gw accept ${ref} --fix all --comment "<ruling>"`);
+      // The Build-fixable failures alone, with no ruling on the findings above (#160).
+      const fixable = (() => {
+        try {
+          return buildFixableFindings(f, play).map((x) => x.id);
+        } catch {
+          return [];
+        }
+      })();
+      if (fixable.length) r.push(`  ${c.dim}or send only Build-fixable ${fixable.join(", ")} (rules on none of these):${c.reset}`, `    gw accept ${ref} --fix ${fixable.join(",")} --comment "<ruling>"`);
+    }
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   if (play.status === "gate") {

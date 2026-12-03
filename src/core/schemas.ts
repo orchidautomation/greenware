@@ -84,6 +84,18 @@ export const Ruling = z.object({
 });
 export type Ruling = z.infer<typeof Ruling>;
 
+/** A needs-a-human finding nobody has ruled on yet, kept after a `gw accept --fix` that named other findings. */
+export const Unruled = z.object({
+  /** The id it had when the stage raised it (A3, F2). */
+  finding: z.string(),
+  stage: z.enum(["verify", "audit"]),
+  /** The finding as the stage worded it: a later run that raises the same words again lists it in its own report. */
+  findingText: z.string(),
+  /** The snapshot it was raised on. */
+  snapshotId: z.string().nullable(),
+});
+export type Unruled = z.infer<typeof Unruled>;
+
 /** Plays recorded before rulings were structured stored each as one line of text. */
 const rulings = (legacy: Pick<Ruling, "state">) =>
   z.array(z.preprocess((x) => (typeof x === "string" ? { finding: null, stage: /^audit\b/i.test(x) ? "audit" : "verify", text: x, snapshotId: null, ...legacy } : x), Ruling));
@@ -128,6 +140,11 @@ export const PlayState = z.object({
   accepted: rulings({}).optional(),
   /** Needs-a-human findings a person sent back to Build to fix with `gw accept --fix`: "sent to Build" until a later passing run confirms them. */
   fixed: rulings({ state: "sent" }).optional(),
+  /**
+   * Needs-a-human findings a `gw accept --fix` left unruled (it named others). Each stays here until a person rules on
+   * it: the stage it came from stops on it again even when a later run doesn't raise it, and Gate B refuses approval.
+   */
+  unruled: z.array(Unruled).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

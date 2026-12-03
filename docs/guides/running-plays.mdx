@@ -361,7 +361,7 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
 | `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment "<the error, and what to change>"`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |
-| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (`--fix` sends findings back to Build), or `gw reopen` to replan |
+| `manual` at Verify or Audit (a finding only a person can rule on) | `gw accept` with your ruling (a plain accept accepts every needs-a-human finding; `--fix <ids>` sends those findings back to Build and leaves the rest unruled), or `gw reopen` to replan |
 | `manual` or `blocked` elsewhere | `gw logs <client>/<play> --errors`, fix the cause, then `gw retry` |
 | `blocked`: "Not logged in · Please run /login" (headless runner) | Claude Code isn't signed in for this user: run `claude`, then `/login`, as the user that runs `gw` (for cron, the cron user), then `gw retry` |
 | `manual`: "failed validation 2 times: `<file>` is missing" | The stage agent didn't write its artifact twice. Read `gw logs <client>/<play> --json` for what it did, then `gw retry`; `--from <stage>` re-runs an earlier stage on purpose |
@@ -382,10 +382,51 @@ When a finding should be fixed rather than accepted, send it back to Build with 
 
 ```bash
 gw accept acme/lookalikes-01 --fix all --comment "These are build defects: score against 20, not 60, and skip the write when the lookup failed"
-gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3; F2's batch size is fine as it is"
+gw accept acme/lookalikes-01 --fix F1,F3 --comment "Fix F1 and F3"
 ```
 
-The named findings go to Build as fixes with your ruling, and the rest are accepted. Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. A plain `gw accept` is refused too when failures Build could fix remain and no loop is left (it would only send them back to a Build that can't run, and record a ruling for nothing): `gw show` then leads with `gw retry <play> --from build`, which starts a fresh budget. A finding you accepted stays accepted when a later Verify or Audit raises it again with the same id and the same words: the ruling carries to the new snapshot, and the play isn't stopped on it twice. Reword the finding, and you are asked again. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry.
+`--fix` rules only on the findings it names. A needs-a-human finding you don't name is **not** accepted: it stays unruled, and the stage stops on it again after Build, even when its next run doesn't raise it. Gate B refuses approval while one is unruled. A plain `gw accept` (no `--fix`) is the command that accepts every needs-a-human finding, and its `✓` line names each one.
+
+`--fix` also takes the id of a Build-fixable failure (a blocker at Audit, a failed assertion Verify can fix). Those go back to Build whatever you rule, so naming one sends them without ruling on anything a person must decide. Here Audit raised a blocker (F1) next to two needs-a-human findings (F2, F3), and `gw show` offers exactly that:
+
+```
+needs a human: F2: [credits] budget counts data credits only
+needs a human: F3: [style] pick the sender name
+…
+  or: gw accept acme/lookalikes-01 --fix F1 --comment "<your ruling>" (send only the Build-fixable
+  failures (F1) back to Build: the needs-a-human findings (F2, F3) stay unruled, and Audit stops on
+  them again after Build)
+```
+
+```
+$ gw accept acme/lookalikes-01 --fix F1 --comment "Add the output schema to the Claygent prompt"
+✓ Recorded your ruling on acme/lookalikes-01: Build-fixable F1 goes back to Build
+  Not ruled on: F2, F3. They wait for your ruling: the stage stops on them again after Build.
+acme/lookalikes-01 is manual (needs you) at Audit: Needs a human
+  · F3: [style] pick the sender name (raised on an earlier draft and still unruled)
+next: gw accept acme/lookalikes-01 --comment "<their words>"
+```
+
+Build fixed F1, and Verify and Audit ran again. The second Audit raised nothing, but F2 and F3 still had no ruling, so it stopped on them. Rule on them now:
+
+```
+$ gw accept acme/lookalikes-01 --comment "Data credits only is fine here; the sender is Sam"
+✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
+acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
+  · 1 assertion unverified
+  · holdout A2 waived at Gate A
+  · --accept-unverified "<reason>" required
+  · 2 findings accepted by a person
+```
+
+An id the stage didn't raise is refused with the valid ids by kind, and nothing is recorded:
+
+```
+$ gw accept acme/lookalikes-01 --fix F9 --comment "Add the output schema"
+gw: --fix takes all or ids of the findings Audit raised (needs a person: F2, F3; Build-fixable: F1); F9 isn't one
+```
+
+Each `--fix` round counts against `maxBuildLoops`; once none is left it is refused. A plain `gw accept` is refused too when failures Build could fix remain and no loop is left (it would only send them back to a Build that can't run, and record a ruling for nothing): `gw show` then leads with `gw retry <play> --from build`, which starts a fresh budget. A finding you accepted stays accepted when a later Verify or Audit raises it again with the same id and the same words: the ruling carries to the new snapshot, and the play isn't stopped on it twice. Reword the finding, and you are asked again. Sending findings back makes the next Build prove it changed the draft: a Build that changes nothing fails instead of reaching Verify. A finding is shown as "sent to Build" until a later Verify or Audit passes without raising it, and only then as fixed. Every ruling is tied to the snapshot it was made on, so Gate B lists only the rulings about the draft you are approving and counts the earlier ones it does not carry. `gw accept` is a person's command: it is refused inside a stage session, and stage agents are denied it.
 
 ### Reopen a passed gate
 

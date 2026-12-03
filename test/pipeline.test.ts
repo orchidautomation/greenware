@@ -262,7 +262,7 @@ describe("the full factory on the Clay twin", () => {
     expect(readFileSync(join(playDir(t.f, ref), "feedback", fb), "utf8")).toContain("no output schema → add one");
   }, 30_000);
 
-  test("gw accept --fix at Verify: the named needs-a-human finding goes to Build with the ruling, the other is accepted, and Gate B lists both", async () => {
+  test("gw accept --fix at Verify: the named needs-a-human finding goes to Build with the ruling, the other waits unruled until a person accepts it, and Gate B lists both", async () => {
     t = tempFactory();
     const ref = await toGateA();
     let runs = 0;
@@ -281,29 +281,38 @@ describe("the full factory on the Clay twin", () => {
     const [held, overrun] = ids as [string, string];
     expect(play.status).toBe("manual");
     expect(play.statusMessage).toContain(`${held}: Decide whether lookup-failed candidates`);
-    play = acceptFindings(t.f, ref, { comment: "Hold them for review. The overrun is simulated credits; allowance 200.", by: "sam", fix: [held.toLowerCase()] });
+    play = acceptFindings(t.f, ref, { comment: "Hold them for review.", by: "sam", fix: [held.toLowerCase()] });
     expect(play.stage).toBe("build");
     expect(play.buildLoops).toBe(1);
     expect(play.statusMessage).toContain("Back to Build: 1 verify finding to fix");
+    expect(play.accepted).toBeUndefined(); // the overrun isn't ruled on
+    expect(play.unruled?.map((u) => u.finding)).toEqual([overrun]);
     const feedback = join(playDir(t.f, ref), "feedback");
     const toBuild = readFileSync(join(feedback, fixLists(ref, "verify-")[0]!), "utf8");
     expect(toBuild).toContain(`- ${held}: Decide whether lookup-failed candidates are held or dropped`);
     expect(toBuild).toContain("Hold them for review"); // Build sees the ruling
-    expect(toBuild).not.toContain("180-credit"); // the accepted finding is not a fix
+    expect(toBuild).not.toContain("180-credit"); // the unruled finding is not a fix
     const ruling = readFileSync(join(feedback, readdirSync(feedback).find((x) => x.startsWith("accepted-verify-"))!), "utf8");
-    expect(ruling).toContain(`Accepted as they are:\n- ${overrun}: Accept or reject the 180-credit test overrun`);
     expect(ruling).toContain(`Sent back to Build to fix:\n- ${held}: Decide whether`);
+    expect(ruling).toContain(`Not ruled on (still waiting for a person; not accepted):\n- ${overrun}: Accept or reject the 180-credit test overrun`);
 
+    // The rebuilt draft passes every assertion, but the overrun still has no ruling: Verify stops on it again.
+    play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
+    expect(play).toMatchObject({ stage: "verify", status: "manual" });
+    expect(play.statusMessage).toContain(`${overrun}: Accept or reject the 180-credit test overrun (raised on an earlier draft and still unruled)`);
+    play = acceptFindings(t.f, ref, { comment: "The overrun is simulated credits; allowance 200.", by: "sam" });
+    expect(play.unruled).toBeUndefined();
     play = await advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 20 });
     expect(play.stage).toBe("gate_b");
-    const ruledBy = "sam: Hold them for review. The overrun is simulated credits; allowance 200.";
-    expect(play.accepted).toMatchObject([{ finding: overrun, stage: "verify", text: `Verify ${overrun}: Accept or reject the 180-credit test overrun (${ruledBy})` }]);
-    expect(play.fixed).toMatchObject([{ finding: held, stage: "verify", text: `Verify ${held}: Decide whether lookup-failed candidates are held or dropped (${ruledBy})` }]);
-    // The accepted finding was ruled on before Build changed the draft; only the fix is confirmed on this snapshot.
-    expect(play.accepted![0]!.snapshotId).not.toBe(snapshotOf(t.f, play)?.snapshotId);
+    expect(play.accepted).toMatchObject([{ finding: overrun, stage: "verify", text: `Verify ${overrun}: Accept or reject the 180-credit test overrun (raised on an earlier draft and still unruled) (sam: The overrun is simulated credits; allowance 200.)` }]);
+    expect(play.fixed).toMatchObject([{ finding: held, stage: "verify", text: `Verify ${held}: Decide whether lookup-failed candidates are held or dropped (sam: Hold them for review.)` }]);
+    // The acceptance was made on the draft Gate B approves, so it shows there.
+    expect(play.accepted![0]!.snapshotId).toBe(snapshotOf(t.f, play)!.snapshotId);
+    expect(play.statusMessage).toContain("1 finding accepted by a person");
+    // The rebuilt draft passed the held finding before Verify stopped on the unruled one: the fix is confirmed on it.
+    expect(play.fixed).toMatchObject([{ finding: held, state: "fixed", fixedAt: snapshotOf(t.f, play)!.snapshotId }]);
     expect(play.statusMessage).toContain("1 fixed on a person's ruling, confirmed by a later passing run");
-    expect(play.statusMessage).toContain("1 earlier ruling on other drafts not carried");
-  }, 30_000);
+  }, 60_000);
 
   /** Audit's first run returns the end-to-end case from #16: changes_requested, three needs_human findings Build can fix, no blocker. */
   function auditNeedsHuman() {

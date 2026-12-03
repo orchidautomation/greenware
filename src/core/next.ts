@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
@@ -256,6 +256,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           alternatives: [reject],
         };
       }
+      if (play.unruled?.length) {
+        // A gw accept --fix left these for a person, and Gate B refuses approval until they're ruled on.
+        const ids = play.unruled.map((u) => `${u.stage === "verify" ? "Verify" : "Audit"} ${u.finding}`).join(", ");
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "<why>"`,
+          needsHuman: true,
+          reason: `${ids} ${play.unruled.length === 1 ? "has" : "have"} no ruling, so Gate B can't be approved: rejecting runs Verify and Audit again, and they stop for the user's ruling`,
+          review: gateReviewFiles(f, play, "B"),
+        };
+      }
       if (!verifiedReport(f, play)) {
         return {
           action: "reject_gate",
@@ -287,6 +298,13 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
             return [];
           }
         })();
+        const fixableIds = (() => {
+          try {
+            return buildFixableFindings(f, play).map((x) => x.id);
+          } catch {
+            return [];
+          }
+        })();
         const reopen: Next = { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their ruling>"`, needsHuman: true, reason: "revise the contract with their ruling" };
         if (noBuildLoopLeft(f, play) && fixable.length) {
           // Every build loop is spent and Build could still fix these: accepting them is refused, and a fresh budget is the user's call.
@@ -305,15 +323,24 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
                 action: "fix_findings",
                 command: `gw accept ${ref} --fix all --comment "<their ruling>"`,
                 needsHuman: true,
-                reason: `the user rules that findings must be fixed: Build gets them with the ruling (--fix ${ids.join(",")} names some; the rest are accepted)`,
+                reason: `the user rules that every needs-a-human finding must be fixed: Build gets them with the ruling (--fix ${ids.join(",")} names some; a needs-a-human finding it doesn't name stays unruled, and ${title} stops on it again after Build)`,
               },
+              // Only the Build-fixable failures, ruling on nothing a person must decide (#160).
+              ...(fixableIds.length
+                ? [{
+                    action: "fix_findings" as const,
+                    command: `gw accept ${ref} --fix ${fixableIds.join(",")} --comment "<their ruling>"`,
+                    needsHuman: true,
+                    reason: `send only the Build-fixable failures (${fixableIds.join(", ")}) back to Build: the needs-a-human findings (${ids.join(", ")}) stay unruled, and ${title} stops on them again after Build`,
+                  }]
+                : []),
             ]
           : [];
         return {
           action: "accept_or_reopen",
           command: `gw accept ${ref} --comment "<their words>"`,
           needsHuman: true,
-          reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call`,
+          reason: `${title} stopped for the user (${cut(msg, 200)}); accepting is their call${ids.length ? `, and it accepts every needs-a-human finding (${ids.join(", ")})` : ""}${fixableIds.length ? `, while the Build-fixable ones (${fixableIds.join(", ")}) go back to Build either way` : ""}`,
           review: existing(f, play, play.stage === "verify" ? ["verification.md"] : ["audit.md", "verification.md"]),
           alternatives: [
             ...fix,

@@ -40,7 +40,7 @@ The user reviews the spec, the pass/fail contract, the plan, the audience plan, 
 ## 4. Build → Verify → Audit (no human unless something needs one)
 Verify tests on real records and the golden companies, and approves its own test runs within the budget. When something needs the user:
 - Accept a finding and keep going: `gw accept <client>/<play> --comment "…"` (the user's words).
-- Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`; the rest are accepted).
+- Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`, needs-a-human or Build-fixable; a needs-a-human finding it doesn't name stays unruled and stops the stage again).
 - Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…"`. The play replans and stops at Gate A for the user's review. `--approve` is for a one-line `Plan limit: cap 25 -> 10` ruling only; a prose ruling can't approve a plan unseen.
 The tested draft keeps its test values. The plan's `golive.md` edits (such as production mode or a schedule window) wait for Gate B, which shows them as "Will go live as"; Publish applies them after approval and reads each one back.
 

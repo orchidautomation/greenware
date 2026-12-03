@@ -278,18 +278,42 @@ export interface HumanFinding {
   /** Verify: the assertion id (A3). Audit: F<n>, the finding's place in audit.json (F1 first). */
   id: string;
   text: string;
+  /** Raised by an earlier run and left unruled by a `gw accept --fix` (play.unruled); this run didn't raise it again. */
+  earlier?: true;
 }
 
-/** The needs-a-human findings in the result of the play's current stage (Verify or Audit). */
+/**
+ * The needs-a-human findings in the result of the play's current stage (Verify or Audit), then any a `gw accept --fix`
+ * left unruled that this result doesn't raise again: those wait for a person whatever a later run says. At Verify they
+ * keep their assertion id. At Audit they keep their F<n> unless this audit.json uses it, and are then numbered after it.
+ */
 export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   const dir = playDir(f, play);
+  let raised: HumanFinding[];
+  let taken: string[];
   if (play.stage === "verify") {
-    return readJson(join(dir, "verification.json"), Verification)
-      .verdicts.filter((x) => x.status === "failed" && x.needsHuman)
-      .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
+    raised = verdicts.filter((x) => x.status === "failed" && x.needsHuman).map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+    taken = raised.map((x) => x.id);
+  } else if (play.stage === "audit") {
+    const findings = readAudit(f, play).findings;
+    raised = findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: auditFixLine(x) }] : []));
+    taken = findings.map((_, i) => `F${i + 1}`);
+  } else return [];
+  // Verify's ids are its assertions, so the same id is the same finding; Audit's are places in the file, so its words are.
+  const again = (u: { finding: string; findingText: string }) => raised.some((x) => (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText));
+  const earlier = (play.unruled ?? []).filter((u) => u.stage === play.stage && !again(u));
+  let next = taken.length;
+  const out = [...raised];
+  for (const u of earlier) {
+    let id = u.finding;
+    if (play.stage === "audit" && (taken.includes(id) || out.some((x) => x.id === id))) {
+      do id = `F${++next}`;
+      while (taken.includes(id) || out.some((x) => x.id === id));
+    }
+    out.push({ id, text: u.findingText, earlier: true });
   }
-  if (play.stage !== "audit") return [];
-  return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: `[${x.area}] ${x.finding}${x.fix ? ` → ${x.fix}` : ""}` }] : []));
+  return out;
 }
 
 /** The blockers in an audit: the loop and `gw accept` both take them from the findings' severities, never from the verdict. */
@@ -305,6 +329,20 @@ export function fixableFindings(f: Factory, play: PlayState): string[] {
       .map((x) => `${x.id}: ${x.fix ?? x.evidence}`);
   }
   return play.stage === "audit" ? auditBlockers(readAudit(f, play)).map(auditFixLine) : [];
+}
+
+/**
+ * The same Build-fixable failures as fixableFindings, with the ids `gw accept --fix` names them by: Verify's
+ * assertion id (A3), or F<n> at Audit, numbered with every other finding in audit.json (F1 first). Read-only.
+ */
+export function buildFixableFindings(f: Factory, play: PlayState): HumanFinding[] {
+  if (play.stage === "verify") {
+    return readJson(join(playDir(f, play), "verification.json"), Verification)
+      .verdicts.filter((x) => x.status === "failed" && !x.needsHuman)
+      .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
+  }
+  if (play.stage !== "audit") return [];
+  return readAudit(f, play).findings.flatMap((x, i) => (x.severity === "blocker" ? [{ id: `F${i + 1}`, text: auditFixLine(x) }] : []));
 }
 
 /** Every build loop the play may take is spent (maxBuildLoops counts fix rounds, so N loops are N rounds). */
