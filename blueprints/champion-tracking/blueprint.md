@@ -54,7 +54,7 @@ flowchart LR
 ## Gates
 - Dedupe and exclusions before fit enrichment.
 - Owner and cooldown checks before drafting; QA before enroll.
-- Consent before CRM notes and any contact creation. Signals are created paused by a person (`gw action … signals create`), never by Build.
+- Consent before CRM notes and any contact creation. Signals are never created by Build: Plan lists the exact create in `prereqs.json` `signals`, and after Gate A the engine creates it paused (or a person runs `gw action … signals create`); resuming it stays a person's.
 
 ## Cost levers
 - `JobChange` charges per record checked × cadence: keep the champion segment tight (2-signal minimum) and drop rows without a LinkedIn URL.

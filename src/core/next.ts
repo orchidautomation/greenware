@@ -17,6 +17,7 @@ import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
+import { SIGNAL_STOP } from "./engine-signals.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
@@ -387,6 +388,15 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           };
         }
         return retry;
+      }
+      // The engine couldn't confirm a signal Gate A approved as created paused: the person settles it in Clay. A retry
+      // only re-reads (a create that may have reached Clay is never sent again), so lead with recording it.
+      if (play.status === "blocked" && play.stage === "build" && msg.startsWith(SIGNAL_STOP)) {
+        const key = personTodos(f, play).find((x) => x.engine && msg.includes(` ${x.key} `))?.key ?? "<key>";
+        const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}. Retry once the user has done what it says (it never resends a create that may have reached Clay)`, review: existing(f, play, ["prereqs.json"]) };
+        return /gw todo done/.test(msg)
+          ? { action: "record_todo", command: `gw todo done ${ref} ${key} --value "<its sig_ id>"`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}`, review: retry.review, alternatives: [retry] }
+          : retry;
       }
       // An engine-signed file was edited by hand: the engine ignores it until the edit is undone (or the gate approved again).
       if (play.status === "blocked" && /failed signature verification/.test(msg)) {

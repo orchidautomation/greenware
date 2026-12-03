@@ -76,13 +76,26 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
   // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
   const todos = personTodos(f, play);
-  const soon = todos.filter((x) => (x.neededBy === "gate_a" || x.neededBy === "build") && !x.done);
+  // Signals the engine creates once Gate A is approved: approving is what authorizes the exact create shown, paused.
+  if (prereqs.signals.length) {
+    const ref = `${play.client}/${play.id}`;
+    lines.push({ text: `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : "these signals"} paused, once, before Build (prereqs.json signals):`, tone: "heading" });
+    for (const s of prereqs.signals) {
+      const done = todos.find((x) => x.key === s.key)?.done;
+      const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
+      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : ""}`, tone: done ? "dim" : "warn" });
+      if (!done) lines.push({ text: `    clay signals create --type ${s.type} --name '${s.name}' --input '${cut(JSON.stringify(s.input), 200)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${cut(JSON.stringify(s.filter), 120)}'` : ""}`, tone: "dim" });
+    }
+    lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
+    lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
+  }
+  const soon = todos.filter((x) => (x.neededBy === "gate_a" || x.neededBy === "build") && !x.done && !x.engine);
   if (soon.length) {
     lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
     for (const x of soon) lines.push({ text: `  ${x.key} (${x.neededBy === "gate_a" ? "approving confirms it" : `Build needs it: approve with --ack-todo ${x.key}`}): ${cut(x.what)}`, tone: "warn" });
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build"))) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}`, tone: "dim" });
-  const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build");
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build") && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build" && !x.engine);
   for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}`, tone: "dim" });
   return lines;
 }
@@ -169,7 +182,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   if (gate === "A") {
     try {
       const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
-      if (p) parts.push(`creates ${p.fields.length} field${p.fields.length === 1 ? "" : "s"} and ${p.audiences.length} audience${p.audiences.length === 1 ? "" : "s"}${p.existingTables.length ? `, uses ${p.existingTables.join(" and ")}` : ""}`);
+      if (p) parts.push(`creates ${p.fields.length} field${p.fields.length === 1 ? "" : "s"} and ${p.audiences.length} audience${p.audiences.length === 1 ? "" : "s"}${p.signals.length ? `, then ${p.signals.map((s) => s.key).join(" and ")} paused` : ""}${p.existingTables.length ? `, uses ${p.existingTables.join(" and ")}` : ""}`);
     } catch {
       parts.push("prereqs.json is unreadable");
     }

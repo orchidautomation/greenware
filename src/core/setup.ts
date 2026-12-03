@@ -25,8 +25,11 @@ export function loadPrereqs(dir: string): Prereqs | null {
   return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
 }
 
-/** A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done. */
-export type PersonTodo = Prereqs["external"][number] & { done: boolean };
+/**
+ * A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done.
+ * `engine`: a signal in prereqs.json `signals` satisfies it, which the engine creates paused before Build.
+ */
+export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number] };
 
 /**
  * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
@@ -37,12 +40,18 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const prereqs = loadPrereqs(playDir(f, ref));
   if (!prereqs) return [];
   const setup = loadSetup(f, ref);
-  return prereqs.external.map((x) => ({ ...x, done: !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done") }));
+  return prereqs.external.map((x) => {
+    const engine = prereqs.signals.find((s) => s.key === x.key);
+    return { ...x, done: !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}) };
+  });
 }
 
-/** The to-dos Build needs that aren't done: approving Gate A is refused until the person names each in --ack-todo. */
+/**
+ * The to-dos Build needs that aren't done: approving Gate A is refused until the person names each in --ack-todo.
+ * A signal the engine creates is not among them: approving Gate A is what authorizes it.
+ */
 export function pendingBuildTodos(f: Factory, ref: PlayRef): PersonTodo[] {
-  return personTodos(f, ref).filter((x) => x.neededBy === "build" && !x.done);
+  return personTodos(f, ref).filter((x) => x.neededBy === "build" && !x.done && !x.engine);
 }
 
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */

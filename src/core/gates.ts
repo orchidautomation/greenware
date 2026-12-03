@@ -700,6 +700,8 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   const prereqs = loadPrereqs(playDir(f, ref));
   if (prereqs?.fieldBudgetRequest) return "prereqs.json asks for a field budget waiver, which needs your explicit approval";
   if (prereqs?.existingTables.length) return "prereqs.json uses existing tables, which need your explicit --allow-table consent";
+  // Approving a plan with signals has the engine create them in Clay: only the person's own approval of that plan does.
+  if (prereqs?.signals.length) return `prereqs.json has the engine create ${prereqs.signals.length === 1 ? "a signal" : `${prereqs.signals.length} signals`} (${prereqs.signals.map((s) => s.key).join(", ")}), paused, which needs your explicit approval`;
   const todos = pendingBuildTodos(f, ref);
   if (todos.length) return `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do (${todos.map((x) => x.key).join(", ")}), which need your explicit --ack-todo`;
   return null;

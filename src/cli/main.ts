@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
+import { engineSignalLines } from "../core/engine-signals.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
@@ -485,6 +486,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, "  "));
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
+  }
+  const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
+  if (signals.length) {
+    say(`\n${bold("signals")} ${dim("(prereqs.json, approved at Gate A)")}`);
+    for (const l of signals) say(block(l, "  "));
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) say("");

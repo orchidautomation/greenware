@@ -327,6 +327,29 @@ const AudiencePrereq = z.object({
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
 });
+/** The signal types `clay signals create --type` takes (clay 1.23.0 `signals create --help`). */
+export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
+/** The cadences `signals create --schedule` takes (intent types take weekly to quarterly; Clay refuses the rest). */
+export const SIGNAL_SCHEDULES = ["daily", "weekly", "biweekly", "monthly", "quarterly"] as const;
+/** A watched audience Gate A creates, named in an engine signal's `segmentIds` before it has an id: `audience:<its prereqs.json name>`. */
+export const SIGNAL_AUDIENCE_REF = /^audience:(.+)$/;
+/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
+export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
+/**
+ * A signal the engine creates paused after Gate A approves the plan (prereqs.json `signals`): exactly the
+ * `clay signals create --type <type> --name <name> --input <input> [--schedule] [--filter]` it runs, never with
+ * --activate. It satisfies the `external` to-do with the same key; resuming it (which spends) stays a person's.
+ */
+const SignalPrereq = z.strictObject({
+  key: z.string().regex(/^[a-z][a-z0-9_.-]*$/),
+  type: z.enum(SIGNAL_TYPES),
+  // One line: Gate A prints it as the exact create the person approves.
+  name: GreenwareName.max(200).refine((n) => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(n), "the signal name must be one line of plain text"),
+  input: z.record(z.string(), z.unknown()),
+  schedule: z.enum(SIGNAL_SCHEDULES).optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
+});
+export type SignalPrereq = z.infer<typeof SignalPrereq>;
 const SegmentEntity = z.enum(["people", "companies"]);
 const SegmentGolden = z.strictObject({
   standard: z.string().min(1),
@@ -437,7 +460,9 @@ export const Prereqs = z.object({
   external: z
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy }))
     .default([]),
+  signals: z.array(SignalPrereq).default([]),
 }).superRefine((p, ctx) => {
+  for (const [i, s] of p.signals.entries()) signalPrereqIssues(p, s, i).forEach((message) => ctx.addIssue({ code: "custom", path: ["signals", i], message }));
   const fields = new Map<string, string>();
   for (const [i, f] of p.fields.entries()) {
     const k = fieldKey(f.entityType, f.name);
@@ -459,6 +484,38 @@ export const Prereqs = z.object({
   }
 });
 export type Prereqs = z.infer<typeof Prereqs>;
+
+const AUDIENCE_KEY = /^(segment|audience)Ids?$/i;
+
+/**
+ * Why an engine signal in prereqs.json can't be created as written. The engine creates a signal only on this play's
+ * own audiences, so its input names them in a top-level `segmentIds` (with `entityType`), never a table, `ALL`, or
+ * an audience id anywhere else; and it satisfies one `external` to-do a person would otherwise do after Gate A.
+ */
+function signalPrereqIssues(p: { external: Array<{ key: string; neededBy: string }>; audiences: Array<{ name: string; entityType: string }>; signals: SignalPrereq[] }, s: SignalPrereq, i: number): string[] {
+  const issues: string[] = [];
+  if (p.signals.findIndex((x) => x.key === s.key) !== i) issues.push(`two signals have key ${s.key}; each to-do is created once`);
+  const todo = p.external.find((x) => x.key === s.key);
+  if (!todo) issues.push(`key ${s.key} must be the key of the "external" to-do this signal satisfies, e.g. {"key":"${s.key}","what":"Create the signal paused","neededBy":"build"}`);
+  else if (todo.neededBy === "gate_a") issues.push(`the to-do ${s.key} is needed by gate_a, but the engine creates signals after Gate A approves: use neededBy build`);
+  const entity = s.input.entityType;
+  if (entity !== "ACCOUNT" && entity !== "CONTACT") issues.push('input.entityType must be "ACCOUNT" (companies) or "CONTACT" (people)');
+  const ids = s.input.segmentIds;
+  if (!Array.isArray(ids) || !ids.length) issues.push('input.segmentIds must list the audiences it watches: "audience:<a prereqs.json audience name>" or an existing audseg_ id the plan reuses');
+  if ("tableId" in s.input || "viewId" in s.input) issues.push("the engine creates signals on this play's audiences only, never a table: drop tableId/viewId");
+  const nested = (node: unknown, top: boolean): boolean =>
+    Array.isArray(node) ? node.some((x) => nested(x, false)) : !!node && typeof node === "object" && Object.entries(node).some(([k, v]) => (!top || k !== "segmentIds") && (AUDIENCE_KEY.test(k) || nested(v, false)));
+  if (nested(s.input, true)) issues.push("name watched audiences only in the top-level input.segmentIds");
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const ref = typeof id === "string" ? SIGNAL_AUDIENCE_REF.exec(id) : null;
+    if (ref) {
+      const a = p.audiences.find((x) => x.name === ref[1]);
+      if (!a) issues.push(`${id} names no audience in this prereqs.json`);
+      else if ((a.entityType === "companies") !== (entity === "ACCOUNT")) issues.push(`${id} holds ${a.entityType}, but input.entityType is ${String(entity)}`);
+    } else if (typeof id !== "string" || !SAVED_AUDIENCE_ID.test(id)) issues.push(`segmentIds entry ${JSON.stringify(id)} must be "audience:<name>" or an audseg_ id (never ALL: the engine watches only this play's audiences)`);
+  }
+  return issues;
+}
 
 export const ClayRecordIds = z.object({ data: z.array(z.number().int().positive()) });
 export const ClayFields = z.object({ data: z.array(z.object({ id: z.string(), name: z.string() })) });

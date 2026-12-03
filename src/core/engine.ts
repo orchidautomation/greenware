@@ -47,6 +47,7 @@ import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
+import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -357,7 +358,9 @@ function moveOn(f: Factory, play: PlayState): PlayState {
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
     const gold = missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
-    const request = loadPrereqs(dir)?.fieldBudgetRequest;
+    const prereqs = loadPrereqs(dir);
+    const request = prereqs?.fieldBudgetRequest;
+    const signals = prereqs?.signals.map((s) => s.key) ?? [];
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
     const todos = pendingBuildTodos(f, moved);
     const notes = [
@@ -367,6 +370,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
+      signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
@@ -697,6 +701,19 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const order = pipelineFor(play.deliverable).map((p) => p.id);
   if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
     return setStatus(f, play, "blocked", gateApprovalProblem(f, ref, "A"));
+  }
+  // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
+  // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
+  if (play.stage === "build" && play.deliverable === "workflow") {
+    let stop: string | null;
+    try {
+      stop = createApprovedSignals(f, ref);
+    } catch (e) {
+      if (!(e instanceof FactoryError)) throw e;
+      stop = `${SIGNAL_STOP}${e.message}`;
+    }
+    play = loadPlay(f, ref);
+    if (stop) return setStatus(f, play, "blocked", stop);
   }
   if (def.system) {
     run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat

@@ -304,6 +304,25 @@ Build found that something only a person can do isn't done, so it built nothing 
 
 If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
 
+### A play is `blocked` at Build: "Signal not created paused"
+
+The plan's `prereqs.json` `signals` lists a signal Gate A approved, and the engine couldn't confirm it created it paused, so Build's agent didn't run. The message says which case it is and what to do:
+
+```txt
+Signal not created paused: Clay created signal.news as td_live but didn't confirm it is paused (runStatus Active). Pause it now: gw action acme/news-lookalikes-01 --confirm -- signals pause td_live. Then record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01. Build won't run until it is recorded
+Signal not created paused: signal.news (td_live) reads back as Active, not Paused. Pause it now: gw action acme/news-lookalikes-01 --confirm -- signals pause td_live; gw retry acme/news-lookalikes-01 reads it again
+Signal not created paused: Clay is holding the create of signal.news for approval (aar_1): approve it in Clay (that is the one Clay prompt Gate A warned of), then record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01
+Signal not created paused: the create of signal.news failed without a clear answer (`clay signals create` was still running and was stopped; it may have finished in Clay) and may have reached Clay, so it isn't sent again. Check gw clay signals list: if "[GREENWARE] news-lookalikes-01: funding news" is there and Paused, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its sig_ id>", then gw retry acme/news-lookalikes-01
+```
+
+- **Active or not confirmed paused:** a live signal can spend. Pause it first with the `gw action … signals pause` command shown (it's this play's, so no `--acknowledge-unowned`), then do what the message says.
+- **Held for approval (`aar_…`):** approving it in Clay performs the create, paused. Then find the new signal with `gw clay signals list` and record its `sig_` id (the `signal.id`, not the `td_` trigger id) with `gw todo done`.
+- **No clear answer:** the create is never sent twice, even on `gw retry`. Look for the signal by name with `gw clay signals list`. If it's there, record it; if it isn't, create it yourself with `gw action <client>/<play> --confirm -- signals create …` (paused) and record that one.
+- **`… with a different config`:** an earlier approval of this play already created the signal, and the plan's config has changed since. The engine creates one signal per play and to-do. Keep the old one and record it, or delete it with `gw action` and create the approved one yourself, then record it.
+- **`the create was refused (…)`:** Clay or the guard refused it and nothing was created. Fix what it names (often the client's login or workspace), then `gw retry`. A refusal that names the approval or the arguments means the plan changed after Gate A: reject Gate A to replan.
+
+Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
+
 ### "setup.json failed signature verification (edited by hand?)"
 
 ```txt

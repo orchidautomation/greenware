@@ -110,6 +110,8 @@ When the planner needs a ruling (it writes `needs-ruling.md`, a requirement is b
 
 **A person's to-dos.** What Greenware can't do for you, such as creating a Clay table or a campaign, is listed in `prereqs.json` `external` with when it is needed (`gate_a` before you approve, then `build`, `verify`, `gate_b` or `launch`). Gate A shows each one, and lists those due before Build under "Do these before you approve, or Build will stop". Approving confirms a `gate_a` one. A `build` one needs your `--ack-todo <key>` to approve, and if Build runs before it's done, Build stops as `blocked` on it (once, with what to do) instead of failing. Once you've done it, record it with `gw todo done <client>/<play> <key> --value "<value>"` (the engine signs the value, such as a `sig_` id, into `setup.json`, where Build reads it), then `gw retry` runs Build again.
 
+**A signal Gate A approves.** When the to-do is a signal the workflow listens to, Plan can write its exact create in `prereqs.json` `signals`. Gate A shows that `clay signals create`, and approving the plan authorizes it: the engine, never an agent, creates it **paused**, once, as Build starts, checks Clay says it is Paused, and records its `sig_` id as the to-do done. No `--ack-todo` and no second approval of the same config. Resuming it is the step that spends, and it stays yours.
+
 ## Contract
 
 `contract.json` is the play's pass/fail test, written at Spec and frozen at Gate A. It has at least three assertions. One from the lookalikes play:

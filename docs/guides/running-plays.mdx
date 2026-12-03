@@ -174,6 +174,35 @@ next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which re
 
 Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
+### A signal the plan creates for you
+
+When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:
+
+```txt
+  Approving also has the engine create this signal paused, once, before Build (prereqs.json
+  signals):
+  signal.news: News "[GREENWARE] news-lookalikes-01: funding news" watching [GREENWARE]
+  news-lookalikes-01: qualified, weekly
+  clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' --input
+  '{"entityType":"ACCOUNT","segmentIds":["audience:[GREENWARE] news-lookalikes-01: qualified"]}'
+  --schedule weekly
+  Its price is unknown until it's created: read it in Clay, then decide whether to resume it.
+  Resuming spends and is yours alone (gw action acme/news-lookalikes-01 --confirm -- signals resume
+  <its td_ id>); nothing resumes, updates or deletes it for you.
+  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.
+```
+
+No `--ack-todo` is needed for it: `gw approve acme/news-lookalikes-01 --gate A` is the approval. When Build starts, the engine (never an agent) sends that one `signals create`, without `--activate`, with `audience:<name>` replaced by the id Gate A recorded. It reads the signal back, checks Clay says `Paused`, records its `sig_` id as the to-do done in `setup.json`, and only then runs Build. After that, `gw show` says what it created and how to resume it:
+
+```txt
+signals (prereqs.json, approved at Gate A)
+  signal.news: created paused by the engine after Gate A: sig_twin2 (trigger td_twin1). Read its
+  price in Clay; resuming it spends and is yours: gw action acme/news-lookalikes-01 --confirm --
+  signals resume td_twin1
+```
+
+The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
+
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd`, `prereqs.json`, `requirements.json` and `golive.md` if there is one. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the cost per run (one workflow run for one input record; the batch volume is in the monthly figure) next to the hard credit ceiling, and the fields, audiences and records approving creates in the workspace. If the plan fans out (repeat, map or fork), its figure is "at least" a per-item floor; tell Greenware the most items one input fans out to with `gw approve … --max-fanout <N>`, or Verify's test runs on that graph are refused. `gw show` also lists what's there and what's next, including every answer Clarify assumed instead of asking you: `assumed: <answer> (default)`, or `(agent)` when it found the answer in your client context or Clay. To change one, reject Gate A back to Research with your answer on a `Qn:` line, so the spec and contract are rebuilt on it (a plain rejection re-runs only Plan):

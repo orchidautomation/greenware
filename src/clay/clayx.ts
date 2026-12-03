@@ -18,6 +18,7 @@ import { addPendingResource, addResource, dropPendingResource, type FactoryResou
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
+import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
 /**
@@ -93,6 +94,13 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /**
+   * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
+   * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
+   * workflow play at Build whose Gate A approval covers the current artifacts, once per write-ahead claim (the nonce).
+   * Never --activate, and no other signal verb. In-process only: `gw clay` never sets it.
+   */
+  engineSignalCreate?: { key: string; nonce: string };
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -801,7 +809,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  if (o.personConfirmed) {
+  if (o.engineSignalCreate) {
+    const why = engineSignalDenial(o, command, args, classified.help === true);
+    if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
+  } else if (o.personConfirmed) {
     const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || classified.cls !== "gated"
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
       : null;
@@ -1433,6 +1444,29 @@ function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], h
   if (command === "workflows nodes update" && args.length === 7 && args[3] === snap.workflowId && /^[A-Za-z0-9_-]+$/.test(args[4] ?? "") && input(5)) return null;
   if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) return null;
   return "a go-live edit is one `workflows nodes update <approved workflow> <node> --input <json>` or `workflows triggers update <its trigger> --input <json>`";
+}
+
+/**
+ * Why the engine's create of an approved signal may not run, or null. Exactly one `signals create` per write-ahead
+ * claim, with the arguments rebuilt from the Gate A-hashed prereqs.json and the signed setup.json, while that
+ * workflow play waits to start Build on a current Gate A approval. Letting it through marks the claim sent.
+ */
+function engineSignalDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
+  const req = o.engineSignalCreate!;
+  if (o.personConfirmed || o.engineGoLive || o.engineSubmission || o.engineSegmentSave || o.engineSearchId) return "an engine signal create carries no other allowance";
+  if (help || command !== "signals create") return "the engine runs only `signals create` for a signal Gate A approved; resume, update, pause and delete are a person's";
+  if (args.some((a) => a === "--activate" || a.startsWith("--activate="))) return "an engine signal is always created paused: --activate is refused";
+  if (o.stage !== "build" || !o.play) return "the engine creates an approved signal only as a play starts Build";
+  const play = loadPlay(o.factory, o.play);
+  if (play.deliverable !== "workflow" || play.stage !== "build" || play.client !== o.client.id || play.status === "retired") return "the engine creates an approved signal only for a workflow play at Build, in its own client";
+  if (!isGateApproved(o.factory, o.play, "A")) return "Gate A's approval doesn't cover the current plan (prereqs.json, plan or spec changed, or it was never approved)";
+  const approved = approvedSignalCreate(o.factory, o.play, req.key);
+  if (typeof approved === "string") return approved;
+  if (approved.args.length !== args.length || approved.args.some((a, i) => a !== args[i])) return `these aren't the arguments Gate A approved for ${req.key} (prereqs.json signals)`;
+  const claim = readSignalClaim(o.factory, o.play, req.key);
+  if (!claim || claim.nonce !== req.nonce || claim.sent || claim.triggerId || claim.argsHash !== signalArgsHash(args)) return `${req.key} has no fresh engine claim for this create; a signal is created once`;
+  writeFileSync(signalClaimPath(o.factory, o.play, req.key), JSON.stringify({ ...claim, sent: true }));
+  return null;
 }
 
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
