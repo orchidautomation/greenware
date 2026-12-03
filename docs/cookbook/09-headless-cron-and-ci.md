@@ -142,7 +142,7 @@ The machine also needs each client's Clay login (`clients/<id>/.clay/`, gitignor
 
 Your factory repo is your audit trail, so check it on every push. [`examples/automation/factory-check.yml`](https://github.com/orchidautomation/greenware/blob/main/examples/automation/factory-check.yml) is a GitHub Actions workflow that:
 
-1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.14.2`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
+1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.15.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
 2. **Loads every factory file.** `gw status` fails if `factory.yaml` or any `state.json` doesn't parse. Then `gw client standards` and `gw client decisions` for each client. A hand edit that breaks a file fails the push, not next morning's cron.
 3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine.
 
