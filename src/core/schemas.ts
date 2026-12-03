@@ -495,7 +495,16 @@ export const SetupRecord = z.object({
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
   audienceCounts: z.record(z.string(), z.number().nullable()).default({}),
   records: z.record(z.string(), z.number()),
-  external: z.array(z.object({ key: z.string(), what: z.string(), neededBy: z.string(), status: z.enum(["pending", "done"]), value: z.string().nullable() })),
+  external: z.array(z.object({
+    key: z.string(),
+    what: z.string(),
+    neededBy: z.string(),
+    status: z.enum(["pending", "done"]),
+    value: z.string().nullable(),
+    /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
+    doneBy: z.string().optional(),
+    doneAt: z.string().optional(),
+  })),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;
 

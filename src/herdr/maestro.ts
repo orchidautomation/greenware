@@ -21,7 +21,7 @@ import { PLAY_LAYOUT } from "./layout.ts";
 /** Commands the maestro runs without asking: read the play, record the user's answers. */
 export const MAESTRO_ALLOWED = ["Read", "Glob", "Grep", ...["show", "questions", "status", "logs", "answer"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`])];
 /** Commands that change a gate or restart work: always the user's call, confirmed in the permission prompt. */
-export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "retry", "stop", "action", "retire"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]);
+export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "retry", "stop", "action", "retire", "todo"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]);
 
 /** Deterministic per play, so a restarted driver finds the live maestro again. ≤32 chars. */
 export function maestroName(ref: PlayRef): string {

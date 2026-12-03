@@ -173,6 +173,11 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
+  gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+      record a to-do of yours as done
+      (prereqs.json external, after Gate A): its value (a sig_ id, a channel
+      name), who and when go into the engine-signed setup.json, where Build
+      reads them. A person's word: refused inside a play stage. Then gw retry
   gw stop <client>/<play> --comment "why" [--force] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -1217,6 +1222,30 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       if (!io.json) io.print(stoppedLine(play));
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
+    }
+    case "todo": {
+      // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
+      if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
+      const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+      const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
+      const { recordPersonTodoDone } = await import("../core/setup.ts");
+      let rec: ReturnType<typeof recordPersonTodoDone>;
+      try {
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null });
+      } catch (e) {
+        return refused(f, io, ref, e);
+      }
+      const play = loadPlay(f, ref);
+      const n = nextStep(f, play);
+      if (io.json) {
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
+        return 0;
+      }
+      const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
+      io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      for (const line of nextLines(f, play, n)) io.print(line);
+      return 0;
     }
     case "board": {
       // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its

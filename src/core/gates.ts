@@ -16,7 +16,7 @@ import { requireSubstance } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem, signatureFailure } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -106,6 +106,60 @@ export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Appr
   } catch {
     return null;
   }
+}
+
+/**
+ * Why a gate's approval doesn't count, in words that name the actual cause, for when `currentApproval` returns null:
+ * an engine-signed file that fails its signature (approvals/<gate>.json, or setup.json for a workflow's Gate A) is
+ * named as one, never blamed on a changed spec, contract or plan. Diagnosis only: `currentApproval` decides.
+ */
+export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): string {
+  const where = refString(ref);
+  const file = `approvals/${gate}.json`;
+  const p = approvalPath(f, ref, gate);
+  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it`;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    raw = null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !verifyRecord(f.root, raw as Record<string, unknown>)) {
+    return `${signatureFailure(file)}, so the engine ignores it and Gate ${gate} no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again`;
+  }
+  const workflowA = gate === "A" && loadPlay(f, ref).deliverable === "workflow";
+  // snapshot.json is engine-signed and one of Gate B's artifacts: a hand edit there is a broken signature too.
+  if (gate === "B" && existsSync(join(playDir(f, ref), "snapshot.json"))) {
+    let snap: unknown = null;
+    try {
+      snap = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
+    } catch {}
+    if (!snap || typeof snap !== "object" || Array.isArray(snap) || !verifyRecord(f.root, snap as Record<string, unknown>)) {
+      return `${signatureFailure("snapshot.json")}, so the engine ignores it and Gate B no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`;
+    }
+  }
+  const setup = workflowA ? setupProblem(f, ref) : null;
+  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${SETUP_REPAIR(where)}`;
+  const a = Approval.safeParse(raw);
+  if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again`;
+  if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it`;
+  let changed = true;
+  try {
+    changed = a.data.artifactHash !== gateHash(f, ref, gate);
+  } catch {}
+  if (changed) {
+    return gate === "A"
+      ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
+      : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
+  }
+  if (workflowA) {
+    const s = loadSetup(f, ref);
+    if (!s) return `setup.json is missing, so Gate A's prerequisites aren't recorded; review and approve Gate A again`;
+    if (s.mode !== f.config.clay || (s.workspaceId ?? null) !== (loadClient(f, ref.client).clayWorkspaceId ?? null)) {
+      return `Gate A was approved under another Clay mode or workspace (setup.json: ${s.mode ?? "?"}, ${s.workspaceId ?? "no workspace"}); review and approve Gate A again`;
+    }
+  }
+  return `Gate ${gate}'s approval no longer covers this play (its table consent or Clay workspace changed); review and approve Gate ${gate} again`;
 }
 
 /** True only when the gate was approved AND the reviewed artifacts are unchanged since. */

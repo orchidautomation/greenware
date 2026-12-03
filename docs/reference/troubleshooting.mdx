@@ -296,12 +296,50 @@ acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.
   · do this: Create the Audiences News signal, paused, in Clay
   · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
     so the trigger has nothing to listen to
-  · once it's done, gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
+    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
 ```
 
-Build found that something only a person can do isn't done, so it built nothing and wrote a blocked `build.json` (`"blocked": true` with `blockedReason`). That's a stop, not a failed validation: the agent ran once and won't run again on its own. Read `build.md`, do the to-do in Clay, then run `gw retry <client>/<play>`. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy. A blocked `build.json` never counts as a built workflow, whatever else it holds.
+Build found that something only a person can do isn't done, so it built nothing and wrote a blocked `build.json` (`"blocked": true` with `blockedReason`). That's a stop, not a failed validation: the agent ran once and won't run again on its own. Read `build.md`, do the to-do in Clay, record it with `gw todo done <client>/<play> <key> --value "<value>"` (the value Build needs, such as the new signal's `sig_` id; leave `--value` out when there is none), then run `gw retry <client>/<play>`. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy (see the next entry). A blocked `build.json` never counts as a built workflow, whatever else it holds.
 
 If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
+
+### "setup.json failed signature verification (edited by hand?)"
+
+```txt
+acme/news-lookalikes-01 is blocked at Build: setup.json failed signature verification (edited by hand?), so the
+engine ignores it and Gate A no longer counts. Undo the edit (restore the values that were changed; the signature
+covers the content, not the file's date), then gw retry acme/news-lookalikes-01. To record a person's to-do, use
+gw todo done acme/news-lookalikes-01 <key> --value "<value>", never a hand edit.
+```
+
+Someone (often an assistant following old instructions) edited `setup.json`, which the engine signs. The engine ignores a file whose signature fails, so the Gate A approval that depends on it no longer counts, and nothing after Gate A runs. Your spec, contract and plan didn't change. Put back exactly what was changed (`git diff` shows it if the factory is in git; the signature covers the content, so restoring the values is enough), then `gw retry`. If the edit was recording a to-do, record it with `gw todo done` once the file is back. If you can't undo it, `gw reopen <client>/<play> --gate A --comment "..."` and approve Gate A again, which rewrites `setup.json`. `gw todo done` refuses to record into a file in this state, so it never signs a hand edit.
+
+The same words name any engine-signed file: `approvals/A.json failed signature verification (edited by hand?)` or `approvals/B.json …` (a gate decision; undo the edit, or reopen that gate and decide again), and `snapshot.json …` at Publish (undo it, or reopen Gate B so Build records it again).
+
+### "gw todo done" refusals
+
+```txt
+gw: acme/news-lookalikes-01 has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve acme/news-lookalikes-01 --gate A with --ack-todo signal.news), then record the to-do.
+gw: acme/news-lookalikes-01 has no to-do signal.nwes. Its to-dos: signal.news, slack.channel.
+gw: clay.find-leads is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.
+gw: --value must be one line of plain text (an id, a name or a URL).
+gw: gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.
+gw: acme/news-lookalikes-01 has a live run (pid 4242 on mac.local is running it); record the to-do once it stops: gw wait acme/news-lookalikes-01.
+```
+
+Nothing was recorded. Approve Gate A first, check the key against the list (`gw show` lists a play's to-dos), shorten `--value` to the id or name (at most 500 characters), or wait for the run to stop. The stage refusal means `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is set in your shell (left over from a stage session): unset them and run it again. A stage agent can never record a person's to-do.
+
+### "… is written only by the Greenware engine" (Claude Code)
+
+```txt
+plays/acme/news-lookalikes-01/setup.json is written only by the Greenware engine, which signs it: a hand edit
+makes the engine ignore it, and that voids the play's Gate A approval. To record a person's to-do as done (and
+its value, such as a sig_ id), the person runs: gw todo done acme/news-lookalikes-01 <key> --value "<value>".
+Then gw retry acme/news-lookalikes-01.
+```
+
+The `greenware` Claude Code plugin denied a write to an engine file (see [the Claude Code guide](/guides/claude-code#engine-files-are-off-limits)). Nothing was changed. Use the command it names. Reading the file, copying it elsewhere and running `gw` are still allowed.
 
 ### "Gate A needs gold data"
 

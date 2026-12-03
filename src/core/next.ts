@@ -16,7 +16,7 @@ import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
-import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
+import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
@@ -42,6 +42,7 @@ export type NextAction =
   | "wait"
   | "attend"
   | "retry"
+  | "record_todo"
   | "answer"
   | "supply_list"
   | "rule"
@@ -367,12 +368,35 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       }
       if (play.status === "blocked" && play.stage === "build" && msg.startsWith(BUILD_BLOCKED)) {
         // Build stopped on a to-do only a person can do: retrying before it's done only stops again.
+        const what = cut(msg.split(" · ").filter((x) => !x.startsWith("once it's done")).map((x) => x.replace(/\.$/, "")).join("; "), 300);
+        const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${what}. Only the user can do this: once they have, retry runs Build again`, review: existing(f, play, ["build.md", "prereqs.json"]) };
+        // A stop on a listed to-do that isn't recorded yet: the user records it (with its value, such as a sig_ id) first.
+        const todo = personTodos(f, play).find((x) => x.neededBy !== "gate_a" && msg.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`));
+        if (todo?.done) {
+          const value = loadSetup(f, play)?.external.find((x) => x.key === todo.key)?.value;
+          return { ...retry, reason: `${todo.key} is recorded done${value ? ` (${cut(value, 60)})` : ""}: retry runs Build again, which reads it from setup.json` };
+        }
+        if (todo && loadSetup(f, play)) {
+          return {
+            action: "record_todo",
+            command: `gw todo done ${ref} ${todo.key} --value "<its value, e.g. the sig_ id, if it has one>"`,
+            needsHuman: true,
+            reason: `${what}. Only the user can do this: once they have, they record it (with its value, if it has one), then gw retry ${ref} runs Build again`,
+            review: retry.review,
+            alternatives: [retry],
+          };
+        }
+        return retry;
+      }
+      // An engine-signed file was edited by hand: the engine ignores it until the edit is undone (or the gate approved again).
+      if (play.status === "blocked" && /failed signature verification/.test(msg)) {
+        const gate = /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A";
         return {
           action: "retry",
           command: `gw retry ${ref}`,
           needsHuman: true,
-          reason: `${cut(msg.split(" · ").filter((x) => !x.startsWith("once it's done")).map((x) => x.replace(/\.$/, "")).join("; "), 300)}. Only the user can do this: once they have, retry runs Build again`,
-          review: existing(f, play, ["build.md", "prereqs.json"]),
+          reason: `${cut(msg.split(". ")[0]!, 160)}: the user undoes the edit (restores the values that were changed), then retries; a to-do is recorded with gw todo done, never by hand`,
+          alternatives: [{ action: "reopen", command: `gw reopen ${ref} --gate ${gate} --comment "<the user's ruling>"`, needsHuman: true, reason: `when the edit can't be undone: review and approve Gate ${gate} again` }],
         };
       }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {

@@ -5,7 +5,7 @@ import { addResource, loadResources, workflowScope } from "../clay/resources.ts"
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
-import { isGateApproved, loadApproval } from "./gates.ts";
+import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
@@ -521,7 +521,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       return { ok: false, error: (e as Error).message };
     }
   }
-  if (!isGateApproved(f, play, "B")) return { ok: false, error: "Gate B is not approved for the current artifacts" };
+  if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {

@@ -79,6 +79,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   reopen: { value: ["gate", "comment"], boolean: ["approve", ...ADVANCE], positionals: ["<client>/<play>"] },
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
+  "todo done": { value: ["value"], boolean: ["json"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
@@ -110,7 +111,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {

@@ -158,11 +158,21 @@ acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.
   · do this: Create the Audiences News signal, paused, in Clay
   · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
     so the trigger has nothing to listen to
-  · once it's done, gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
-next: gw retry acme/news-lookalikes-01
+  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
+    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+next: gw todo done acme/news-lookalikes-01 signal.news --value "<its value, e.g. the sig_ id, if it has one>"
 ```
 
-`build.md` says what Build checked. Once the to-do is done, `gw retry` runs Build again. Don't edit `setup.json`: the engine signs it and ignores an edited copy.
+`build.md` says what Build checked. Do the to-do in Clay, then record it, with its value when it has one (here the new signal's id). The engine writes the value, who and when into `setup.json` and signs it again, so Build reads it:
+
+```txt
+$ gw todo done acme/news-lookalikes-01 signal.news --value sig_8f2k1
+✓ Recorded signal.news done for acme/news-lookalikes-01: sig_8f2k1
+  signed into setup.json by dana at 2026-12-03 02:00 UTC; Build reads it from there
+next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which reads it from setup.json → gw retry acme/news-lookalikes-01
+```
+
+Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 

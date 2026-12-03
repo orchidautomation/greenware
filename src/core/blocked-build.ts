@@ -46,6 +46,10 @@ export function blockedBuildStop(f: Factory, play: PlayState, startedAt: string)
   // The first part is the headline every view shows (its full stop ends the headline before the key's own dots
   // could); the rest are the details (what to do, why), then the way on.
   const head = todo ? `${BUILD_BLOCKED}your to-do ${todo.key}.` : `${BUILD_BLOCKED}something only a person can do.`;
-  const parts = [head, ...(action ? [`do this: ${action}`] : []), `Build says: ${reason}`, `once it's done, gw retry ${refString(play)} runs Build again (build.md has the details)`];
+  // A listed to-do is recorded first (gw todo done signs its value into setup.json, where Build reads it); then a retry.
+  const wayOn = todo && todo.neededBy !== "gate_a"
+    ? `once it's done, record it with gw todo done ${refString(play)} ${todo.key} --value "<its value, if it has one>", then gw retry ${refString(play)} runs Build again (build.md has the details)`
+    : `once it's done, gw retry ${refString(play)} runs Build again (build.md has the details)`;
+  const parts = [head, ...(action ? [`do this: ${action}`] : []), `Build says: ${reason}`, wayOn];
   return { message: parts.join(" · "), key: todo?.key ?? null };
 }

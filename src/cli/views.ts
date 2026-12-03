@@ -310,6 +310,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",
+    record_todo: "once you've done it, with its value",
     retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "once you've done the to-do" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
     resume: "resumes a stopped play",
     reword: "the idea needs rewording",

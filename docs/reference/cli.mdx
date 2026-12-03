@@ -511,6 +511,18 @@ gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--det
 
 Re-runs a `blocked` or `manual` play, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. A plain retry keeps the build loop count (`maxBuildLoops` counts fix rounds), so retrying after a crash can't hand out a second budget: `--from <stage>` or `--fresh-budget` starts a fresh one, and the result prints `build loops N/max`. A `manual` Verify or Audit that stopped on a needs-a-human finding with no ruling refuses a plain retry and names `gw accept` and `gw accept --fix`; `--from` re-runs it on purpose. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
 
+### gw todo done
+
+```bash
+gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+```
+
+Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. Recording it again replaces the value, and the play's events keep the old one.
+
+It works once Gate A has written `setup.json`; before that, approve Gate A with `--ack-todo <key>` (you've seen it). It refuses a key the play doesn't list (and names the ones it does), a `gate_a` to-do (approving Gate A confirms those), a retired play, a play whose run is live, and a `setup.json` that fails its signature (it never signs a hand-edited file). It is a person's word: inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) it is refused, and stage agents can't run it. It doesn't run Build: `next:` names `gw retry`.
+
+Never edit `setup.json` (or any other engine-signed file) by hand: the engine ignores a file whose signature fails, and the play stops with `setup.json failed signature verification (edited by hand?)`. See [Troubleshooting](/reference/troubleshooting).
+
 ### gw stop
 
 ```bash

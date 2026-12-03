@@ -17,7 +17,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { BuildRecord } from "../src/core/schemas.ts";
-import { loadSetup } from "../src/core/setup.ts";
+import { loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -120,7 +120,7 @@ test("an acknowledged to-do is recorded, not marked done; Build that stops on it
   const play = await advance(t.f, ref, { runner: new ScriptedRunner("blocked-build") });
   expect(play).toMatchObject({ stage: "build", status: "blocked" });
   expect(play.statusMessage).toBe(
-    `Build stopped on your to-do signal.news. · do this: Create the Audiences News signal, paused, in Clay · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none), so the trigger has nothing to listen to · once it's done, gw retry acme/todo-blocked runs Build again (build.md has the details)`,
+    `Build stopped on your to-do signal.news. · do this: Create the Audiences News signal, paused, in Clay · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none), so the trigger has nothing to listen to · once it's done, record it with gw todo done acme/todo-blocked signal.news --value "<its value, if it has one>", then gw retry acme/todo-blocked runs Build again (build.md has the details)`,
   );
   expect(play.statusMessage).not.toContain("failed validation");
   // One agent run, recorded as a blocked stop: no retry with the errors.
@@ -130,11 +130,16 @@ test("an acknowledged to-do is recorded, not marked done; Build that stops on it
   // Advancing again runs nothing: only the person moves it on.
   await advance(t.f, ref, { runner: new ScriptedRunner("blocked-build") });
   expect(buildAttempts(ref)).toHaveLength(1);
+  // Not recorded yet: the user records it (with its value) first; a retry is the alternative.
   const n = nextStep(t.f, loadPlay(t.f, ref));
-  expect(n).toMatchObject({ action: "retry", command: "gw retry acme/todo-blocked", needsHuman: true });
+  expect(n).toMatchObject({ action: "record_todo", command: 'gw todo done acme/todo-blocked signal.news --value "<its value, e.g. the sig_ id, if it has one>"', needsHuman: true });
   expect(n.reason).toContain("Build stopped on your to-do signal.news; do this: Create the Audiences News signal, paused, in Clay");
   expect(n.reason).toContain("Only the user can do this");
   expect(n.review).toContain("build.md");
+  expect(n.alternatives?.map((a) => a.command)).toEqual(["gw retry acme/todo-blocked"]);
+  // Recorded: the next step is the retry.
+  recordPersonTodoDone(t.f, ref, "signal.news", { value: "sig_abc" });
+  expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ action: "retry", command: "gw retry acme/todo-blocked", needsHuman: true, reason: "signal.news is recorded done (sig_abc): retry runs Build again, which reads it from setup.json" });
 
   // Once the person has done it, a retry runs Build again, and a real build goes on.
   resetForRetry(t.f, ref);
@@ -189,7 +194,7 @@ test("a blocked stub an earlier attempt left behind doesn't stop the play again"
 test("a to-do already recorded done, or only gate_a and later to-dos, need no --ack-todo", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-done");
-  // The engine's signed record says it's done (as `gw todo done` will write it).
+  // The engine's signed record says it's done (as `gw todo done` writes it).
   const external = [{ key: "signal.news", what: TODO, neededBy: "build", status: "done", value: "sig_123" }];
   writeJson(join(playDir(t.f, ref), "setup.json"), signRecord(t.f.root, { appliedAt: "2026-12-01", mode: "twin", workspaceId: "ws_demo", fields: {}, audiences: {}, records: {}, external }));
   expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text)).toContain(`  done: signal.news: ${TODO}`);
