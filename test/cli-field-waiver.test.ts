@@ -58,7 +58,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(mapping[`recordFields|${setup.fields["[GREENWARE] Play Status"]}`]).toEqual({ type: "static", value: "small:held:pending_ae_review" });
     expect(mapping["recordFields|selectedRecordFields"]).toMatchObject({ value: expect.arrayContaining(["audf_play", "audf_status", "audf_at", "audf_mode", "audf_receipt"]) });
     expect(nodes.find((n) => n.name === "Run output: held:pending_ae_review")?.incomingEdges).toEqual(expect.arrayContaining([
-      expect.objectContaining({ isDefaultRoute: true }), { sourceNode: write.id },
+      expect.objectContaining({ isDefaultRoute: true }), expect.objectContaining({ sourceNode: write.id }),
     ]));
     expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");

@@ -273,7 +273,7 @@ The play was specced before v0.10.0, and Verify now needs every assertion to nam
 
 ### Build stops with "No Clay changes since the last rejection"
 
-After a Gate B rejection Build must change the draft, or say there is nothing to change. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
 
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 

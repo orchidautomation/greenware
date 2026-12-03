@@ -8,7 +8,7 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
-import { signRecord } from "./integrity.ts";
+import { canonical, signRecord } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
@@ -139,9 +139,16 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
   const rerecord = needsFreezeRecord(f, play);
+  const freeze = readDraftFreeze(f, play, wf, "build");
+  if (typeof freeze === "string") return [freeze];
   if (feedback?.buildPending && !rerecord) {
     const before = snapshotOf(f, play);
-    const changedDraft = !before || before.workflowId !== wf || (before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+    // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
+    // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
+    const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
+    const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
+      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
+      : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
@@ -149,8 +156,6 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
     }
   }
-  const freeze = readDraftFreeze(f, play, wf, "build");
-  if (typeof freeze === "string") return [freeze];
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
   if (play.deliverable === "workflow") {
