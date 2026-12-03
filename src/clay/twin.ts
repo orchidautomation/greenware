@@ -704,10 +704,13 @@ export class ClayTwin {
       case "functions list":
         return ok({ data: cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })) });
       case "functions get": {
-        // Clay accepts the id with or without its "function:" prefix.
-        const bare = (id: string | undefined) => (id ?? "").replace(/^function:/, "");
-        const fn = cat.functions.find((x) => bare(x.id) === bare(pos0[0]));
-        if (!fn) return fail(6, "not_found", `No function ${pos0[0]}`);
+        // Like Clay CLI 1.23.0: a table function reads with or without its "function:" prefix; a workflow
+        // function reads only as "workflow:wf_…" (its bare id is not_found), and "workflow:" never reads a table function.
+        const ref = pos0[0] ?? "";
+        const asWorkflow = ref.startsWith("workflow:");
+        const want = ref.replace(/^(?:function|workflow):/, "");
+        const fn = cat.functions.find((x) => x.id.replace(/^function:/, "") === want && (x.kind === "workflow_function") === asWorkflow);
+        if (!fn) return fail(6, "not_found", `Function ${ref} does not exist`);
         return ok(fn);
       }
       case "app-accounts list":

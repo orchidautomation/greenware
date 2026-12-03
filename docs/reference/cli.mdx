@@ -219,7 +219,24 @@ Onboards the client: reads the workspace (read-only), researches the company, an
 gw client functions <id> [--model <m>] [--force]
 ```
 
-Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway.
+Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway. It reads every function's inputs and outputs read-only (table functions by id, workflow functions as `workflow:wf_ID`) into `clients/<id>/functions.json`; a function Clay won't read stays listed with its error and is counted as unreadable. For each workflow function it also compares the published contract with the function's workflow (its Return node and latest completed run) and records the result as `contract` (`same`, `drift` with the fields, or `unknown` with why); it prints a line for each drift and each function it couldn't compare.
+
+### gw client callers
+
+```bash
+gw client callers <id> <function-id> [--json]
+```
+
+Lists the client's published plays that call a function (`t_ID` or `wf_ID`; a `function:` or `workflow:` prefix is fine): what re-publishing that function changes, since a call always runs its latest published version. It reads each play's Gate B record (`function-contracts.json`, written at Publish) and, for plays published before those records existed, the functions the last `gw check` found in each live graph. It makes no Clay call, so run `gw check <id>` first for current results.
+
+```txt
+1 published play of acme calls t_suppress; re-publishing it changes it on the next run:
+PLAY                STATUS  WORKFLOW  SEEN
+acme/lookalikes-01  done    wf_twin1  Gate B record, 2026-12-02
+next: gw check acme   # after a re-publish: each caller whose function changed since Gate B
+```
+
+`--json`: `{client, function, callers: [{play, status, workflowId, source, at}]}`, where `source` is `gate_b` or `check`.
 
 ### gw client status
 
@@ -394,7 +411,7 @@ Hides one item (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`)
 gw check --all | <client> [--json]
 ```
 
-Checks each published workflow in Clay and caches what it finds for `gw inbox`: failing runs, unpublished or paused, edited since Gate B, runs over the estimate, a schedule that stopped running. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows runs list`, `workflows runs get`), no credits are spent, and each call is recorded in the client's ledger. Run it from cron or launchd for a headless factory. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?}]}` per client.
+Checks each published workflow in Clay and caches what it finds for `gw inbox`: failing runs, unpublished or paused, edited since Gate B, runs over the estimate, a schedule that stopped running, a called workflow function whose published contract no longer matches what its workflow returns (a `drift` item keyed `drift:<client>/<play>:fn:<wf_ID>`, printed with the fields and the fix), and a called function whose contract or, for a workflow function, published version changed since Gate B recorded it in `function-contracts.json` (keyed `drift:<client>/<play>:fn-changed:<ID>`, "re-run Verify"). A play published before Greenware recorded its functions gets a "no recorded contract" note instead. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows runs list`, `workflows runs get`, `workflows graph get`, `functions get`), no credits are spent, and each call is recorded in the client's ledger. Run it from cron or launchd for a headless factory. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. A called function it couldn't compare is printed as a note and never counted as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?, notes?, functions?}]}` per client, where `functions` lists the function ids the play's live graph calls.
 
 ### gw status
 

@@ -50,6 +50,7 @@ One idea on its way to a workflow, saved segment or workflow function, addressed
 - `events.jsonl`: every event (stage starts and ends, tool calls, Clay calls, answers, gate decisions). `gw logs` reads it.
 - the artifacts each stage writes: `breakdown.md`, `questions.json`, `research.md`, `spec.md`, `contract.json`, `plan.md`, `workflow.mmd`, `prereqs.json`, `build.json`, `verification.md`, `audit.md`, `deliverables/` and more.
 - `approvals/`: signed gate decisions. `feedback/`: your comments and rulings, which later stages obey.
+- `function-contracts.json` (published workflows): each Clay function the workflow calls, as Gate B approved it: a hash of its inputs and outputs and, for a workflow function, the published snapshot of its workflow. Engine-owned; Publish writes it right after Gate B. A function call always runs the function's latest published version, so `gw check` compares this record with what Clay serves now and warns when a function changed.
 
 ### Status
 

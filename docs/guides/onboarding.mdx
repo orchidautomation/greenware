@@ -86,6 +86,27 @@ gw client refresh acme      # re-read workspace facts into workspace.json
 gw client functions acme    # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
 ```
 
+The shortlist covers table functions (`t_…`) and workflow functions (`wf_…`, a workflow converted with `publish-as-function`). Greenware reads a workflow function's inputs and outputs as `clay functions get workflow:wf_…`, since Clay doesn't find one by its bare id. On the twin, `gw client functions acme` prints:
+
+```txt
+Reading acme's Clay functions (read-only)…
+  2 functions (0 unreadable)
+  couldn't compare route_to_owner (wf_twinfn_route) with its workflow: its workflow couldn't be read (exit 6: {"error":{"code":"not_found","message":"No workflow with id wf_twinfn_route"}}).
+Writing the shortlist (scripted, files only)…
+Function shortlist: ~/factory/clients/acme/functions.md
+  2 functions placed. Plans read it and must say which they reuse.
+```
+
+A function Clay won't read is still listed, counted as unreadable, with no inputs or outputs in `functions.json`. See [troubleshooting](/reference/troubleshooting).
+
+For each workflow function it also compares the published contract with the function's own workflow: the outputs its Return node declares and, when it has run, the fields its latest run returned. **Publishing a workflow function's workflow again does not refresh its contract**, and a play can only map outputs the contract lists, so a Return node that gained an output leaves plays unable to use it. On live Clay a drifted function prints:
+
+```txt
+  ! route_to_owner (wf_fn): contract drift: returns territory but the published contract lacks it; re-convert the function (publishing does not refresh its contract).
+```
+
+The twin has no workflow behind its sample function, so above it says it couldn't compare. `gw check` runs the same comparison for the functions published plays call (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
+
 :::tip
 Resolve the **(confirm)** items in `CLAUDE.md` before the first play. Clarify answers questions from it, so a wrong inference there becomes a wrong default later.
 :::

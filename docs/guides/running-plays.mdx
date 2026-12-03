@@ -643,7 +643,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting
 |---|---|
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
 | `off` | the workflow is unpublished, or every trigger is paused |
-| `drift` | someone edited it in Clay: the live published snapshot isn't the one Gate B approved |
+| `drift` | someone edited it in Clay: the live published snapshot isn't the one Gate B approved; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
 | `spend` | actual credits are 1.5× or more over the Gate A estimate |
 | `quiet` | a scheduled trigger has missed 2 of its periods |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
@@ -657,6 +657,51 @@ When you know about an item, acknowledge it so it stops shouting:
 gw inbox ack broken:acme/lookalikes-01 --reason "Clay outage, fixing Monday"
 gw inbox snooze quiet:acme/heat-01 --reason "paused for the holidays" --for 14d
 gw inbox --all          # hidden items too
+```
+
+### A function a play calls has drifted from its contract
+
+A play can only map the outputs a function's published contract lists. For a workflow function, that contract is fixed when the workflow is converted with `publish-as-function`: **publishing the function's workflow again does not refresh it.** If someone adds an output to the function's Return node and republishes, every run returns it, but no play can map it. `gw check` reads each workflow function a published play calls and compares its contract (`functions get workflow:wf_ID`) with the function's Return node and its latest completed run, and names the difference:
+
+```txt
+✓ acme: checked 1 published workflow: 1 drift
+  acme/route-01: calls route_to_owner, whose published contract drifted: returns territory but the published contract lacks it; re-convert the function (publishing does not refresh its contract)
+Read-only: no credits spent; every call is in the client's ledger.
+next: gw inbox --client acme
+```
+
+The fix is in Clay: convert the function again so the contract is rebuilt, then run `gw client functions acme` so plans see the new outputs. When the check can't compare a function (its workflow can't be read, or no Return node is found in its graph), it says so instead of reporting it fine:
+
+```txt
+✓ acme: checked 1 published workflow, nothing wrong found; 1 thing couldn't be compared
+  acme/route-01: couldn't compare the function route_to_owner (wf_fn) with its workflow: its workflow couldn't be read (…)
+```
+
+Table functions have no Return node, so only workflow functions are compared.
+
+### A function a play calls was re-published
+
+A function call always runs the function's latest published version; Clay has no way to pin one. So re-publishing a shared function changes every live play that calls it, on its next run. When a play publishes, right after Gate B, Greenware records each function its workflow calls in `function-contracts.json`: a hash of the function's inputs and outputs and, for a workflow function, the published snapshot of its workflow. `gw check` compares that record with what Clay serves now:
+
+```txt
+✓ acme: checked 1 published workflow: 1 drift
+  acme/lookalikes-01: calls suppression_check, which changed since Gate B: its contract changed (outputs +reason); re-run Verify
+Read-only: no credits spent; every call is in the client's ledger.
+next: gw inbox --client acme
+```
+
+A workflow function re-published with the same contract reads `it was re-published (snapshot snap_a → snap_b), contract unchanged`. Its runs now use the new version, so check them, or start a change play to re-verify (the inbox item's `next` has the command). A play published before Greenware recorded its functions can't be compared; `gw check` says so with a note: `no recorded contract for the function it calls (t_suppress): it passed Gate B before Greenware recorded them, so a re-published function can't be detected`.
+
+Before you re-publish a shared function, see who it would change:
+
+```bash
+gw client callers acme t_suppress
+```
+
+```txt
+1 published play of acme calls t_suppress; re-publishing it changes it on the next run:
+PLAY                STATUS  WORKFLOW  SEEN
+acme/lookalikes-01  done    wf_twin1  Gate B record, 2026-12-02
 ```
 
 An acknowledged item comes back when its facts change: another failed run, another snapshot, spend doubling again. Acknowledgements live in `clients/<id>/inbox-acks.json`, which you commit, so your team sees the same inbox. In Herdr, the inbox popup (`prefix+u`) shows the same list before the questions, and the tab bar can count it (see [Herdr's chrome](/guides/herdr#herdrs-chrome)). `gw inbox --json` and `--line` are for scripts and status bars.

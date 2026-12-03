@@ -108,8 +108,8 @@ test("subcommands pick their own spec; unknown ones go to the caller's message",
   expect(() => parseCommand("client", ["frob"], (s) => new UsageError(`sub ${s}`))).toThrow("sub frob");
   expect(() => parseCommand("herdr", [], (s) => new UsageError(`sub ${s}`))).toThrow("sub undefined");
   expect(usage(() => parseCommand("client", ["research", "acme", "--model", "x", "--skip-function"], () => new UsageError("")))).toContain("did you mean --skip-functions?");
-  expect(subcommands("client")).toEqual(expect.arrayContaining(["add", "research", "login", "pin", "functions", "status", "refresh", "standard", "standards", "decide", "decisions", "precedent", "gold", "suppression", "list"]));
-  expect(subcommands("client")).toHaveLength(15);
+  expect(subcommands("client")).toEqual(expect.arrayContaining(["add", "research", "login", "pin", "functions", "callers", "status", "refresh", "standard", "standards", "decide", "decisions", "precedent", "gold", "suppression", "list"]));
+  expect(subcommands("client")).toHaveLength(16);
 });
 
 test("reading a flag the spec doesn't declare is a programming error, not a silent undefined", () => {

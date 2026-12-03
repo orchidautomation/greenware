@@ -14,7 +14,7 @@ export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw 
  * (claude-plugin/hooks/signed-files.ts) guards the same list for a person's own sessions; a test keeps them in step.
  */
 export const ENGINE_OWNED_PLAY_FILES = [
-  "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "feedback/**", ".clay-recheck.json",
+  "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
   "search-size.json", "segment-count.json", "segment-saved.json",
 ] as const;
 

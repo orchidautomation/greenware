@@ -57,6 +57,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client login": { value: ["workspace"], boolean: ["yes"], positionals: ["<id>"] },
   "client pin": { positionals: ["<id>"] },
   "client functions": { value: ["model"], boolean: ["force"], positionals: ["<id>"] },
+  "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { positionals: ["<id>"] },
   "client standard": { value: ["rule", "impl"], repeatable: ["golden"], positionals: ["<id>", "<key>"] },
