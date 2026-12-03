@@ -208,18 +208,18 @@ Pins the workspace the client's Clay login resolves to now. It refuses one whose
 ### gw client research
 
 ```bash
-gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
+gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions] [--branch]
 ```
 
-Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` (or `CLAUDE.proposed.md` when you've edited it), `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background.
+Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` (or `CLAUDE.proposed.md` when you've edited it), `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client functions
 
 ```bash
-gw client functions <id> [--model <m>] [--force]
+gw client functions <id> [--model <m>] [--force] [--branch]
 ```
 
-Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway. It reads every function's inputs and outputs read-only (table functions by id, workflow functions as `workflow:wf_ID`) into `clients/<id>/functions.json`; a function Clay won't read stays listed with its error and is counted as unreadable. For each workflow function it also compares the published contract with the function's workflow (its Return node and latest completed run) and records the result as `contract` (`same`, `drift` with the fields, or `unknown` with why); it prints a line for each drift and each function it couldn't compare.
+Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway. It reads every function's inputs and outputs read-only (table functions by id, workflow functions as `workflow:wf_ID`) into `clients/<id>/functions.json`; a function Clay won't read stays listed with its error and is counted as unreadable. For each workflow function it also compares the published contract with the function's workflow (its Return node and latest completed run) and records the result as `contract` (`same`, `drift` with the fields, or `unknown` with why); it prints a line for each drift and each function it couldn't compare. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client callers
 
@@ -249,10 +249,10 @@ The onboarding checklist: what's done, what's missing, and the next command for 
 ### gw client refresh
 
 ```bash
-gw client refresh <id>
+gw client refresh <id> [--branch]
 ```
 
-Re-reads workspace facts (audiences, record counts, field ids, and what the plan allows) into `workspace.json`. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works).
+Re-reads workspace facts (audiences, record counts, field ids, and what the plan allows) into `workspace.json`. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works). `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```txt
 acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/clients/acme/workspace.json
@@ -261,10 +261,10 @@ acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/
 ### gw client standard
 
 ```bash
-gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
+gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"] [--branch]
 ```
 
-Sets an always-on client standard. Each change is a new version; every plan must map it. `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`.
+Sets an always-on client standard. Each change is a new version; every plan must map it. `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```bash
 gw client standard acme reach.company.exclude --rule "Never reach current customers or open opportunities" \
@@ -274,15 +274,15 @@ gw client standard acme reach.company.exclude --rule "Never reach current custom
 ### gw client standards
 
 ```bash
-gw client standards <id> [--accept]
+gw client standards <id> [--accept [--branch]]
 ```
 
-Lists the standards in force. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`.
+Lists the standards in force. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client decide
 
 ```bash
-gw client decide <id> <key> "<value>" [--note "..."]
+gw client decide <id> <key> "<value>" [--note "..."] [--branch]
 ```
 
 Records a client decision. The latest per key wins; every stage reads `decisions.md`.
@@ -297,6 +297,18 @@ gw client decide acme outreach.sequencer "instantly" --note "AEs already use it"
 gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
 ```
 
+`--branch` is for a factory repo whose `main` takes changes only through pull requests (`gw doctor` says so when `gh` can see the rule). It makes a `client/<id>/<change>` branch (`decide-<key>` here; `-2`, `-3` when the name is taken), runs the command there, commits only what it wrote under `clients/<id>/`, and switches you back, so your branch's working tree is as it was. It prints the `git push` and `gh pr create` commands and never runs them. It works the same on `gw client research`, `functions`, `refresh`, `standard`, `standards --accept` and `precedent --forget`. It refuses, changing nothing, on a factory that isn't in git, an unborn or detached HEAD, uncommitted or untracked changes, a git with no name and email, or a `.gitignore` that doesn't keep `clients/<id>/.clay/` out. See [Your factory in git](/guides/factory-in-git#when-main-takes-only-pull-requests).
+
+```txt
+$ gw client decide acme outreach.sequencer "instantly" --branch
+acme: outreach.sequencer = instantly (you, 2026-12-02). Every stage reads it from decisions.md.
+
+✓ Committed on client/acme/decide-outreach.sequencer (089c659): clients/acme/decisions.jsonl, clients/acme/decisions.md
+  You're back on main, unchanged. To open the pull request (gw doesn't push):
+  git push -u origin client/acme/decide-outreach.sequencer
+  gh pr create --base main --head client/acme/decide-outreach.sequencer --fill
+```
+
 ### gw client decisions
 
 ```bash
@@ -308,10 +320,10 @@ The decisions in force.
 ### gw client precedent
 
 ```bash
-gw client precedent <id> [--forget <key>]... [--json]
+gw client precedent <id> [--forget <key>... [--branch]] [--json]
 ```
 
-Lists what earlier plays established for the client (`clients/<id>/answers.md`, from `answers.jsonl`): one line per key with its answer, source and play. Gate B approval records a play's verified requirements whose key is a client-level fact (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent and connection facts: `crm.customer.*`, `reach.*.exclude`, `icp.company.default`, `persona.default`, `geo.region.*`, `geo.field_precedence`, `identity.person_linkedin`, `consent.*`, `alerts.slack.connection`, `crm.opp.type`, `crm.renewal.date`, `account.tier`) and the answers you marked `--standing`; nothing else becomes precedent. A verified key that describes one play (`seeds.*`, `audience.source.*`, `holdout.*`, `routing.*`, `schedule.cadence`, a new key) stays with the play. Entries recorded before this rule are kept: they are marked `[play-scoped]` here (`"playScoped": true` in `--json`) and in `answers.md`, so a later play treats them as a lead to check, and `gw client precedent <id> --forget <key>` removes one that isn't a client default. `--forget <key>` removes every recorded line for that key and re-renders `answers.md`; it is refused for a key that isn't recorded. `--json`: `{client, precedent:[{key, answer, source, evidence, play, at}], skipped}`.
+Lists what earlier plays established for the client (`clients/<id>/answers.md`, from `answers.jsonl`): one line per key with its answer, source and play. Gate B approval records a play's verified requirements whose key is a client-level fact (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent and connection facts: `crm.customer.*`, `reach.*.exclude`, `icp.company.default`, `persona.default`, `geo.region.*`, `geo.field_precedence`, `identity.person_linkedin`, `consent.*`, `alerts.slack.connection`, `crm.opp.type`, `crm.renewal.date`, `account.tier`) and the answers you marked `--standing`; nothing else becomes precedent. A verified key that describes one play (`seeds.*`, `audience.source.*`, `holdout.*`, `routing.*`, `schedule.cadence`, a new key) stays with the play. Entries recorded before this rule are kept: they are marked `[play-scoped]` here (`"playScoped": true` in `--json`) and in `answers.md`, so a later play treats them as a lead to check, and `gw client precedent <id> --forget <key>` removes one that isn't a client default. `--forget <key>` removes every recorded line for that key and re-renders `answers.md`; it is refused for a key that isn't recorded. With `--forget`, `--branch` commits the removal on its own branch ([see `gw client decide`](#gw-client-decide)). `--json`: `{client, precedent:[{key, answer, source, evidence, play, at}], skipped}`.
 
 ### gw client gold
 
@@ -699,7 +711,7 @@ With `runner: herdr`, every client is a workspace, every play a tab and every st
 
 | Command | What it does |
 | --- | --- |
-| `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr, link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
+| `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr (refuses a Herdr older than 0.9.4 with exit 1, changing nothing), link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
 | `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
 | `gw herdr focus <client>/<play>` | Bring a play's tab to the front; what Ctrl-click on a `gw://play/<client>/<play>` link runs |
 | `gw herdr inbox [<client>\|<client>/<play>]` | The questions popup (`prefix+u`): what needs you and the open questions, for one play, one client, or (nothing named) every play |

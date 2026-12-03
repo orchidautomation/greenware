@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -495,12 +495,77 @@ test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silent
   const { herdrCheck } = await import("../src/cli/doctor.ts");
   const old = herdrCheck("herdr 0.9.3", true);
   expect(old.ok).toBeNull();
-  expect(old.detail).toContain("older than 0.9.4");
+  expect(old.detail).toContain("Herdr 0.9.3 is older than 0.9.4, the oldest Greenware supports");
   expect(old.fix).toContain("update Herdr");
   expect(herdrCheck("herdr 0.9.4", true)).toMatchObject({ ok: true, detail: "herdr 0.9.4 · server running" });
   expect(herdrCheck("herdr 0.10.0", false).ok).toBeNull();
   expect(herdrCheck("herdr 0.10.0", false).detail).not.toContain("older");
+  expect(herdrCheck("herdr 1.0.0", true).detail).not.toContain("older");
   expect(herdrCheck(null, false).detail).toBe("not installed (optional)");
+});
+
+describe("an old Herdr gets one message from doctor and herdr setup (GitHub #55)", () => {
+  const FAKE = join(import.meta.dir, "fake-herdr.ts");
+  const MIN_PLUGIN = "0.9.4"; // herdr-plugin.toml's min_herdr_version, which real Herdr enforces on plugin link
+  const withHerdr = (version: string) => {
+    root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+    expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+    const log = join(root, "herdr.log");
+    const env = {
+      HERDR_BIN_PATH: FAKE,
+      FAKE_HERDR_LOG: log,
+      FAKE_HERDR_SCRIPT: JSON.stringify({ version, minPluginVersion: MIN_PLUGIN }),
+      XDG_CONFIG_HOME: join(root, ".config"),
+      HOME: root,
+    };
+    return { env, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : "") };
+  };
+
+  test("gw herdr setup on Herdr 0.8.0 is a normal refusal with the update hint, and changes nothing", () => {
+    const { env, calls } = withHerdr("0.8.0");
+    const before = readFileSync(join(root, "factory.yaml"), "utf8");
+    const r = gwEnv(env, "herdr", "setup");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("internal error");
+    expect(r.err).toContain("gw: Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+    expect(r.err).toContain("update Herdr (https://herdr.dev)");
+    expect(calls()).not.toContain('"plugin","link"'); // refused before Herdr is asked to link anything
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(before); // runner not switched to herdr
+    expect(existsSync(join(root, ".config", "herdr", "plugins", "config", "greenware", "factory-root"))).toBe(false);
+
+    // gw doctor says the same sentence about the same Herdr.
+    const d = gwEnv(env, "doctor");
+    expect(d.out.replace(/\n {4,}/g, " ")).toContain("Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+  });
+
+  test("gw herdr setup on Herdr 0.9.4 links the plugin", () => {
+    const { env, calls } = withHerdr("0.9.4");
+    const r = gwEnv(env, "herdr", "setup");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("✓ Linked the Greenware plugin");
+    expect(calls()).toContain('"plugin","link"');
+  });
+
+  test("a plugin link Herdr refuses for another reason is still a normal error that quotes Herdr", () => {
+    // A version gw can't read gets past gw's own check; Herdr's refusal must not surface as an internal error.
+    root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+    expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+    const herdr = join(root, "fake-herdr");
+    writeFileSync(herdr, `#!/bin/sh
+case "$*" in
+  --version) echo "herdr dev-build";;
+  "status server") echo "status: running";;
+  "plugin link"*) echo '{"id":"x","error":{"code":"plugin_incompatible","message":"plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0"}}' >&2; exit 1;;
+  *) echo "";;
+esac
+`, { mode: 0o755 });
+    const r = gwEnv({ HERDR_BIN_PATH: herdr, XDG_CONFIG_HOME: join(root, ".config"), HOME: root }, "herdr", "setup");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("internal error");
+    expect(r.err).toContain("Herdr couldn't link the Greenware plugin");
+    expect(r.err).toContain("plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0");
+  });
 });
 
 test("gw init reads --flag=value (it used to make a live factory) and refuses bad values up front", () => {

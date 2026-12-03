@@ -7,6 +7,7 @@ import { UsageError } from "../cli/args.ts";
 import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
+import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "./version.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
@@ -75,6 +76,9 @@ export function startupSession(h: ReturnType<typeof herdrFor>): string | null {
  */
 export async function setupHerdr(f: Factory, o: { chromeHint?: boolean } = {}): Promise<string[]> {
   const h = herdrFor(f);
+  // An old Herdr is refused before anything changes (no plugin link, no factory recorded, runner untouched).
+  const old = herdrTooOld(herdrVersionLine(h.bin));
+  if (old) throw new FactoryError(`${herdrTooOldMessage(old)}. Nothing was set up; ${HERDR_UPDATE_FIX}.`);
   const running = h.available();
   const out: string[] = [];
   if (running) {
@@ -82,8 +86,10 @@ export async function setupHerdr(f: Factory, o: { chromeHint?: boolean } = {}): 
       h.call(["plugin", "link", PLUGIN_DIR]);
       out.push(`✓ Linked the Greenware plugin from ${PLUGIN_DIR}`);
     } catch (e) {
-      if (e instanceof HerdrError && /already|exists/i.test(e.message)) out.push("✓ Greenware plugin already linked");
-      else throw e;
+      if (!(e instanceof HerdrError)) throw e;
+      if (/already|exists/i.test(e.message)) out.push("✓ Greenware plugin already linked");
+      // Herdr refused the plugin (its own min_herdr_version check, a bad path): that's Herdr's answer, not a Greenware bug.
+      else throw new FactoryError(`Herdr couldn't link the Greenware plugin from ${PLUGIN_DIR}: ${e.message}. Nothing was set up; fix that, then run gw herdr setup again.`);
     }
   }
   const dir = pluginConfigDir(h);

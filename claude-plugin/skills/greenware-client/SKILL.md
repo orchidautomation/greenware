@@ -28,4 +28,6 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - Export it: `gw client gold <id> <name> --audience <audience-id>`. Email and phone fields are removed.
    - Add the audience ids and counts under "Existing work" in `CLAUDE.md`, then offer the `greenware-idea` skill with the brief's top play.
 
+**When the factory's `main` takes only pull requests** (`gw doctor`'s factory git row says so, or a push was declined by a repository rule), add `--branch` to every client-level write: `gw client standards <id> --accept --branch`, `gw client decide <id> <key> "<value>" --branch`, and likewise `standard`, `refresh`, `functions`, `research`, `precedent --forget`. Each change is committed on its own `client/<id>/<change>` branch and `main` is left as it was. Give the user the `git push` and `gh pr create` commands it prints; never push or open the pull request yourself. If it refuses on a dirty tree, tell the user which files it named rather than committing or stashing them.
+
 Never paste client employees' emails or phone numbers into chat or files. Never edit anything in `clients/<id>/.clay/`.

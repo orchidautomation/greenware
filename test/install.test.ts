@@ -212,3 +212,66 @@ test("a read-only Herdr config.toml is left alone: the installer says so, doesn'
     rmSync(home, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("an old Herdr: the installer (what gw update runs) names the version mismatch and doesn't try to link (GitHub #55)", () => {
+  const home = mkdtempSync(join(tmpdir(), "gw-install-old-herdr-"));
+  try {
+    const bin = join(home, "bin");
+    const tarball = join(home, "greenware.tar.gz");
+    const calls = join(home, "herdr.calls");
+    mkdirSync(bin);
+    expect(Bun.spawnSync(["tar", "-czf", tarball, "-C", join(root, ".."), ...["src", "herdr-plugin", "package.json", "bun.lock"].map((file) => join(basename(root), file))]).exitCode).toBe(0);
+    const env = {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH}`,
+      XDG_CONFIG_HOME: join(home, "xdg"),
+      BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"),
+      GREENWARE_STATE_DIR: join(home, "state"),
+      GREENWARE_TARBALL: tarball,
+      GREENWARE_HOME: join(home, "app"),
+      GREENWARE_BIN: bin,
+      GREENWARE_NO_PROFILE: "1",
+      GREENWARE_NO_START: "1",
+      GREENWARE_SKIP_CLAUDE: "1",
+      GREENWARE_SKIP_CLAY: "1",
+      GW_NO_UPDATE_CHECK: "1",
+    };
+    const fakeHerdr = (version: string, link: string) =>
+      writeFileSync(join(bin, "herdr"), `#!/bin/sh
+echo "$*" >> "${calls}"
+case "$*" in
+  --version) echo "herdr ${version}";;
+  "status server") echo "status: running";;
+  "plugin link"*) ${link};;
+esac
+exit 0
+`, { mode: 0o755 });
+    const run = () => {
+      const r = Bun.spawnSync(["sh", install], { cwd: home, env, stdin: "ignore" });
+      const out = r.stdout.toString() + r.stderr.toString();
+      expect(r.exitCode, out).toBe(0);
+      return out;
+    };
+
+    // Herdr 0.8.0, running: the real cause is the version, so that's what it says.
+    fakeHerdr("0.8.0", "exit 0");
+    const old = run();
+    expect(old).toContain("Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+    expect(old).toContain("update Herdr (https://herdr.dev), then run gw herdr setup");
+    expect(old).not.toContain("is Herdr running?");
+    expect(old).not.toContain("✓ Herdr plugin linked");
+    expect(readFileSync(calls, "utf8")).not.toContain("plugin link");
+    expect(old).toContain("Update later with: gw update");
+
+    // A new enough Herdr that refuses the link anyway: quote Herdr, don't guess it isn't running.
+    rmSync(calls, { force: true });
+    fakeHerdr("0.9.5", `echo '{"id":"x","error":{"code":"plugin_invalid","message":"plugin manifest is invalid"}}' >&2; exit 1`);
+    const refused = run();
+    expect(refused).toContain('Couldn\'t link the Herdr plugin: Herdr says "plugin manifest is invalid"');
+    expect(refused).not.toContain("is Herdr running?");
+    expect(refused).not.toContain("older than");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 120_000);

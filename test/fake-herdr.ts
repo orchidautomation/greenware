@@ -4,7 +4,9 @@
 //   "failStartPrefix": "<agent name prefix whose start fails>", "inputFailedStarts": n, "paneText": "<what pane read shows>", "startUntilFile": "<path>" (agent start blocks until that file exists, 30 s at most; then "<path>.gaveup" is written), "agents": {"<name>": "<pane>"} (already running),
 //   "workspaces": {"<id>": "<label>"} (the session's other workspaces; with it, an unknown id is not found),
 //   "tabs": {"<id>": "<label>"} (tabs already open), "gonePanes": ["<pane id>"] (panes that no longer exist),
-//   "tabList": [{"tab_id", "number", "label"}] (what `tab list` answers, for any workspace)}
+//   "tabList": [{"tab_id", "number", "label"}] (what `tab list` answers, for any workspace),
+//   "version": "<x.y.z>" (what `--version` prints, as "herdr x.y.z"; without it, nothing),
+//   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -33,7 +35,18 @@ const closePane = (id: string) => {
 };
 const [a, b] = args;
 
-if (a === "status" && b === "server") console.log("status: running");
+const older = (x: string, y: string) => {
+  const [p, q] = [x, y].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) if (p![i] !== q![i]) return p![i]! < q![i]!;
+  return false;
+};
+
+if (a === "--version") console.log(script.version ? `herdr ${script.version}` : "");
+else if (a === "plugin" && b === "link" && script.version && script.minPluginVersion && older(script.version, script.minPluginVersion)) {
+  // Real Herdr's refusal of a plugin whose min_herdr_version it doesn't meet.
+  console.error(JSON.stringify({ id: "fake", error: { code: "plugin_incompatible", message: `plugin requires Herdr ${script.minPluginVersion} or newer; current Herdr is ${script.version}` } }));
+  process.exitCode = 1;
+} else if (a === "status" && b === "server") console.log("status: running");
 else if (a === "workspace" && b === "create") {
   const id = `w${next()}`;
   state.labels = { ...(state.labels ?? {}), [id]: args[args.indexOf("--label") + 1] };

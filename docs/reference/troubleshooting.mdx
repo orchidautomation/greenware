@@ -45,6 +45,26 @@ A factory `gw start` creates is live. To try Greenware without Clay, run `gw dem
 
 A newer release is out: run `gw upgrade`. The check runs at most once a day; turn it off with `GW_NO_UPDATE_CHECK=1`. `gw version --check` checks right now.
 
+### `push declined due to repository rule violations` after a client change
+
+The factory repo's `main` takes changes only through pull requests, and the change was committed on `main`. Move it to a branch (`git branch client/<id>/<change>`, then `git reset --hard origin/main` once the branch holds it), push the branch and open a pull request. Next time add `--branch` to the client command; see [When main takes only pull requests](/guides/factory-in-git#when-main-takes-only-pull-requests).
+
+### `--branch needs a clean working tree`
+
+`--branch` commits only what the command writes, so it starts from a clean tree. The message names the uncommitted or untracked files: commit or stash them, then run the command again. Nothing was changed.
+
+### `--branch … isn't a git repo`, `has no commits yet` or `HEAD is detached`
+
+`--branch` makes a git branch from your current one. Put the factory in git first ([Your factory in git](/guides/factory-in-git)), or switch to the branch the pull request should go into (`git switch main`). Without git, run the command without `--branch`.
+
+### `--branch … doesn't keep clients/<id>/.clay/ … out of git`
+
+The repo's `.gitignore` would let a Clay login into the commit. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+
+### "The command failed on branch client/…"
+
+The client command failed after `--branch` made its branch, and left partial changes there. Your original branch is as it was. Either fix what the error names and commit on that branch, or drop the changes and go back with the commands it printed.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned
@@ -207,6 +227,20 @@ Accepting in one stage pane covers only that play. While a stage waits on the pr
 Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw upgrade`. If it still happens, the message now ends with what to do: the stage agent never came up and nothing was written. Open the stage pane in the play's Herdr tab. If Claude Code is asking you to sign in, trust the folder or pick a theme, answer it there; otherwise run `claude` once in your terminal to confirm it starts, run `gw doctor`, then `gw retry <client>/<play>`.
 
 If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
+
+### "Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports"
+
+Greenware needs Herdr 0.9.4 or newer: older Herdr can cut a stage's launch command silently, and the stage then hangs. `gw doctor` shows this as a note on the `herdr` row, `gw herdr setup` refuses with exit 1 and changes nothing, and the installer (also what `gw update` runs) skips linking the plugin and says why:
+
+```text
+  · Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. The Greenware plugin isn't linked; update Herdr (https://herdr.dev), then run gw herdr setup.
+```
+
+Update Herdr from [herdr.dev](https://herdr.dev), then run `gw herdr setup` in your factory.
+
+### "Couldn't link the Herdr plugin" or "Herdr couldn't link the Greenware plugin"
+
+The installer says "Herdr isn't running" when that's the cause; start `herdr`, then run `gw herdr setup`. Otherwise both messages quote what Herdr answered (for example `plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0`). Fix what it names, then run `gw herdr setup` again.
 
 ### Every stage fails with `spawn_failed`
 
