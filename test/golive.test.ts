@@ -231,6 +231,27 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(publishedId(ref, snap.workflowId)).toBeNull();
   }, 90_000);
 
+  test("the go-live journal can't vouch for a change: the signed fingerprints decide (GitHub #163, negative)", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    approveB(ref);
+    injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+    let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    const other = nodeNamed(ref, snap.workflowId, "Suppression check");
+    buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
+    // The journal is a plain file: rewrite its tested copy so the change looks approved.
+    const journalFile = join(t.f.root, ".greenware", "golive", "acme", "lookalikes-01.json");
+    const journal = JSON.parse(readFileSync(journalFile, "utf8"));
+    journal.draft[other.id].body.description = "edited after Gate B";
+    writeFileSync(journalFile, JSON.stringify(journal));
+    resetForRetry(t.f, ref);
+    play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play.statusMessage).toContain(`node ${other.id} (Suppression check) changed after Gate B, and golive.md doesn't name it (compare the node in Clay with snapshot ${snap.snapshotId}`);
+    expect(publishedId(ref, snap.workflowId)).toBeNull();
+  }, 90_000);
+
   test("a target changed after Gate B stops Publish before anything is sent or published", async () => {
     t = tempFactory();
     const { ref, snap } = await toGateB();

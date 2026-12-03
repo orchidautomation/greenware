@@ -168,38 +168,41 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
     const original = journal.nodes[n.id];
     return list && original ? { ...n, body: reset(n.body, list, original) as Record<string, unknown> } : n;
   });
-  const kept = journal.draft;
+  // snapshot.json is engine-signed and the journal is not: the signed fingerprints decide whether a node changed,
+  // and the journal's copy of the tested draft only spells out what changed.
   const fingerprints = Object.fromEntries(Object.entries(snap.draftNodes ?? {}).filter(([id]) => id !== "(edges)"));
+  const kept = journal.draft;
+  const wiring = kept ? edgeChanges(Object.entries(kept).map(([id, n]) => ({ id, name: n.name, body: n.body })), nodes).map((e) => `${e} after Gate B`) : [];
+  const unexplained = (n: { id: string; name: string }, what: string) =>
+    `node ${n.id} (${n.name}) ${what} (compare the node in Clay with snapshot ${snap.snapshotId}: Greenware has no record of its tested content to show the change)`;
   for (const n of nodes) {
+    const print = fingerprints[n.id];
+    if (!print) {
+      errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
+      continue;
+    }
     const list = byNode.get(n.id);
     if (list) {
       const original = journal.nodes[n.id];
-      if (!original) {
-        errors.push(`node ${n.id} (${n.name}) was not the target recorded before the edits`);
-        continue;
-      }
-      // With the tested draft kept, wiring is compared once for the whole graph below.
-      const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>), ...(kept ? [] : edgeChanges([{ ...n, body: original }], [n]))];
-      if (changed.length) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}: ${changed.join(", ")}`);
-    } else if (kept) {
-      const before = kept[n.id];
-      if (!before) errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
+      if (!original) errors.push(`node ${n.id} (${n.name}) was not the target recorded before the edits`);
+      else if (!matchesFingerprint(print.hash, original)) errors.push(`node ${n.id} (${n.name}): the go-live journal's record of its tested value doesn't match the tested draft, so its edit can't be checked`);
       else {
-        const changed = contentChanges(before.body, n.body);
-        if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
+        // Wiring is listed once for the whole graph when the tested draft was kept.
+        const rewired = edgeChanges([{ ...n, body: original }], [n]);
+        const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>), ...(kept ? [] : rewired)];
+        if (changed.length) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}: ${changed.join(", ")}`);
+        else if (rewired.length && !wiring.length) errors.push(unexplained(n, `was rewired after Gate B`));
       }
-    } else if (!fingerprints[n.id]) errors.push(`node ${n.id} (${n.name}) was added after Gate B`);
-    else if (!matchesFingerprint(fingerprints[n.id]!.hash, n.body)) {
-      errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it (this go-live started before Greenware kept the tested content, so compare the node in Clay with snapshot ${snap.snapshotId})`);
+      continue;
     }
+    if (matchesFingerprint(print.hash, n.body)) continue;
+    const before = kept?.[n.id];
+    const changed = before ? contentChanges(before.body, n.body) : [];
+    if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
+    else if (!before || !edgeChanges([{ ...n, body: before.body }], [n]).length || !wiring.length) errors.push(unexplained(n, "changed after Gate B, and golive.md doesn't name it"));
   }
-  if (kept) {
-    for (const [id, n] of Object.entries(kept)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
-    const testedGraph = Object.entries(kept).map(([id, n]) => ({ id, name: n.name, body: n.body }));
-    errors.push(...edgeChanges(testedGraph, nodes).map((e) => `${e} after Gate B`));
-  } else {
-    for (const [id, n] of Object.entries(fingerprints)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
-  }
+  for (const [id, n] of Object.entries(fingerprints)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
+  errors.push(...wiring);
   const testedTriggers = snap.triggerSettings ?? {};
   for (const t of now.triggers) {
     const was = testedTriggers[t.id];
