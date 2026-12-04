@@ -149,7 +149,7 @@ export interface PullState extends CiSummary {
   autofixRuns: number;
   boundary: string[];
   head?: string;
-  /** Pullfrog authored or committed the head commit. */
+  /** Pullfrog committed the head commit (a person's rebase of its commit is theirs, and the console reviews it). */
   pushedByPullfrog?: boolean;
   /** The Pullfrog app finished a `pullfrog-approval` check on the head. */
   approvalCheck?: boolean;
@@ -289,7 +289,7 @@ function gatherState(repo: string, number: number, trigger: Run | null, route: b
     openThreads: threads.filter((t) => !t.isResolved && isPullfrog(t.comments.nodes[0]?.author?.login)).length,
     autofixRuns,
     boundary: boundaryFiles(files, securityBoundary(readFileSync("agent.yaml", "utf8"))),
-    pushedByPullfrog: [commit.author?.login, commit.committer?.login].some(isPullfrog),
+    pushedByPullfrog: isPullfrog(commit.committer?.login),
     approvalCheck: approvalChecks > 0,
     reviewRequested: requestedHeads(comments).has(pull.head.sha),
   };

@@ -125,7 +125,7 @@ test("reviews a head Pullfrog pushed without letting the review push, then decid
   expect(lock).toContain("--add-label autofix:reviewing");
   expect(lock).toContain("BODY: ${{ steps.route.outputs.reviewComment }}");
   const review = act["Review the head Pullfrog pushed"]!;
-  for (const line of ["if: steps.route.outputs.review == 'true'", "uses: pullfrog/pullfrog@v0", "push: disabled", 'GH_TOKEN: ""', "continue-on-error: true"]) {
+  for (const line of ["if: steps.route.outputs.review == 'true'", "uses: pullfrog/pullfrog@v0", "push: disabled", 'GH_TOKEN: ""', "continue-on-error: true", "timeout-minutes: 20"]) {
     expect(review).toContain(line);
   }
   expect(act["Decide again after the security review or the review"]).toContain("steps.reviewLock.outcome == 'success'");

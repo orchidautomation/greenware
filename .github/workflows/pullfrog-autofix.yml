@@ -206,6 +206,9 @@ jobs:
       # recheck below finds no verdict and asks a person.
       - name: Review the head Pullfrog pushed
         if: steps.route.outputs.review == 'true'
+        # Well inside the job's limit, so a hung review still reaches the
+        # recheck, which asks a person.
+        timeout-minutes: 20
         continue-on-error: true
         uses: pullfrog/pullfrog@v0
         # Cleared for the same reason as in the security review.
