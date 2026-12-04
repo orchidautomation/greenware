@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { gwClayCall } from "../../gw-clay.ts";
 
 function gw(...args: string[]) {
-  const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
-  return JSON.parse(r.stdout.toString());
+  const r = gwClayCall(args);
+  if (r.exitCode !== 0) throw new Error(r.stderr);
+  return JSON.parse(r.stdout);
 }
 
 const snap = JSON.parse(readFileSync("snapshot.json", "utf8"));

@@ -4,11 +4,12 @@ import { loadFactory } from "../../../../src/core/factory.ts";
 import { isSharedLedgerField, playStatusField } from "../../../../src/core/field-budget.ts";
 import { parseRef } from "../../../../src/core/play.ts";
 import { loadPrereqs, loadSetup } from "../../../../src/core/setup.ts";
+import { gwClayCall } from "../../gw-clay.ts";
 
 function gw(...args: string[]) {
-  const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr.toString()}`);
-  return JSON.parse(r.stdout.toString() || "{}");
+  const r = gwClayCall(args);
+  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr}`);
+  return JSON.parse(r.stdout || "{}");
 }
 mkdirSync("build", { recursive: true });
 const factory = loadFactory();
