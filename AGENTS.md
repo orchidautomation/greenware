@@ -74,7 +74,7 @@ Link pages by their slug (`/cookbook/headless-cron-and-ci`, no numeric prefix); 
 
 ## Entire history
 
-- Session checkpoints go only to the private `orchidautomation/greenware-checkpoints` (`.entire/settings.json`), never to this public repository. Capture is off (`"enabled": false`) until that repository exists; turning it on is Brandon's.
+- Session checkpoints go only to the private `orchidautomation/greenware-checkpoints` (`.entire/settings.json`), never to this public repository. Capture is on: the Claude Code and Codex hooks in `.claude/settings.json` and `.codex/hooks.json` record sessions when the `entire` CLI is installed, and do nothing when it is not.
 - Treat every `entire/*` ref as protected history. Never delete, rewrite, prune or push them by hand, or change the checkpoint destination, unless Brandon asks for that exact operation.
 
 ## Deploy

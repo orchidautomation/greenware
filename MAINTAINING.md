@@ -63,7 +63,7 @@ push to main, merge, enable auto-merge or deploy. Before pushing, run
 `bun run check:changed`. Never run anything that needs a real Clay login.
 ```
 
-Last checked against the console: not yet (Pullfrog is not installed on this repository).
+Last checked against the console: 2026-12-04, by the orchestrator at Brandon's request (the app is installed and the values above are set). "Add Pullfrog's approval verdict as a Check" is on, so pull requests get the `pullfrog-approval` check; "Include PRs from external contributors" and issue enrichment are off, so strangers' pull requests and issues never start a run.
 
 ## Set by a person (not in this repository)
 
@@ -74,5 +74,5 @@ These are GitHub and Pullfrog settings an agent must not change:
 - **Pullfrog:** install the app on this repository, set its model provider, and apply "Pullfrog console settings" above.
 - **Fork pull request workflows:** "Require approval for all outside collaborators" (Settings → Actions → General), so no outside code runs until a maintainer has read it.
 - **Jog:** confirm the Jog pool serves this public repository and gives every job a fresh, throwaway machine. If machines are reused, restrict the runner group so fork runs can't use it: a reused machine would let fork code wait for the write and OIDC tokens of later jobs (`pullfrog-autofix`, `main-current`). Until then both variables stay `ubuntu-latest`.
-- **Entire:** create the private `orchidautomation/greenware-checkpoints`, then set `"enabled": true` in `.entire/settings.json` and run `entire enable --agent claude-code` (and `codex`) to install the hooks.
+- **Entire:** checkpoints go to the private `orchidautomation/greenware-checkpoints` (created 2026-12-04). Keep it private; never point `.entire/settings.json` at this public repository.
 - **Secrets:** none today. Pullfrog fetches its model credential over OIDC from its console; `pullfrog.yml` lists the provider key names it would read if set. No Clay credential is ever a repository secret.
