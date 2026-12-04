@@ -74,6 +74,12 @@ jobs:
                 --jq '.files[] | .filename, (.previous_filename // empty)' > "$scratch/changed.txt"
               limit=300
             fi
+            # The commit the change applies to (the merge's first parent), for the selector's package.json version-only
+            # check. Without it (or off a runner) package.json runs everything.
+            parent=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+            if [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "$parent" ] && git fetch -q --depth=1 origin "$parent"; then
+              export PREVIOUS_REV="$parent"
+            fi
             FILE_LIST_LIMIT="$limit" bun scripts/ci/select-tests.ts < "$scratch/changed.txt" > "$scratch/selection.json"
           fi
           jq -r '"Selection: " + .reason' "$scratch/selection.json"

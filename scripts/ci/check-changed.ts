@@ -4,14 +4,14 @@
  * tests scripts/ci/select-tests.ts picks for what this branch changed against origin/main, including uncommitted and
  * untracked files. CI's `scope` job runs the same selector on the pull request's file list.
  *
- * A source change usually selects nearly the whole suite: about 30 tests spawn the CLI, which imports every command.
- * Test-, docs- and script-only changes run in seconds. `bun run check` still runs everything.
+ * An engine change selects most of the suite; a CLI-only change selects the tests that spawn the CLI or import it.
+ * Test-, docs-, skill- and script-only changes run in seconds. `bun run check` still runs everything.
  *
  * Usage: bun scripts/ci/check-changed.ts [--base <ref>] [--list]   (--list prints the selection and runs nothing)
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { selectTests, trackedFiles } from "./select-tests.ts";
+import { fileAt, selectTests, trackedFiles } from "./select-tests.ts";
 
 const git = (args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -45,7 +45,14 @@ if (import.meta.main) {
     changed = ["package.json"];
   }
   const files = [...new Set([...trackedFiles(), ...lines(git(["ls-files", "--others", "--exclude-standard"]))])];
-  const selection = selectTests({ changed, files, read: (f) => readFileSync(f, "utf8") });
+  // The package.json version-only check compares with the branch's merge base.
+  let previousRev: string | undefined;
+  try {
+    previousRev = git(["merge-base", base, "HEAD"]).trim();
+  } catch {
+    previousRev = undefined;
+  }
+  const selection = selectTests({ changed, files, read: (f) => readFileSync(f, "utf8"), previous: previousRev ? fileAt(previousRev) : undefined });
   console.log(`check:changed: ${changed.length} changed file(s). ${selection.reason}.`);
   if (args.includes("--list")) {
     console.log(JSON.stringify(selection, null, 2));
