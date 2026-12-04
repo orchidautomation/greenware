@@ -1,5 +1,11 @@
 {
-  "enabled": false,
+  "enabled": true,
+  "strategy_options": {
+    "checkpoint_remote": {
+      "provider": "github",
+      "repo": "orchidautomation/greenware-checkpoints"
+    }
+  },
   "telemetry": false,
   "redaction": {
     "pii": {
@@ -7,12 +13,6 @@
       "email": true,
       "phone": true,
       "address": false
-    }
-  },
-  "strategy_options": {
-    "checkpoint_remote": {
-      "provider": "github",
-      "repo": "orchidautomation/greenware-checkpoints"
     }
   },
   "checkpoints": {
