@@ -1,0 +1,46 @@
+agent.yaml
+  s_807a9cd56aefd7::t_dd372d76e9b804 10-12,16,18,39-54,62-80,84-86
+.github/workflows/docs.yml
+  s_807a9cd56aefd7::t_35551ca52e596a 11-12,22
+scripts/ci/pullfrog-autofix.ts
+  s_807a9cd56aefd7::t_1a482463322f23 7
+  s_807a9cd56aefd7::t_ae191ce19b64b7 13-14,16-29,123-126,241
+README.md
+  s_807a9cd56aefd7::t_1a482463322f23 81
+AGENTS.md
+  s_807a9cd56aefd7::t_1a482463322f23 10
+  s_807a9cd56aefd7::t_27894d9ee8e2b6 24,26-30,39
+MAINTAINING.md
+  s_807a9cd56aefd7::t_1d12864b967289 1-78
+test/ci-pullfrog-autofix.test.ts
+  s_807a9cd56aefd7::t_e8c28f79c75fe8 2,32-41,43-45,48
+.github/workflows/pullfrog-autofix.yml
+  s_807a9cd56aefd7::t_35551ca52e596a 9
+  s_807a9cd56aefd7::t_1a482463322f23 18
+test/setup-script.test.ts
+  s_807a9cd56aefd7::t_e8c28f79c75fe8 33-40
+test/ci-workflows.test.ts
+  s_807a9cd56aefd7::t_e8c28f79c75fe8 9,22,24-26,48,51,55-59
+  s_807a9cd56aefd7::t_1a482463322f23 3
+.github/workflows/ci.yml
+  s_807a9cd56aefd7::t_35551ca52e596a 12-15,44,87,102,125
+  s_807a9cd56aefd7::t_1a482463322f23 3
+.node-version
+  s_807a9cd56aefd7::t_35551ca52e596a 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "fa7cabe6d7a0d1ccc797bb2462670280ec88193d",
+  "prompts": {},
+  "sessions": {
+    "s_807a9cd56aefd7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34fb05ff-21be-481e-869c-24b102cf6b02",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
