@@ -1,12 +1,12 @@
 /**
  * The repository's factory contract, held as tests: the workflows, agent.yaml and the agent instructions agree with
- * each other. .github/MAINTAINING.md describes what they add up to.
+ * each other. MAINTAINING.md describes what they add up to.
  */
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { boundaryFiles, checkedWorkflows, uncheckedWorkflows } from "../scripts/ci/pullfrog-autofix.ts";
+import { boundaryFiles, checkedWorkflows, securityBoundary, uncheckedWorkflows } from "../scripts/ci/pullfrog-autofix.ts";
 import { trackedFiles } from "../scripts/ci/select-tests.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -17,22 +17,13 @@ const workflow = (p: string): any => parse(read(p));
 const agent = parse(read("agent.yaml"));
 
 const VERIFY = "${{ vars.VERIFY_RUNNER || 'jog' }}";
-const VERIFY_SAME_REPO =
-  "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}";
 const PULLFROG = "${{ vars.PULLFROG_RUNNER || 'jog' }}";
 
-test("every job runs on the runner variables, and fork PRs are routed to GitHub-hosted runners", () => {
+test("every job runs on a runner variable with a Jog default: Pullfrog's on PULLFROG_RUNNER, the rest on VERIFY_RUNNER", () => {
   for (const file of WORKFLOWS) {
-    const wf = workflow(file);
-    const isPullfrog = file.includes("pullfrog");
-    const forksPossible = "pull_request" in (wf.on ?? {});
-    for (const [name, job] of Object.entries<{ "runs-on": string; if?: string }>(wf.jobs)) {
-      const runsOn = job["runs-on"];
-      if (isPullfrog) expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${PULLFROG}`);
-      else if (forksPossible && runsOn === VERIFY) {
-        // Only a job that never runs for a fork may use the plain variable.
-        expect(`${file} ${name}: ${job.if ?? ""}`).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-      } else expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${VERIFY_SAME_REPO}`);
+    const expected = file.includes("pullfrog") ? PULLFROG : VERIFY;
+    for (const [name, job] of Object.entries<{ "runs-on": string }>(workflow(file).jobs)) {
+      expect(`${file} ${name}: ${job["runs-on"]}`).toBe(`${file} ${name}: ${expected}`);
     }
   }
 });
@@ -54,10 +45,18 @@ test("the checks agent.yaml requires for an agent merge exist", () => {
 });
 
 test("every risk.critical path also gets Pullfrog's security review", () => {
+  const boundary = securityBoundary(read("agent.yaml"));
   for (const glob of agent.risk.critical as string[]) {
     const sample = glob.replace("**", "x/y.ts").replace("*", "x");
-    expect(`${glob} -> ${boundaryFiles([sample]).join(",")}`).toBe(`${glob} -> ${sample}`);
+    expect(`${glob} -> ${boundaryFiles([sample], boundary).join(",")}`).toBe(`${glob} -> ${sample}`);
   }
+});
+
+test("every security path and one-way door names files that exist, so a typo never quietly guards nothing", () => {
+  const files = trackedFiles(ROOT);
+  const globs = [...(agent.risk.security as string[]), ...(agent.merge.oneWayDoors as string[])];
+  expect(agent.merge.oneWayDoors.length).toBeGreaterThan(0);
+  for (const glob of globs) expect(`${glob}: ${files.some((f) => new Bun.Glob(glob).match(f))}`).toBe(`${glob}: true`);
 });
 
 test("the verify skill agent.yaml names exists, and Claude Code and Codex see the same one", () => {

@@ -4,35 +4,29 @@
  * run finishes: a one-time security review when the pull request changes a trust boundary, and one fix run when CI
  * failed or Pullfrog review threads are still open. Pullfrog's console fixes these only on pull requests Pullfrog
  * opened; agent pull requests come from a person's account, so this workflow covers them.
- * Ported from felspar's scripts/pullfrog-autofix.mjs; .github/MAINTAINING.md describes the whole path.
+ * Ported from felspar's scripts/pullfrog-autofix.mjs; MAINTAINING.md describes the whole path.
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
 /**
- * Paths whose change gets a dedicated security review: every Clay call and its permissions (src/clay), human approval
- * gates and the signatures that protect them, what a stage agent may run, Claude Code folder trust, the plugin hooks
- * that run on users' machines, releases, and the instructions and CI that grant agents their permissions.
+ * The instructions and CI that grant agents their permissions: every repository's security boundary
+ * (orchid-setup's template keeps the same list). agent.yaml's `risk.security` adds this repository's own paths.
  */
-export const securityBoundary = [
-  "src/clay/**",
-  "src/core/gates.ts",
-  "src/core/integrity.ts",
-  "src/runner/headless.ts",
-  "src/runner/claude-trust.ts",
-  "claude-plugin/hooks/**",
-  "herdr-plugin/**",
-  "scripts/release.sh",
-  "scripts/install.sh",
-  "scripts/ci/**",
-  ".github/**",
-  "**/AGENTS.md",
-  "CLAUDE.md",
-  ".claude/**",
-  ".agents/**",
-  ".entire/**",
-  "agent.yaml",
-];
+export const builtInBoundary = [".github/workflows/**", "**/AGENTS.md", "**/CLAUDE.md", ".claude/**", ".agents/**", "agent.yaml"];
+
+/**
+ * Paths whose change gets a dedicated security review: the built-in list plus agent.yaml's `risk.security`. The
+ * workflow runs this script from the default branch, so a pull request cannot shrink the list it is reviewed against.
+ */
+export function securityBoundary(agentYaml: string): string[] {
+  const profile = Bun.YAML.parse(agentYaml) as { risk?: { security?: unknown } } | null;
+  const security = profile?.risk?.security ?? [];
+  if (!Array.isArray(security) || security.some((glob) => typeof glob !== "string" || !glob.trim())) {
+    throw new Error("agent.yaml risk.security: expected a list of globs");
+  }
+  return [...builtInBoundary, ...(security as string[])];
+}
 
 /** After this many autofix runs on one pull request (a security review and up to three fixes), ask a person. */
 export const maxAutofixRuns = 4;
@@ -126,8 +120,10 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-const boundaryPatterns = securityBoundary.map(globToRegExp);
-export const boundaryFiles = (files: string[]) => files.filter((f) => boundaryPatterns.some((p) => p.test(f)));
+export function boundaryFiles(files: string[], boundary: string[]): string[] {
+  const patterns = boundary.map(globToRegExp);
+  return files.filter((f) => patterns.some((p) => p.test(f)));
+}
 
 /** Pullfrog names its runs "Review #656 [x]", "Fix CI on #649 [y]" and so on. */
 export function pullNumberFromTitle(title: string | undefined): number | null {
@@ -242,7 +238,7 @@ function gatherState(repo: string, number: number, trigger: Run | null): PullSta
     pullfrogRunning: checks.some((c) => c.status !== "completed"),
     openThreads: threads.filter((t) => !t.isResolved && isPullfrog(t.comments.nodes[0]?.author?.login)).length,
     autofixRuns,
-    boundary: boundaryFiles(files),
+    boundary: boundaryFiles(files, securityBoundary(readFileSync("agent.yaml", "utf8"))),
   };
 }
 

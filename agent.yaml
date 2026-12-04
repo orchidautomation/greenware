@@ -7,13 +7,15 @@ linear:
     repository: orchidautomation/greenware
     mode: disabled
 # Commands are argv arrays, executed from the repository root, not shell strings.
-# fast and verify are affected-only: the typecheck plus the tests whose imports reach
-# what this branch changed (scripts/ci/select-tests.ts, the same selector CI uses).
-# `bun run check` runs the whole suite (10+ minutes); CI runs it nightly.
+# fast, changed and verify are all affected-only: the typecheck plus the tests whose
+# imports reach what this branch changed (scripts/ci/select-tests.ts, the same selector
+# CI uses). `bun run check` runs the whole suite (10+ minutes); CI runs it nightly.
 # Nothing here needs a Clay login: tests run against the twin.
 quality:
   setup: [bun, scripts/setup.ts]
+  setupCheck: [bun, scripts/setup.ts, --check] # read-only: the pinned Bun, dependencies, lockfile
   fast: [bun, run, 'check:changed']
+  changed: [bun, run, 'check:changed']
   verify: [bun, run, 'check:changed']
 verify: .agents/skills/greenware-verify
 risk:
@@ -34,6 +36,22 @@ risk:
     - .agents/**
     - .claude/**
     - .entire/**
+  # A change here gets a dedicated security review: /security-review before handoff, and
+  # Pullfrog's in pullfrog-autofix (scripts/ci/pullfrog-autofix.ts adds AGENTS.md,
+  # CLAUDE.md, .claude/, .agents/, .github/workflows/ and agent.yaml to this list).
+  security:
+    - src/clay/**                 # Clay credentials, spend and permissions
+    - src/core/gates.ts
+    - src/core/integrity.ts
+    - src/runner/headless.ts
+    - src/runner/claude-trust.ts
+    - claude-plugin/hooks/**
+    - herdr-plugin/**
+    - scripts/release.sh
+    - scripts/install.sh
+    - scripts/ci/**
+    - .github/**
+    - .entire/**
 # Agents may merge their own Routine PRs once orchid-pr's merge gate passes on the exact
 # head. Anything in risk.critical, releases and publishing stay Brandon's.
 merge:
@@ -41,7 +59,29 @@ merge:
   sizes: [Routine]
   requiredChecks: [validate, main-current, pullfrog-approval]
   method: merge
+  # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge
+  # gate refuses them on top of risk.critical and its built-in list; Brandon approves each.
+  oneWayDoors:
+    # Auth, secrets and money: per-client Clay logins, credit spend, workspace writes.
+    - src/clay/**
+    - src/core/credits.ts
+    # Messages customers: publishing turns a workflow on in a client's live Clay
+    # workspace, and Greenware cannot unpublish it.
+    - src/core/golive-publish.ts
+    # Releases and production deploy config: greenware.sh deploys from main on merge,
+    # and the installer and plugins ship from release tags.
+    - scripts/release.sh
+    - scripts/install.sh
+    - site/**
+    - .vercelignore
+    - '**/vercel.json'
+    # The rules that guard merging.
+    - scripts/ci/**
+    - .github/workflows/**
 # Public repository: session checkpoints go to a separate private repository, never here.
 entire:
   checkpoints: orchidautomation/greenware-checkpoints
+# Vendor skills factory VMs need for this repository: none (no Clay skills, since
+# nothing here may use a real Clay login).
+skills: []
 sharedFiles: [AGENTS.md, agent.yaml, src/core/schemas.ts, src/cli/main.ts, docs/reference/cli.mdx, package.json, bun.lock]

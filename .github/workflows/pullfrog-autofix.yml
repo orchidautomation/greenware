@@ -6,7 +6,7 @@ name: Pullfrog autofix
 # account. After a pull request check workflow or a Pullfrog run finishes,
 # scripts/ci/pullfrog-autofix.ts decides, for that pull request:
 #   - security review: once per pull request, when it changes a trust boundary
-#     (the script's `securityBoundary`). Findings arrive as Pullfrog review
+#     (agent.yaml `risk.security` plus the script's `builtInBoundary`). Findings arrive as Pullfrog review
 #     threads, which the fix run below then addresses.
 #   - fix: once every check workflow on the head and Pullfrog's review have
 #     settled, when any check workflow failed or a Pullfrog review thread is
@@ -15,7 +15,7 @@ name: Pullfrog autofix
 # four autofix runs (a security review and three fixes) on one
 # pull request it labels it `needs-human` instead.
 # Turn off "Fix CI failures on non-Pullfrog PRs" in the Pullfrog console so the
-# console and this workflow never fix the same failure. .github/MAINTAINING.md
+# console and this workflow never fix the same failure. MAINTAINING.md
 # describes the whole path. Ported from felspar.
 #
 # Trust: every trigger is `workflow_run`, so this file and the decision script

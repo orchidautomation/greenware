@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type PullState, boundaryFiles, decide, dispatchPayload, maxAutofixRuns, pullNumberFromTitle, summarizeRuns } from "../scripts/ci/pullfrog-autofix.ts";
+import { type PullState, boundaryFiles, builtInBoundary, decide, dispatchPayload, maxAutofixRuns, pullNumberFromTitle, securityBoundary, summarizeRuns } from "../scripts/ci/pullfrog-autofix.ts";
 
 const ready: PullState = {
   open: true, draft: false, author: "brandon", sameRepository: true, labels: [],
@@ -29,12 +29,23 @@ test("after the run limit it asks for a person once", () => {
   expect(decide({ ...spent, labels: ["needs-human"] }).needsHuman).toBe(false);
 });
 
+// A small profile, so expectations come from reading it rather than from this repository's own list.
+const PROFILE = "schema: orchid.agent/v2\nrisk:\n  security:\n    - src/clay/**\n    - src/core/gates.ts\n";
+
+test("the security boundary is agent.yaml's risk.security plus the instructions and workflows every repository shares", () => {
+  expect(securityBoundary(PROFILE)).toEqual([...builtInBoundary, "src/clay/**", "src/core/gates.ts"]);
+  expect(securityBoundary("schema: orchid.agent/v2\n")).toEqual(builtInBoundary);
+  expect(() => securityBoundary("risk:\n  security: src/clay/**\n")).toThrow("risk.security: expected a list of globs");
+  expect(() => securityBoundary("risk:\n  security: ['']\n")).toThrow("risk.security: expected a list of globs");
+});
+
 test("a trust-boundary change gets one security review, even when CI is green", () => {
-  const boundary = boundaryFiles(["src/clay/clayx.ts", "src/core/engine.ts", "claude-plugin/hooks/signed-files.ts", ".github/workflows/ci.yml", "docs/AGENTS.md", "AGENTS.md", "README.md"]);
-  expect(boundary).toEqual(["src/clay/clayx.ts", "claude-plugin/hooks/signed-files.ts", ".github/workflows/ci.yml", "docs/AGENTS.md", "AGENTS.md"]);
+  const files = ["src/clay/clayx.ts", "src/core/engine.ts", "claude-plugin/hooks/signed-files.ts", ".github/workflows/ci.yml", "docs/AGENTS.md", "AGENTS.md", "README.md"];
+  const boundary = boundaryFiles(files, securityBoundary(PROFILE));
+  expect(boundary).toEqual(["src/clay/clayx.ts", ".github/workflows/ci.yml", "docs/AGENTS.md", "AGENTS.md"]);
   expect(decide({ ...ready, boundary }).security).toBe(true);
   expect(decide({ ...ready, boundary, labels: ["security-reviewed"] }).security).toBe(false);
-  expect(boundaryFiles(["src/core/gates.ts", "src/core/gates-extra.ts"])).toEqual(["src/core/gates.ts"]);
+  expect(boundaryFiles(["src/core/gates.ts", "src/core/gates-extra.ts"], securityBoundary(PROFILE))).toEqual(["src/core/gates.ts"]);
 });
 
 test("CI runs are summarized from the latest run of each checked workflow", () => {
