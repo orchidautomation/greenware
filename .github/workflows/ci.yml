@@ -4,7 +4,9 @@ name: ci
 #   pull_request  - the typecheck, and the tests whose imports reach a changed file (scripts/ci/select-tests.ts, the
 #                   same selector `bun run check:changed` uses locally). Drafts run nothing. Adding the `ci:affected`
 #                   label to a draft opts that commit in to one affected run; it never produces the required check.
-#   push (main)   - the same affected selection for the merge. No merge's run is cancelled by the next.
+#   push (main)   - no test shards when a passing pull request run already tested this exact tree (the merge's tree equals
+#                   the merge candidate `validate` passed on; scripts/ci/tested-tree.ts); otherwise the same affected
+#                   selection for the merge. The typecheck always runs. No merge's run is cancelled by the next.
 #   schedule      - the full suite once a day, the safety net for a change whose selection missed an interaction.
 #   workflow_dispatch - the full suite on demand.
 # `validate` is the one required check: it passes only when the typecheck and every selected test shard passed.
@@ -44,6 +46,11 @@ jobs:
     if: (github.event.action != 'labeled' && github.event.pull_request.draft != true) || (github.event.action == 'labeled' && github.event.label.name == 'ci:affected')
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # actions: read lets a push to main read the pull request runs and their tested-tree artifacts.
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       tests: ${{ steps.scope.outputs.tests }}
       shards: ${{ steps.scope.outputs.shards }}
@@ -52,16 +59,30 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      # Push to main only: did a passing pull request run already test this exact tree? It says skip=true only when it
+      # can prove that; every failed lookup says skip=false, and a failed step leaves skip unset, which runs the tests.
+      - id: tested
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.ref_name }}
+        run: bun scripts/ci/tested-tree.ts decide
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
           NUMBER: ${{ github.event.pull_request.number }}
           SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
+          TESTED_SKIP: ${{ steps.tested.outputs.skip }}
+          TESTED_REASON: ${{ steps.tested.outputs.reason }}
         run: |
           scratch="${RUNNER_TEMP:-$(mktemp -d)}"
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
             echo '{"tests":"all","reason":"full run"}' > "$scratch/selection.json"
+          elif [ "$EVENT" = push ] && [ "$TESTED_SKIP" = true ]; then
+            # The merged pull request's passing run already tested this exact tree: no test shards.
+            jq -nc --arg reason "$TESTED_REASON" '{tests: [], reason: $reason}' > "$scratch/selection.json"
           else
             limit=3000
             if [ "$EVENT" = pull_request ]; then
@@ -137,3 +158,23 @@ jobs:
           test "$SCOPE" = success
           test "$TYPECHECK" = success
           if [ -n "$TESTS" ]; then test "$TEST" = success; fi
+      # The tree this run tested (GITHUB_SHA is the merge candidate), for the push to main to compare
+      # (scripts/ci/tested-tree.ts). Only after the step above passed; recording never fails the required check, and
+      # without the record the push runs its tests.
+      - name: Record the tested tree
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p tested
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha > tested/tree
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: tested-tree
+          path: tested/tree
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
