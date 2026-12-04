@@ -1,11 +1,12 @@
 // Scripted Verify: independent checks on the twin draft named in snapshot.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseCsv } from "../../../../src/core/suppression.ts";
+import { gwClayCall } from "../../gw-clay.ts";
 
 function gw(...args: string[]) {
-  const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr.toString()}`);
-  return JSON.parse(r.stdout.toString() || "{}");
+  const r = gwClayCall(args);
+  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr}`);
+  return JSON.parse(r.stdout || "{}");
 }
 const snap = JSON.parse(readFileSync("snapshot.json", "utf8"));
 const graph = gw("workflows", "graph", "get", snap.workflowId, "--mode", "full");

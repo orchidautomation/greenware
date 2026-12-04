@@ -72,11 +72,22 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(clay.exitCode).toBe(77);
   expect(JSON.parse(clay.stderr.toString()).error.code).toBe("untrusted_stage");
 
-  const approved = gw("approve", "acme/lookalikes-01", "--gate", "A", "--waive-gold", "Fixture without holdouts");
+  // The scripted Build and Verify call `gw clay` in-process everywhere else (fixtures/scripted/gw-clay.ts); this one pass
+  // goes through the factory's real `gw` shim and a separate process, with the engine's real stage proof.
+  const viaShim = { GW_FIXTURE_CLAY: "process" };
+  const approved = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "A", "--waive-gold", "Fixture without holdouts");
   expect(approved.code).toBe(0);
   expect(approved.out).toContain("is at Gate B"); // Build → Verify → Audit ran on the twin
 
-  const published = gw("approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts");
+  // The shim refuses a stage call whose proof the engine didn't sign.
+  const shim = join(root, ".greenware", "bin", "gw");
+  const forged = Bun.spawnSync([shim, "clay", "workflows", "list"], {
+    env: { ...process.env, GW_HOME: root, GW_CLAY: "twin", GW_PLAY: "acme/lookalikes-01", GW_STAGE: "verify", GW_STAGE_PROOF: "0".repeat(64) },
+  });
+  expect(forged.exitCode).toBe(77);
+  expect(JSON.parse(forged.stderr.toString()).error.code).toBe("untrusted_stage");
+
+  const published = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts");
   expect(published.code).toBe(0);
   expect(published.out).toContain("done");
 }, 60_000);

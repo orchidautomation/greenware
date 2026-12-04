@@ -2,7 +2,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { clayx } from "../clay/clayx.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
@@ -35,6 +34,7 @@ import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
+import { gwClay } from "./gw-clay.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
@@ -573,22 +573,10 @@ async function main(argv: string[], io: Io): Promise<number> {
   // `gw clay [--client <id>] …` passes the rest through untouched. Which client, stage and play it runs as
   // comes from GW_PLAY/GW_STAGE/GW_CLIENT or --client; an ambiguous factory is refused, never guessed.
   if (cmd === "clay") {
-    const f = loadFactory();
-    const { assertStageContext, ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } = await import("../clay/target.ts");
-    try {
-      const { client, rest: args } = splitClientFlag(rest);
-      const t = resolveClayTarget(f, { GW_PLAY: process.env.GW_PLAY, GW_STAGE: process.env.GW_STAGE, GW_CLIENT: process.env.GW_CLIENT }, { client });
-      assertStageContext(f, t, process.env.GW_STAGE_PROOF);
-      const r = clayx(args, { factory: f, client: t.client, stage: t.stage, play: t.play, mode: f.config.clay });
-      if (r.stdout) process.stdout.write(r.stdout);
-      if (r.stderr) process.stderr.write(r.stderr);
-      return r.exitCode;
-    } catch (e) {
-      if (!(e instanceof ClayTargetError)) throw e;
-      const r = renderClayTargetError(e);
-      process.stderr.write(r.stderr);
-      return r.exitCode;
-    }
+    const r = gwClay(rest);
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    return r.exitCode;
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
