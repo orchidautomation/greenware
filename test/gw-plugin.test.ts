@@ -13,10 +13,13 @@ interface Run {
   ms: number;
 }
 
+/** A popup's failure pause in these tests (GW_PLUGIN_PAUSE; 3 s by default): long enough to measure, short enough not to wait. */
+const PAUSE_MS = 400;
+
 /** Run gw-plugin the way Herdr does: `sh bin/gw-plugin …` from the plugin folder, with a clean HOME. */
 async function plugin(args: string[], env: Record<string, string>): Promise<Run> {
   const t = Date.now();
-  const p = Bun.spawn(["sh", "bin/gw-plugin", ...args], { cwd: pluginDir, env: { PATH: "/usr/bin:/bin", ...env }, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(["sh", "bin/gw-plugin", ...args], { cwd: pluginDir, env: { PATH: "/usr/bin:/bin", GW_PLUGIN_PAUSE: String(PAUSE_MS / 1000), ...env }, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, stdout, stderr, ms: Date.now() - t };
 }
@@ -45,9 +48,10 @@ describe("bin/gw-plugin failures stay readable and never break Herdr startup", (
     expect(popup.stderr).toContain("gw herdr setup");
     expect(popup.stderr).not.toContain("cd:");
     expect(popup.stdout).not.toContain("args="); // never ran gw
+    expect(popup.ms).toBeGreaterThanOrEqual(PAUSE_MS); // the reason stays up a moment
     expect(startup.code).toBe(0);
     expect(startup.stdout + startup.stderr).toBe("");
-    expect(startup.ms).toBeLessThan(2000);
+    expect(startup.ms).toBeLessThan(PAUSE_MS);
   }, 15_000);
 
   test("no bun anywhere: popups say bun is missing instead of closing on an exec error", async () => {
@@ -64,8 +68,9 @@ describe("bin/gw-plugin failures stay readable and never break Herdr startup", (
     const [popup, startup] = await Promise.all([plugin(["herdr", "idea"], env), plugin(["herdr", "view"], env)]);
     expect(popup.code).toBe(1);
     expect(popup.stderr).toContain("no factory yet");
+    expect(popup.ms).toBeGreaterThanOrEqual(PAUSE_MS);
     expect(startup.code).toBe(0);
-    expect(startup.ms).toBeLessThan(2000);
+    expect(startup.ms).toBeLessThan(PAUSE_MS);
   }, 15_000);
 
   test("a factory path with spaces, recorded by gw herdr setup, runs gw there with the arguments intact", async () => {

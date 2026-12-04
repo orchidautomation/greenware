@@ -218,12 +218,18 @@ function duration(ms: number): string {
 /** A ready play with nothing running it for this long is reported, not waited on forever. */
 export const IDLE_MS = 10_000;
 
+/** IDLE_MS, or GW_WAIT_IDLE_MS when it is a whole number of milliseconds (tests set it so they don't wait 10 s). */
+export function idleMs(env: Record<string, string | undefined> = process.env): number {
+  const v = env.GW_WAIT_IDLE_MS;
+  return v !== undefined && /^\d+$/.test(v) ? Number(v) : IDLE_MS;
+}
+
 /**
  * `gw wait`: poll until the play stops moving (not ready or running, or its run went stale), a ready play
- * sits with nothing running it for IDLE_MS (exit 3 when its last attempt was interrupted, else 0), or the
+ * sits with nothing running it for `idle` ms (IDLE_MS; exit 3 when its last attempt was interrupted, else 0), or the
  * timeout passes (exit 124).
  */
-export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: number, pollMs = 2_000): Promise<number> {
+export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: number, pollMs = 2_000, idle = idleMs()): Promise<number> {
   const t0 = Date.now();
   const startIso = new Date(t0).toISOString();
   let idleSince: number | null = null;
@@ -233,7 +239,7 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
     const now = Date.now();
     if (play.status === "ready" && run.state !== "live") {
       idleSince ??= now;
-      if (now - idleSince >= IDLE_MS) {
+      if (now - idleSince >= idle) {
         const interrupted = play.attempts.at(-1)?.outcome === "interrupted";
         const idle = landing(f, { command: "wait", ref, play, t0: startIso, extra: { idle: true, ...(interrupted ? { interrupted } : {}), waited: Math.round((now - t0) / 1000) } });
         return emit(io, interrupted ? { ...idle, code: 3 } : idle);
@@ -242,7 +248,8 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
     const moving = (play.status === "ready" || play.status === "running") && run.state === "live";
     if (!moving && play.status !== "ready") return emit(io, landing(f, { command: "wait", ref, play, t0: startIso, extra: { waited: Math.round((now - t0) / 1000) } }));
     if (now - t0 >= timeoutSec * 1000) return emit(io, timedOut(f, play, run, now - t0));
-    await Bun.sleep(Math.max(50, Math.min(pollMs, timeoutSec * 1000 - (now - t0))));
+    // Wake no later than the timeout, or the moment an idle play has been idle long enough.
+    await Bun.sleep(Math.max(50, Math.min(pollMs, timeoutSec * 1000 - (now - t0), idleSince === null ? Infinity : idle - (now - idleSince))));
   }
 }
 

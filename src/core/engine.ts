@@ -1119,7 +1119,8 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  * PlayBusyError, unless `force`: then its gw process and stage agent (same host only) get SIGTERM (SIGKILL
  * after 5 s), the attempt is recorded as interrupted, and the play stops.
  */
-export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean }): PlayState {
+/** `killGraceMs` (default KILL_GRACE_MS) is how long a forced stop waits between SIGTERM and SIGKILL. */
+export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number }): PlayState {
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be stopped");
   if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
@@ -1135,7 +1136,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     if (lease.host !== hostName()) {
       throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
     }
-    forceEnd(f, before, lease.pid);
+    forceEnd(f, before, lease.pid, d.killGraceMs ?? KILL_GRACE_MS);
     reason = `stopped by ${by} (--force)`;
     forced = openAttempt(before);
   }
@@ -1162,8 +1163,11 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   }
 }
 
-/** `gw stop --force`: end a live same-host run (its gw process, then its stage agent's group) and drop its lease. */
-function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
+/**
+ * `gw stop --force`: end a live same-host run (its gw process, then its stage agent's group) and drop its lease. Each
+ * gets `graceMs` between SIGTERM and SIGKILL.
+ */
+function forceEnd(f: Factory, play: PlayState, ownerPid: number, graceMs: number): void {
   const open = openAttempt(play);
   const runId = readLease(f, play)?.runId;
   const other = ownerPid !== process.pid && pidAlive(ownerPid);
@@ -1174,14 +1178,14 @@ function forceEnd(f: Factory, play: PlayState, ownerPid: number): void {
       /* already gone */
     }
   }
-  if (open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid);
-  if (other && !waitForExitSync(ownerPid, KILL_GRACE_MS)) {
+  if (open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid, graceMs);
+  if (other && !waitForExitSync(ownerPid, graceMs)) {
     try {
       process.kill(ownerPid, "SIGKILL");
     } catch {
       /* gone */
     }
-    waitForExitSync(ownerPid, 1_000);
+    waitForExitSync(ownerPid, Math.min(1_000, graceMs));
   }
   if (ownerPid === process.pid) heldLease(f, play)?.release();
   if (readLease(f, play)?.runId === runId) breakLease(f, play);
