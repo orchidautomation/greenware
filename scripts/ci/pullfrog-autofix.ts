@@ -30,7 +30,8 @@ export function securityBoundary(agentYaml: string): string[] {
 
 /** After this many autofix runs on one pull request (a security review and up to three fixes), ask a person. */
 export const maxAutofixRuns = 4;
-export const labels = { running: "autofix:running", securityReviewed: "security-reviewed", needsHuman: "needs-human" } as const;
+// `reviewing` is held while this workflow has Pullfrog review a head Pullfrog pushed; unlike `running` it does not count.
+export const labels = { running: "autofix:running", reviewing: "autofix:reviewing", securityReviewed: "security-reviewed", needsHuman: "needs-human" } as const;
 
 const pullfrogLogin = /^pullfrog(\[bot\])?$/;
 
@@ -140,21 +141,65 @@ export interface PullState extends CiSummary {
   author: string;
   sameRepository: boolean;
   labels: string[];
+  /** A lock label is on the pull request and this is the route decision. */
+  locked?: boolean;
   triggerRunId: number | null;
   pullfrogRunning: boolean;
   openThreads: number;
   autofixRuns: number;
   boundary: string[];
+  head?: string;
+  /** Pullfrog committed the head commit (a person's rebase of its commit is theirs, and the console reviews it). */
+  pushedByPullfrog?: boolean;
+  /** The Pullfrog app finished a `pullfrog-approval` check on the head. */
+  approvalCheck?: boolean;
+  /** This workflow already asked for the head's review. */
+  reviewRequested?: boolean;
 }
 
 export interface Decision {
   security: boolean;
   fix: boolean;
   needsHuman: boolean;
+  /** Have Pullfrog review a head Pullfrog pushed. */
+  review?: boolean;
+  /** An autofix run holds the pull request: queue a run that re-reads it once that one releases it. */
+  requeue?: boolean;
   reason: string;
 }
 
 const skip = (reason: string): Decision => ({ security: false, fix: false, needsHuman: false, reason });
+
+/**
+ * Pullfrog's console does not review commits Pullfrog pushed itself (felspar #870 and #883), so a head a fix run pushed
+ * never gets `pullfrog-approval` and the pull request cannot merge. Once CI on such a head has passed with no thread
+ * open, this workflow has Pullfrog review it, once: a PR comment carrying this marker records the request. It is not an
+ * `@pullfrog` mention, because Pullfrog ignores mentions from the workflow's bot account.
+ */
+const reviewRequestPattern = /<!-- pullfrog-autofix:review-request ([0-9a-f]{40}) -->/g;
+
+export function reviewRequestComment(head: string): string {
+  return `Autofix pushed \`${head.slice(0, 7)}\`. Pullfrog's console does not review its own pushes, so this run asks Pullfrog to review it for \`pullfrog-approval\`. <!-- pullfrog-autofix:review-request ${head} -->`;
+}
+
+/** The heads already requested, from the workflow bot's comment bodies. */
+export function requestedHeads(bodies: (string | null | undefined)[]): Set<string> {
+  return new Set(bodies.flatMap((body) => [...(body ?? "").matchAll(reviewRequestPattern)].map((match) => match[1]!)));
+}
+
+/**
+ * No fix run. An autofix run holding the pull request (route only: inside the act job's queue a lock label is this job's
+ * own or a lost runner's) means decide again once it releases it. Otherwise a head Pullfrog pushed with no
+ * `pullfrog-approval` gets one review, and a person is asked once if that review posted no verdict. A pending security
+ * review posts the verdict itself.
+ */
+function withoutFix(state: PullState, busy: boolean, security: boolean): Partial<Decision> & { reason: string } {
+  if (state.locked) return { requeue: true, reason: "an autofix run is working on it; decide again when it finishes" };
+  if (busy) return { reason: "CI or a Pullfrog run is still running" };
+  if (!state.pushedByPullfrog || state.approvalCheck || security) return { reason: "CI passed and no Pullfrog thread is open" };
+  if (!state.reviewRequested) return { review: true, reason: `Pullfrog pushed ${state.head}, which its console does not review` };
+  return { needsHuman: !state.labels.includes(labels.needsHuman), reason: `Pullfrog was asked to review ${state.head} but posted no pullfrog-approval` };
+}
 
 export function decide(state: PullState): Decision {
   if (!state.open) return skip("pull request is closed");
@@ -170,9 +215,7 @@ export function decide(state: PullState): Decision {
   const busy = (state.ciStatus !== null && state.ciStatus !== "completed") || state.pullfrogRunning;
   const ciFailed = state.ciStatus === "completed" && state.ciConclusion === "failure";
   const work = ciFailed || state.openThreads > 0;
-  if (!work || busy) {
-    return { security, fix: false, needsHuman: false, reason: busy ? "CI or a Pullfrog run is still running" : "CI passed and no Pullfrog thread is open" };
-  }
+  if (!work || busy) return { security, fix: false, needsHuman: false, ...withoutFix(state, busy, security) };
   if (state.autofixRuns >= maxAutofixRuns) {
     return { security, fix: false, needsHuman: !state.labels.includes(labels.needsHuman), reason: `autofix already ran ${state.autofixRuns} times` };
   }
@@ -214,7 +257,7 @@ const threadsQuery = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`;
 
-function gatherState(repo: string, number: number, trigger: Run | null): PullState & { head: string } {
+function gatherState(repo: string, number: number, trigger: Run | null, route: boolean): PullState & { head: string } {
   const pull = ghJson(["api", `repos/${repo}/pulls/${number}`]);
   const [owner, name] = repo.split("/", 2) as [string, string];
   const runs = lines(`repos/${repo}/actions/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=100`, ".workflow_runs[] | {id, path, status, conclusion, updated_at} | @json").map(
@@ -225,13 +268,20 @@ function gatherState(repo: string, number: number, trigger: Run | null): PullSta
   const checks = ghJson(["api", `repos/${repo}/commits/${pull.head.sha}/check-runs?check_name=pullfrog`]).check_runs as { status: string }[];
   const autofixRuns = lines(`repos/${repo}/issues/${number}/events?per_page=100`, `.[] | select(.event == "labeled" and .label.name == "${labels.running}") | .id`).length;
   const files = lines(`repos/${repo}/pulls/${number}/files?per_page=100`, ".[].filename");
+  const commit = ghJson(["api", `repos/${repo}/commits/${pull.head.sha}`]);
+  // Only the Pullfrog app's finished check counts: any workflow token can post one with that name.
+  const approvalChecks = lines(`repos/${repo}/commits/${pull.head.sha}/check-runs?check_name=pullfrog-approval&per_page=100`, '.check_runs[] | select(.app.slug == "pullfrog" and .status == "completed") | .id').length;
+  const comments: string[] = lines(`repos/${repo}/issues/${number}/comments?per_page=100`, '.[] | select(.user.login == "github-actions[bot]") | .body | @json').map((l) => JSON.parse(l));
+  const prLabels: string[] = pull.labels.map((l: { name: string }) => l.name);
   return {
     head: pull.head.sha,
     open: pull.state === "open",
     draft: pull.draft,
     author: pull.user.login,
     sameRepository: pull.head.repo?.full_name === repo,
-    labels: pull.labels.map((l: { name: string }) => l.name),
+    labels: prLabels,
+    // Inside the act job's queue a lock label is this job's own or a lost runner's, so only the route decision waits on one.
+    locked: route && (prLabels.includes(labels.running) || prLabels.includes(labels.reviewing)),
     ...summarizeRuns(runs),
     // A check run on an older head is never the last one on this head.
     triggerRunId: isCheckedRun(trigger) ? trigger!.id : null,
@@ -239,6 +289,9 @@ function gatherState(repo: string, number: number, trigger: Run | null): PullSta
     openThreads: threads.filter((t) => !t.isResolved && isPullfrog(t.comments.nodes[0]?.author?.login)).length,
     autofixRuns,
     boundary: boundaryFiles(files, securityBoundary(readFileSync("agent.yaml", "utf8"))),
+    pushedByPullfrog: isPullfrog(commit.committer?.login),
+    approvalCheck: approvalChecks > 0,
+    reviewRequested: requestedHeads(comments).has(pull.head.sha),
   };
 }
 
@@ -250,7 +303,8 @@ function writeOutputs(outputs: Record<string, string | number | boolean>) {
 
 /**
  * `route` reads the triggering event; `state --pr N` re-reads one pull request once the per-PR queue reaches it;
- * `recheck --pr N` re-reads it after the security review; `payload --pr N` wraps $PROMPT so the run is scoped to it.
+ * `recheck --pr N` re-reads it after the security review or the review of a head Pullfrog pushed; `payload --pr N` wraps
+ * $PROMPT so the run is scoped to it.
  */
 function main(argv: string[]) {
   const prArg = () => Number(argv[argv.indexOf("--pr") + 1]);
@@ -268,15 +322,19 @@ function main(argv: string[]) {
     writeOutputs({ pr: "", security: false, fix: false, needsHuman: false, act: false, reason: "no pull request" });
     return;
   }
-  const state = gatherState(repo, number, trigger);
+  const state = gatherState(repo, number, trigger, route);
   const decision = decide(state);
   writeOutputs({
     pr: number,
     head: state.head,
     security: argv[0] !== "recheck" && decision.security,
-    act: decision.security || decision.fix || decision.needsHuman,
+    act: decision.security || decision.fix || decision.needsHuman || Boolean(decision.review || decision.requeue),
     fix: decision.fix,
     needsHuman: decision.needsHuman,
+    review: argv[0] !== "recheck" && Boolean(decision.review),
+    reviewComment: decision.review ? reviewRequestComment(state.head) : "",
+    // A lock label the act job finds before taking its own was left by a lost runner.
+    staleLock: argv[0] === "state" && (state.labels.includes(labels.running) || state.labels.includes(labels.reviewing)),
     boundary: state.boundary.join(" "),
     failed: state.failedWorkflows.join(", "),
     reason: decision.reason,

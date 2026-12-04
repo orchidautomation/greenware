@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type PullState, boundaryFiles, builtInBoundary, decide, dispatchPayload, maxAutofixRuns, pullNumberFromTitle, securityBoundary, summarizeRuns } from "../scripts/ci/pullfrog-autofix.ts";
+import { readFileSync } from "node:fs";
+import { type PullState, boundaryFiles, builtInBoundary, decide, dispatchPayload, labels, maxAutofixRuns, pullNumberFromTitle, requestedHeads, reviewRequestComment, securityBoundary, summarizeRuns } from "../scripts/ci/pullfrog-autofix.ts";
 
 const ready: PullState = {
   open: true, draft: false, author: "brandon", sameRepository: true, labels: [],
@@ -64,4 +65,74 @@ test("Pullfrog run titles name their PR, and prompts are scoped to it", () => {
   expect(pullNumberFromTitle("Fix CI on #649 [y]")).toBe(649);
   expect(pullNumberFromTitle("Pullfrog")).toBeNull();
   expect(JSON.parse(dispatchPayload(12, "do it"))).toEqual({ "~pullfrog": true, version: "0.1.0", prompt: "do it", event: { trigger: "unknown", is_pr: true, issue_number: 12 } });
+});
+
+// A head an autofix run pushed: CI passed, no thread open, and no verdict yet.
+const pushed = "b".repeat(40);
+const pullfrogHead: PullState = { ...ready, head: pushed, pushedByPullfrog: true, approvalCheck: false, reviewRequested: false };
+
+test("asks Pullfrog to review a head Pullfrog pushed once CI passed and no thread is open", () => {
+  expect(decide(pullfrogHead)).toEqual({ security: false, fix: false, needsHuman: false, review: true, reason: `Pullfrog pushed ${pushed}, which its console does not review` });
+});
+
+test("asks for no review when nothing new needs one", () => {
+  // A person's push (the console reviews it), a head with a verdict, and a pending security review, which posts one itself.
+  for (const state of [{ ...pullfrogHead, pushedByPullfrog: false }, { ...pullfrogHead, approvalCheck: true }, { ...pullfrogHead, boundary: ["AGENTS.md"] }]) {
+    expect(decide(state).review).toBeUndefined();
+  }
+  expect(decide({ ...pullfrogHead, ciStatus: "in_progress" as const }).review).toBeUndefined();
+  expect(decide({ ...pullfrogHead, openThreads: 1 })).toMatchObject({ fix: true });
+  expect(decide({ ...pullfrogHead, openThreads: 1 }).review).toBeUndefined();
+  for (const state of [{ ...pullfrogHead, sameRepository: false }, { ...pullfrogHead, draft: true }, { ...pullfrogHead, open: false }]) {
+    expect(decide(state).review).toBeUndefined();
+  }
+});
+
+test("asks for a review of each head once, and a person when it posted no verdict", () => {
+  const requested = { ...pullfrogHead, reviewRequested: true };
+  expect(decide(requested)).toEqual({ security: false, fix: false, needsHuman: true, reason: `Pullfrog was asked to review ${pushed} but posted no pullfrog-approval` });
+  expect(decide({ ...requested, labels: [labels.needsHuman] }).needsHuman).toBe(false);
+  expect(decide({ ...requested, approvalCheck: true }).needsHuman).toBe(false);
+});
+
+test("the route decision waits on an autofix run holding the pull request, and queues a re-read", () => {
+  for (const state of [{ ...pullfrogHead, locked: true }, { ...ready, ciStatus: "in_progress" as const, locked: true }]) {
+    expect(decide(state)).toMatchObject({ requeue: true, needsHuman: false });
+    expect(decide(state).review).toBeUndefined();
+  }
+  expect(decide({ ...pullfrogHead, reviewRequested: true, locked: true }).needsHuman).toBe(false);
+  // A lock never blocks a fix: the act job's queue orders them.
+  expect(decide({ ...ready, ciConclusion: "failure" as const, locked: true }).fix).toBe(true);
+  expect(decide(ready).requeue).toBeUndefined();
+});
+
+test("a request names one full head and only that head", () => {
+  const body = reviewRequestComment(pushed);
+  expect([...requestedHeads([body, "Website preview for 1588917", null])]).toEqual([pushed]);
+  expect(requestedHeads([body.split(pushed).join(pushed.slice(0, 7))]).size).toBe(0);
+  expect(requestedHeads([body]).has("a".repeat(40))).toBe(false);
+  expect(requestedHeads([`@pullfrog review the current head: ${pushed}`]).size).toBe(0);
+  expect(body).not.toContain("@pullfrog");
+  expect(body).not.toContain("\n");
+});
+
+test("reviews a head Pullfrog pushed without letting the review push, then decides again", () => {
+  const text = readFileSync(new URL("../.github/workflows/pullfrog-autofix.yml", import.meta.url), "utf8");
+  const act = Object.fromEntries(text.split(/\n(?= {6}- name: )/).slice(1).map((step) => [/- name: (.+)/.exec(step)![1]!, step]));
+  const names = Object.keys(act);
+  const lock = act["Mark the pull request as being reviewed"]!;
+  expect(lock).toContain("if: steps.route.outputs.review == 'true'");
+  expect(lock).toContain("--add-label autofix:reviewing");
+  expect(lock).toContain("BODY: ${{ steps.route.outputs.reviewComment }}");
+  const review = act["Review the head Pullfrog pushed"]!;
+  for (const line of ["if: steps.route.outputs.review == 'true'", "uses: pullfrog/pullfrog@v0", "push: disabled", 'GH_TOKEN: ""', "continue-on-error: true", "timeout-minutes: 20"]) {
+    expect(review).toContain(line);
+  }
+  expect(act["Decide again after the security review or the review"]).toContain("steps.reviewLock.outcome == 'success'");
+  expect(act["Mark the pull request as being fixed after the review"]).toContain("--add-label autofix:running");
+  const order = ["Mark the pull request as being reviewed", "Review the head Pullfrog pushed", "Decide again after the security review or the review", "Mark the pull request as being fixed after the review", "Fix CI and review threads", "Release the pull request"].map((name) => names.indexOf(name));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((left, right) => left - right));
+  expect(act["Release the pull request"]).toContain("--remove-label autofix:reviewing");
+  expect(act["Clear a leftover lock"]).toContain("if: steps.route.outputs.staleLock == 'true'");
 });
