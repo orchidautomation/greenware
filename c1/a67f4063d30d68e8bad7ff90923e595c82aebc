@@ -1,0 +1,21 @@
+test/ci-tested-tree.test.ts
+  s_1a2d01e520c36c::t_ffbeea602edfdf 1-244
+scripts/ci/tested-tree.ts
+  s_1a2d01e520c36c::t_a85a9e7e7d7fbc 1-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "c1a67f4063d30d68e8bad7ff90923e595c82aebc",
+  "prompts": {},
+  "sessions": {
+    "s_1a2d01e520c36c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3c004a6-4fa0-404e-b582-cc56b3194bfa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
