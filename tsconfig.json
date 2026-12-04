@@ -23,6 +23,8 @@
   },
   "include": [
     "src",
-    "test"
+    "test",
+    "scripts/ci",
+    "scripts/setup.ts"
   ]
 }

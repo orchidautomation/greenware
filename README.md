@@ -73,9 +73,12 @@ The docs are also here in the repo under [docs/](docs/), and the site serves `ll
 
 ```bash
 git clone https://github.com/orchidautomation/greenware greenware && cd greenware && bun install
-bun link             # puts `gw` on your PATH (~/.bun/bin)
-bun run check        # typecheck + tests
+bun link              # puts `gw` on your PATH (~/.bun/bin)
+bun run check         # typecheck + every test (10+ minutes)
+bun run check:changed # typecheck + only the tests your change reaches
 ```
+
+Agents working on this repository start at [AGENTS.md](AGENTS.md); CI and merges are in [.github/MAINTAINING.md](.github/MAINTAINING.md).
 
 The docs site is [Blume](https://useblume.dev) in [docs-site/](docs-site/), reading [docs/](docs/): `cd docs-site && bun install && bun run dev`.
 

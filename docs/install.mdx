@@ -135,7 +135,8 @@ To hack on Greenware itself:
 ```bash
 git clone https://github.com/orchidautomation/greenware greenware && cd greenware && bun install
 bun link                  # puts `gw` on your PATH (~/.bun/bin)
-bun run check             # typecheck + tests
+bun run check             # typecheck + every test (10+ minutes)
+bun run check:changed     # typecheck + only the tests your change reaches
 ```
 
 ## Check your setup: gw doctor

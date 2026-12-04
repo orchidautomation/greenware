@@ -16,7 +16,9 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "check:fast": "bun test",
-    "check": "bun run typecheck && bun test"
+    "check": "bun run typecheck && bun test",
+    "check:changed": "bun scripts/ci/check-changed.ts",
+    "setup": "bun scripts/setup.ts"
   },
   "dependencies": {
     "@opentui/core": "0.9.9",
