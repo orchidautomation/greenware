@@ -10,8 +10,10 @@ name: ci
 # `validate` is the one required check: it passes only when the typecheck and every selected test shard passed.
 #
 # Runner: same-repository work runs on the `VERIFY_RUNNER` repository variable, or `jog` when it is unset. Fork pull
-# requests always run on GitHub-hosted runners: the repository is public, so a stranger's code never runs on a paid
-# runner. Set VERIFY_RUNNER to `ubuntu-latest` to move everything back to GitHub-hosted runners.
+# requests route to GitHub-hosted runners. That is a default, not a guard: a fork's pull_request run uses the fork's
+# own copy of this file, so it can name any runner. What actually keeps outside code off Jog is a setting
+# (.github/MAINTAINING.md: fork-PR approval and Jog's runner group). Set VERIFY_RUNNER to `ubuntu-latest` to move
+# everything back to GitHub-hosted runners.
 
 on:
   pull_request:

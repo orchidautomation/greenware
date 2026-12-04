@@ -21,7 +21,7 @@ const VERIFY_SAME_REPO =
   "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}";
 const PULLFROG = "${{ vars.PULLFROG_RUNNER || 'jog' }}";
 
-test("every job runs on the runner variables, and fork PRs never reach a paid runner", () => {
+test("every job runs on the runner variables, and fork PRs are routed to GitHub-hosted runners", () => {
   for (const file of WORKFLOWS) {
     const wf = workflow(file);
     const isPullfrog = file.includes("pullfrog");

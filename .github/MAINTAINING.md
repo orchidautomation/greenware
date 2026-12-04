@@ -20,7 +20,7 @@ Locally, `bun run check:changed` runs the same selection (typecheck plus selecte
 
 - `VERIFY_RUNNER` (repository variable, default `jog`): `ci`, `docs` and `main-current`.
 - `PULLFROG_RUNNER` (default `jog`): `pullfrog` and `pullfrog-autofix`, so moving verification never moves Pullfrog.
-- Fork pull requests always run `ci` and `docs` on GitHub-hosted `ubuntu-latest`. The repository is public: a stranger's code never runs on a paid runner, and GitHub-hosted minutes are free for public repositories.
+- Fork pull requests route `ci` and `docs` to GitHub-hosted `ubuntu-latest` (free for public repositories). That is only a default: a fork's run uses the fork's own copy of the workflow, so it can ask for `jog`. The settings below (fork-PR approval, and Jog's runner group or throwaway machines) are what keep outside code off Jog.
 - Roll back: set `VERIFY_RUNNER` (or `PULLFROG_RUNNER`) to `ubuntu-latest`.
 
 `test/ci-workflows.test.ts` fails if a job's `runs-on` uses anything else.
@@ -48,6 +48,7 @@ These are GitHub and Pullfrog settings an agent must not change:
 - **Branch protection on `main`:** require `validate` and `main-current` (and `pullfrog-approval` once Pullfrog is installed); don't require branches to be up to date (`main-current` does that job); no force pushes.
 - **Repository settings:** auto-merge off; delete head branches on merge on.
 - **Pullfrog console** (install the Pullfrog app on this repository first): review ready PRs; drafts off; "Fix CI failures on non-Pullfrog PRs" off (`pullfrog-autofix.yml` does that, and both must never fix the same failure); standing instructions: "Read AGENTS.md first. Never push to main, merge, enable auto-merge or deploy. Before pushing, run `bun run check:changed`. Never run anything that needs a real Clay login."
-- **Jog:** confirm the Jog runner pool serves this public repository. If jobs queue forever, set `VERIFY_RUNNER` and `PULLFROG_RUNNER` to `ubuntu-latest`.
+- **Fork pull request workflows:** "Require approval for all outside collaborators" (Settings → Actions → General), so no outside code runs until a maintainer has read it.
+- **Jog:** confirm the Jog pool serves this public repository and gives every job a fresh, throwaway machine. If machines are reused, restrict the runner group so fork runs can't use it: a reused machine would let fork code wait for the write and OIDC tokens of later jobs (`pullfrog-autofix`, `main-current`). If jobs queue forever, set `VERIFY_RUNNER` and `PULLFROG_RUNNER` to `ubuntu-latest`.
 - **Entire:** create the private `orchidautomation/greenware-checkpoints`, then set `"enabled": true` in `.entire/settings.json` and run `entire enable --agent claude-code` (and `codex`) to install the hooks.
 - **Secrets:** none today. Pullfrog fetches its model credential over OIDC from its console; `pullfrog.yml` lists the provider key names it would read if set. No Clay credential is ever a repository secret.
