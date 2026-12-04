@@ -42,9 +42,10 @@ jobs:
   # whether there is anything to do. Only then does `act` queue.
   decide:
     # A Pullfrog run is named after its task ("Review #665 [x]"), not the
-    # workflow, so match it by its workflow file.
+    # workflow, so match it by its workflow file. A fork's run never starts it:
+    # this repository is public, and this job runs on PULLFROG_RUNNER.
     if: >-
-      github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.path == '.github/workflows/pullfrog.yml' && contains(github.event.workflow_run.display_title, '#'))
+      github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.path == '.github/workflows/pullfrog.yml' && contains(github.event.workflow_run.display_title, '#')))
     runs-on: ${{ vars.PULLFROG_RUNNER || 'jog' }}
     timeout-minutes: 5
     permissions:
