@@ -1,0 +1,24 @@
+test/select-tests.test.ts
+  s_807a9cd56aefd7::t_21108f8820b0c8 86
+  s_807a9cd56aefd7::t_bf10a038f7292d 18-20,50-52
+scripts/ci/select-tests.ts
+  s_807a9cd56aefd7::t_dfebaff6ebc309 110
+  s_807a9cd56aefd7::t_1716c8fbfab63e 63
+  s_807a9cd56aefd7::t_7c64982d224e38 71-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "7b79586d39d3f64a3541894d5fb0a0a5f8c5dfb0",
+  "prompts": {},
+  "sessions": {
+    "s_807a9cd56aefd7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34fb05ff-21be-481e-869c-24b102cf6b02",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
