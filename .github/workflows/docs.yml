@@ -8,8 +8,8 @@ on:
     paths: [docs/**, docs-site/**, .github/workflows/docs.yml]
 jobs:
   build:
-    # Same runner rule as ci.yml: VERIFY_RUNNER (default jog) for same-repository work, GitHub-hosted for forks.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
+    # Same runner rule as ci.yml: VERIFY_RUNNER, default jog.
+    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
     # Drafts allocate nothing; marking one ready runs it.
     if: github.event.pull_request.draft != true
     defaults:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version

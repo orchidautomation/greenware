@@ -30,3 +30,11 @@ test("the pin is the version CI installs", () => {
   expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
   expect(readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ci.yml"), "utf8")).toContain("bun-version-file: .bun-version");
 });
+
+test("Node, which only the docs site needs, is pinned where the docs build reads it", () => {
+  const root = join(import.meta.dir, "..");
+  const pin = readFileSync(join(root, ".node-version"), "utf8").trim();
+  const engine = JSON.parse(readFileSync(join(root, "docs-site", "package.json"), "utf8")).engines.node as string;
+  expect(engine.startsWith(`>=${pin}.`)).toBe(true);
+  expect(readFileSync(join(root, ".github", "workflows", "docs.yml"), "utf8")).toContain("node-version-file: .node-version");
+});
