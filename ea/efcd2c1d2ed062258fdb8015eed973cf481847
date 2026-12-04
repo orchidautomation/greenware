@@ -1,0 +1,23 @@
+fixtures/scripted/gw-clay.ts
+  s_1a2d01e520c36c::t_e43624fd91b16e 1-14
+src/cli/gw-clay.ts
+  s_1a2d01e520c36c::t_ce592846238ab6 1-32
+test/gw-clay.test.ts
+  s_1a2d01e520c36c::t_76802afd0e8c2c 1-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "eaefcd2c1d2ed062258fdb8015eed973cf481847",
+  "prompts": {},
+  "sessions": {
+    "s_1a2d01e520c36c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3c004a6-4fa0-404e-b582-cc56b3194bfa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
