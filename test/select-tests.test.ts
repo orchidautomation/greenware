@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { selectTests, trackedFiles } from "../scripts/ci/select-tests.ts";
+import { NAMED_AS, selectTests, trackedFiles, versionOnly } from "../scripts/ci/select-tests.ts";
 
 // A small repository, so expected selections come from reading the files, not from re-running the selector's logic.
 const REPO: Record<string, string> = {
@@ -84,4 +84,85 @@ test("on this repository, the CLI-spawning tests depend on src/cli/main.ts and d
   expect(main.tests).toContain("./test/cli-docs.test.ts");
   expect(main.tests).toContain("./test/walkthrough.test.ts");
   expect(selectTests({ changed: ["docs/reference/cli.mdx"], files, read }).tests).toContain("./test/cli-docs.test.ts");
+});
+
+// Version bumps, plugin skills and the stage agents' shim (ORCHID-394): each selected the whole suite.
+const PKG = (version: string, deps: Record<string, string> = { zod: "^4.1.0" }) => JSON.stringify({ name: "greenware", version, dependencies: deps }, null, 2);
+const MORE: Record<string, string> = {
+  ...REPO,
+  "package.json": PKG("0.16.0"),
+  "test/install.test.ts": `tar(["src", "package.json", "bun.lock"]);`,
+  "claude-plugin/skills/greenware/SKILL.md": "---\nname: greenware\n---",
+  "claude-plugin/hooks/update-notice.sh": "#!/bin/sh",
+  "claude-plugin/.claude-plugin/plugin.json": "{}",
+  ".claude-plugin/marketplace.json": "{}",
+  "test/skills.test.ts": `const SKILLS = join(import.meta.dir, "..", "claude-plugin", "skills");`,
+  "test/market.test.ts": `read(join(root, ".claude-plugin", "marketplace.json")); read(join(root, "claude-plugin", ".claude-plugin", "plugin.json"));`,
+  ".codex/config.toml": "",
+  "src/core/factory.ts": `const body = \`exec bun "\${join(PACKAGE_ROOT, "src", "cli", "main.ts")}"\`;\nexport const f = 1;`,
+  "src/core/engine.ts": `import { f } from "./factory.ts";\nexport const e = f;`,
+  "src/cli/help.ts": `export const help = "";`,
+  "src/cli/gw-clay.ts": `import { e } from "../core/engine.ts";\nexport const gwClay = e;`,
+  "src/runner/scripted.ts": `import { e } from "../core/engine.ts";\nexport const SCRIPTED_DIR = join(PACKAGE_ROOT, "fixtures", "scripted");`,
+  "fixtures/scripted/gw-clay.ts": `import { gwClay } from "../../src/cli/gw-clay.ts";`,
+  "fixtures/scripted/lookalikes/build/script.ts": `import { gwClayCall } from "../../gw-clay.ts";`,
+  "test/engine.test.ts": `import { e } from "../src/core/engine.ts";`,
+  "test/pipeline.test.ts": `import { ScriptedRunner } from "../src/runner/scripted.ts";`,
+  "test/help.test.ts": `import { help } from "../src/cli/help.ts";`,
+};
+MORE["src/cli/main.ts"] = `${REPO["src/cli/main.ts"]}\nimport { help } from "./help.ts";\nimport { gwClay } from "./gw-clay.ts";`;
+const selectMore = (changed: string[], previous?: Record<string, string>, now: Record<string, string> = MORE) =>
+  selectTests({ changed, files: Object.keys(now), read: (f) => now[f]!, previous: previous && ((f) => previous[f] ?? null) });
+
+test("a package.json change to its version alone runs only the tests that name the file; anything more runs everything", () => {
+  const before = { "package.json": PKG("0.15.0") };
+  expect(selectMore(["package.json"], before)).toEqual({ tests: ["./test/install.test.ts"], reason: "1 test file(s) reach the 1 changed file(s)" });
+  // A dependency, a reordered or unparseable file, or no way to see the old file: everything, as before.
+  expect(selectMore(["package.json"], { "package.json": PKG("0.15.0", { zod: "^4.0.0" }) }).tests).toBe("all");
+  // Moving the version key is still a version change; reordering anything else is not.
+  expect(selectMore(["package.json"], { "package.json": JSON.stringify({ version: "0.15.0", name: "greenware", dependencies: { zod: "^4.1.0" } }) }).tests).toEqual(["./test/install.test.ts"]);
+  expect(selectMore(["package.json"], { "package.json": JSON.stringify({ dependencies: { zod: "^4.1.0" }, name: "greenware", version: "0.15.0" }) }).tests).toBe("all");
+  expect(selectMore(["package.json"], { "package.json": "{" }).tests).toBe("all");
+  expect(selectMore(["package.json"], {}).tests).toBe("all");
+  expect(selectMore(["package.json"]).tests).toBe("all");
+  expect(selectMore(["package.json", "bun.lock"], before).tests).toBe("all");
+  expect(versionOnly(PKG("1"), PKG("2"))).toBe(true);
+  expect(versionOnly("[]", "[]")).toBe(false);
+  expect(versionOnly(null, PKG("2"))).toBe(false);
+});
+
+test("plugin skills and manifests and the Codex config run only the tests that read them; plugin hooks still run everything", () => {
+  expect(selectMore(["claude-plugin/skills/greenware/SKILL.md"]).tests).toEqual(["./test/skills.test.ts"]);
+  expect(selectMore([".claude-plugin/marketplace.json", "claude-plugin/.claude-plugin/plugin.json"]).tests).toEqual(["./test/market.test.ts"]);
+  expect(selectMore([".codex/config.toml"])).toEqual({ tests: [], reason: "no test reads the changed files" });
+  expect(selectMore(["claude-plugin/hooks/update-notice.sh"]).tests).toBe("all");
+});
+
+test("the gw shim factory.ts writes reaches only gw clay: other CLI changes no longer select everything that imports factory.ts", () => {
+  // help.ts reaches main.ts, which the CLI tests spawn, but not engine.test.ts or pipeline.test.ts.
+  expect(selectMore(["src/cli/help.ts"]).tests).toEqual(["./test/cli.test.ts", "./test/help.test.ts"]);
+  expect(selectMore(["src/cli/main.ts"]).tests).toEqual(["./test/cli.test.ts"]);
+  // gw clay itself is what stage agents run through the shim, and what the scripted fixtures run in-process.
+  // (through main.ts, through factory.ts's shim to engine.ts, and through the fixture scripts scripted.ts runs)
+  expect(selectMore(["src/cli/gw-clay.ts"]).tests).toEqual(["./test/cli.test.ts", "./test/engine.test.ts", "./test/pipeline.test.ts"]);
+  // A fixture script is code the scripted runner runs: scripted.ts names its folder, so its tests are selected.
+  expect(selectMore(["fixtures/scripted/gw-clay.ts"]).tests).toEqual(["./test/pipeline.test.ts"]);
+  expect(selectMore(["fixtures/scripted/lookalikes/build/script.ts"]).tests).toEqual(["./test/pipeline.test.ts"]);
+});
+
+test("on this repository, the shim mapping still names real files, and pipeline tests follow gw clay but not the rest of the CLI", () => {
+  const files = trackedFiles();
+  const read = (f: string) => readFileSync(join(import.meta.dir, "..", f), "utf8");
+  for (const [from, map] of Object.entries(NAMED_AS)) {
+    expect(files).toContain(from);
+    for (const [named, runs] of Object.entries(map)) {
+      expect(files).toContain(runs);
+      expect(read(from)).toContain(named.split("/").map((s) => `"${s}"`).join(", ")); // still written there as join(…, "src", "cli", "main.ts")
+    }
+  }
+  const help = selectTests({ changed: ["src/cli/help.ts"], files, read });
+  expect(help.tests).not.toContain("./test/pipeline.test.ts");
+  expect(help.tests).toContain("./test/help.test.ts");
+  expect(selectTests({ changed: ["src/cli/gw-clay.ts"], files, read }).tests).toContain("./test/pipeline.test.ts");
+  expect(selectTests({ changed: ["claude-plugin/skills/greenware/SKILL.md"], files, read }).tests).toContain("./test/skills.test.ts");
 });
