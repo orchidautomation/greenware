@@ -60,7 +60,7 @@ const QUOTED = /["'`]([^"'`\s]+)["'`]/g;
 
 /** Repo files a path written in `from` (relative to it, or repository-relative / a suffix of ≥2 segments) names. */
 function resolveWritten(from: string, written: string, fileSet: Set<string>, bySuffix: Map<string, string[]>): string[] {
-  if (written.startsWith(".")) {
+  if (/^\.\.?(?:\/|$)/.test(written)) {
     const base = posix.normalize(posix.join(posix.dirname(from), written));
     const swapped = base.replace(/\.js$/, ".ts");
     const hit = [...EXTENSIONS.map((e) => base + e), swapped].find((c) => fileSet.has(c));
@@ -68,7 +68,9 @@ function resolveWritten(from: string, written: string, fileSet: Set<string>, byS
     return [hit ?? base];
   }
   const clean = written.split("/").filter((s) => s && s !== "." && s !== "..").join("/");
-  if (!clean.includes("/")) return [];
+  // A bare name counts only in a test, and only for a file at the repository root (agent.yaml, AGENTS.md): product
+  // code that names "README.md" means a file it writes, not this repository's.
+  if (!clean.includes("/")) return isTest(from) && fileSet.has(clean) ? [clean] : [];
   if (fileSet.has(clean)) return [clean];
   return bySuffix.get(clean) ?? [];
 }
@@ -105,7 +107,7 @@ export function dependents(files: string[], read: (file: string) => string): Map
       const segments = [...call[1]!.matchAll(QUOTED)].map((m) => m[1]!);
       if (segments.length) written.add(segments.join("/"));
     }
-    for (const m of source.matchAll(QUOTED)) if (m[1]!.includes("/") && /\.[a-z]{1,5}$/.test(m[1]!)) written.add(m[1]!);
+    for (const m of source.matchAll(QUOTED)) if (/\.[a-z]{1,5}$/i.test(m[1]!)) written.add(m[1]!);
     for (const w of written) for (const target of resolveWritten(file, w, fileSet, bySuffix)) add(target, file);
   }
   return importers;
