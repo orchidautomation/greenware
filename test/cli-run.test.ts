@@ -27,6 +27,8 @@ function gwEnv(env: Record<string, string>, ...args: string[]) {
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 const gw = (...args: string[]) => gwEnv({}, ...args);
+/** `gw wait` gives up on a ready play nobody runs after IDLE_MS (10 s); these tests shorten it. */
+const IDLE = { GW_WAIT_IDLE_MS: "200" };
 
 /** A twin factory with client acme and a queued (ready, not run) play acme/<id>. */
 function queued(id = "p-01"): string {
@@ -326,7 +328,7 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
   expect(show.lastAttempt).toMatchObject({ stage: "decompose", outcome: "interrupted", errors: ["gw received SIGTERM"] });
   expect(show.run.state).toBe("idle");
   // A SIGTERM-interrupted run is "interrupted" for `gw wait` too: exit 3, like a run that was killed outright.
-  const waited = gw("wait", ref, "--timeout", "60", "--json");
+  const waited = gwEnv(IDLE, "wait", ref, "--timeout", "60", "--json");
   expect(waited.code).toBe(3);
   expect(json(waited.out)).toMatchObject({ command: "wait", idle: true, interrupted: true, to: { status: "ready" } });
   // `gw retry` resumes it, as the message says.
@@ -338,7 +340,7 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
 test("gw wait on a ready play nobody runs returns 0 with the run command, instead of hanging", () => {
   const ref = queued();
   const t0 = Date.now();
-  const w = gw("wait", ref, "--timeout", "60");
+  const w = gwEnv(IDLE, "wait", ref, "--timeout", "60");
   expect(w.code).toBe(0);
   expect(Date.now() - t0).toBeLessThan(20_000);
   expect(w.out).toContain(`next: ready to run; stages take minutes, so detach and wait → gw run ${ref} --detach`);
