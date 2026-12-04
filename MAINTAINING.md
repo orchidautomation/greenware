@@ -21,7 +21,7 @@ Locally, `bun run check:changed` runs the same selection (typecheck plus selecte
 - `VERIFY_RUNNER` (repository variable, default `jog`): `ci`, `docs` and `main-current`.
 - `PULLFROG_RUNNER` (default `jog`): `pullfrog` and `pullfrog-autofix`, so moving verification never moves Pullfrog.
 - Both are set to `ubuntu-latest` today: Jog never picked up this public repository's jobs. Set them to `jog` (or delete them) once Jog serves it.
-- Fork pull requests use the same variable. A fork's run uses the fork's own copy of the workflow, so no workflow line can keep outside code off a runner; the settings below (fork-PR approval, and Jog's runner group or throwaway machines) do.
+- Fork pull requests route `ci` and `docs` to GitHub-hosted `ubuntu-latest` (free for public repositories), and `pullfrog-autofix` never starts for them. The routing is only a default: a fork's run uses the fork's own copy of the workflow, so it can ask for `jog`. The settings below (fork-PR approval, and Jog's runner group or throwaway machines) are what keep outside code off Jog.
 
 `test/ci-workflows.test.ts` fails if a job's `runs-on` uses anything else.
 

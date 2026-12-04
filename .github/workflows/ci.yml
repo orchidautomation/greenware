@@ -9,9 +9,10 @@ name: ci
 #   workflow_dispatch - the full suite on demand.
 # `validate` is the one required check: it passes only when the typecheck and every selected test shard passed.
 #
-# Runner: every job runs on the `VERIFY_RUNNER` repository variable, or `jog` when it is unset. Fork pull requests use
-# the same variable; what keeps outside code off a shared runner is a setting, not this file (a fork's run uses the
-# fork's own copy of it): MAINTAINING.md, fork-PR approval and Jog's runner group. Set VERIFY_RUNNER to
+# Runner: same-repository work runs on the `VERIFY_RUNNER` repository variable, or `jog` when it is unset; a fork's
+# pull request defaults to GitHub-hosted `ubuntu-latest`, since this repository is public. That routing is a default,
+# not a guard: a fork's pull_request run uses the fork's own copy of this file, so it can name any runner. What keeps
+# outside code off Jog is a setting (MAINTAINING.md: fork-PR approval and Jog's runner group). Set VERIFY_RUNNER to
 # `ubuntu-latest` to move everything to GitHub-hosted runners.
 
 on:
@@ -41,7 +42,7 @@ jobs:
   # pull request ready triggers a fresh run. Re-adding `ci:affected` to a draft runs it again; a later push does not.
   scope:
     if: (github.event.action != 'labeled' && github.event.pull_request.draft != true) || (github.event.action == 'labeled' && github.event.label.name == 'ci:affected')
-    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       tests: ${{ steps.scope.outputs.tests }}
@@ -84,7 +85,7 @@ jobs:
 
   typecheck:
     needs: scope
-    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +100,7 @@ jobs:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: scope
     if: needs.scope.outputs.tests != ''
-    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -122,7 +123,7 @@ jobs:
   validate:
     needs: [scope, typecheck, test]
     if: always() && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'ci:affected')
-    runs-on: ${{ vars.VERIFY_RUNNER || 'jog' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require the typecheck and every selected test shard to pass

@@ -17,15 +17,27 @@ const workflow = (p: string): any => parse(read(p));
 const agent = parse(read("agent.yaml"));
 
 const VERIFY = "${{ vars.VERIFY_RUNNER || 'jog' }}";
+const VERIFY_SAME_REPO =
+  "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}";
 const PULLFROG = "${{ vars.PULLFROG_RUNNER || 'jog' }}";
+const SAME_REPO_PR = "github.event.pull_request.head.repo.full_name == github.repository";
+const SAME_REPO_RUN = "github.event.workflow_run.head_repository.full_name == github.repository";
 
-test("every job runs on a runner variable with a Jog default: Pullfrog's on PULLFROG_RUNNER, the rest on VERIFY_RUNNER", () => {
+// This repository is public: a fork's pull request must never default to Jog. (The routing is a default, not a guard;
+// MAINTAINING.md names the settings that are.)
+test("every job runs on its runner variable, and a fork's pull request defaults to GitHub-hosted runners or skips the job", () => {
   for (const file of WORKFLOWS) {
-    const expected = file.includes("pullfrog") ? PULLFROG : VERIFY;
-    for (const [name, job] of Object.entries<{ "runs-on": string }>(workflow(file).jobs)) {
-      expect(`${file} ${name}: ${job["runs-on"]}`).toBe(`${file} ${name}: ${expected}`);
+    const wf = workflow(file);
+    const forksPossible = "pull_request" in (wf.on ?? {});
+    for (const [name, job] of Object.entries<{ "runs-on": string; if?: string }>(wf.jobs)) {
+      const runsOn = job["runs-on"];
+      if (file.includes("pullfrog")) expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${PULLFROG}`);
+      else if (forksPossible && runsOn === VERIFY) expect(`${file} ${name}: ${job.if ?? ""}`).toContain(SAME_REPO_PR);
+      else expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${VERIFY_SAME_REPO}`);
     }
   }
+  // Autofix runs from the default branch after a check workflow, including one a fork's pull request started.
+  expect(workflow(".github/workflows/pullfrog-autofix.yml").jobs.decide.if).toStartWith(`${SAME_REPO_RUN} && (`);
 });
 
 test("every pull_request workflow is either one autofix watches or listed with the reason it isn't", () => {
