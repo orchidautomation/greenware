@@ -171,6 +171,8 @@ clayConfigHome: .clay
 | `GW_CLAY_BIN` | The Clay CLI binary (default `clay`) |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
+| `GW_WAIT_IDLE_MS` | How long `gw wait` watches a ready play that nothing runs before it reports it (default `10000`, in milliseconds). The test suite shortens it |
+| `GW_PLUGIN_PAUSE` | How long a Herdr popup keeps a Greenware launch error on screen before it closes (default `3`, in seconds). The test suite shortens it |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its config; folder trust reads and writes `.claude.json` there |
 
 `GW_PLAY`, `GW_STAGE` and `GW_STAGE_PROOF` are set by the engine for a running stage. Shell-set stage claims are refused; leave them unset at your terminal. A normal `gw clay` call runs as a person (`human`): reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields. Use `gw test-data` to manage and run test rows on your play's unpublished draft.

@@ -7,13 +7,16 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 main="$here/../src/cli/main.ts"
 
 # The startup hook (`herdr view`) runs every time Herdr starts: it must never fail or delay that start,
-# so with nothing to open it exits quietly. Popups close as soon as this exits, so their reason stays up a moment.
+# so with nothing to open it exits quietly. Popups close as soon as this exits, so their reason stays up a moment:
+# 3 s, or GW_PLUGIN_PAUSE seconds (tests set it so they don't wait).
 startup=no
 [ "${1:-}" = herdr ] && [ "${2:-}" = view ] && startup=yes
+pause=${GW_PLUGIN_PAUSE:-3}
+case "$pause" in '' | . | *[!0-9.]* | *.*.*) pause=3 ;; esac
 fail() {
   [ "$startup" = yes ] && exit 0
   echo "greenware: $1" >&2
-  sleep 3
+  sleep "$pause"
   exit 1
 }
 

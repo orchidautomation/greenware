@@ -182,6 +182,9 @@ wait
 
 const pidFile = (root: string, name: string) => Number(readFileSync(join(root, name), "utf8").trim());
 
+/** `gw stop --force`'s wait between SIGTERM and SIGKILL in these tests (KILL_GRACE_MS, 5 s, in the CLI). */
+const KILL_GRACE_TEST_MS = 200;
+
 test("aborting the run's signal kills the agent's whole process group and records the attempt as interrupted", async () => {
   t = tempFactory();
   const bin = hangingClaude(t.f.root);
@@ -228,7 +231,7 @@ test("gw stop --force ends a live run on this host: its gw process, its agent's 
   const leader = pidFile(t.f.root, "claude.pid");
   await until(() => loadPlay(t.f, ref).attempts[0]?.childPid === leader);
   expect(() => stopPlay(t.f, ref, { comment: "enough" })).toThrow(PlayBusyError);
-  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam" });
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam", killGraceMs: KILL_GRACE_TEST_MS });
   expect(play.status).toBe("stopped");
   expect(play.attempts[0]!.outcome).toBe("interrupted");
   expect(play.attempts[0]!.errors[0]).toContain("stopped by sam (--force)");
@@ -244,7 +247,7 @@ test("gw stop --force records the attempt as interrupted even when the driver se
   await until(() => existsSync(join(t.f.root, "claude.pid")));
   const leader = pidFile(t.f.root, "claude.pid");
   await until(() => loadPlay(t.f, ref).attempts[0]?.childPid === leader);
-  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam" });
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam", killGraceMs: KILL_GRACE_TEST_MS });
   await proc.exited;
   expect(loadPlay(t.f, ref)).toMatchObject({ status: "stopped" });
   expect(play.status).toBe("stopped");
