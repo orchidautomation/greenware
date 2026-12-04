@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addClient, clientDir, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
 import { allowedMcpConfig, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
@@ -143,7 +143,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.2
   process.env.GW_CLAUDE_BIN = bin;
   const r = await onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" });
   expect(r.costUsd).toBe(1.25);
-  expect(readFileSync(join(t.f.root, "claude-cwd.txt"), "utf8").trim()).toBe(r.workDir);
+  // `pwd` prints the real path (macOS's temp dir /var/… is really /private/var/…), so compare real paths.
+  expect(readFileSync(join(t.f.root, "claude-cwd.txt"), "utf8").trim()).toBe(realpathSync(r.workDir));
   const prompt = readFileSync(join(t.f.root, "claude-stdin.txt"), "utf8");
   expect(prompt).toContain("Domain: **acme.example**");
   expect(prompt).toContain(join(r.workDir, "facts"));
