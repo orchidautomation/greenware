@@ -1,11 +1,12 @@
 // Scripted Build for a workspace without Audiences: a CSV trigger, the factory's suppression list as a
 // generated code node, and a [GREENWARE] result node the run export reads. Drives the twin through `gw clay`.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { gwClayCall } from "../../gw-clay.ts";
 
 function gw(...args: string[]) {
-  const r = Bun.spawnSync(["gw", "clay", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr.toString()}`);
-  return JSON.parse(r.stdout.toString() || "{}");
+  const r = gwClayCall(args);
+  if (r.exitCode !== 0) throw new Error(`gw clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr}`);
+  return JSON.parse(r.stdout || "{}");
 }
 mkdirSync("build", { recursive: true });
 const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);

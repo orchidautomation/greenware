@@ -32,7 +32,8 @@ function claudeConfig(config: unknown | null): string {
 }
 
 function folder(): string {
-  const d = mkdtempSync(join(tmpdir(), "gw-trust-"));
+  // Real path: Claude Code keys trust by it, and macOS's temp dir /var/… is really /private/var/….
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "gw-trust-")));
   made.push(d);
   mkdirSync(join(d, "plays", "acme", "p1"), { recursive: true });
   return d;
