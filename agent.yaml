@@ -3,17 +3,45 @@ schema: orchid.agent/v2
 # public, so Linear issues are not mirrored to GitHub issues.
 linear:
   team: ORCHID
-  project: Greenware
   githubIssues:
     repository: orchidautomation/greenware
     mode: disabled
 # Commands are argv arrays, executed from the repository root, not shell strings.
+# fast and verify are affected-only: the typecheck plus the tests whose imports reach
+# what this branch changed (scripts/ci/select-tests.ts, the same selector CI uses).
+# `bun run check` runs the whole suite (10+ minutes); CI runs it nightly.
+# Nothing here needs a Clay login: tests run against the twin.
 quality:
-  setup: [bun, install]
-  fast: [bun, test]
-  verify: [bun, run, check]
+  setup: [bun, scripts/setup.ts]
+  fast: [bun, run, 'check:changed']
+  verify: [bun, run, 'check:changed']
+verify: .agents/skills/greenware-verify
 risk:
   critical:
-    - src/clay/**        # every Clay call (spend, writes, publish) passes through here
-    - src/core/gates.ts  # human approval gates
-sharedFiles: [AGENTS.md, agent.yaml, src/core/schemas.ts, package.json]
+    - src/clay/**                 # every Clay call (spend, writes, publish) passes through here
+    - src/core/gates.ts           # human approval gates
+    - src/core/integrity.ts       # signatures on engine-owned play records
+    - src/runner/headless.ts      # what a stage agent may run
+    - src/runner/claude-trust.ts  # writes Claude Code's folder trust
+    - claude-plugin/hooks/**      # runs on every user's machine
+    - herdr-plugin/**             # runs in every user's Herdr
+    - scripts/release.sh
+    - scripts/install.sh
+    - scripts/ci/**               # merge gate inputs: test selection, main-current, autofix
+    - .github/**
+    - agent.yaml
+    - AGENTS.md
+    - .agents/**
+    - .claude/**
+    - .entire/**
+# Agents may merge their own Routine PRs once orchid-pr's merge gate passes on the exact
+# head. Anything in risk.critical, releases and publishing stay Brandon's.
+merge:
+  agents: true
+  sizes: [Routine]
+  requiredChecks: [validate, main-current, pullfrog-approval]
+  method: merge
+# Public repository: session checkpoints go to a separate private repository, never here.
+entire:
+  checkpoints: orchidautomation/greenware-checkpoints
+sharedFiles: [AGENTS.md, agent.yaml, src/core/schemas.ts, src/cli/main.ts, docs/reference/cli.mdx, package.json, bun.lock]

@@ -1,0 +1,8 @@
+{
+  "claudeMdExcludes": [
+    "**/fixtures/**/CLAUDE.md",
+    "**/examples/**/CLAUDE.md",
+    "**/clients/*/CLAUDE.md",
+    "**/plays/**/CLAUDE.md"
+  ]
+}

@@ -4,10 +4,14 @@ on:
     branches: [main]
     paths: [docs/**, docs-site/**, .github/workflows/docs.yml]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: [docs/**, docs-site/**, .github/workflows/docs.yml]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Same runner rule as ci.yml: VERIFY_RUNNER (default jog) for same-repository work, GitHub-hosted for forks.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
+    # Drafts allocate nothing; marking one ready runs it.
+    if: github.event.pull_request.draft != true
     defaults:
       run:
         working-directory: docs-site
@@ -18,7 +22,7 @@ jobs:
           node-version: 22
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       # Broken links, bad frontmatter and MDX that doesn't parse fail here, before Vercel builds it.
       - run: bun run validate
