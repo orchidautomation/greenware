@@ -1,0 +1,23 @@
+.github/MAINTAINING.md
+  s_807a9cd56aefd7::t_870d1746ced0a2 23,51-52
+.github/workflows/ci.yml
+  s_807a9cd56aefd7::t_870d1746ced0a2 13-16
+test/ci-workflows.test.ts
+  s_807a9cd56aefd7::t_870d1746ced0a2 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "653e54031332e9af51407863e9ea7e9eba923572",
+  "prompts": {},
+  "sessions": {
+    "s_807a9cd56aefd7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "34fb05ff-21be-481e-869c-24b102cf6b02",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
