@@ -151,6 +151,8 @@ export interface Decision {
   security: boolean;
   fix: boolean;
   needsHuman: boolean;
+  /** An autofix run holds the pull request: queue a run that re-reads it once that one releases it. */
+  requeue?: boolean;
   reason: string;
 }
 
@@ -171,6 +173,11 @@ export function decide(state: PullState): Decision {
   const ciFailed = state.ciStatus === "completed" && state.ciConclusion === "failure";
   const work = ciFailed || state.openThreads > 0;
   if (!work || busy) {
+    // While an autofix run holds the pull request, its review of a head it pushed may still post threads after CI on
+    // that head has passed, and nothing would trigger this workflow again. Queue a run that re-reads it afterwards.
+    if (state.labels.includes(labels.running)) {
+      return { security, fix: false, needsHuman: false, requeue: true, reason: "an autofix run is working on it; decide again when it finishes" };
+    }
     return { security, fix: false, needsHuman: false, reason: busy ? "CI or a Pullfrog run is still running" : "CI passed and no Pullfrog thread is open" };
   }
   if (state.autofixRuns >= maxAutofixRuns) {
@@ -181,6 +188,50 @@ export function decide(state: PullState): Decision {
     state.openThreads > 0 && `${state.openThreads} open Pullfrog threads`,
   ];
   return { security, fix: true, needsHuman: false, reason: parts.filter(Boolean).join(", ") };
+}
+
+/**
+ * Pullfrog's console does not review commits Pullfrog pushed itself (felspar #870 and #883), so a head the fix run
+ * pushed would never get `pullfrog-approval`. After a fix run the workflow asks Pullfrog to review that head, once. A PR
+ * comment carrying this marker records the request, so a head never gets a second one. It is not an `@pullfrog`
+ * mention: Pullfrog ignores mentions from the workflow's bot account, so the workflow runs the review itself.
+ */
+const reviewRequestPattern = /<!-- pullfrog-autofix:review-request ([0-9a-f]{40}) -->/g;
+
+export function reviewRequestComment(head: string): string {
+  return `Autofix pushed \`${head.slice(0, 7)}\`. Pullfrog's console does not review its own pushes, so this run asks Pullfrog to review it for \`pullfrog-approval\`. <!-- pullfrog-autofix:review-request ${head} -->`;
+}
+
+/** The heads already requested, from the pull request's comment bodies (the workflow bot's only). */
+export function requestedHeads(bodies: (string | null | undefined)[]): Set<string> {
+  return new Set(bodies.flatMap((body) => [...(body ?? "").matchAll(reviewRequestPattern)].map((match) => match[1]!)));
+}
+
+export interface ReviewState {
+  open: boolean;
+  sameRepository: boolean;
+  /** The head the fix run started from. */
+  before: string;
+  head: string;
+  /** The head commit's author and committer logins. */
+  pushers: string[];
+  /** A review of head was already requested. */
+  requested: boolean;
+  /** Head already has a Pullfrog review or `pullfrog-approval` check. */
+  reviewed: boolean;
+}
+
+const noReview = (reason: string) => ({ review: false, reason });
+
+export function decideReview(state: ReviewState): { review: boolean; reason: string } {
+  if (!state.open) return noReview("pull request is closed");
+  if (!state.sameRepository) return noReview("fork pull requests get no autofix");
+  if (!state.head || state.head === state.before) return noReview("nothing was pushed");
+  // Someone else pushed after the fix run: the console reviews a person's push.
+  if (!state.pushers.some(isPullfrog)) return noReview("the head was not pushed by Pullfrog; the console reviews it");
+  if (state.requested) return noReview(`a review of ${state.head} was already requested`);
+  if (state.reviewed) return noReview(`Pullfrog already reviewed ${state.head}`);
+  return { review: true, reason: `autofix pushed ${state.head}, which Pullfrog's console does not review` };
 }
 
 /**
@@ -242,6 +293,25 @@ function gatherState(repo: string, number: number, trigger: Run | null): PullSta
   };
 }
 
+function gatherReviewState(repo: string, number: number, before: string): ReviewState {
+  const pull = ghJson(["api", `repos/${repo}/pulls/${number}`]);
+  const head: string = pull.head.sha;
+  const commit = ghJson(["api", `repos/${repo}/commits/${head}`]);
+  const comments: string[] = lines(`repos/${repo}/issues/${number}/comments?per_page=100`, '.[] | select(.user.login == "github-actions[bot]") | .body | @json').map((line) => JSON.parse(line));
+  const reviews: { login: string; commit: string }[] = lines(`repos/${repo}/pulls/${number}/reviews?per_page=100`, ".[] | {login: .user.login, commit: .commit_id} | @json").map((line) => JSON.parse(line));
+  // Only the Pullfrog app's check counts: any workflow token can post a check with that name.
+  const approvalChecks = lines(`repos/${repo}/commits/${head}/check-runs?check_name=pullfrog-approval&per_page=100`, '.check_runs[] | select(.app.slug == "pullfrog") | .id').length;
+  return {
+    open: pull.state === "open",
+    sameRepository: pull.head.repo?.full_name === repo,
+    before,
+    head,
+    pushers: [commit.author?.login, commit.committer?.login].filter(Boolean),
+    requested: requestedHeads(comments).has(head),
+    reviewed: approvalChecks > 0 || reviews.some((review) => isPullfrog(review.login) && review.commit === head),
+  };
+}
+
 function writeOutputs(outputs: Record<string, string | number | boolean>) {
   const text = Object.entries(outputs).map(([k, v]) => `${k}=${v}`).join("\n");
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${text}\n`);
@@ -250,7 +320,8 @@ function writeOutputs(outputs: Record<string, string | number | boolean>) {
 
 /**
  * `route` reads the triggering event; `state --pr N` re-reads one pull request once the per-PR queue reaches it;
- * `recheck --pr N` re-reads it after the security review; `payload --pr N` wraps $PROMPT so the run is scoped to it.
+ * `recheck --pr N` re-reads it after the security review; `after-fix --pr N --before SHA` decides whether Pullfrog should
+ * review the head the fix run pushed; `payload --pr N` wraps $PROMPT so the run is scoped to it.
  */
 function main(argv: string[]) {
   const prArg = () => Number(argv[argv.indexOf("--pr") + 1]);
@@ -258,6 +329,15 @@ function main(argv: string[]) {
     const pr = prArg();
     if (!pr || !process.env.PROMPT) throw new Error("payload needs --pr N and a PROMPT environment variable");
     writeOutputs({ payload: dispatchPayload(pr, process.env.PROMPT) });
+    return;
+  }
+  if (argv[0] === "after-fix") {
+    const pr = prArg();
+    const before = argv[argv.indexOf("--before") + 1] ?? "";
+    if (!pr || !/^[0-9a-f]{40}$/.test(before)) throw new Error("after-fix needs --pr N and --before <full head SHA>");
+    const state = gatherReviewState(process.env.GITHUB_REPOSITORY!, pr, before);
+    const decision = decideReview(state);
+    writeOutputs({ pr, head: state.head, review: decision.review, comment: decision.review ? reviewRequestComment(state.head) : "", reason: decision.reason });
     return;
   }
   const repo = process.env.GITHUB_REPOSITORY!;
@@ -274,9 +354,10 @@ function main(argv: string[]) {
     pr: number,
     head: state.head,
     security: argv[0] !== "recheck" && decision.security,
-    act: decision.security || decision.fix || decision.needsHuman,
+    act: decision.security || decision.fix || decision.needsHuman || Boolean(decision.requeue),
     fix: decision.fix,
     needsHuman: decision.needsHuman,
+    requeue: Boolean(decision.requeue),
     boundary: state.boundary.join(" "),
     failed: state.failedWorkflows.join(", "),
     reason: decision.reason,
