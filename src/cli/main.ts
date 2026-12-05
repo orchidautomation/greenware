@@ -128,6 +128,7 @@ Decide
   gw approve <client>/<play> --gate A|B [--comment "..."]
         [--allow-table source:t_ID | destination:t_ID]
         [--waive-field-budget <token>] [--waive-gold "<reason>" |
+        --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--no-run | --detach] [--json]
@@ -1216,6 +1217,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
       const gate = gateArg(p.str("gate"));
+      if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
+        throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
+      }
       try {
         decideGate(f, ref, {
           gate,
@@ -1225,7 +1229,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           approveReplan: cmd === "reject" && p.bool("approve"),
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
-          waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
+          waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
           acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,

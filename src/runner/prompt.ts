@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
@@ -7,6 +7,7 @@ import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
+import { currentRulings } from "../core/rulings.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
@@ -73,6 +74,24 @@ export function renderStagePrompt(
     if (unsaved.length) {
       prompt += `\n\n## Suppression lists the standards name that aren't saved yet\n\nThis client's standards require ${unsaved.map((n) => `\`suppression/${n}\``).join(", ")}, and its Clay plan has no Audiences, so Plan can only apply lists saved with \`gw client suppression ${play.client} <name> --csv <file>\`. None of these is saved. Ask one P0 human question that names them and asks the person to save each now (the command is above) or say which to leave out, so Plan doesn't stop on them later. Don't assume them.\n`;
     }
+  }
+  const rulings = currentRulings(f, play);
+  const inForce = [...rulings.accepted, ...rulings.sent].filter((r) => r.text.trim());
+  const feedbackDir = join(playDir(f, play), "feedback");
+  const feedback = existsSync(feedbackDir) ? readdirSync(feedbackDir).filter((name) => name.endsWith(".md")).sort().slice(-5) : [];
+  const rulingLines = [
+    ...inForce.map((r) => `- ${r.stage} ${r.finding ?? "stop"}: ${r.text.trim()}`),
+    ...feedback.flatMap((name) => {
+      const text = readFileSync(join(feedbackDir, name), "utf8")
+        .split("\n")
+        .filter((line) => line.trim() && !line.trim().startsWith("#") && !line.trim().startsWith("```"))
+        .join(" ")
+        .trim();
+      return text ? [`- ${name}: ${text.slice(0, 400)}`] : [];
+    }),
+  ];
+  if (rulingLines.length) {
+    prompt += `\n\n## Rulings in force\n\nThis person's rulings hold for this stage. Do not contradict one; if this stage cannot follow one, stop and say why instead of deciding for them.\n\n${rulingLines.join("\n")}\n`;
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;

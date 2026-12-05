@@ -226,6 +226,24 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
 }, 30_000);
 
+test("a replan reuses the last Gate A gold waiver instead of restating it", async () => {
+  const ref = await gateA(false);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
+  const blockedRunner: Runner = {
+    name: "blocked-build",
+    runStage: async (ctx) => {
+      writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "environment", blockedReason: "Clay CLI is unavailable", personAction: "run gw doctor --fix" }));
+      return { ok: true };
+    },
+  };
+  expect((await advance(t.f, ref, { runner: blockedRunner, maxSteps: 1 })).status).toBe("blocked");
+  reopenGate(t.f, ref, { gate: "A", comment: "Check the destination again" });
+  await advance(t.f, ref, { runner: scripted });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  expect(loadApproval(t.f, ref, "A")!.waiveGold).toBe("Pilot has no holdout labels");
+}, 30_000);
+
 test("a human-approved workflow trigger run is recorded and Verify accepts the cited receipt in the twin", async () => {
   const ref = await gateA();
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
