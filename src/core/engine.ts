@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
@@ -16,7 +16,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
+import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -128,6 +128,51 @@ function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[]
     const path = join(dir, name);
     return existsSync(path) && statSync(path).mtimeMs === STAMP.getTime() && sha256([readFileSync(path, "utf8")]) === hash;
   }).map(([name]) => name);
+}
+
+/** A stage may leave a stamped output as-is only with a non-empty, file-specific reason. */
+function unchangedReasons(dir: string): Set<string> {
+  const path = join(dir, "unchanged.md");
+  if (!existsSync(path)) return new Set();
+  const reasons = new Set<string>();
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const match = /^\s*-\s+([^:]+):\s*(.*?)\s*$/.exec(line);
+    if (match?.[2]) reasons.add(match[1]!.trim());
+  }
+  return reasons;
+}
+
+/** Feedback-driven rewrites apply only to outputs the person's current gate feedback names. */
+function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Set<string> {
+  const feedback = play.gateFeedback;
+  if (!feedback) return new Set(outputs);
+  const dir = join(playDir(f, play), "feedback");
+  if (!existsSync(dir)) return new Set();
+  const since = Date.parse(feedback.at);
+  let text = "";
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith("gate-") || !name.endsWith(".md")) continue;
+    const path = join(dir, name);
+    const writtenAt = /-(\d{13})\.md$/.exec(name)?.[1];
+    if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
+    text += `\n${readFileSync(path, "utf8")}`;
+  }
+  return new Set(outputs.filter((name) => text.includes(name)));
+}
+
+/** Only a blocked.json written during this attempt is a stage stop report. */
+function currentBlockedReport(dir: string, startedAt: string): { report?: ReturnType<typeof BlockedReport.parse>; error?: string } {
+  const path = join(dir, "blocked.json");
+  if (!existsSync(path) || statSync(path).mtimeMs < Date.parse(startedAt)) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return { error: `blocked.json is invalid JSON: ${(e as Error).message}` };
+  }
+  const parsed = BlockedReport.safeParse(raw);
+  if (!parsed.success) return { error: `blocked.json is invalid: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "blocked.json"}: ${issue.message}`).join("; ")}` };
+  return { report: parsed.data };
 }
 
 function parsedQuestions(text: string | null): QuestionsFile | null {
@@ -937,9 +982,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const blockedStop = blockedBuildStop(f, play, recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso());
   if (blockedStop && "message" in blockedStop) return stopBlockedBuild(f, ref, run, key, blockedStop, result.sessionId);
 
+  const blockedReport = currentBlockedReport(ctx.dir, attemptStartedAt);
+  if (blockedReport.report) {
+    const report = blockedReport.report;
+    const action = report.personAction ?? `gw retry ${refString(play)} to run ${def.title} again`;
+    const message = `${def.title} blocked (${report.kind}): ${report.blockedReason}${report.prereq ? ` · prerequisite: ${report.prereq}` : ""} · do this: ${action}`;
+    const stopped = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
+    return setStatus(f, stopped, "blocked", message);
+  }
+
   let errors: string[];
   try {
-    errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
+    errors = blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`);
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);

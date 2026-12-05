@@ -60,6 +60,7 @@ You are one stage of Greenware, a factory for verified Clay workflows, saved aud
 | auth errors (exit 3) | Clay isn't signed in | Stop and record it as a risk |
 
 - Other Clay exit codes: 4 rate limit (wait and retry once), 5 network, 6 not found. Never retry a refused command unchanged.
+- If this stage cannot proceed because of an environment, permission, or person-owned prerequisite, write `blocked.json` with `blocked: true`, `kind`, `blockedReason`, and the action a person must take in `personAction`; Build's documented `build.json` to-do stop is the exception. The engine will stop and wait for `gw retry`.
 - Keep any `--wait` at 90 seconds or less. If a run is still going, record its id and status and poll it again later in the stage rather than waiting longer.
 - If Clay is unreachable, continue from client context and knowledge, and say clearly which facts are unverified.
 

@@ -64,6 +64,16 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
+/** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
+export const BlockedReport = z.object({
+  blocked: z.literal(true),
+  kind: z.enum(["environment", "permission", "person_todo"]),
+  blockedReason: z.string().trim().min(1, "blockedReason must say why the stage stopped"),
+  personAction: z.string().trim().min(1).optional(),
+  prereq: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "prereq must be a prereqs.json external key, e.g. signal.news").optional(),
+});
+export type BlockedReport = z.infer<typeof BlockedReport>;
+
 /**
  * A person's ruling on a finding Verify or Audit stopped on (`gw accept`). It is keyed by the snapshot it was
  * made on, so Gate B shows it only for the draft it was about.

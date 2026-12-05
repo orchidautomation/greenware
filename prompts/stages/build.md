@@ -35,6 +35,8 @@ For an Audiences ledger, map the shared fields in `05-field-lessons.md` P1 and t
 ```
 `prereq` is the to-do's exact `key` in `prereqs.json` `external`. Leave it out only when the missing thing isn't listed there, and then say in `personAction` what the person must do. The engine stops the play as blocked and shows the person your reason. It doesn't run you again until they've done it and run `gw retry`, so a blocked `build.json` is never a failure to fix. Never edit `setup.json` (the engine signs it, and an edited one is ignored and voids Gate A), and never tell the person to edit it or record anything in it by hand. In `build.md`, tell them to do the to-do in Clay, record it with `gw todo done <client>/<play> <key> --value "<the id or name>"` (the value Build needs, if it has one), then re-run with `gw retry <client>/<play>`. You can't run `gw todo done` yourself: it is the person's word. A blocked `build.json` is never a built workflow: never put a `workflowId`, `triggerIds` or `nodes` in it.
 
+For an environment or permission blocker rather than a Build to-do, use the shared `blocked.json` report described above; do not turn it into a `build.json` validation failure.
+
 **`golive.md` is never yours to apply.** Build every value it names with its tested (`from`) value, under the node names it uses: Publish applies the go-live (`to`) values after Gate B. The engine fails Build when an edit's node or trigger is missing, or already holds the go-live value. On a fix loop, never switch a value to production to test it.
 
 After you stop, the engine validates the graph itself and records the exact snapshot for review.
