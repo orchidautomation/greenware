@@ -5,7 +5,7 @@ import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { FactoryError } from "../src/core/factory.ts";
 import { correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, loadReading, type PlayRef, playDir, readingLines } from "../src/core/play.ts";
+import { createPlay, loadPlay, loadReading, type PlayRef, playDir, readingLines, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, loadQuestions } from "../src/core/questions.ts";
 import type { StageId } from "../src/core/schemas.ts";
 import { verifyRows } from "../src/core/verify-evidence.ts";
@@ -107,7 +107,7 @@ test("a stage that rewrote nothing fails instead of passing on its old files (GR
 
 test("a retried stage must rewrite only the outputs it was told it left alone", async () => {
   const ref = await atGateA();
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Change the spec" });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Change spec.md and contract.json" });
   const touch = (file: string): Runner => ({ name: "touch-" + file, runStage: async (ctx) => (writeFileSync(join(ctx.dir, file), readFileSync(join(ctx.dir, file), "utf8")), { ok: true }) });
   let p = await advance(t.f, ref, { runner: touch("spec.md"), maxSteps: 1 });
   expect(p).toMatchObject({ stage: "spec", status: "ready" });
@@ -115,6 +115,51 @@ test("a retried stage must rewrite only the outputs it was told it left alone", 
   p = await advance(t.f, ref, { runner: touch("contract.json"), maxSteps: 1 });
   expect(p.attempts.filter((a) => a.stage === "spec").at(-1)?.errors).toEqual([]);
   expect(p.stage).toBe("plan");
+}, 30_000);
+
+test("a gate rejection stamps only outputs named by its feedback", async () => {
+  const ref = await atGateA();
+  const goLive = '# Go-live\n\n- trigger audience_scheduled scheduleConfig: null → {"recurrenceType":"simple","value":{"periodUnit":"daily","startDate":"2026-12-05T09:00:00Z","timezone":"America/New_York","endDate":"2027-01-31"}}\n';
+  writeFileSync(join(playDir(t.f, ref), "golive.md"), goLive);
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "plan", comment: "Rewrite golive.md to correct the Salesforce destination" });
+  const rewriteOnlyGoLive: Runner = {
+    name: "rewrite-only-golive",
+    runStage: async (ctx) => {
+      const file = join(ctx.dir, "golive.md");
+      writeFileSync(file, readFileSync(file, "utf8"));
+      return { ok: true };
+    },
+  };
+  const play = await advance(t.f, ref, { runner: rewriteOnlyGoLive, maxSteps: 1 });
+  expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(play.attempts.filter((a) => a.stage === "plan").at(-1)?.errors).toEqual([]);
+}, 30_000);
+
+test("unchanged.md with a reason permits an unchanged stamped output", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Change the spec" });
+  const withReason: Runner = {
+    name: "spec-with-unchanged-reason",
+    runStage: async (ctx) => {
+      const spec = join(ctx.dir, "spec.md");
+      writeFileSync(spec, readFileSync(spec, "utf8"));
+      writeFileSync(join(ctx.dir, "unchanged.md"), "- contract.json: The approved assertions still match the requested behavior.\n");
+      return { ok: true };
+    },
+  };
+  const play = await advance(t.f, ref, { runner: withReason, maxSteps: 1 });
+  expect(play).toMatchObject({ stage: "plan", status: "ready" });
+  expect(play.attempts.filter((a) => a.stage === "spec").at(-1)?.errors).toEqual([]);
+}, 30_000);
+
+test("gate decision comments reject angle-bracket placeholders", async () => {
+  const ref = await atGateA();
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "  <the user's ruling>  " })).toThrow(/--comment must be real text/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "<rulings>" })).toThrow(/--comment must be real text/);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
+  await advance(t.f, ref, { runner: scripted });
+  setStatus(t.f, loadPlay(t.f, ref), "manual", "test stop");
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: " <the user's ruling> " })).toThrow(/--comment must be real text/);
 }, 30_000);
 
 test("a native deliverable's Gate A rejection goes to Decompose or Spec, never Research", async () => {

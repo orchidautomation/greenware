@@ -124,7 +124,9 @@ function stampOutputs(dir: string, names: string[]): Map<string, string> {
 
 /** The stamped outputs the attempt did not write. A missing file is left to the validators. */
 function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[] {
+  const explained = unchangedReasons(dir);
   return [...stamped].filter(([name, hash]) => {
+    if (explained.has(name)) return false;
     const path = join(dir, name);
     return existsSync(path) && statSync(path).mtimeMs === STAMP.getTime() && sha256([readFileSync(path, "utf8")]) === hash;
   }).map(([name]) => name);
@@ -887,7 +889,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name }, play.stage);
 
   // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
-  const mustRewrite = def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
+  const feedbackNames = play.gateFeedback ? [...feedbackOutputNames(f, play, def.outputs)] : [];
+  const mustRewrite = play.gateFeedback
+    ? previousErrors.length ? feedbackNames.filter((name) => previousErrors.some((e) => e.startsWith(`${name} was not rewritten`))) : feedbackNames
+    : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
