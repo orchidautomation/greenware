@@ -8,6 +8,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
+import { runPersonAction } from "../src/core/actions.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -58,6 +59,35 @@ test("trigger-only commands resolve the actual Clay trigger and cannot touch ano
   expect(clayx(["workflows", "triggers", "delete", trg], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "nodes", "delete", wf, "nd_1"], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "snapshots", "restore", wf, "wfs_1"], o).stderr).toContain("person_confirmation_required");
+});
+
+test("Verify refuses synthetic test rows while Build can still add them", () => {
+  const { o, play, wf } = setup();
+  clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], o);
+  const verify = clayx(["workflows", "test-data", "add", wf, "--count", "2"], { ...o, stage: "verify" });
+  expect(verify.stderr).toContain("synthetic_test_rows_denied");
+  expect(verify.stderr).toContain("--rows");
+  expect(JSON.parse(verify.stderr).error.details).toMatchObject({ retryable: false });
+  const build = clayx(["workflows", "test-data", "add", wf, "--count", "2"], o);
+  expect(build.exitCode).toBe(0);
+  expect((build.json as { data: unknown[] }).data).toHaveLength(2);
+});
+
+test("a person-confirmed workflow node deletion goes through gw action; gw clay denials point there", () => {
+  const { o, play, wf } = setup();
+  const node = (clayx(["workflows", "nodes", "create", wf, "--input", '{"nodeType":"code","name":"Remove me"}'], o).json as { nodeId: string }).nodeId;
+  const route = `gw action ${refString(play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>`;
+  const build = clayx(["workflows", "nodes", "delete", wf, node], o);
+  expect(build.stderr).toContain("person_confirmation_required");
+  expect(JSON.parse(build.stderr).error.details.hint).toContain(route);
+  expect(JSON.parse(build.stderr).error.details.hint).toContain("gw retry --from audit");
+  const human = clayx(["workflows", "nodes", "delete", wf, node], { ...o, stage: "human" });
+  expect(human.stderr).toContain("stage_permission_denied");
+  expect(JSON.parse(human.stderr).error.details.hint).toContain(route);
+  expect(JSON.parse(human.stderr).error.details.hint).toContain("gw retry --from audit");
+  const action = runPersonAction(t.f, play, ["workflows", "nodes", "delete", wf, node], true);
+  expect(action.exitCode).toBe(0);
+  expect(action.json).toMatchObject({ nodeId: node, operation: "deleted" });
 });
 
 test("signed ownership works without a registry entry, but copied and tampered records do not confer ownership", () => {
@@ -173,7 +203,7 @@ test("a person can approve only their draft's pending test-data operation and th
     case "$3" in
       aar_delete) echo '{"action":"workflows.test-data.delete","decision":null,"input":{"workflowId":"${wf}"}}';;
       aar_foreign) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${foreign}"}}';;
-      *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}","input":{"rowIds":["wfts_1"]}}}';;
+      *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}","input":{"rowIds":["wfts_1"]}},"result":{"status":200,"body":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}],"failedRowIds":[]}}}';;
     esac;;
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":5,"action":0,"hasFanOut":false}}';;
   "approvals approve") echo '{"result":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}]}}';;
@@ -182,6 +212,9 @@ test("a person can approve only their draft's pending test-data operation and th
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_delete", confirmed: false }).stderr).toContain("not test-data run");
   expect(manageTestData(t.f, play, { operation: "delete", approvalId: "aar_delete", confirmed: false }).stderr).toContain("person_confirmation_required");
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_own", confirmed: false }).exitCode).toBe(0);
+  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  expect(ledger.find((entry) => entry.args?.[1] === "approve" && entry.args?.[2] === "aar_own")?.testRuns)
+    .toEqual([{ rowId: "wfts_1", runId: "wfr_human" }]);
   expect(loadPlay(t.f, play).spend.actualCredits).toBe(5);
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_over", confirmed: false }).exitCode).toBe(EXIT_BUDGET);
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").match(/^approvals approve .+$/gm)).toEqual(["approvals approve aar_own"]);

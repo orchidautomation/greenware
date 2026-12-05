@@ -13,10 +13,15 @@ const PERSON_ACTIONS: Record<string, TargetKind | null> = {
   "signals create": null, "signals update": "signal", "signals pause": "signal", "signals resume": "signal", "signals delete": "signal",
   "schedules create": null, "schedules update": "schedule", "schedules delete": "schedule",
   "workflows alerts create": "workflow", "workflows alerts update": "workflow", "workflows alerts delete": "workflow", "workflows alerts subscribe": "workflow",
+  "workflows nodes delete": "workflow",
   "workflows ensure-audience-writeback": "workflow", "workflows groups publish-as-function": "workflow",
   "routines create": "workflow", "routines update": "workflow",
   "audiences archive": "audience", "audiences fields update": "field", "audiences fields delete": "field",
 };
+
+export function isPersonAction(path: string[]): boolean {
+  return path.join(" ") in PERSON_ACTIONS;
+}
 
 /** Verbs that remove or hide something a published workflow may read or write. */
 export const DESTRUCTIVE_ACTIONS = new Set(["audiences archive", "audiences fields update", "audiences fields delete"]);
