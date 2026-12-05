@@ -35,6 +35,8 @@ import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
+import { classify as classifyClayCommand } from "../clay/classes.ts";
+import { clayx } from "../clay/clayx.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
@@ -278,6 +280,8 @@ Clay
       the guarded Clay CLI
       (stage permissions, workspace check, ledger); --client (or GW_CLIENT)
       picks the client when the factory has several
+  gw clay-read <client>/<play> -- <clay args...>
+      run a read-only Clay command for a play
   gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>]
         [--confirm]
       manage the play's own unpublished draft
@@ -350,10 +354,12 @@ Maintenance
   event), progress on stderr; an error is {"ok":false,"error":{"code",
   "message"}} with the same exit code.
 
-Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at
-  questions or a gate, done) · 1 failed or refused · 2 usage error · 3 the
-  play is blocked, manual or its run was interrupted · 4 busy: another process
-  is running the play · 124 gw wait timed out (the run is still going).
+Exit codes (except gw clay and gw clay-read):
+  0 done; play healthy (moving, at questions or a gate, done)
+  · 1 failed or refused · 2 usage error
+  · 3 blocked, manual or interrupted · 4 busy: another process
+    is running the play
+  · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
   GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
@@ -577,6 +583,25 @@ async function main(argv: string[], io: Io): Promise<number> {
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     return r.exitCode;
+  }
+  if (cmd === "clay-read") {
+    const separator = rest.indexOf("--");
+    if (separator !== 1 || !rest[0] || rest.length <= separator + 1) {
+      throw new UsageError("Usage: gw clay-read <client>/<play> -- <clay args...>");
+    }
+    const f = loadFactory();
+    const ref = refArg(rest[0], f);
+    const play = loadPlay(f, ref);
+    const args = rest.slice(separator + 1);
+    const classified = classifyClayCommand(args);
+    if (classified.cls !== "read") {
+      process.stderr.write(`${JSON.stringify({ error: { code: "read_only_refused", message: `gw clay-read only allows Clay commands classified as read; ${classified.reason ?? JSON.stringify(classified)}` } })}\n`);
+      return 77;
+    }
+    const result = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play: ref, mode: f.config.clay });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    return result.exitCode;
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
