@@ -174,6 +174,8 @@ next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which re
 
 Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
+Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. A malformed `blocked.json` is a normal validation error instead.
+
 ### A signal the plan creates for you
 
 When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:
