@@ -253,7 +253,7 @@ function ownedPlay(f: Factory, ref: PlayRef, run: Run, k: AttemptKey): PlayState
   const play = loadPlay(f, ref);
   const i = findAttempt(play, k);
   if (!run.lease.held() || i < 0 || play.attempts[i]!.endedAt || play.stage !== k.stage) {
-    throw new RunSupersededError(`${refString(ref)}: another process took over this run of ${stageDef(k.stage).title} (attempt ${k.attempt}); its result was discarded. gw status ${refString(ref)} shows where the play is.`);
+    throw new RunSupersededError(`${refString(ref)}: another process took over this run of ${stageDef(k.stage).title} (attempt ${k.attempt} of this visit, ${play.attemptSeq} total); its result was discarded. gw status ${refString(ref)} shows where the play is.`);
   }
   return play;
 }
@@ -867,18 +867,21 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
   const runner = opts.runner ?? createRunner(f);
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
+  const attemptStartedAt = nowIso();
+  const totalAttempt = play.attemptSeq + 1;
 
   play = savePlay(f, {
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
     ],
+    attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
-  play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);
-  appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
+  play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
+  appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name }, play.stage);
 
   // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
   const mustRewrite = def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
@@ -1028,7 +1031,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
-    if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]}`);
+    if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]} (attempt ${attempt} of this visit, ${play.attemptSeq} total)`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);
       return setStatus(f, play, "ready", `${def.title} output failed validation; retrying with the errors`);
@@ -1114,7 +1117,8 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
   // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
   const inLoop = stage === "build" || stage === "verify" || stage === "audit";
-  const budget = inLoop ? ` (build loops ${(fresh.buildLoops ?? play.buildLoops)}/${f.config.maxBuildLoops})` : "";
+  const loopCount = fresh.buildLoops ?? play.buildLoops;
+  const budget = !inLoop ? "" : loopCount === 0 ? ` (build loops 0/${f.config.maxBuildLoops})` : ` (Build change ${loopCount} of ${f.config.maxBuildLoops})`;
   return setStatus(f, { ...play, stage, attempts: kept, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 

@@ -126,6 +126,8 @@ export const PlayState = z.object({
   /** Set while a running stage's agent needs a human in its pane (e.g. a trust or permission prompt). */
   attention: z.string().optional(),
   attempts: z.array(StageAttempt).default([]),
+  /** Monotonic across retries and gate rewinds; `attempt` remains the number within the current visit. */
+  attemptSeq: z.number().int().nonnegative().default(0),
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
