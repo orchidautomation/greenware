@@ -174,7 +174,7 @@ next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which re
 
 Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
-Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. A malformed `blocked.json` is a normal validation error instead.
+Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
 ### A signal the plan creates for you
 

@@ -756,11 +756,27 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
-/** `<bin> --version`, asked once per process for each binary. */
-const clayVersions = new Map<string, string | null>();
+/** `<bin> --version`, asked once per process for each binary; re-read after the TTL so `gw doctor --fix` is seen. */
+export const CLAY_VERSION_TTL_MS = 60_000;
+const clayVersions = new Map<string, { value: string | null; at: number }>();
 function installedClayVersion(bin: string): string | null {
-  if (!clayVersions.has(bin)) clayVersions.set(bin, readClayVersion(bin));
-  return clayVersions.get(bin)!;
+  const hit = clayVersions.get(bin);
+  if (hit && Date.now() - hit.at < CLAY_VERSION_TTL_MS) return hit.value;
+  const value = readClayVersion(bin);
+  clayVersions.set(bin, { value, at: Date.now() });
+  return value;
+}
+
+/**
+ * A live factory's stage preflight: the installed CLI reports a release other than the reviewed pin, so the stage
+ * would stop at its first write after spending an attempt (GitHub #190). Null when the pin matches, the CLI is
+ * absent (its own error is clearer), or it reports no version.
+ */
+export function clayPinProblem(bin = process.env.GW_CLAY_BIN ?? "clay"): string | null {
+  const found = installedClayVersion(bin);
+  return found && found !== known.version
+    ? `Clay CLI ${found} is installed; Greenware's reviewed commands are for ${known.version}. A person runs \`gw doctor --fix\`, then \`gw retry\`.`
+    : null;
 }
 
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {

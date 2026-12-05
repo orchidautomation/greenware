@@ -429,6 +429,11 @@ A stage sent back by a rejection or a reading correction must address the feedba
 
 Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. A malformed `blocked.json` is a normal validation error instead, and `gw logs` shows the schema problem.
 
+Two environment stops are checked before a stage starts, so they spend no attempt:
+
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then `gw retry`. `gw approve` from that process refuses the same way.
+- **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
+
 ### "Gate A has decisions only you can make"
 
 The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:

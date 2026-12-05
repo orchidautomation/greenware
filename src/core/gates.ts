@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
@@ -331,6 +332,8 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholderComment(d.comment, "--comment");
+  const skew = engineSkew();
+  if (skew) throw new FactoryError(staleEngineMessage(skew));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
   const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;

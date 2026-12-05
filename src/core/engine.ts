@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, ClayUnavailableError } from "../clay/clayx.ts";
+import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
@@ -43,6 +43,8 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, f
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { engineSkew, staleEngineMessage } from "./engine-version.ts";
+import { VERSION } from "../version.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
@@ -847,6 +849,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
     return setStatus(f, play, "blocked", gateApprovalProblem(f, ref, "A"));
   }
+  // Environmental stops before any attempt is spent: this process outlived `gw update` (GitHub #194), or a live
+  // factory's Clay CLI no longer matches the reviewed pin (GitHub #190).
+  const skew = engineSkew();
+  if (skew) return setStatus(f, play, "blocked", staleEngineMessage(skew));
+  if (f.config.clay === "live") {
+    const pin = clayPinProblem();
+    if (pin) return setStatus(f, play, "blocked", `${def.title} blocked (environment): ${pin}`);
+  }
   // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
   // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
   if (play.stage === "build" && play.deliverable === "workflow") {
@@ -886,7 +896,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
-  appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name }, play.stage);
+  appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name, engine: VERSION }, play.stage);
 
   // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
   const feedbackNames = play.gateFeedback ? [...feedbackOutputNames(f, play, def.outputs)] : [];
