@@ -793,7 +793,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   if (o.stage === "verify" && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
-    return deny(EXIT_DENIED, "synthetic_test_rows_denied", "Verify cannot add synthetic rows with --count; use --rows with real record ids (or the signal-row path once #196 lands)", {
+    return deny(EXIT_DENIED, "synthetic_test_rows_denied", "Verify cannot add synthetic rows with --count; use --rows with real record ids", {
       retryable: false,
       hint: "use `workflows test-data add <workflowId> --rows <real-record-ids>`; Build may use --count",
     });

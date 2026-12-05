@@ -1162,7 +1162,10 @@ export class ClayTwin {
           row.lastRun = { id: run.id };
           data.push({ row: { id: row.id }, run: { id: run.id } });
         }
-        return done(ok(flag(args, "trigger")
+        // Clay answers a test run on an audience trigger with workflow run ids; other triggers (a function
+        // play's csv, a manual or webhook draft) with the inline rows it ran. Key on the trigger, not on
+        // whether --trigger was passed: function plays pass it too.
+        return done(ok(trigger.triggerType.startsWith("audience_")
           ? { trigger: { id: trigger.id }, runs: data.map(({ row, run }) => ({ rowId: row.id, workflowRunId: run.id })), failedRowIds: failedRows.map(({ id }) => id) }
           : { trigger: { id: trigger.id }, data, failedRows }));
       }

@@ -183,7 +183,7 @@ test("held bounded tests require the exact approved rows, completed member steps
   const request = { id, action: "workflows.test-data.run", input: { workflowId: b.workflowId, input: { triggerId: trigger, rowIds: [rowId!] } }, decision: "approved" };
   const twin = new ClayTwin(t.f.root);
   const started = JSON.parse(twin.exec(["workflows", "test-data", "run", b.workflowId, "--trigger", trigger, "--rows", rowId!], t.f.root)!.stdout);
-  const startedRunId = started.runs[0].workflowRunId as string;
+  const startedRunId = started.data[0].run.id as string;
   const result = { status: 200, body: { failedRowIds: [], runs: [{ rowId: rowId!, workflowRunId: startedRunId }] } };
   respond({ ["approvals get " + id]: { out: { ...request, result, input: { workflowId: b.workflowId, input: { triggerId: trigger, rowIds: ["another"] } } } } });
   const refused = await runCurrentStage(t.f, ref, { runner: reports });
