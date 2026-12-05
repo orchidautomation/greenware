@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
@@ -483,6 +483,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       width,
     ),
   );
+  const orphaned = unreferencedBuildEvidence(f, ref);
+  if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
@@ -539,6 +541,43 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const step = humanNext(play, next, "show");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
+}
+
+/** Files under build/ or evidence/ that no other play artifact names; informational for the person only. */
+function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
+  const dir = playDir(f, ref);
+  const collect = (relativeDir: string): string[] => {
+    const absolute = join(dir, relativeDir);
+    if (!existsSync(absolute)) return [];
+    return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(relativeDir, entry.name);
+      return entry.isDirectory() ? collect(path) : entry.isFile() ? [path] : [];
+    });
+  };
+  const candidates = [...collect("build"), ...collect("evidence")];
+  if (!candidates.length) return [];
+  const candidateSet = new Set(candidates);
+  const otherFiles: string[] = [];
+  const walk = (relativeDir = ""): void => {
+    const absolute = join(dir, relativeDir);
+    for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+      const path = join(relativeDir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && !candidateSet.has(path)) otherFiles.push(path);
+    }
+  };
+  walk();
+  const contents = otherFiles.map((path) => {
+    try {
+      return readFileSync(join(dir, path), "utf8");
+    } catch {
+      return "";
+    }
+  });
+  return candidates.filter((path) => {
+    const name = path.split(/[\\/]/).at(-1)!;
+    return !contents.some((text) => text.includes(path) || text.includes(name));
+  });
 }
 
 const playState = (p: PlayState) => ({ stage: p.stage, status: p.status });
@@ -652,6 +691,15 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           if (!(e instanceof TrustError)) throw e;
           console.log(`✗ ${e.message}`);
+        }
+      }
+      if (root) {
+        const { fixRetiredMcpStages } = await import("./doctor.ts");
+        try {
+          const backup = fixRetiredMcpStages(root);
+          if (backup) console.log(`✓ Removed retired agents.mcpStages from factory.yaml (backup: ${backup})`);
+        } catch (e) {
+          console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
     }

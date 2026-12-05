@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
@@ -12,6 +13,7 @@ import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/vers
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
+import { writeAtomic } from "../core/fsutil.ts";
 
 export interface Check {
   name: string;
@@ -187,10 +189,23 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
       name: `precedent ${id}`,
       ok: null,
       detail: `${legacy.length} play-scoped ${legacy.length === 1 ? "entry" : "entries"} recorded for one play, not client defaults (${legacy.map((a) => a.key).join(", ")})`,
-      fix: `gw client precedent ${id}, then --forget <key> for each one that isn't a client default`,
+      fix: legacy.map((answer) => `gw client precedent ${id} --forget ${answer.key}`).join("; "),
     });
   }
   return checks;
+}
+
+/** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
+export function fixRetiredMcpStages(root: string): string | null {
+  const path = join(root, "factory.yaml");
+  const document = parseDocument(readFileSync(path, "utf8"));
+  if (document.errors.length) throw new Error(`factory.yaml can't be safely edited: ${document.errors[0]!.message}`);
+  if (!document.hasIn(["agents", "mcpStages"])) return null;
+  const backup = `${path}.greenware-backup`;
+  copyFileSync(path, backup);
+  document.deleteIn(["agents", "mcpStages"]);
+  writeAtomic(path, document.toString());
+  return backup;
 }
 
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
