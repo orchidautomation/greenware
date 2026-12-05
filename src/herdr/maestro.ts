@@ -127,10 +127,11 @@ export function maestroMessage(f: Factory, play: PlayState, openCount: number): 
     case "blocked": {
       // The engine's own next step decides what to offer: a stop that failed validation takes a retry, and accept or --fix are refused there.
       const n = nextStep(f, play);
+      const stoppedStage = play.attempts.at(-1)?.stage ?? play.stage;
       const lead =
         n.action === "accept_or_reopen"
-          ? `${stageDef(play.stage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user and ask for their ruling; the ruling is theirs.`
-          : `${stageDef(play.stage).title} stopped (${play.status}): ${play.statusMessage ?? "see the logs"}. Explain what went wrong in plain words (\`gw logs ${ref}\`) and the user's options.`;
+          ? `${stageDef(stoppedStage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user and ask for their ruling; the ruling is theirs.`
+          : `${stageDef(stoppedStage).title} stopped (${play.status}): ${play.statusMessage ?? "see the logs"}. Explain what went wrong in plain words (\`gw logs ${ref}\`) and the user's options.`;
       return { key: at, text: `[greenware] ${lead} ${renderNext(n)}` };
     }
     case "stopped":
