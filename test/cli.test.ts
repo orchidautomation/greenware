@@ -188,7 +188,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const row = JSON.parse(added.out).data[0].id;
   const run = gw("test-data", playRef, "run", "--rows", row);
   expect(run.code).toBe(0);
-  const runId = JSON.parse(run.out).data[0].run.id;
+  const runId = JSON.parse(run.out).runs[0].workflowRunId as string;
   const receipt = JSON.parse(gw("clay", "workflows", "runs", "get", runId).out);
   const after = loadPlay(f, ref);
   expect(after.spend.actualCredits - tested.spend.actualCredits).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
