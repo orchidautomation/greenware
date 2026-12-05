@@ -318,12 +318,22 @@ function whereNow(state: PlayState): string {
   return `${state.status} at ${title}`;
 }
 
+function rejectPlaceholderComment(comment: string | undefined, option: string): void {
+  if (comment && /^\s*<[^<>]+>\s*$/.test(comment)) {
+    throw new FactoryError(`${option} must be real text, not the placeholder ${comment.trim()}.`);
+  }
+}
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
 }
 
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
+  rejectPlaceholderComment(d.comment, "--comment");
+  const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
+  const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
+  const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;
   assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
@@ -368,7 +378,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (!d.rows.length || d.rows.some((r) => !r.trim())) throw new FactoryError("--rows needs test-data row ids, comma-separated (gw clay workflows test-data list <workflow-id>).");
   }
   if (d.to === "verify" && state.goLive === "done") throw new FactoryError("This is the go-live draft. Reject to Build to restore test mode before running rows.");
-  if (d.waiveGold !== undefined && (d.gate !== "A" || d.decision !== "approved" || !d.waiveGold.trim())) throw new FactoryError('--waive-gold "<reason>" applies only to approval at Gate A');
+  if (d.waiveGold !== undefined && (d.gate !== "A" || d.decision !== "approved")) throw new FactoryError('--waive-gold "<reason>" applies only to approval at Gate A');
+  if (d.waiveGold !== undefined && !waiveGold) throw new FactoryError('--waive-gold needs a substantive reason; no previous Gate A waiver reason is available to reuse');
   if (d.acceptUnverified !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptUnverified.trim())) throw new FactoryError('--accept-unverified "<reason>" applies only to approval at Gate B');
   if (d.acceptFailed !== undefined && (d.gate !== "B" || d.decision !== "approved" || !d.acceptFailed.trim())) throw new FactoryError('--accept-failed "<reason>" applies only to approval at Gate B');
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
@@ -402,7 +413,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.byRuling) requireSubstance(d.comment!, "A ruling");
   if (d.decision === "rejected") requireSubstance(d.comment!, "A rejection comment");
-  if (d.waiveGold !== undefined) requireSubstance(d.waiveGold, "--waive-gold");
+  if (waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
   if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
   if (d.gate === "A" && d.decision === "approved") {
@@ -435,8 +446,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const gaps = goldGaps(f, ref);
-    standingHoldouts = gaps.length && !d.waiveGold ? holdoutsDecision(f, ref.client) : null;
-    if (gaps.length && !d.waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
+    standingHoldouts = gaps.length && !waiveGold ? holdoutsDecision(f, ref.client) : null;
+    if (gaps.length && !waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
   }
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
@@ -487,7 +498,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     comment: d.comment,
     artifactHash,
     fieldBudgetWaiver,
-    waiveGold: d.waiveGold?.trim(),
+    waiveGold: waiveGold?.trim() ?? (d.gate === "A" && d.decision === "rejected" ? priorGateAApproval?.waiveGold : undefined),
     holdoutsDecision: standingHoldouts ?? undefined,
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
@@ -593,6 +604,7 @@ export function reopenGate(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comme
 }
 
 function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
+  rejectPlaceholderComment(d.comment, "--comment");
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
   assertNotRetired(state, "be reopened");
@@ -614,6 +626,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
   requireSubstance(d.comment, "A reopen comment");
+  const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   if (d.approve) {
     if (!isGateApproved(f, ref, "A")) {
       throw new FactoryError("--approve can't apply: Gate A's approval no longer covers the current artifacts, so there is nothing for your ruling to authorize. Reopen without --approve and approve the replan at the gate.");
@@ -627,6 +640,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
     by: d.by ?? process.env.USER ?? "human",
     at: nowIso(),
     comment: `Reopened from ${state.stage}: ${d.comment.trim()}`,
+    waiveGold: priorGateAApproval?.waiveGold,
     artifactHash: gateHash(f, ref, d.gate, true),
   });
   writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, voided as unknown as Record<string, unknown>));

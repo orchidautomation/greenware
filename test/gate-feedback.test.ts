@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { acceptFindings, advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, playDir, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -54,6 +54,26 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
+}, 30_000);
+
+test("reopening Gate A carries its gold waiver reason into the next gate and an empty waiver reuses it", async () => {
+  const ref = await gateA(false);
+  const reason = "Labels arrive after the first pilot cohort";
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: reason });
+  setStatus(t.f, loadPlay(t.f, ref), "blocked", "test stop");
+  reopenGate(t.f, ref, { gate: "A", comment: "Plan the same audience with the pilot date" });
+  expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe(reason);
+  const returned = await advance(t.f, ref, { runner: scripted });
+  expect(returned).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(returned.statusMessage).toContain(`last reason: ${reason}`);
+  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  expect(reused.waiveGold).toBe(reason);
+}, 30_000);
+
+test("an empty Gate A gold waiver still fails when no prior reason exists", async () => {
+  const ref = await gateA(false);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" })).toThrow(/no previous Gate A waiver reason/);
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
 }, 30_000);
 
 test("a Verify rejection captures dataset row IDs and refuses stale runs and missing named rows", async () => {

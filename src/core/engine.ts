@@ -41,7 +41,7 @@ import {
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
@@ -362,16 +362,18 @@ function moveOn(f: Factory, play: PlayState): PlayState {
   const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
   if (def.gate === "A") {
+    const lastWaiver = loadApproval(f, moved, "A")?.waiveGold;
+    const lastReason = lastWaiver ? ` · last reason: ${lastWaiver}` : "";
     if (play.deliverable === "segment") {
       const dir = playDir(f, moved);
       const { name, count: bounds } = readJson(join(dir, "segment.json"), SegmentContract);
       const { count } = readJson(join(dir, "segment-count.json"), SegmentCount);
-      return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.`);
+      return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.${lastReason}`);
     }
     if (buildsFunction(play.deliverable)) {
       const routine = play.deliverable === "routine" ? " and routine.json (how the tested function will be registered)" : "";
       const gold = missingGold(f, moved);
-      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}`);
+      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}${lastReason}`);
     }
     if (play.deliverable === "one_off_search") {
       const dir = playDir(f, moved);
@@ -379,7 +381,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       const { totalCount, unknownReason } = readJson(join(dir, "search-size.json"), SearchSize);
       const size = totalCount === null ? `size unknown (${unknownReason ?? "no preview"})` : `preview count ${totalCount}`;
       const cap = Math.min(maxResults, f.config.maxSearchResultsPerPlay);
-      return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.`);
+      return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.${lastReason}`);
     }
     const dir = playDir(f, moved);
     let counts = "";
@@ -417,6 +419,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
+      lastWaiver && `last reason: ${lastWaiver}`,
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
