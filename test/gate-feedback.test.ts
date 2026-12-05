@@ -8,6 +8,8 @@ import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/cor
 import { createPlay, loadPlay, playDir, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { manageTestData } from "../src/core/test-data.ts";
+import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -222,4 +224,33 @@ test("a replan cannot create audiences or auto-approve a new field, and a valida
   writeFileSync(plan, original.replace("cap 25 per seed", "cap 10 per seed"));
   expect(await runCurrentStage(t.f, ref, { runner: idle })).toMatchObject({ stage: "build", status: "ready" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
+}, 30_000);
+
+test("a human-approved workflow trigger run is recorded and Verify accepts the cited receipt in the twin", async () => {
+  const ref = await gateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner: scripted });
+  const wf = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).workflowId as string;
+  const opts = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const, stage: "verify" as const };
+  const graph = clayx(["workflows", "graph", "get", wf], opts).json as { summary: { triggers: { id: string }[] } };
+  const trigger = graph.summary.triggers[0]!.id;
+  const rows = (clayx(["workflows", "test-data", "list", wf, "--trigger", trigger], opts).json as { data: { id: string; origin: string }[] }).data;
+  const realRows = rows.filter((r) => r.origin === "record");
+  injectFault(t.f.root, { command: "workflows test-data run", kind: "approval_required" });
+  const held = manageTestData(t.f, ref, { operation: "run", rows: realRows.map((r) => r.id).join(","), trigger, confirmed: false });
+  const approvalId = JSON.parse(held.stderr).error.details.actionApprovalRequestId as string;
+  const approved = manageTestData(t.f, ref, { operation: "run", approvalId, confirmed: false });
+  expect(approved.exitCode).toBe(0);
+  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const receipt = ledger.at(-1)!.testRuns[0];
+  const runId = receipt.runId as string;
+  expect(receipt.rowId).toBe(realRows[0]!.id);
+  expect(typeof runId).toBe("string");
+  const verificationFile = join(playDir(t.f, ref), "verification.json");
+  const verification = JSON.parse(readFileSync(verificationFile, "utf8"));
+  const receipts = ledger.at(-1)!.testRuns as { rowId: string; runId: string }[];
+  verification.runs = receipts.map(({ rowId, runId: id }) => ({ rowId, runId: id }));
+  verification.realRecordsTested = realRows.length;
+  writeFileSync(verificationFile, JSON.stringify(verification));
+  expect(await verifyRunEvidence(t.f, loadPlay(t.f, ref))).toEqual([]);
 }, 30_000);

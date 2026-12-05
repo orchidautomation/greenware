@@ -88,7 +88,7 @@ test("a settings-only trigger edit takes no snapshot; a graph edit does (16 #3)"
 
 test("runs get carries no snapshotId; runs list names the snapshot (14 #9)", () => {
   const c = twin();
-  const { wf, triggerNode } = draft(c, "csv_upload");
+  const { wf, trigger, triggerNode } = draft(c, "csv_upload");
   c("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Code", incomingEdges: [{ sourceNode: triggerNode }] }));
   const rows = c("workflows", "test-data", "seed", wf).json.data as { id: string }[];
   const run = c("workflows", "test-data", "run", wf, "--rows", rows[0]!.id).json.data[0].run.id as string;
@@ -97,6 +97,9 @@ test("runs get carries no snapshotId; runs list names the snapshot (14 #9)", () 
   expect(got).not.toHaveProperty("workflowSnapshot");
   const listed = c("workflows", "runs", "list", wf).json.data[0];
   expect(listed.workflowSnapshot.id).toBe(snapshots(c, wf)[0]!);
+  const triggered = c("workflows", "test-data", "run", wf, "--rows", rows[0]!.id, "--trigger", trigger).json;
+  expect(triggered).toMatchObject({ runs: [{ rowId: rows[0]!.id, workflowRunId: expect.any(String) }], failedRowIds: [] });
+  expect(triggered).not.toHaveProperty("data");
 });
 
 test("seeded rows carry the origin live Clay gives them, never \"source\", and are not the client's gold rows (16 #11, 14 #15)", () => {

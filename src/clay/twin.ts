@@ -596,7 +596,9 @@ export class ClayTwin {
     const held = requestId ? config.requests[requestId] : undefined;
     if (requestId && held) {
       if (key === "approvals get") {
-        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1] } : {} };
+        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1] }
+          : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }
+          : {} };
         return ok({ id: requestId, action: held.action, input, decision: held.decision, result: held.result ?? null });
       }
       if (key === "approvals approve") {
@@ -1160,7 +1162,9 @@ export class ClayTwin {
           row.lastRun = { id: run.id };
           data.push({ row: { id: row.id }, run: { id: run.id } });
         }
-        return done(ok({ trigger: { id: trigger.id }, data, failedRows }));
+        return done(ok(flag(args, "trigger")
+          ? { trigger: { id: trigger.id }, runs: data.map(({ row, run }) => ({ rowId: row.id, workflowRunId: run.id })), failedRowIds: failedRows.map(({ id }) => id) }
+          : { trigger: { id: trigger.id }, data, failedRows }));
       }
       case "workflows runs get": {
         const runId = pos.at(-1) ?? "";

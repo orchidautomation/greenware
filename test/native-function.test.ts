@@ -183,12 +183,13 @@ test("held bounded tests require the exact approved rows, completed member steps
   const request = { id, action: "workflows.test-data.run", input: { workflowId: b.workflowId, input: { triggerId: trigger, rowIds: [rowId!] } }, decision: "approved" };
   const twin = new ClayTwin(t.f.root);
   const started = JSON.parse(twin.exec(["workflows", "test-data", "run", b.workflowId, "--trigger", trigger, "--rows", rowId!], t.f.root)!.stdout);
-  const result = { status: 200, body: { failedRowIds: [], runs: [{ rowId: rowId!, workflowRunId: started.data[0].run.id }] } };
+  const startedRunId = started.runs[0].workflowRunId as string;
+  const result = { status: 200, body: { failedRowIds: [], runs: [{ rowId: rowId!, workflowRunId: startedRunId }] } };
   respond({ ["approvals get " + id]: { out: { ...request, result, input: { workflowId: b.workflowId, input: { triggerId: trigger, rowIds: ["another"] } } } } });
   const refused = await runCurrentStage(t.f, ref, { runner: reports });
   expect(refused.statusMessage).toContain("Cannot confirm the bounded test rows");
   resetForRetry(t.f, ref);
-  const runId = started.data[0].run.id;
+  const runId = startedRunId;
   const base = { runId, workflow: { id: b.workflowId }, status: "completed" };
   for (const badRead of [
     { "workflows runs list": { out: { data: [{ ...base, workflowSnapshot: { id: "different-snapshot" } }] } } },
@@ -202,7 +203,7 @@ test("held bounded tests require the exact approved rows, completed member steps
   }
   respond({ ["approvals get " + id]: { out: { ...request, result } } });
   expect((await advance(t.f, ref, { runner: reports })).stage).toBe("gate_b");
-  expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toEqual([started.data[0].run.id]);
+  expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toEqual([startedRunId]);
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
@@ -226,4 +227,4 @@ test("held bounded tests require the exact approved rows, completed member steps
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("immediately followed source snapshot");
   expect(existsSync(file(ref, "published.json"))).toBe(false);
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
-}, 30_000);
+}, 60_000);

@@ -16,7 +16,7 @@ import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
-import { actionTarget, personActionDenial, workflowOwner } from "./actions.ts";
+import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
@@ -364,6 +364,40 @@ function workspaceIdOf(json: unknown): string | undefined {
   return undefined;
 }
 
+/** Normalize the two Clay test-run receipt shapes used by workflow and function plays. */
+export function extractTestRuns(json: unknown): { rowId: string; runId: string }[] {
+  if (!json || typeof json !== "object") return [];
+  const value = json as {
+    data?: unknown;
+    runs?: unknown;
+    result?: unknown;
+    row?: { id?: unknown };
+    run?: { id?: unknown };
+    rowId?: unknown;
+    workflowRunId?: unknown;
+    body?: unknown;
+  };
+  const nested = value.result;
+  const resultBody = nested && typeof nested === "object" ? (nested as { body?: unknown }).body : undefined;
+  const candidates = [value.data, value.runs,
+    resultBody && typeof resultBody === "object" ? (resultBody as { data?: unknown; runs?: unknown }).data : undefined,
+    resultBody && typeof resultBody === "object" ? (resultBody as { runs?: unknown }).runs : undefined,
+    nested && typeof nested === "object" ? (nested as { data?: unknown; runs?: unknown }).data ?? (nested as { runs?: unknown }).runs : undefined,
+    value.body && typeof value.body === "object" ? (value.body as { runs?: unknown }).runs : undefined];
+  const out: { rowId: string; runId: string }[] = [];
+  for (const candidate of candidates) {
+    if (!Array.isArray(candidate)) continue;
+    for (const item of candidate) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as { row?: { id?: unknown }; run?: { id?: unknown }; rowId?: unknown; workflowRunId?: unknown };
+      const rowId = typeof row.rowId === "string" ? row.rowId : row.row?.id;
+      const runId = typeof row.workflowRunId === "string" ? row.workflowRunId : row.run?.id;
+      if (typeof rowId === "string" && typeof runId === "string" && !out.some((r) => r.rowId === rowId && r.runId === runId)) out.push({ rowId, runId });
+    }
+  }
+  return out;
+}
+
 /** Commands that exit 0 even when they fail; clayx turns their JSON verdict into a real failure. */
 function falseSuccess(path: string[], json: unknown): string | null {
   const key = path.join(" ");
@@ -382,7 +416,7 @@ function falseSuccess(path: string[], json: unknown): string | null {
   return null;
 }
 
-function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData): void {
+function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown): void {
   const path = r.classified.path.join(" ");
   const testDataAdd = path === "workflows test-data add";
   const loggedArgs = testDataAdd ? args.map((arg, i) =>
@@ -392,17 +426,17 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const auditArgs = o.personConfirmed ? r.classified.path : loggedArgs;
   const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
   const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
+  const response = r.json as { data?: unknown[] } | undefined;
+  const approvalRuns = extractTestRuns(receiptJson);
+  const receiptRuns = approvalRuns.length ? approvalRuns : extractTestRuns(r.json);
   const confirmation = o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
     argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
   } : {};
-  const response = r.json as { data?: unknown; result?: { data?: unknown; body?: { data?: unknown } } } | undefined;
-  const rows = path === "workflows test-data run" ? response?.data : path === "approvals approve" ? response?.result?.body?.data ?? response?.result?.data : undefined;
-  const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0 && Array.isArray(rows)
-    ? rows.flatMap((r: { row?: { id?: string }; run?: { id?: string } } | null) =>
-        typeof r?.row?.id === "string" && typeof r.run?.id === "string" ? [{ rowId: r.row.id, runId: r.run.id }] : [])
+  const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0
+    ? receiptRuns
     : [];
   const functionTest = r.classified.path.join(" ") === "workflows test-data run" && !r.classified.help && o.stage === "verify" &&
     o.play && buildsFunction(loadPlay(o.factory, o.play).deliverable);
@@ -424,7 +458,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     exitCode: r.exitCode,
     denied: r.denied ?? null,
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
-    ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => typeof row?.id === "string") ? { changedRows: true } : {}),
+    ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest?.success ? { heldTestId: heldTest.data.error.details.actionApprovalRequestId } : {}),
   };
   appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
@@ -758,6 +792,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     });
   }
 
+  if (o.stage === "verify" && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
+    return deny(EXIT_DENIED, "synthetic_test_rows_denied", "Verify cannot add synthetic rows with --count; use --rows with real record ids (or the signal-row path once #196 lands)", {
+      retryable: false,
+      hint: "use `workflows test-data add <workflowId> --rows <real-record-ids>`; Build may use --count",
+    });
+  }
+
   if (o.play && o.stage !== "human" && !classified.help && loadPlay(o.factory, o.play).status === "retired") {
     return deny(EXIT_DENIED, "play_retired", `${refString(o.play)} is retired; no stage may call Clay for it`, {
       retryable: false,
@@ -813,7 +854,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
   } else if (o.personConfirmed) {
-    const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || classified.cls !== "gated"
+    const why = o.stage !== "human" || !o.play || o.play.client !== o.client.id || process.env.GW_STAGE || process.env.GW_PLAY || (classified.cls !== "gated" && !isPersonAction(classified.path))
       ? "a confirmed action needs a person, a play in this client, and a supported gated command"
       : null;
     if (why) return deny(EXIT_DENIED, "action_denied", why, { retryable: false, hint: "see gw help action" });
@@ -830,8 +871,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       `stage ${o.stage} may run ${allowed.join("/") || "no"} Clay commands; \`clay ${classified.path.join(" ")}\` is ${classified.cls} (${classified.reason})`,
       {
         retryable: false,
-        hint:
-          o.stage === "human" && classified.cls !== "never"
+        hint: o.stage === "human" && command === "workflows nodes delete" && o.play
+          ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
+          : o.stage === "human" && classified.cls !== "never"
             ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls)}`
             : classHint(classified.cls),
       },
@@ -1005,13 +1047,15 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
     if (!workflowId) return scopeDenied("the trigger could not be verified as belonging to this play");
   }
-  if (!classified.help && (PERSON_CONFIRMATION.has(command) || human?.operation === "delete") && !human?.confirmed) {
+  if (!classified.help && (PERSON_CONFIRMATION.has(command) || human?.operation === "delete") && !human?.confirmed && !o.personConfirmed) {
     return deny(EXIT_DENIED, "person_confirmation_required", "a person must confirm this destructive operation", {
       retryable: false,
-      hint: command === "workflows test-data delete" || human ? "a person runs gw test-data <client>/<play> delete --rows <ids> --confirm" : "ask a person to review and perform this operation in Clay",
+      hint: command === "workflows nodes delete" && o.play
+        ? `run \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
+        : command === "workflows test-data delete" || human ? "a person runs gw test-data <client>/<play> delete --rows <ids> --confirm" : "ask a person to review and perform this operation in Clay",
     });
   }
-  if ((human || (buildTest && !approval)) && workflowId && !isUnpublished(o, workflowId)) {
+  if ((human || (buildTest && !approval) || (o.personConfirmed && command === "workflows nodes delete")) && workflowId && !isUnpublished(o, workflowId)) {
     return scopeDenied(`workflow ${workflowId} is published or its unpublished status could not be verified`);
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
@@ -1402,7 +1446,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 }
 
 /** Every check that runs on the CLI's answer, then the ledger. */
-function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData): ClayCallResult {
+function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData, receiptJson?: unknown): ClayCallResult {
   const json = parseJson(raw.stdout);
   let result: ClayCallResult = classified.cls === "sizing" ? sizingResult(args, classified, raw, json) : { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
@@ -1424,7 +1468,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
   else if (result.exitCode === 0 && !classified.help) markRetiredByCommand(o, args, classified);
-  record(o, args, result, human);
+  record(o, args, result, human, receiptJson);
   return result;
 }
 
@@ -1518,7 +1562,15 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
     savePlay(o.factory, { ...play, spend: { ...play.spend, buildTestCredits: play.spend.buildTestCredits + 1 } });
   }
   const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : exec(p.runArgs, o);
-  const result = complete(args, o, p.classified, p.expected, raw, human);
+  let approvalReceipt: unknown;
+  if (raw.exitCode === 0 && p.classified.path.join(" ") === "approvals approve" && (o.stage === "verify" || human?.operation === "run")) {
+    const id = args[p.classified.path.length];
+    if (id) {
+      const readback = exec(["approvals", "get", id], o, 30_000);
+      if (readback.exitCode === 0) approvalReceipt = parseJson(readback.stdout);
+    }
+  }
+  const result = complete(args, o, p.classified, p.expected, raw, human, approvalReceipt);
   type Receipt = { runId?: string; workflowRun?: { id?: string }; data?: Array<{ run?: { id?: string } }>; runs?: Array<{ workflowRunId?: string }> };
   const json = result.json as (Receipt & { result?: Receipt }) | undefined;
   const receipt = json?.result ?? json;
@@ -1533,8 +1585,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
     } });
   }
   if (p.workflowId && p.classified.cls === "spend" && result.exitCode === 0) {
-    const ids = runId ? [runId] : Array.isArray(receipt?.data) ? receipt.data.flatMap((r) => r.run?.id ? [r.run.id] : [])
-      : Array.isArray(receipt?.runs) ? receipt.runs.flatMap((r) => r.workflowRunId ? [r.workflowRunId] : []) : [];
+    const ids = runId ? [runId] : extractTestRuns(receipt).map((r) => r.runId);
     const deadline = Date.now() + METER_DEADLINE_MS;
     for (const id of ids) {
       const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
