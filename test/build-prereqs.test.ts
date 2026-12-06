@@ -145,7 +145,8 @@ test("an acknowledged to-do is recorded, not marked done; Build that stops on it
   resetForRetry(t.f, ref);
   const after = await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes"), maxSteps: 1 });
   expect(after.stage).toBe("verify");
-  expect(buildAttempts(ref).map((a) => a.outcome)).toEqual(["success"]);
+  // The blocked stop stays in the record; the retry's success follows it.
+  expect(buildAttempts(ref).map((a) => a.outcome)).toEqual(["blocked", "success"]);
 });
 
 test("a blocked stub never counts as a built workflow, even with a made-up workflow id", async () => {
@@ -187,8 +188,9 @@ test("a blocked stub an earlier attempt left behind doesn't stop the play again"
   // This run writes nothing: the old stub is not this attempt's stop, and it isn't a build either.
   const idle: Runner = { name: "scripted", runStage: async () => ({ ok: true }) };
   await advance(t.f, ref, { runner: idle, maxSteps: 1 });
-  expect(buildAttempts(ref).map((a) => a.outcome)).toEqual(["flawed"]);
-  expect(buildAttempts(ref)[0]!.errors.join("\n")).toContain("is a stop on a person's to-do, never a built workflow");
+  // The first blocked stop stays; the idle attempt that followed it is the flawed one.
+  expect(buildAttempts(ref).map((a) => a.outcome)).toEqual(["blocked", "flawed"]);
+  expect(buildAttempts(ref)[1]!.errors.join("\n")).toContain("is a stop on a person's to-do, never a built workflow");
 });
 
 test("a to-do already recorded done, or only gate_a and later to-dos, need no --ack-todo", async () => {
