@@ -6,7 +6,8 @@ import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
-import { maestroArgs } from "../src/herdr/maestro.ts";
+import { ensureMaestro, maestroArgs } from "../src/herdr/maestro.ts";
+import type { Herdr } from "../src/herdr/cli.ts";
 import { claudeArgs, managedSettingsWidening, stagePermissions } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
@@ -265,4 +266,19 @@ test("gw doctor fails on managed settings that would widen a stage, and reads th
   mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
   writeFileSync(join(env.CLAUDE_CONFIG_DIR, "settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
   expect(managedSettingsWidening(env, "win32")).toEqual([]);
+});
+
+test("the maestro never starts while managed settings would let it run commands without asking", async () => {
+  t = tempFactory();
+  const config = scratch("gw-claude-config-");
+  process.env.CLAUDE_CONFIG_DIR = config;
+  const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes"));
+  const calls: string[] = [];
+  // No maestro yet; every pane or agent action is recorded, and none may happen.
+  const h = new Proxy({}, {
+    get: (_o, name: string) => (name === "agentGet" ? () => null : (...args: unknown[]) => { calls.push(name); return name === "paneSplit" ? "w1:p2" : undefined; }),
+  }) as unknown as Herdr;
+  writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
+  await expect(ensureMaestro(t.f, h, play, "w1:p1")).rejects.toThrow(/managed settings would let it run commands without asking.*allow Bash\(python3:\*\)/);
+  expect(calls).toEqual([]);
 });
