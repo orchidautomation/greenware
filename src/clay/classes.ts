@@ -186,6 +186,20 @@ function startsWith(path: string[], prefix: string[]): boolean {
   return prefix.every((p, i) => path[i] === p);
 }
 
+/** A command's inline `--input` JSON body, when it was passed inline; a file path or `-` is resolved later by clayx. */
+function inlineInput(args: string[]): Record<string, unknown> | undefined {
+  const at = args.findIndex((a) => a === "--input" || a.startsWith("--input="));
+  if (at < 0) return undefined;
+  const raw = (args[at]!.startsWith("--input=") ? args[at]!.slice(8) : args[at + 1] ?? "").trim();
+  if (!raw.startsWith("{")) return undefined;
+  try {
+    const body = JSON.parse(raw) as unknown;
+    return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The command path: the longest prefix of leading words that is a real `clay` command
  * (src/clay/commands.json, generated from `clay --help`). Free-text arguments such as a
@@ -309,6 +323,15 @@ export function classify(args: string[]): Classified {
   if (path.join(" ") === "workflows update") {
     const other = args.slice(path.length).filter((a) => a.startsWith("-")).map((a) => a.split("=")[0]!).find((flag) => !STAGE_UPDATE_FLAGS.has(flag));
     if (other) return { cls: "gated", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
+  }
+  // Pausing or resuming a client's automation is a person's decision, like publishing: a draft edit must not
+  // turn it back on. clayx resolves a file --input too, so a status change cannot hide in a file.
+  if (path.join(" ") === "workflows triggers update") {
+    const resumes = args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="));
+    const status = inlineInput(args) && Object.hasOwn(inlineInput(args)!, "status");
+    if (resumes || status) {
+      return { cls: "gated", path, reason: `clay workflows triggers update ${resumes ? "resumes a paused trigger and its runs" : "changes a trigger's status"}: a person decides when a client's automation pauses or resumes` };
+    }
   }
   m = match(TESTDATA);
   if (m) return { cls: "testdata", path, reason: `clay ${m.join(" ")} adds test rows to the draft's dataset` };

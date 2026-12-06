@@ -90,6 +90,27 @@ test("a well-formed but foreign UUID trigger id still fails closed", () => {
   expect(r.stderr).toContain("workflow_scope_denied");
 });
 
+test("no stage or terminal call can pause or resume a trigger through a status change", () => {
+  const { o, play, wf } = setup();
+  const trg = (clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"csv_upload"}'], o).json as { resourceId: string }).resourceId;
+  const denied = (args: string[], opts: Parameters<typeof clayx>[1]) => {
+    const r = clayx(args, opts);
+    expect(r.exitCode).toBe(EXIT_DENIED);
+    expect(r.stderr).toContain("stage_permission_denied");
+    expect(r.stderr).toContain("Clay UI");
+    return r;
+  };
+  const update = (input: string, extra: string[] = []) => ["workflows", "triggers", "update", trg, "--input", input, ...extra];
+  denied(update('{"status":"live"}'), o);
+  denied(update('{"status":"paused"}'), o);
+  denied(update('{"status":"live"}', ["--resume-paused-runs"]), o);
+  writeFileSync(join(playDir(t.f, play), "trigger.json"), JSON.stringify({ status: "live" }));
+  denied(update("trigger.json"), o);
+  denied(update('{"status":"live"}'), { ...o, stage: "human" });
+  // A settings or graph edit is still a Build draft edit.
+  expect(clayx(update('{"skipWhileRunsActive":true}'), o).exitCode).toBe(0);
+});
+
 test("Verify refuses synthetic test rows while Build can still add them", () => {
   const { o, play, wf } = setup();
   clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], o);

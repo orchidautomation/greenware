@@ -98,6 +98,10 @@ The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client l
 
 Clay returns trigger ids as UUIDs (for example `79ed23f4-2816-4452-99f1-833d58bf609c`), not `trg_…` ids. Greenware does not check the shape of a trigger id: it lists the triggers of the workflows this play owns (`clay workflows triggers list --workflow-id <id>`) and accepts the id only when one of those rows returns it. The refusal means no workflow this play owns lists that trigger: use the `id` from `triggers list` for the play's `build.json` or `snapshot.json` workflow (not a `triggerType`, a node id, or another play's trigger), and read it after the trigger was created. A trigger from another play or client is always refused.
 
+### `stage_permission_denied` when changing a trigger's status
+
+Pausing or resuming a trigger is a person's decision, like publishing. Greenware classifies any `workflows triggers update` whose `--input` names `status` (inline or in a file) or that passes `--resume-paused-runs` as `gated`, so no stage and no terminal `gw clay` call can do it. Pause or resume the trigger in the Clay UI: there is no `gw action` for a trigger. A settings or graph edit (`scheduleConfig`, `batchProcessing`, an input schema) is still a Build draft edit.
+
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.
