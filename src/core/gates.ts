@@ -424,7 +424,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholderComment(d.comment, "--comment");
   const skew = engineSkew();
-  if (skew) throw new FactoryError(staleEngineMessage(skew));
+  // A gate decision is the recovery, not `gw retry`: retry refuses a play waiting at a gate.
+  if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
   const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;

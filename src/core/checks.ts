@@ -264,10 +264,12 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const result = z.object({ status: z.literal(200).optional(), body: z.object({
       failedRowIds: z.array(z.unknown()).max(0),
     }) }).safeParse(held.data.result);
-    if (!result.success || JSON.stringify(runs.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
+    // This held test named exact rows, so a run with no row cannot account for one of them.
+    const rowRuns = runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
+    if (!result.success || JSON.stringify(rowRuns.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
       return [`Approved test ${id} did not return run IDs for its exact rows; inspect the executed request in Clay, do not resubmit`];
     }
-    receipts.push(...runs.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
+    receipts.push(...rowRuns.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
   if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);

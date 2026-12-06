@@ -30,6 +30,10 @@ export function engineSkew(): { running: string; installed: string } | null {
   return installed && installed !== VERSION ? { running: VERSION, installed } : null;
 }
 
-export function staleEngineMessage(skew: { running: string; installed: string }): string {
-  return `This process runs gw ${skew.running}, but ${skew.installed} is installed: restart this pane (or run the command in a new shell) so it loads the new code, then gw retry`;
+/**
+ * What to do about it, given the command that hit the skew: `gw retry` is refused while the play waits at a gate, so
+ * a gate decision says to repeat that decision instead.
+ */
+export function staleEngineMessage(skew: { running: string; installed: string }, recovery = "then gw retry"): string {
+  return `This process runs gw ${skew.running}, but ${skew.installed} is installed: restart this pane (or run the command in a new shell) so it loads the new code, ${recovery}`;
 }
