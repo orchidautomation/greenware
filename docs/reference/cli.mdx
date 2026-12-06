@@ -632,7 +632,7 @@ Each brief records what it was written from: the published version, the client's
 gw export <client>/<play> [--status completed] [--table t_ID]
 ```
 
-Writes the play's results to `deliverables/results.csv` from its `[GREENWARE] result` node, through Clay's run export. `--status` picks which runs (default `completed`).
+Writes the play's results to `deliverables/results.csv` from its `[GREENWARE] result` node, through Clay's run export. `--status` picks which runs (default `completed`). A stage agent may run the same `workflows runs export start` only for its own play's workflow; without a workflow ID Clay exports every run in the workspace, so that form is refused. To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`.
 
 For an approved existing table destination, `--table t_ID` writes `deliverables/t_ID.csv` instead. It exports completed runs of the recorded workflow, takes only the flat output of its `[GREENWARE] result t_ID` node, and turns the output keys into importable CSV columns. Review the file and import it into the named table in Clay. The command does not import it.
 
@@ -676,7 +676,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | --- | --- | --- |
 | `stage_permission_denied` | 77 | This stage (or a person) may not run that command class. `details` has `stage`, `class`, `allowedClasses`, `permittedStages`, `retryable` and a `hint` |
 | `segment_denied`, `path_outside_play` | 77 | A name, audience or file argument the factory may not use. Retryable with fixed arguments |
-| `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, or a destructive command needs a person |
+| `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, a stage's run export names another play's workflow, or a destructive command needs a person |
 | `synthetic_test_rows_denied` | 77 | Verify tried to add synthetic rows with `--count`; use `--rows` with real record ids |
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |

@@ -46,6 +46,28 @@ test("workflow writes and spend use the actual positional workflow id, not flags
   expect(clayx(["workflows", "get", foreign], o).json).toMatchObject({ name: "Test workflow" });
 });
 
+test("a stage may start a run export only for its own play's workflow", () => {
+  const { o, wf, foreign } = setup();
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows runs")
+    case "$3 $4" in
+      "export start") echo '{"exportId":"rex_1"}';;
+      *) echo '{"data":[]}';;
+    esac;;
+  `);
+  const live = { ...o, mode: "live" as const };
+  const args = (id: string) => ["workflows", "runs", "export", "start", id, "--node", "nd_1", "--status", "completed", "--output", "results.csv"];
+  expect(clayx(args(wf), live).exitCode).toBe(0);
+  expect(clayx(args(wf), { ...live, stage: "verify" as const }).exitCode).toBe(0);
+  const denied = clayx(args(foreign), live);
+  expect(denied.exitCode).toBe(EXIT_DENIED);
+  expect(denied.stderr).toContain("workflow_scope_denied");
+  expect(JSON.parse(denied.stderr).error.details.hint).toContain("workflows runs list");
+  // Without a workflow id Clay exports every run in the workspace.
+  expect(clayx(["workflows", "runs", "export", "start", "--output", "results.csv"], live).stderr).toContain("workflow_scope_denied");
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain(`export start ${foreign}`);
+});
+
 test("trigger-only commands resolve the actual Clay trigger and cannot touch another play's trigger", () => {
   const { o, other, wf, foreign } = setup();
   const create = (workflow: string, opts: typeof o) => (clayx(

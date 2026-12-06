@@ -307,6 +307,10 @@ Publish applies `golive.md` after Gate B and stops on any difference, naming the
 
 A stage tried a Clay command its class doesn't allow. (Verify can't edit the draft, `workflows update --budget-id` and `--on-node-failure` are Build's alone, and a stage can't change a Gate A audience's filter.) The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call. Play Research can read record contents; web research happens separately at [client onboarding](/guides/onboarding).
 
+### "a run export must name a workflow this play owns" (exit 77)
+
+A stage started `workflows runs export start` for a workflow that isn't this play's, or without a workflow id. Clay's export defaults to every run in the workspace, so clayx refuses both before Clay is called (`workflow_scope_denied`). Name the play's workflow id right after `start` (`workflows runs export start <workflowId> --node <nodeId>`). To read runs outside the play, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; a person exports a play's results with `gw export <client>/<play>`.
+
 ### Gate A can't verify a saved audience
 
 The DSL and the saved AST must count the same entity type and match on both count and sampled IDs. If Clay rejects either filter, the counts differ or a sampled ID is absent from the DSL cut, Gate A won't approve. Fix the pair in Plan and try again. An older AST-only prerequisite must be replanned with its canonical DSL query.
