@@ -147,3 +147,59 @@ test("a stage prompt carries the person's rulings and gate feedback in force", (
   expect(prompt).toContain("gate-A-rulings-1.md");
   expect(prompt).toContain("Use the client's own status field.");
 });
+
+test("a long ruling keeps its head and tail, and its row ids reach the prompt in their own block", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  const head = "Keep the work-email waterfall after the company lookup. ".repeat(20).trim();
+  const middle = "This ruling names crm.customer.flag and must be applied.";
+  const filler = "More words that push the key into the cut middle. ".repeat(20).trim();
+  const tail = "Re-run rows wfts_21 and wfts_22 before you stop.";
+  const whole = [head, middle, filler, tail].join(" ");
+  writeFileSync(join(dir, "feedback", "gate-B-1.md"), `# Gate B feedback\n\n${head}\n\n${middle}\n\n${filler}\n\n${tail}\n`);
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "build", []);
+
+  // Both ends arrive; the middle is cut, with a marker saying so, and the prompt is shorter than the whole ruling.
+  expect(prompt).toContain("Keep the work-email waterfall after the company lookup.");
+  expect(prompt).toContain("before you stop.");
+  expect(prompt).toContain("characters cut");
+  expect(prompt).not.toContain(whole);
+  // The ids are extracted from the whole text, so the cut middle's key and the tail's row ids both survive.
+  const ids = prompt.slice(prompt.indexOf("### Ids named in this person's words"));
+  expect(ids).toContain("crm.customer.flag");
+  expect(ids).toContain("wfts_21");
+  expect(ids).toContain("wfts_22");
+  expect(prompt).toContain("blocked: true");
+  expect(prompt).toContain('kind: "person_todo"');
+});
+
+test("a ruling within the per-file budget arrives whole, with no cut marker", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  const ruling = `Approve the plan, but re-test row wfts_90. ${"Notes from the review stay in the ruling. ".repeat(22)}`.trim();
+  expect(ruling.length).toBeGreaterThan(900);
+  expect(ruling.length).toBeLessThanOrEqual(1500);
+  writeFileSync(join(dir, "feedback", "gate-A-rulings-1.md"), `# Gate A rulings\n\n${ruling}\n`);
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "plan", []);
+  expect(prompt).toContain(ruling);
+  expect(prompt).not.toContain("characters cut");
+  expect(prompt).toContain("wfts_90");
+});
+
+test("a stop reason is context for the resumed stage, not a standing ruling", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "feedback", "stop-1796526877604.md"), "# Stopped by sam, 2026-12-06T03:14:37.604Z\n\nStopped on: 2 questions waiting for you\n\nHold every Clay change until the client confirms the budget.\n");
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "build", []);
+  expect(prompt).toContain("## Why the play was last stopped");
+  expect(prompt).toContain("Hold every Clay change until the client confirms the budget.");
+  expect(prompt).toContain("not a standing ruling");
+  // It is not listed as a ruling, and with no other feedback there is no rulings block to obey.
+  expect(prompt).not.toContain("## Rulings in force");
+});

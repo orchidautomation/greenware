@@ -1314,6 +1314,14 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
       }
     }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
+    // The person's reason reaches the stage that runs after `gw retry`: statusMessage is replaced by the next attempt,
+    // so a stop comment kept only in events.jsonl would never reach its agent.
+    let at = Date.now();
+    while (existsSync(join(playDir(f, play), "feedback", `stop-${at}.md`))) at++;
+    writeAtomic(
+      join(playDir(f, play), "feedback", `stop-${at}.md`),
+      `# Stopped by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${d.comment.trim()}\n`,
+    );
     appendEvent(f, ref, "note", { stopped: { by, comment: d.comment.trim(), from: play.status, message: play.statusMessage ?? null } }, play.stage);
     // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
     return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${d.comment.trim()}`);
