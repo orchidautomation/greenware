@@ -63,15 +63,19 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
 }
 
 /**
- * Claude Code settings files a stage agent loads: none. Project and local settings come from the session's working
- * directory, which is the play folder the agent writes, so a stage could otherwise widen a later stage's rules. The
- * user's own settings.json is skipped too (ORCHID-234): Claude Code merges its `permissions.allow` into the stage's,
- * and in dontAsk mode a user rule such as `Bash(python3:*)` would hand the stage a shell outside `gw clay`. Login
- * (OAuth, the keychain) is not a settings file and still works; the auth keys that do live there are carried over
- * explicitly by userAuthSettings. One token, so a launch line Herdr types can't lose an empty argument. Managed
- * (policy) settings always load; managedSettingsWidening refuses the ones that would widen a stage.
+ * How a stage agent and the maestro load Claude Code settings: `--restricted`, the documented flag that loads only
+ * managed settings and the launch's own `--settings` file. Project and local settings come from the session's working
+ * directory — the play folder the agent writes — and the user's own settings.json merges its `permissions.allow` into
+ * the session, so a user rule such as `Bash(python3:*)` would hand a dontAsk stage a shell outside `gw clay`; loading
+ * neither closes that (ORCHID-234). Login (OAuth, the keychain) is not a settings file and still works; the auth keys
+ * that do live in settings are carried over explicitly by userAuthSettings. `--restricted` also strips the built-in
+ * tools, so a launch re-enables the ones its rules name with `--tools`. Managed (policy) settings still load;
+ * managedSettingsWidening refuses the ones that would widen a stage.
  */
-export const SETTING_SOURCES = ["--setting-sources="];
+export const RESTRICTED_SETTINGS = ["--restricted"] as const;
+
+/** The built-in tools `--restricted` strips that a stage re-enables with `--tools`; the rules scope Bash to `gw clay`. */
+export const STAGE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 
 /**
  * Stage agents and the maestro never run the user's hooks: a hook's injected instructions (another plugin's "report
@@ -122,9 +126,9 @@ function readSettings(file: string): Record<string, unknown> | null {
 }
 
 /**
- * The managed (policy) settings files Claude Code applies to every session whatever `--setting-sources` says: the
- * system file, its `managed-settings.d` drop-ins, and the cached server-managed settings in the user's config folder.
- * The user's own settings.json is not here: stages don't load it (SETTING_SOURCES).
+ * The managed (policy) settings files Claude Code applies to every session whatever the settings-source control says:
+ * the system file, its `managed-settings.d` drop-ins, and the cached server-managed settings in the user's config
+ * folder. The user's own settings.json is not here: stages don't load it (`--restricted`).
  */
 export function wideningSettingsPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
   const system =
@@ -263,7 +267,9 @@ export function claudeArgs(ctx: StageContext): string[] {
     ...(ctx.effort ? ["--effort", ctx.effort] : []),
     "--permission-mode",
     "dontAsk",
-    ...SETTING_SOURCES,
+    ...RESTRICTED_SETTINGS,
+    "--tools",
+    STAGE_TOOLS.join(","),
     "--settings",
     settings,
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.

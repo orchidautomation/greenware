@@ -1,4 +1,4 @@
-import { managedSettingsWidening, SETTING_SOURCES, writeAgentSettings } from "../runner/headless.ts";
+import { managedSettingsWidening, RESTRICTED_SETTINGS, writeAgentSettings } from "../runner/headless.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
@@ -22,6 +22,9 @@ import { PLAY_LAYOUT } from "./layout.ts";
 export const MAESTRO_ALLOWED = ["Read", "Glob", "Grep", ...["show", "questions", "status", "logs", "answer"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]), "Bash(gw clay-read *)"];
 /** Commands that change a gate or restart work: always the user's call, confirmed in the permission prompt. */
 export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "retry", "stop", "action", "retire", "todo"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]);
+
+/** The built-in tools `--restricted` strips that the maestro re-enables with `--tools`; Write, Edit and web stay off. */
+const MAESTRO_TOOLS = ["Read", "Glob", "Grep", "Bash"];
 
 /** Deterministic per play, so a restarted driver finds the live maestro again. ≤32 chars. */
 export function maestroName(ref: PlayRef): string {
@@ -88,7 +91,9 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
     // Explicit, so a user default of bypassPermissions can't wave a gate command through.
     "--permission-mode",
     "default",
-    ...SETTING_SOURCES,
+    ...RESTRICTED_SETTINGS,
+    "--tools",
+    MAESTRO_TOOLS.join(","),
     "--settings",
     settingsFile,
     "--strict-mcp-config",
@@ -183,9 +188,9 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
-  // Managed settings load whatever --setting-sources says, and a managed allow rule auto-approves even in default
-  // mode: the maestro reads files stage agents wrote, so it never starts while one would widen it (ORCHID-234). The
-  // driver runs the play without a maestro and notes why.
+  // Managed settings load regardless of the settings-source control, and a managed allow rule auto-approves even in
+  // default mode: the maestro reads files stage agents wrote, so it never starts while one would widen it (ORCHID-234).
+  // The driver runs the play without a maestro and notes why.
   const managed = managedSettingsWidening();
   if (managed.length) {
     throw new Error(`the maestro did not start: Claude Code's managed settings would let it run commands without asking (${managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ")}); ask whoever manages Claude Code on this machine to remove them`);

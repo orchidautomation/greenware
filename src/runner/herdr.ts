@@ -4,7 +4,7 @@ import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cl
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
-import { SETTING_SOURCES, stageSettingsPath, writeStageSettings } from "./headless.ts";
+import { RESTRICTED_SETTINGS, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
 export { stageSettingsPath };
@@ -22,7 +22,9 @@ export function interactiveClaudeArgs(ctx: StageContext): string[] {
     ...(ctx.effort ? ["--effort", ctx.effort] : []),
     "--permission-mode",
     "dontAsk",
-    ...SETTING_SOURCES,
+    ...RESTRICTED_SETTINGS,
+    "--tools",
+    STAGE_TOOLS.join(","),
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",

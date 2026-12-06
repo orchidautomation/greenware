@@ -179,8 +179,8 @@ test("stage agents load no settings files, and only the sign-in part of the user
   const ref = createPlay(t.f, "acme", "lookalikes");
   const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, ref), stage: "build", dir: playDir(t.f, ref), attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
   for (const args of [claudeArgs(ctx), interactiveClaudeArgs(ctx)]) {
-    expect(args).toContain("--setting-sources=");
-    expect(args).not.toContain("user");
+    expect(args).toContain("--restricted");
+    expect(args).not.toContain("--setting-sources");
     const path = args[args.indexOf("--settings") + 1]!;
     expect(path).toStartWith(join(t.f.root, ".greenware") + "/"); // stages can neither read nor edit it
     expect(statSync(path).mode & 0o777).toBe(0o600); // it may hold an API key
@@ -205,7 +205,10 @@ test("the maestro loads no settings files either, keeping the sign-in settings",
   userConfig();
   const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes"));
   const args = maestroArgs(t.f, play);
-  expect(args).toContain("--setting-sources=");
+  expect(args).toContain("--restricted");
+  expect(args).not.toContain("--setting-sources");
+  // The maestro re-enables only its read/answer tools; Write, Edit and web stay off.
+  expect(args[args.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Bash");
   const path = args[args.indexOf("--settings") + 1]!;
   expect(statSync(path).mode & 0o777).toBe(0o600);
   const settings = JSON.parse(readFileSync(path, "utf8"));

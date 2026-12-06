@@ -90,9 +90,11 @@ test("neither play runner enables web or MCP, even with a legacy MCP stage confi
     const interactive = interactiveClaudeArgs(ctx);
     for (const launch of [args, interactive]) {
       // The play folder is the agent's cwd and it can write there: Claude Code must not load project or local settings from it.
-      // Nor the user's own settings.json (ORCHID-234): one `--setting-sources=` token loads no settings files at all.
-      expect(launch).toContain("--setting-sources=");
-      expect(launch.some((a) => a === "user" || a.startsWith("--setting-sources=u"))).toBe(false);
+      // Nor the user's own settings.json (ORCHID-234): `--restricted` loads only managed settings and the launch's own `--settings`.
+      expect(launch).toContain("--restricted");
+      expect(launch).not.toContain("--setting-sources");
+      // Restricted strips the built-in tools; only the stage's own are re-enabled, and Bash is scoped by the rules.
+      expect(launch[launch.indexOf("--tools") + 1]).toBe("Read,Write,Edit,Glob,Grep,Bash");
       expect(launch).toContain("--strict-mcp-config");
       expect(launch).not.toContain("--mcp-config");
       expect(launch).toContain("--disable-slash-commands");
