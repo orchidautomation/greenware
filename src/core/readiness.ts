@@ -24,6 +24,8 @@ export interface ReadinessItem {
   state: "done" | "pending" | "missing";
   detail: string;
   next?: string;
+  /** Other commands that resolve this item (discard a proposal, re-run research), when there is more than one way out. */
+  alternatives?: string[];
   /** Whether `next` is the user's to take (a login, a rule, a decision) rather than a command an agent can run. */
   needsHuman?: boolean;
 }
@@ -117,14 +119,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
   });
   const claude = has("CLAUDE.md") ? readFileSync(join(dir, "CLAUDE.md"), "utf8") : "";
   const template = !claude.trim() || claude === CLIENT_CLAUDE_MD(c.name);
+  const proposedContext = has("CLAUDE.proposed.md");
   add({
     key: "context",
     label: "Client context",
     title: "Client context (CLAUDE.md)",
     required: true,
-    state: template ? "missing" : has("CLAUDE.proposed.md") ? "pending" : "done",
-    detail: template ? "still the blank template" : has("CLAUDE.proposed.md") ? "a newer research proposal is waiting (CLAUDE.proposed.md)" : "written",
-    next: template ? `gw client research ${clientId}` : has("CLAUDE.proposed.md") ? `merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor` : undefined,
+    state: template ? "missing" : proposedContext ? "pending" : "done",
+    detail: template ? "still the blank template" : proposedContext ? "a newer research proposal is waiting (CLAUDE.proposed.md)" : "written",
+    next: template ? `gw client research ${clientId}` : proposedContext ? `gw client research ${clientId} --accept-proposal` : undefined,
+    alternatives: proposedContext ? [`gw client research ${clientId} --discard-proposal`, `gw client research ${clientId}`] : undefined,
   });
   // Before the first research run, one command fills context, brief, workspace facts, functions and proposed standards.
   const first = template ? `gw client research ${clientId}` : undefined;
@@ -140,14 +144,16 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     detail: has("workspace.json") ? (wsProblem ? `can't be used: ${wsProblem}` : `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}`) : "none",
     next: wsProblem ? `gw client refresh ${clientId}` : !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
+  const proposedFunctions = has("functions.proposed.md");
   add({
     key: "functions",
     label: "Function shortlist",
     title: "Function shortlist (which house functions to reuse)",
     required: true,
-    state: has("functions.md") ? (has("functions.proposed.md") ? "pending" : "done") : "missing",
-    detail: has("functions.md") ? (has("functions.proposed.md") ? "a refreshed proposal is waiting (functions.proposed.md)" : `${ageDays(join(dir, "functions.md"))} days old`) : "none",
-    next: !has("functions.md") ? (first ?? `gw client functions ${clientId}`) : has("functions.proposed.md") ? `merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor` : undefined,
+    state: has("functions.md") ? (proposedFunctions ? "pending" : "done") : "missing",
+    detail: has("functions.md") ? (proposedFunctions ? "a refreshed proposal is waiting (functions.proposed.md)" : `${ageDays(join(dir, "functions.md"))} days old`) : "none",
+    next: !has("functions.md") ? (first ?? `gw client functions ${clientId}`) : proposedFunctions ? `gw client functions ${clientId} --accept-proposal` : undefined,
+    alternatives: proposedFunctions ? [`gw client functions ${clientId} --discard-proposal`, `gw client functions ${clientId}`] : undefined,
   });
   const standards = loadStandards(f, clientId);
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
@@ -207,6 +213,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     next: gold.length || noHoldouts ? undefined : holdoutsCommand(f, clientId),
   });
 
-  for (const i of items) if (i.next) i.needsHuman = !AGENT_RUNNABLE.test(i.next);
+  // Accepting or discarding a proposal is the person's review; research, refresh and functions are agent-runnable.
+  for (const i of items) if (i.next) i.needsHuman = /--(accept|discard)-proposal\b/.test(i.next) || !AGENT_RUNNABLE.test(i.next);
   return { ready: items.filter((i) => i.required).every((i) => i.state === "done"), items };
 }
