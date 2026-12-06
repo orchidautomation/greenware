@@ -115,6 +115,24 @@ test("the Claude Code plugin's hook ignores a bunfig.toml and .env in the sessio
   expect(existsSync(marker)).toBe(false);
 });
 
+test("the Claude Code plugin's update notice ignores a bunfig.toml and .env in the session's folder", () => {
+  const dir = scratch("gw-notice-plant-");
+  const marker = join(dir, "marker");
+  plantBun(dir, marker);
+  // A plugin loaded in place from an install: <app>/claude-plugin next to <app>/src/cli/main.ts (a stand-in, so no network).
+  const app = join(dir, "app");
+  mkdirSync(join(app, "claude-plugin", "hooks"), { recursive: true });
+  mkdirSync(join(app, "src", "cli"), { recursive: true });
+  writeFileSync(join(app, "claude-plugin", "hooks", "bunfig.toml"), readFileSync(join(PACKAGE_ROOT, "claude-plugin", "hooks", "bunfig.toml")));
+  writeFileSync(join(app, "src", "cli", "main.ts"), `console.log(JSON.stringify({ systemMessage: process.env.GW_TWIN_WORKSPACE_NAME ?? "clean" }));\n`);
+  const r = Bun.spawnSync(["sh", join(PACKAGE_ROOT, "claude-plugin", "hooks", "update-notice.sh")], {
+    cwd: dir,
+    env: { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: dir, CLAUDE_PLUGIN_ROOT: join(app, "claude-plugin") },
+  });
+  expect(r.stdout.toString()).toBe('{"systemMessage":"clean"}\n');
+  expect(existsSync(marker)).toBe(false);
+});
+
 test("stages may not write the files that steer Bun, anywhere in their play folder", () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "lookalikes");
