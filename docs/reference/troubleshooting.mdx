@@ -73,6 +73,10 @@ The folder was copied, restored or templated without changing `client.yaml`'s `i
 
 The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw doctor` fails `claude (Claude Code) version` and names the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
 
+### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
+
+Claude Code merges `permissions.additionalDirectories` from `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) and managed settings, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Remove `permissions.additionalDirectories` from the named file (or scope the directories in a Claude Code project instead), then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned

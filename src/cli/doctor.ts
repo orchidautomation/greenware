@@ -11,7 +11,7 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
-import { MIN_CLAUDE_CODE_VERSION } from "../runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, inheritedAdditionalDirectories } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -72,6 +72,22 @@ export function claudeVersionCheck(versionLine: string | null): Check | null {
     ok: false,
     detail: `Claude Code ${found} is older than ${MIN_CLAUDE_CODE_VERSION}: older versions ignore the settings that keep a stage agent inside its play folder`,
     fix: "update Claude Code (run `claude update`), then gw doctor again",
+  };
+}
+
+/**
+ * Claude Code merges `permissions.additionalDirectories` from the user's and managed settings, so a stage's own
+ * empty list cannot keep it inside its play folder. A failure: the stage runner refuses to run until it is fixed.
+ */
+export function claudeBoundaryCheck(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Check | null {
+  const widened = inheritedAdditionalDirectories(env, platform);
+  if (!widened.length) return null;
+  const where = widened.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+  return {
+    name: "claude settings boundary",
+    ok: false,
+    detail: `stage agents would get working directories outside their play folder from ${where}, and gw refuses to run a stage until they are gone`,
+    fix: "remove permissions.additionalDirectories from those Claude Code settings (or scope it to a project), then gw doctor again",
   };
 }
 
@@ -248,6 +264,8 @@ export function runDoctor(): Check[] {
   checks.push({ name: "claude (Claude Code)", ok: Boolean(claude), detail: claude ?? "not found", fix: "Install Claude Code and sign in: https://code.claude.com" });
   const oldClaude = claudeVersionCheck(claude);
   if (oldClaude) checks.push(oldClaude);
+  const widenedClaude = claudeBoundaryCheck();
+  if (widenedClaude) checks.push(widenedClaude);
   const bin = clayBin();
   const clay = clayVersion(bin);
   const clayCheck: Check = {

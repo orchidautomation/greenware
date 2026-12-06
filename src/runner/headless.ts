@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -67,6 +70,46 @@ export const NO_USER_HOOKS = { disableAllHooks: true } as const;
 
 /** The oldest Claude Code that understands both working-directory blocks; older versions ignore them silently. */
 export const MIN_CLAUDE_CODE_VERSION = "2.1.314";
+
+/**
+ * Claude Code settings files whose `permissions.additionalDirectories` a stage would inherit as working
+ * directories. `--setting-sources user` loads the first; managed settings apply to every session. Project and
+ * local settings (the play folder) are never loaded for a stage.
+ */
+export function wideningSettingsPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+  const managed =
+    platform === "darwin"
+      ? ["/Library/Application Support/ClaudeCode/managed-settings.json"]
+      : platform === "win32"
+        ? [join(env.ProgramData || "C:\\ProgramData", "ClaudeCode", "managed-settings.json")]
+        : ["/etc/claude-code/managed-settings.json"];
+  return [join(configDir, "settings.json"), ...managed];
+}
+
+/**
+ * Every `permissions.additionalDirectories` entry a stage agent would inherit, with the file that sets it.
+ * Claude Code merges list keys across settings sources, so `additionalDirectories: []` in a stage's own
+ * settings cannot clear these; the play folder is only the whole boundary when this is empty.
+ */
+export function inheritedAdditionalDirectories(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Array<{ file: string; entries: string[] }> {
+  const out: Array<{ file: string; entries: string[] }> = [];
+  for (const file of wideningSettingsPaths(env, platform)) {
+    if (!existsSync(file)) continue;
+    try {
+      const settings = JSON.parse(readFileSync(file, "utf8")) as { permissions?: { additionalDirectories?: unknown } };
+      const list = settings.permissions?.additionalDirectories;
+      const entries = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+      if (entries.length) out.push({ file, entries });
+    } catch {
+      /* an unreadable settings file is Claude Code's to report, not a widening this check can prove */
+    }
+  }
+  return out;
+}
 
 /**
  * A stage's working directory is its play folder. Claude Code 2.1.314 or newer refuses the file tools outside

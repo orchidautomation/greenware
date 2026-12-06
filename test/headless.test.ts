@@ -1,5 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
@@ -203,6 +204,29 @@ test("a stage reads and writes only its own play folder: cross-play paths are ou
   const file = JSON.parse(readFileSync(interactive[interactive.indexOf("--settings") + 1]!, "utf8"));
   expect(file.permissions).toMatchObject(settings.permissions);
   expect(file.permissions.deny.join(",")).toBe(deny.join(","));
+});
+
+test("a stage does not run when Claude Code's settings would give it working directories outside its play folder", async () => {
+  t = tempFactory();
+  const config = mkdtempSync(join(tmpdir(), "gw-claude-config-"));
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    writeFileSync(join(config, "settings.json"), JSON.stringify({ permissions: { additionalDirectories: [join(t.f.root, "..")] } }));
+    process.env.CLAUDE_CONFIG_DIR = config;
+    const ref = createPlay(t.f, "acme", "lookalikes");
+    let ran = false;
+    const runner = { name: "spy", runStage: async () => ((ran = true), { ok: true }) };
+    const play = await advance(t.f, ref, { runner });
+    expect(ran).toBe(false);
+    expect(play.status).toBe("blocked");
+    expect(play.statusMessage).toContain("outside their play folder");
+    expect(play.statusMessage).toContain(join(config, "settings.json"));
+    expect(play.statusMessage).toContain(`gw retry acme/${play.id}`);
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+    rmSync(config, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------
