@@ -499,18 +499,26 @@ test("gw update offline (or for a tag with no release) says it couldn't download
   writeFileSync(join(bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host" >&2\nexit 6\n', { mode: 0o755 });
   // No gh on PATH (the private-fork fallback), as on most machines.
   const path = process.env.PATH;
+  const state = process.env.GREENWARE_STATE_DIR;
   const error = console.error;
   const errors: string[] = [];
   process.env.PATH = `${bin}:/usr/bin:/bin`;
+  // The update marks itself running in the state folder (ORCHID-289): keep it off the real ~/.greenware.
+  process.env.GREENWARE_STATE_DIR = join(root, "state");
   console.error = (...a: unknown[]) => void errors.push(a.join(" "));
   let code: number;
   try {
     code = runUpdate("v9.9.9", app);
   } finally {
     process.env.PATH = path;
+    if (state === undefined) delete process.env.GREENWARE_STATE_DIR;
+    else process.env.GREENWARE_STATE_DIR = state;
     console.error = error;
   }
   expect(code).toBe(1);
+  // A failed update clears its marker, so Herdr drivers aren't held back by it.
+  expect(existsSync(join(root, "state", "updating"))).toBe(false);
+  expect(existsSync(join(root, "state"))).toBe(true);
   expect(errors.join("\n")).toContain("couldn't reinstall v9.9.9");
   expect(errors.join("\n")).not.toContain("set -eu");
   expect(readFileSync(join(app, "keep"), "utf8")).toBe("installed\n");
