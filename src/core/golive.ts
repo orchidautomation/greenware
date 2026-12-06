@@ -249,7 +249,9 @@ export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; t
   const tools: string[] = [];
   if (body.message) tools.push("message");
   if (body.repTask) tools.push("rep_task");
-  if (typeof body.subworkflowId === "string") tools.push(`subworkflow:${body.subworkflowId}`);
+  // Clay keeps a workflow function's id on the node or under nodeConfig (as function-contracts.ts reads it); bare, so a prefixed id still matches.
+  const sub = body.subworkflowId ?? (body.nodeConfig as { subworkflowId?: unknown } | undefined)?.subworkflowId;
+  if (typeof sub === "string" && sub) tools.push(`subworkflow:${sub.replace(/^workflow:/, "")}`);
   for (const t of Array.isArray(body.tools) ? body.tools : []) {
     const x = (t ?? {}) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -266,7 +268,7 @@ function insideClayTool(tool: string): boolean {
 
 /** A node calls a function: a table function by its table id, a workflow function by its subworkflow id. */
 const callsFunction = (tools: readonly string[], id: string) =>
-  tools.some((x) => x.startsWith(`clay_function:${id}/`) || x.startsWith(`clay_function:function:${id}/`) || x === `subworkflow:${id}` || x === `subworkflow:workflow:${id}`);
+  tools.some((x) => x.startsWith(`clay_function:${id}/`) || x.startsWith(`clay_function:function:${id}/`) || x === `subworkflow:${id}`);
 
 /** The door of an edit to a declared write switch's input on a node that calls the switched function, or null. */
 function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readonly DoorSwitch[]): { door: Door; why: string } | null {

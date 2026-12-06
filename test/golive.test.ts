@@ -587,6 +587,8 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
 
   test("the snapshot records which workflow function a subworkflow_call node calls", () => {
     expect(nodeFacts({ nodeType: "subworkflow_call", subworkflowId: "wf_save" })).toEqual({ nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] });
+    // Under nodeConfig, and prefixed, as other readers of the same graph body accept it (Pullfrog on #240).
+    expect(nodeFacts({ nodeType: "subworkflow_call", nodeConfig: { subworkflowId: "workflow:wf_save" } })).toEqual({ nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] });
   });
 
   test("declared write switches: the client's standards first, then functions.md's on other functions, with catalog names", () => {
