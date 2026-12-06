@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, resetForRetry, RunSupersededError, stopPlay } from "../src/core/engine.ts";
 import { acquireLease, bootId, breakLease, hostName, leasePath, pidAlive, procStartTime } from "../src/core/lease.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -253,6 +254,23 @@ describe("run ownership", () => {
     expect(stopped.status).toBe("stopped");
     expect(stopped.attempts[0]!.outcome).toBe("interrupted");
     expect(resetForRetry(t.f, ref).status).toBe("ready");
+  });
+
+  test("gw stop writes the comment to feedback/ so a retried stage reads why", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    stopPlay(t.f, ref, { comment: "The client paused the project until January; hold every Clay change", by: "sam" });
+    const dir = join(playDir(t.f, ref), "feedback");
+    const stops = readdirSync(dir).filter((name) => name.startsWith("stop-"));
+    expect(stops).toHaveLength(1);
+    const text = readFileSync(join(dir, stops[0]!), "utf8");
+    expect(text).toContain("Stopped by sam");
+    expect(text).toContain("The client paused the project until January");
+    // The next attempt clears statusMessage but the stage prompt still carries the person's reason.
+    resetForRetry(t.f, ref);
+    const back = loadPlay(t.f, ref);
+    expect(back.status).toBe("ready");
+    expect(renderStagePrompt(t.f, back, back.stage, [])).toContain("The client paused the project until January");
   });
 
   test("two concurrent advance calls on one play: exactly one runs, the other is busy", async () => {

@@ -39,7 +39,7 @@ Locally, `bun run check:changed` runs the same selection (typecheck plus selecte
 
 ## Merges
 
-`agent.yaml` `merge` lets an agent merge its own Routine PR once orchid-pr's merge gate passes on the exact head, with `validate`, `main-current` and `pullfrog-approval` green. Before the gate, `bun scripts/ci/main-current.ts verify <number>` must pass. Anything matching `risk.critical`, releases and publishing stay Brandon's, and so does anything in `merge.oneWayDoors`: changes a revert cannot undo once they ship (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, and the rules that guard merging).
+`agent.yaml` `merge` lets an agent merge its own Routine or Elevated PR once orchid-pr's merge gate passes on the exact head, with `validate`, `main-current` and `pullfrog-approval` green. Before the gate, `bun scripts/ci/main-current.ts verify <number>` must pass. Anything matching `risk.critical`, releases and publishing stay Brandon's, and so does anything in `merge.oneWayDoors`: changes a revert cannot undo once they ship (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, and the rules that guard merging).
 
 ## Pullfrog console settings
 
