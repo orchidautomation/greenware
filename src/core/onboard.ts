@@ -1,3 +1,4 @@
+import { otherClientsPinning, sharedWorkspaceMessage } from "./workspace-owner.ts";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -163,6 +164,9 @@ export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: b
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
+  // One workspace = one client (ORCHID-243): a login copied from another client resolves to that client's workspace.
+  const others = otherClientsPinning(f, id, clientId);
+  if (others.length) throw new FactoryError(sharedWorkspaceMessage(clientId, id, others));
   const doubt = workspaceMismatch(client, active.name);
   if (doubt && !client.clayWorkspaceConfirmed && !opts.confirmed) throw new FactoryError(workspaceRefusal(client, active, doubt, all.length > 1));
   const confirm = doubt !== null && !client.clayWorkspaceConfirmed;

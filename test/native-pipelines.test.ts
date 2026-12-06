@@ -11,7 +11,7 @@ import { pipelineFor } from "../src/core/pipeline.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { stageCells } from "../src/cli/board.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory, type TempFactory, wsFacts } from "./helpers.ts";
+import { tempFactory, type TempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -140,11 +140,11 @@ test("gw runs a routine play to done: the tested group is published as a functio
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
   expect(out).toMatchObject({ deliverable: "routine", routineId: `workflow:${out.functionId}`, routineName: "Normalize domains" });
   expect(out.functionId).not.toBe(out.sourceWorkflowId);
-  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l));
   expect(ledger.filter((e) => e.args[0] === "routines" && e.args[1] === "create" && e.exitCode === 0).map((e) => e.stage)).toEqual(["publish"]);
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
   expect(runPublish(t.f, loadPlay(t.f, ref))).toMatchObject({ ok: true });
-  const creates = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+  const creates = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l))
     .filter((e) => e.args[0] === "routines" && e.args[1] === "create");
   expect(creates.map((e) => [e.stage, e.exitCode])).toEqual([["human", 77], ["publish", 0]]);
   expect(ledger.some((e) => e.args[0] === "workflows" && e.args[1] === "publish")).toBe(false);
@@ -170,7 +170,7 @@ test("gw runs a one-off search play to done: sized before Gate A, paged once aft
   expect(results.records.map((r: { domain: string }) => r.domain)).toEqual(["northwindpay.example", "lumenledger.example", "fernwood.example"]);
   expect(readFileSync(join(dir, "deliverables", "results.csv"), "utf8").split("\n")[0]).toContain("clay_company_id");
   expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ deliverable: "one_off_search", count: 3 });
-  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l));
   expect([...new Set(ledger.map((e) => e.class))].sort()).toEqual(["read", "sizing", "spend"]); // read: the client's workspace facts, collected before the first stage
   expect(ledger.filter((e) => e.class === "spend").map((e) => [e.stage, e.args.slice(0, 3).join(" ")])).toEqual([["publish", "searches query-mode run"], ["publish", "searches query-mode run"]]);
   expect(JSON.parse(gw("search", "show", name, "--json")).next.reason).toContain("results.json");

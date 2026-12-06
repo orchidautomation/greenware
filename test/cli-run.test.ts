@@ -352,7 +352,7 @@ test("gw wait on a ready play nobody runs returns 0 with the run command, instea
 
 test("gw clay refuses to guess between clients and takes --client", () => {
   queued();
-  expect(gw("client", "add", "beta", "--workspace-id", "ws_demo").code).toBe(0);
+  expect(gw("client", "add", "beta", "--workspace-id", "ws_demo2").code).toBe(0);
   const amb = gw("clay", "--help");
   expect(amb.code).not.toBe(0);
   expect(JSON.parse(amb.err.trim()).error.code).toBe("client_ambiguous");

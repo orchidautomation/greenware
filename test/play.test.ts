@@ -260,7 +260,7 @@ test("refs: case and a trailing slash are forgiven; a bare play id resolves when
   expect(resolveRef(t.f, "P1")).toEqual({ client: "acme", id: "p1" });
   expect(resolveRef(t.f, "acme/p1/")).toEqual({ client: "acme", id: "p1" });
   expect(() => resolveRef(t.f, "nope")).toThrow(/No play "nope"/);
-  require("../src/core/factory.ts").addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo" });
+  require("../src/core/factory.ts").addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo2" });
   createPlay(t.f, "beta", "lookalikes", { id: "p1" });
   expect(() => resolveRef(t.f, "p1")).toThrow(/acme\/p1, beta\/p1/);
 });

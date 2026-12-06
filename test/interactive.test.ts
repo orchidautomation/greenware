@@ -26,7 +26,7 @@ test("the onboarding popup adds a client from a domain, signs in when needed, an
     const code = await clientPopup(t.f, { asker, login: (home) => (logins.push(home), true) });
     expect(code).toBe(0);
     const c = loadClient(t.f, "globex");
-    expect(c).toMatchObject({ name: "Globex", domain: "globex.example", clayWorkspaceId: "ws_demo" });
+    expect(c).toMatchObject({ name: "Globex", domain: "globex.example", clayWorkspaceId: "ws_demo2" }); // acme pins ws_demo: one workspace per client
     expect(logins).toEqual([]); // the twin answers whoami, so no sign-in was needed
     expect(existsSync(join(clientDir(t.f, "globex"), "research", "brief.md"))).toBe(true);
   } finally {

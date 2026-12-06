@@ -3,6 +3,8 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { interruptedLine, readLedger } from "../core/ledger.ts";
+import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
@@ -266,6 +268,36 @@ export function clientIdentityCheck(f: Factory, id: string): Check | null {
   };
 }
 
+/** A client pinned to a workspace another client pins (ORCHID-243): every Clay call for it is refused (`workspace_shared`). */
+export function sharedWorkspaceCheck(f: Factory, id: string): Check | null {
+  const ws = loadClient(f, id).clayWorkspaceId;
+  const others = ws ? otherClientsPinning(f, ws, id) : [];
+  if (!ws || !others.length) return null;
+  return {
+    name: `client ${id} workspace`,
+    ok: false,
+    detail: `Clay workspace ${ws} is also pinned to ${others.map((o) => `client ${o}`).join(", ")}; one workspace belongs to one client, so every Clay call for ${id} is refused`,
+    fix: `give ${id} its own workspace: delete clients/${id}/.clay/ and clayWorkspaceId from clients/${id}/client.yaml, then gw client login ${id} (or fix the other client's client.yaml if it is the stale one)`,
+  };
+}
+
+/**
+ * Clay calls the ledger saw start but never answer (ORCHID-239): `gw` was killed, crashed or timed out mid-call,
+ * and Clay may have done the work and spent credits. A note, not a failure: the record stays in the ledger.
+ */
+export function interruptedCallsCheck(f: Factory, id: string): Check | null {
+  const { interrupted } = readLedger(f, id);
+  if (!interrupted.length) return null;
+  const last = interrupted.at(-1)!;
+  const n = interrupted.length;
+  return {
+    name: `client ${id} ledger`,
+    ok: null,
+    detail: `${n} Clay call${n === 1 ? "" : "s"} started and never answered (may have spent credits); latest: ${interruptedLine(last)}`,
+    fix: `check that work in Clay (the play's runs and resources, or the workspace's credit usage around that time); every one is in clients/${id}/ledger.jsonl as a "started" line with no answer`,
+  };
+}
+
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
 export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
@@ -376,6 +408,10 @@ export function runDoctor(): Check[] {
     }
     const c = loadClient(f, id);
     const home = clayConfigHome(f, c);
+    const shared = sharedWorkspaceCheck(f, id);
+    if (shared) checks.push(shared);
+    const interrupted = interruptedCallsCheck(f, id);
+    if (interrupted) checks.push(interrupted);
     const facts = workspaceFactsCheck(f, id);
     if (facts) checks.push(facts);
     if (f.config.clay === "twin") {

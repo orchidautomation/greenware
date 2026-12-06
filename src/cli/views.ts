@@ -6,6 +6,7 @@ import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
+import { type LedgerStart, readLedger } from "../core/ledger.ts";
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { creditEstimate, planEstimate } from "../core/credits.ts";
@@ -155,9 +156,22 @@ export function showJson(f: Factory, play: PlayState) {
     lastAttempt: lastAttemptJson(play),
     run: runJson(play, r),
     credits: credits(f, play),
+    interruptedClayCalls: interruptedClayCalls(f, play).map(({ callId, ts, stage, args, class: cls }) => ({ callId, ts, stage, args, class: cls })),
     buildLoops: play.buildLoops,
     next: nextStep(f, play, r),
   };
+}
+
+/** This play's Clay calls that started and never answered (ORCHID-239): Clay may have done the work and spent credits. */
+export function interruptedClayCalls(f: Factory, play: PlayState): LedgerStart[] {
+  return readLedger(f, play.client).interrupted.filter((s) => s.play === refString(play));
+}
+
+/** The warning `gw show` prints for them, or null. */
+export function interruptedWarning(calls: LedgerStart[]): string | null {
+  if (!calls.length) return null;
+  const n = calls.length;
+  return `${n} Clay call${n === 1 ? "" : "s"} started and never answered, so Clay may have done the work and spent credits: ${calls.map((c) => `${c.ts} ${c.stage}: clay ${c.args.join(" ")}`).join("; ")}. Check it in Clay before running it again.`;
 }
 
 /** `gw questions --json`. */

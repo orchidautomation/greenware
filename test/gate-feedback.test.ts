@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -259,7 +259,7 @@ test("a human-approved workflow trigger run is recorded and Verify accepts the c
   const approvalId = JSON.parse(held.stderr).error.details.actionApprovalRequestId as string;
   const approved = manageTestData(t.f, ref, { operation: "run", approvalId, confirmed: false });
   expect(approved.exitCode).toBe(0);
-  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   const receipt = ledger.at(-1)!.testRuns[0];
   const runId = receipt.runId as string;
   expect(receipt.rowId).toBe(realRows[0]!.id);
