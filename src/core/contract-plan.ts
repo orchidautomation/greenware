@@ -37,24 +37,39 @@ interface CapabilityFact {
 export const CAPABILITIES: Record<string, CapabilityFact> = {
   run_id: {
     provides: [],
-    why: "code nodes expose only get_input and transition_to, and Clay does not hand the workflow run id to a node",
+    why: "no workflow node receives the Clay run id; a code node exposes only get_input and transition_to",
     fix: "drop the assertion, or have a person read the run id from the CLI receipt",
   },
   network: {
     provides: ["tool", "agent", "function_call"],
-    why: "code nodes run the Python standard library only, with no network",
-    fix: "use a tool or agent node for the request, or move the request out of the code node",
+    why: "only a tool or agent node can make a network request; a code node runs the Python standard library only",
+    fix: "point pathNode at a tool or agent node, or move the request out of this node",
   },
   filesystem: {
     provides: [],
-    why: "code nodes run the Python standard library only, with no filesystem",
+    why: "no workflow node has a filesystem; a code node runs the Python standard library only",
     fix: "drop the assertion, or keep the value in a node input or the run output",
   },
   table_write: {
     provides: [],
-    why: "a workflow cannot write rows to a Clay table",
+    why: "no workflow node can write rows to a Clay table",
     fix: "write to a destination the workflow can reach (a CRM action, Slack or the run export), or make the table import a person's to-do",
   },
+};
+
+/** The node kind as a person reads it in an error. */
+const KIND_NAME: Record<NodeKind, string> = {
+  trigger: "trigger",
+  tool: "tool node",
+  agent: "agent node",
+  code: "code node",
+  conditional: "conditional node",
+  delay: "delay node",
+  message: "message node",
+  rep_task: "rep task node",
+  audiences: "Audiences node",
+  function_call: "workflow function call",
+  other: "node",
 };
 
 const CAPABILITY_IDS = Object.keys(CAPABILITIES);
@@ -235,8 +250,9 @@ export function checkContractAgainstPlan(dir: string): string[] {
     }
     if (named.some((n) => fact.provides.includes(n.kind))) continue;
     const node = named[0]!;
+    const fix = fact.fix.charAt(0).toUpperCase() + fact.fix.slice(1);
     errors.push(
-      `contract.json: ${assertion.id} needs capability ${capability} at node ${node.node.n} ("${nodeLabel(node.node)}", ${node.kind}), but ${fact.why}. ${fact.fix}`,
+      `contract.json: ${assertion.id} needs capability ${capability} at node ${node.node.n} ("${nodeLabel(node.node)}", ${node.kind}), but the ${KIND_NAME[node.kind]} cannot provide it: ${fact.why}. ${fix}`,
     );
   }
 

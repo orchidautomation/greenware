@@ -196,10 +196,10 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 ### Plan fails: "needs capability … at node …"
 
 ```txt
-contract.json: A4 needs capability run_id at node 9 ("Code: ledger receipt.", code), but code nodes expose only get_input and transition_to, and Clay does not hand the workflow run id to a node. Drop the assertion, or have a person read the run id from the CLI receipt.
+contract.json: A4 needs capability run_id at node 9 ("Code: ledger receipt.", code), but the code node cannot provide it: no workflow node receives the Clay run id; a code node exposes only get_input and transition_to. Drop the assertion, or have a person read the run id from the CLI receipt.
 ```
 
-The assertion is impossible for the node it names. A code node can provide neither `run_id`, `filesystem` nor `table_write`, and `cap:network` needs a tool or agent node. Change the assertion so it no longer needs that capability, or point its `pathNode` at a node type that provides it. Nothing is built, so no test credits are spent. Plan gets one retry with this error; if it still fails, reject the plan with the fix named.
+The assertion is impossible for the node it names. No workflow node can provide `run_id`, `filesystem` or `table_write`; `cap:network` needs a tool or agent node. The message names the node kind it found, so a conditional or tool is told about itself, not about code. Change the assertion so it no longer needs that capability, or point its `pathNode` at a node type that provides it. Nothing is built, so no test credits are spent. Plan gets one retry with this error; if it still fails, reject the plan with the fix named.
 
 ### Plan fails: "reads $.…, but no earlier node produces it"
 

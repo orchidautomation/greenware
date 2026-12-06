@@ -49,7 +49,9 @@ test("a contract assertion needing the Clay run id fails at Plan when its pathNo
   const message = errors().join("\n");
   expect(message).toContain("contract.json: A4 needs capability run_id at node 9");
   expect(message).toContain('("Code: ledger receipt.", code)');
-  expect(message).toContain("code nodes expose only get_input and transition_to");
+  expect(message).toContain("the code node cannot provide it");
+  expect(message).toContain("no workflow node receives the Clay run id");
+  expect(message).toContain("a code node exposes only get_input and transition_to");
   expect(message).toContain("read the run id from the CLI receipt");
 });
 
@@ -67,8 +69,30 @@ test("the same capability is allowed at a node type that provides it, and a code
   });
   const message = code.errors().join("\n");
   expect(message).toContain("contract.json: A4 needs capability network at node 9");
-  expect(message).toContain("code nodes run the Python standard library only, with no network");
-  expect(message).toContain("use a tool or agent node");
+  expect(message).toContain("the code node cannot provide it");
+  expect(message).toContain("only a tool or agent node can make a network request");
+  expect(message).toContain("Point pathNode at a tool or agent node");
+});
+
+test("the capability explanation names the actual node kind, so a conditional is not told about code", () => {
+  const conditional = planPlay({
+    contract: contractWith("A4", { pathNode: "hard ICP filters", statement: "cap:network: the conditional fetches the provider" }),
+  });
+  const message = conditional.errors().join("\n");
+  expect(message).toContain('("Conditional (rules): hard ICP filters. Default route');
+  expect(message).toContain(", conditional)");
+  expect(message).toContain("the conditional node cannot provide it");
+  expect(message).toContain("only a tool or agent node can make a network request");
+
+  t?.cleanup();
+  const tool = planPlay({
+    contract: contractWith("A4", { pathNode: "find contacts", statement: "cap:run_id: the tool node records the run id" }),
+  });
+  const toolMessage = tool.errors().join("\n");
+  expect(toolMessage).toContain('("Tool (clay_action): find contacts');
+  expect(toolMessage).toContain(", tool)");
+  expect(toolMessage).toContain("the tool node cannot provide it");
+  expect(toolMessage).toContain("no workflow node receives the Clay run id");
 });
 
 test("an unknown capability tag is a Spec error that lists the known ids", () => {

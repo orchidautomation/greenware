@@ -131,7 +131,7 @@ When the planner needs a ruling (it writes `needs-ruling.md`, a requirement is b
 
 - `kind`: `deterministic` (checkable from the graph or a run), `holdout` (scored against labeled `gold/` records) or `judgment`.
 - `status`: `pending`, then `claimed` by Build, then `passed`, `failed` or `unverified` from Verify's verdicts. Only the engine writes verdicts.
-- **Capabilities.** An assertion that needs something specific from its node starts its statement with `cap:<id>`: `cap:run_id` (the Clay workflow run id), `cap:network`, `cap:filesystem` or `cap:table_write`. Plan checks the tag against the type of the assertion's `pathNode` and fails naming the node when it can't provide it. Code nodes expose only `get_input` and `transition_to`, with no network, filesystem or table writes; `cap:network` needs a tool or agent node. An unknown id fails Spec, and a contract with no `cap:` tag behaves as before.
+- **Capabilities.** An assertion that needs something specific from its node starts its statement with `cap:<id>`: `cap:run_id` (the Clay workflow run id), `cap:network`, `cap:filesystem` or `cap:table_write`. Plan checks the tag against the type of the assertion's `pathNode` and fails naming the node when it can't provide it. `cap:run_id`, `cap:filesystem` and `cap:table_write` cannot be provided by any workflow node (code nodes, for example, expose only `get_input` and `transition_to`); `cap:network` needs a tool or agent node. An unknown id fails Spec, and a contract with no `cap:` tag behaves as before.
 
 Anything Verify couldn't verify is shown to you at Gate B.
 
