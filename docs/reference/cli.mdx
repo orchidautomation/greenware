@@ -614,7 +614,7 @@ gw wait acme/inbound-01 --timeout 300 || echo "exit $?"
 gw logs <client>/<play> [-n 40] [--errors] [--json]
 ```
 
-The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
+The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. Under a Herdr stage, tool calls are read from the stage pane's transcript while it runs, so a call the pane never showed (or had already scrolled past) is missing; a headless stage streams every call, and clayx records every Clay call either way. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
 ### gw brief
 

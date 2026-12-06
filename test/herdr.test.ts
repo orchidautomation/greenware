@@ -7,15 +7,16 @@ import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
-import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { Herdr, HerdrError, herdrBin } from "../src/herdr/cli.ts";
 import { herdrCommand, SESSION_FILE } from "../src/herdr/commands.ts";
 import { ensurePlayTab } from "../src/herdr/layout.ts";
 import { MIN_HERDR_VERSION } from "../src/herdr/version.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
-import { herdrHint, HerdrRunner, typedLaunchLine } from "../src/runner/herdr.ts";
+import { herdrHint, HerdrRunner, PaneToolReporter, paneToolUses, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { logEventLine } from "../src/cli/views.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
@@ -145,6 +146,54 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(calls().filter((x) => x[0] === "agent" && x[1] === "wait").length).toBeGreaterThanOrEqual(2);
     const notes = readFileSync(join(playDir(t.f, play), "events.jsonl"), "utf8");
     expect(notes).toContain("Claude Code needs you in the stage pane");
+  });
+});
+
+describe("a Herdr stage's tool uses", () => {
+  test("reads the tool bullets from the pane, not result lines or prose", () => {
+    const text = [
+      "⏺ Read(src/decompose.md)",
+      "  ⎿  Read 12 lines (ctrl+o to expand)",
+      "Prose that mentions Read(fake.md) without a bullet.",
+      "⏺ Update(src/plan.md)",
+      "⏺ Bash(gw clay workflows list)",
+      '⏺ Search(pattern: "closed-won", path: "plays/acme")',
+      "⏺ Read(src/decompose.md)",
+    ].join("\n");
+    expect(paneToolUses(text).map((u) => [u.name, u.input])).toEqual([
+      ["Read", { file_path: "src/decompose.md" }],
+      ["Edit", { file_path: "src/plan.md" }],
+      ["Bash", { command: "gw clay workflows list" }],
+      ["Grep", { pattern: "closed-won", path: "plays/acme" }],
+      ["Read", { file_path: "src/decompose.md" }],
+    ]);
+  });
+
+  test("re-reading a transcript adds nothing, while a second identical call is recorded", () => {
+    const got: string[] = [];
+    const reporter = new PaneToolReporter((u) => got.push(`${u.name} ${String(u.input.file_path ?? "")}`));
+    const one = "⏺ Read(a.md)\n⏺ Read(b.md)";
+    reporter.scan(one);
+    reporter.scan(one);
+    expect(got).toEqual(["Read a.md", "Read b.md"]);
+    reporter.scan("⏺ Read(a.md)\n⏺ Read(b.md)\n⏺ Read(a.md)");
+    expect(got).toEqual(["Read a.md", "Read b.md", "Read a.md"]);
+  });
+
+  test("a simulated Herdr stage records the files it read in events.jsonl, the way gw logs shows them", async () => {
+    t = tempFactory();
+    const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+    process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+    const pane = ["⏺ Read(.greenware/context/client/standards.md)", "  ⎿  Read 5 lines", "⏺ Write(breakdown.json)"].join("\n");
+    const { herdr } = fake({ onPrompt: `cp "${decompose}"/* .`, paneText: pane });
+    await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+
+    const tools = readEvents(t.f, play).filter((e) => e.type === "agent.tool" && e.data.name !== "herdr.agent.start");
+    expect(tools.map((e) => e.data.name)).toEqual(["Read", "Write"]);
+    const read = tools[0]!;
+    expect(read.data.input).toEqual({ file_path: ".greenware/context/client/standards.md" });
+    expect(logEventLine(read)).toContain("Read .greenware/context/client/standards.md");
   });
 });
 
