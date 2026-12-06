@@ -36,6 +36,8 @@ Stages may also not point a Clay command at a file outside their play folder (`-
 
 Under Herdr the same rules go in a settings file under `.greenware/stages/`, which stages are denied, so no agent can loosen its own rules.
 
+A Herdr stage also records what it did. Because it runs in a pane instead of streaming `claude -p`, Greenware reads the pane's recent output while the stage runs and writes each tool call it recognizes into `events.jsonl` as an `agent.tool` event, the same event a headless stage streams. `gw logs` therefore shows the files a Herdr stage read and the commands it ran. This record is best-effort: it comes from rendered text, so a call that never appears in the sampled output, or that has already scrolled out of the pane, is missing, and a multi-line command is cut at its first line. Clay calls stay exact either way: clayx writes every one to the play's `events.jsonl` and the client ledger (below).
+
 ## clayx: Clay permissions per stage
 
 Every Clay call, from an agent or from you via `gw clay`, goes through clayx. It classifies the command against Clay's real command tree (`src/clay/commands.json`, generated from `clay --help`) and fails closed: anything it doesn't recognize is `gated`.
