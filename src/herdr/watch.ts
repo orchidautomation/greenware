@@ -365,6 +365,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       pendingMaestro = { key, text, retried: false };
     }
   };
+  let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
@@ -388,7 +389,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
-    if (mayAdvance && driving && play.status === "ready" && !advancing) {
+    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed) {
       advancing = advance(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
@@ -403,8 +404,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   // settled, the driver re-execs itself in place so the play's next stage runs on the new code. Never mid-stage.
   const loaded = LOADED_CODE;
   let seen: { stamp: CodeStamp; since: number } | null = null;
-  let reloadFailed = false;
-  const reloadIfUpdated = (): boolean => {
+    const reloadIfUpdated = (): boolean => {
     if (!loaded || reloadFailed || advancing || pendingMaestro) return false;
     const now = codeStamp();
     if (!now || sameStamp(now, loaded) || updateInProgress()) {
@@ -422,8 +422,8 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       (o.reload ?? execSelf)();
       return true;
     } catch (e) {
-      // Keep driving on the loaded code: a stage it starts is blocked by the engine's version check with
-      // "restart this pane", so nothing runs silently on the old code.
+      // Stop starting stages: the engine's version check catches a changed version, but not a pull that keeps it,
+      // so this driver keeps watching on the old code and the person restarts the pane (the note says why).
       reloadFailed = true;
       if (driving) appendEvent(f, ref, "note", { reload: "failed", change, error: (e as Error).message.slice(0, 300) });
       return false;

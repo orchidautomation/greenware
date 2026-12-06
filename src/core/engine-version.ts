@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { VERSION } from "../version.ts";
 import { PACKAGE_ROOT, stateDir } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
-import { pidAlive } from "./lease.ts";
+import { bootId, hostName, procStartTime, type ProcessRef, sameProcess } from "./lease.ts";
 
 let installedForTest: string | null | undefined;
 
@@ -125,7 +125,9 @@ export function updateMarker(): string {
 
 export function markUpdating(): () => void {
   const path = updateMarker();
-  writeAtomic(path, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
+  // Who is updating, identified like a lease holder: a killed update's pid, reused later, never counts as it.
+  const rec: ProcessRef & { startedAt: string } = { pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid), startedAt: new Date().toISOString() };
+  writeAtomic(path, `${JSON.stringify(rec)}\n`);
   return () => {
     try {
       const rec = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
@@ -136,13 +138,12 @@ export function markUpdating(): () => void {
   };
 }
 
-/** An update is running now: the marker names a live process (a marker left by a killed update doesn't count). */
+/** An update is running now: the marker names that very process, still alive (a killed update's marker, or its reused pid, doesn't count). */
 export function updateInProgress(): boolean {
   const path = updateMarker();
   if (!existsSync(path)) return false;
   try {
-    const rec = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
-    return typeof rec.pid === "number" && Number.isInteger(rec.pid) && rec.pid > 0 && pidAlive(rec.pid);
+    return sameProcess(JSON.parse(readFileSync(path, "utf8")) as ProcessRef);
   } catch {
     return false;
   }

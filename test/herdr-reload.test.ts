@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeStamp, gitHead, LOADED_CODE, markUpdating, setInstalledStampForTest, updateInProgress, updateMarker } from "../src/core/engine-version.ts";
-import { acquireLease } from "../src/core/lease.ts";
+import { acquireLease, bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { activitySentence, runWatch } from "../src/herdr/watch.ts";
@@ -111,6 +111,17 @@ test("a marker left by a killed update doesn't hold drivers back", () => {
   expect(updateInProgress()).toBe(false);
 });
 
+test("a marker whose pid now belongs to another process doesn't hold drivers back", () => {
+  setup();
+  mkdirSync(join(process.env.GREENWARE_STATE_DIR!), { recursive: true });
+  // This test's own pid is alive, but the marker recorded a different start: a killed update's pid, reused.
+  writeFileSync(updateMarker(), JSON.stringify({ pid: process.pid, host: hostName(), bootId: bootId(), start: "not-this-process" }));
+  expect(updateInProgress()).toBe(false);
+  // The same process, identified: an update in flight.
+  writeFileSync(updateMarker(), JSON.stringify({ pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid) }));
+  expect(updateInProgress()).toBe(true);
+});
+
 test("a failed re-exec is logged once and the driver keeps going", async () => {
   const { f, play, herdr } = setup();
   setInstalledStampForTest(NEWER);
@@ -126,6 +137,22 @@ test("a failed re-exec is logged once and the driver keeps going", async () => {
   const failed = reloads(f, play).filter((e) => (e.data as { reload: string }).reload === "failed");
   expect(failed).toHaveLength(1);
   expect(activitySentence(failed[0]!)).toBeNull();
+});
+
+test("after a failed re-exec the driver starts no stage, even when the version didn't change", async () => {
+  const { f, play, herdr } = setup();
+  // A pull that keeps the version: the engine's version check can't catch this one, so the driver must hold.
+  setInstalledStampForTest({ version: LOADED_CODE!.version, commit: "d".repeat(40) });
+  await runWatch(f, play, {
+    drive: true, herdr, paneId: "w1:p1", maxTicks: 5, intervalMs: 5, settleMs: 0, render: () => {},
+    reload: () => {
+      // The play becomes ready to advance just as the reload fails: the following ticks must not start it.
+      savePlay(f, { ...loadPlay(f, play), stage: "decompose", status: "ready" });
+      throw new Error("no execve");
+    },
+  });
+  expect(readEvents(f, play).some((e) => e.type === "stage.started")).toBe(false);
+  expect(loadPlay(f, play).status).toBe("ready");
 });
 
 test("codeStamp follows a checkout's commit: branch, packed ref, detached HEAD, worktree gitfile", () => {
