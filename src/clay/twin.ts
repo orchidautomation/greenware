@@ -5,7 +5,7 @@ import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
-import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
+import { DATASET_TRIGGER_TYPES, holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
 import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
@@ -156,7 +156,7 @@ const CSV_ROWS = [
 const SETTINGS_ONLY = ["scheduleConfig", "skipWhileRunsActive", "batchProcessing"];
 
 /** Triggers that hold a test dataset (clay workflows test-data --help). Scheduled and Clay table triggers do not. */
-const DATASET_TRIGGERS = ["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"];
+const DATASET_TRIGGERS = DATASET_TRIGGER_TYPES;
 
 type DatasetRow = Pick<z.infer<typeof Row>, "origin" | "label" | "inputs" | "record">;
 

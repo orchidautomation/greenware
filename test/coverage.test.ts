@@ -132,3 +132,13 @@ test("record rows are claimed only on the triggers Clay accepts them on", () => 
   expect(isRealOrigin("ai")).toBe(false);
   expect(isRealOrigin("record")).toBe(true);
 });
+
+test("a trigger with no test dataset cannot claim a countable origin (Pullfrog on #228)", () => {
+  const scheduled = triggerOriginErrors([{ name: "nightly", type: "scheduled", recordOrigin: "csv" }]);
+  expect(scheduled).toHaveLength(1);
+  expect(scheduled[0]).toContain('trigger "nightly" is a scheduled');
+  expect(scheduled[0]).toContain("holds no test dataset");
+  expect(triggerOriginErrors([{ name: "table", type: "clay_table", recordOrigin: "search" }])[0]).toContain("holds no test dataset");
+  // It is not countable, so a plan with only it still fails the real-row rule.
+  expect(realRowTriggerErrors([{ name: "nightly", type: "scheduled", recordOrigin: "csv" }], [{ id: "A1", tool: "gw clay workflows test-data run" }])).toHaveLength(1);
+});

@@ -199,7 +199,7 @@ The plan must state its triggers as facts, not leave them in `## Primitives` pro
 prereqs.json: none of the declared triggers can produce real test rows (job-change (audience_signal, ai)); a passing verdict needs 3 distinct rows whose origin is search, csv, record, run, and A1, A2 would have none. Declare a trigger whose test dataset holds real records, or make each of those assertions a named node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", or "gw clay workflows code test …")
 ```
 
-A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere.
+A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
 
 ### Plan fails: a go-live edit doesn't name one of two triggers
 

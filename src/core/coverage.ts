@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { RECORD_SAMPLE_TRIGGERS } from "../clay/triggers.ts";
+import { DATASET_TRIGGER_TYPES, RECORD_SAMPLE_TRIGGERS } from "../clay/triggers.ts";
 import { FactoryError } from "./fsutil.ts";
 import type { Assertion, Verification } from "./schemas.ts";
 
@@ -24,9 +24,9 @@ export interface PlannedTrigger {
   recordOrigin: string;
 }
 
-/** The declared triggers whose test rows count as real records. */
+/** The declared triggers whose test rows count as real records: a trigger that holds a dataset, with a real origin. */
 export function countableTriggers(triggers: readonly PlannedTrigger[]): PlannedTrigger[] {
-  return triggers.filter((t) => isRealOrigin(t.recordOrigin));
+  return triggers.filter((t) => DATASET_TRIGGER_TYPES.includes(t.type) && isRealOrigin(t.recordOrigin));
 }
 
 /** An assertion whose tool tests a node or code directly with inputs, so it needs no test row to pass. */
@@ -37,9 +37,13 @@ export const NODE_TEST_TOOL = /\b(?:nodes|code) test\b/;
  * segment triggers Clay accepts them on, so `record` elsewhere is a claim the engine can't count.
  */
 export function triggerOriginErrors(triggers: readonly PlannedTrigger[]): string[] {
-  return triggers
+  const noRecord = triggers
     .filter((t) => t.recordOrigin === "record" && !RECORD_SAMPLE_TRIGGERS.includes(t.type))
     .map((t) => `prereqs.json: trigger "${t.name}" is a ${t.type}, which can't hold record test samples (only ${RECORD_SAMPLE_TRIGGERS.join(" and ")} do), so recordOrigin "record" can't be true; declare the origin its dataset really holds (${RECORD_ORIGINS.join(", ")})`);
+  const noDataset = triggers
+    .filter((t) => !DATASET_TRIGGER_TYPES.includes(t.type) && isRealOrigin(t.recordOrigin))
+    .map((t) => `prereqs.json: trigger "${t.name}" is a ${t.type}, which holds no test dataset (Clay's test-data commands reject it), so recordOrigin "${t.recordOrigin}" can never supply a real row; declare a trigger whose dataset holds real rows, or make the assertions node tests`);
+  return [...noRecord, ...noDataset];
 }
 
 /**
