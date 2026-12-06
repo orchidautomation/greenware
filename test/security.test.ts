@@ -1,20 +1,29 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED, unsafePathArg } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
-import { loadClient } from "../src/core/factory.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { loadClient, loadFactory } from "../src/core/factory.ts";
+import { decideGate, gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
+import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { setupProblem } from "../src/core/setup.ts";
 import { stageDisallowedTools } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
 
+const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
+
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+const scratch: string[] = [];
+afterEach(() => {
+  t?.cleanup();
+  for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 const scripted = new ScriptedRunner("lookalikes");
 
 async function atGateA() {
@@ -256,3 +265,53 @@ test("a play's holdouts leave its folder when its Verify run ends, and other sta
   }
   expect(stageDisallowedTools({ factory: t.f, play: other, stage: "verify", dir: playDir(t.f, other) } as StageContext)).not.toContain(holdouts);
 }, 40_000);
+
+describe("ORCHID-426: reading a factory never mints a signing secret", () => {
+  /** A factory moved the way git moves it: everything but the gitignored .greenware. */
+  function withoutSecret(from: TempFactory["f"]) {
+    const dir = mkdtempSync(join(tmpdir(), "gw-nosecret-"));
+    scratch.push(dir);
+    cpSync(from.root, dir, { recursive: true, filter: (p) => !p.includes(".greenware") });
+    return loadFactory(dir);
+  }
+
+  test("verifyRecord returns false without a secret and creates none", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes");
+    const raw = JSON.parse(readFileSync(join(playDir(t.f, ref), "state.json"), "utf8")) as Record<string, unknown>;
+    expect(verifyRecord(t.f.root, raw)).toBe(true); // the record itself is fine
+    const copy = withoutSecret(t.f);
+    expect(verifyRecord(copy.root, raw)).toBe(false);
+    expect(existsSync(join(copy.root, ".greenware", "secret"))).toBe(false);
+  });
+
+  test("a gate approval and setup.json name the missing secret, not a forgery, and create nothing", async () => {
+    t = tempFactory();
+    const ref = await atGateA();
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+    const copy = withoutSecret(t.f);
+    for (const problem of [gateApprovalProblem(copy, ref, "A"), setupProblem(copy, ref)]) {
+      expect(problem).toContain(".greenware/secret");
+      expect(problem).toContain("copy the original .greenware/secret");
+      expect(problem).not.toContain("edited by hand");
+    }
+    expect(existsSync(join(copy.root, ".greenware", "secret"))).toBe(false);
+  }, 30_000);
+
+  test("gw doctor names the missing secret once, with the copy instruction, and creates nothing", async () => {
+    t = tempFactory();
+    const ref = await atGateA();
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+    const copy = withoutSecret(t.f);
+    expect(existsSync(join(copy.root, ".greenware", "secret"))).toBe(false);
+    const r = Bun.spawnSync(["bun", MAIN, "doctor"], {
+      env: { ...process.env, GW_HOME: copy.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_CLAY_BIN: "/nonexistent/clay", GW_NO_UPDATE_CHECK: "1" },
+    });
+    const out = `${r.stdout.toString()}${r.stderr.toString()}`.replace(/\s+/g, " ");
+    expect(r.exitCode).toBe(1);
+    expect(out.split("factory secret").length - 1).toBe(1);
+    expect(out).toContain("copy the original .greenware/secret into this factory");
+    expect(out).not.toContain("play signatures");
+    expect(existsSync(join(copy.root, ".greenware", "secret"))).toBe(false);
+  }, 30_000);
+});

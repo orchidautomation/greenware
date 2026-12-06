@@ -5,6 +5,7 @@ import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
+import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
 import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
@@ -214,6 +215,25 @@ export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: `gw doctor --fix (or gw client refresh ${id}) collects it again from Clay` } : null;
 }
 
+/**
+ * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
+ * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine.
+ */
+export function factorySecretCheck(f: Factory): Check | null {
+  if (hasFactorySecret(f.root)) return null;
+  const { unverified } = listPlaysWithProblems(f);
+  const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
+  const plays = unverified.length
+    ? ` ${unverified.length} play${unverified.length === 1 ? "" : "s"} can't be run here until it is back (${shown}${unverified.length > 3 ? ", …" : ""}).`
+    : "";
+  return {
+    name: "factory secret",
+    ok: false,
+    detail: `${MISSING_SECRET_HINT}.${plays}`,
+    fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+  };
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -255,6 +275,8 @@ export function runDoctor(): Check[] {
   if (f.config.agents.mcpStages !== undefined) {
     checks.push({ name: "factory.yaml", ok: null, detail: "agents.mcpStages is retired and has no effect: play stages never load MCP", fix: "delete the agents.mcpStages key" });
   }
+  const secretCheck = factorySecretCheck(f);
+  if (secretCheck) checks.push(secretCheck);
   const { problems, unverified } = listPlaysWithProblems(f);
   // A play folder gw can't read is a failure, not a blank: `gw status` warns about it, and doctor must not
   // print an all-clear over work it skipped.
@@ -266,13 +288,13 @@ export function runDoctor(): Check[] {
       fix: "restore it from git, or move the play aside",
     });
   }
-  if (unverified.length) {
+  if (!secretCheck && unverified.length) {
     const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
     checks.push({
       name: "play signatures",
       ok: false,
       detail: `${unverified.length} play${unverified.length === 1 ? "" : "s"} can't be run here (${shown}${unverified.length > 3 ? ", …" : ""}): ${unverified[0]!.message}`,
-      fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+      fix: "restore the record from git, or, if this factory was moved, copy the original .greenware/secret into it (a secure channel, never git); then run gw doctor again",
     });
   }
   if (f.config.clay === "live" && !clay) clayCheck.ok = false;

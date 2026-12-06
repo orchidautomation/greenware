@@ -8,7 +8,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs
 import { join } from "node:path";
 import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
-import { inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
+import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
@@ -94,9 +94,9 @@ export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
     const h = () => {
       const reason = `gw received ${sig}`;
       ac.abort(new Error(reason));
-      let child: number | undefined;
+      let child: number | null = null;
       try {
-        child = openAttempt(loadPlay(f, ref))?.childPid;
+        child = attemptChild(openAttempt(loadPlay(f, ref)));
       } catch {
         /* unreadable: nothing to kill */
       }

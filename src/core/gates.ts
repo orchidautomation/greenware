@@ -5,7 +5,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { canonical, hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
@@ -17,7 +17,7 @@ import { requireSubstance } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem, signatureFailure } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -126,7 +126,9 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     raw = null;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !verifyRecord(f.root, raw as Record<string, unknown>)) {
-    return `${signatureFailure(file)}, so the engine ignores it and Gate ${gate} no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again`;
+    return `${unverifiedRecordProblem(f.root, file)}, so the engine ignores it and Gate ${gate} no longer counts. ${
+      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+    }`;
   }
   const workflowA = gate === "A" && loadPlay(f, ref).deliverable === "workflow";
   // snapshot.json is engine-signed and one of Gate B's artifacts: a hand edit there is a broken signature too.
@@ -136,11 +138,15 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
       snap = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
     } catch {}
     if (!snap || typeof snap !== "object" || Array.isArray(snap) || !verifyRecord(f.root, snap as Record<string, unknown>)) {
-      return `${signatureFailure("snapshot.json")}, so the engine ignores it and Gate B no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`;
+      return `${unverifiedRecordProblem(f.root, "snapshot.json")}, so the engine ignores it and Gate B no longer counts. ${
+        hasFactorySecret(f.root)
+          ? `Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`
+          : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+      }`;
     }
   }
   const setup = workflowA ? setupProblem(f, ref) : null;
-  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${SETUP_REPAIR(where)}`;
+  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
   const a = Approval.safeParse(raw);
   if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again`;
   if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it`;
