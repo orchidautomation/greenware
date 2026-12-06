@@ -51,7 +51,7 @@ test("a contract assertion needing the Clay run id fails at Plan when its pathNo
   expect(message).toContain('("Code: ledger receipt.", code)');
   expect(message).toContain("the code node cannot provide it");
   expect(message).toContain("no workflow node receives the Clay run id");
-  expect(message).toContain("a code node exposes only get_input and transition_to");
+  expect(message).toContain("A code node exposes only get_input and transition_to");
   expect(message).toContain("read the run id from the CLI receipt");
 });
 
@@ -70,8 +70,8 @@ test("the same capability is allowed at a node type that provides it, and a code
   const message = code.errors().join("\n");
   expect(message).toContain("contract.json: A4 needs capability network at node 9");
   expect(message).toContain("the code node cannot provide it");
-  expect(message).toContain("only a tool or agent node can make a network request");
-  expect(message).toContain("Point pathNode at a tool or agent node");
+  expect(message).toContain("only a tool, agent or workflow-function-call node can make a network request");
+  expect(message).toContain("Point pathNode at a tool, agent or workflow-function-call node");
 });
 
 test("the capability explanation names the actual node kind, so a conditional is not told about code", () => {
@@ -82,7 +82,8 @@ test("the capability explanation names the actual node kind, so a conditional is
   expect(message).toContain('("Conditional (rules): hard ICP filters. Default route');
   expect(message).toContain(", conditional)");
   expect(message).toContain("the conditional node cannot provide it");
-  expect(message).toContain("only a tool or agent node can make a network request");
+  expect(message).toContain("only a tool, agent or workflow-function-call node can make a network request");
+  expect(message).not.toContain("code node");
 
   t?.cleanup();
   const tool = planPlay({
@@ -93,6 +94,7 @@ test("the capability explanation names the actual node kind, so a conditional is
   expect(toolMessage).toContain(", tool)");
   expect(toolMessage).toContain("the tool node cannot provide it");
   expect(toolMessage).toContain("no workflow node receives the Clay run id");
+  expect(toolMessage).not.toContain("code node");
 });
 
 test("an unknown capability tag is a Spec error that lists the known ids", () => {

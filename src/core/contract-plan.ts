@@ -28,8 +28,10 @@ export type NodeKind = "trigger" | "tool" | "agent" | "code" | "conditional" | "
 interface CapabilityFact {
   /** Node kinds that can provide it. Empty means no workflow node can. */
   provides: NodeKind[];
-  /** Why a node type doesn't provide it, for the error a person reads. */
+  /** Why the node kind the plan named doesn't provide it, for the error a person reads. */
   why: string;
+  /** An extra fact to add only when the node is code, never for another kind. */
+  codeNote?: string;
   /** What to do instead. */
   fix: string;
 }
@@ -37,17 +39,20 @@ interface CapabilityFact {
 export const CAPABILITIES: Record<string, CapabilityFact> = {
   run_id: {
     provides: [],
-    why: "no workflow node receives the Clay run id; a code node exposes only get_input and transition_to",
+    why: "no workflow node receives the Clay run id",
+    codeNote: "exposes only get_input and transition_to",
     fix: "drop the assertion, or have a person read the run id from the CLI receipt",
   },
   network: {
     provides: ["tool", "agent", "function_call"],
-    why: "only a tool or agent node can make a network request; a code node runs the Python standard library only",
-    fix: "point pathNode at a tool or agent node, or move the request out of this node",
+    why: "only a tool, agent or workflow-function-call node can make a network request",
+    codeNote: "runs the Python standard library only",
+    fix: "point pathNode at a tool, agent or workflow-function-call node, or move the request out of this node",
   },
   filesystem: {
     provides: [],
-    why: "no workflow node has a filesystem; a code node runs the Python standard library only",
+    why: "no workflow node has a filesystem",
+    codeNote: "runs the Python standard library only",
     fix: "drop the assertion, or keep the value in a node input or the run output",
   },
   table_write: {
@@ -251,8 +256,9 @@ export function checkContractAgainstPlan(dir: string): string[] {
     if (named.some((n) => fact.provides.includes(n.kind))) continue;
     const node = named[0]!;
     const fix = fact.fix.charAt(0).toUpperCase() + fact.fix.slice(1);
+    const codeNote = node.kind === "code" && fact.codeNote ? ` A code node ${fact.codeNote}.` : "";
     errors.push(
-      `contract.json: ${assertion.id} needs capability ${capability} at node ${node.node.n} ("${nodeLabel(node.node)}", ${node.kind}), but the ${KIND_NAME[node.kind]} cannot provide it: ${fact.why}. ${fix}`,
+      `contract.json: ${assertion.id} needs capability ${capability} at node ${node.node.n} ("${nodeLabel(node.node)}", ${node.kind}), but the ${KIND_NAME[node.kind]} cannot provide it: ${fact.why}.${codeNote} ${fix}`,
     );
   }
 
