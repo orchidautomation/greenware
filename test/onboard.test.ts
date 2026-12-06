@@ -122,6 +122,22 @@ test("accept refuses when CLAUDE.md changed after the proposal was written", asy
   expect(resolveProposal(t.f, "acme", "context", "accept")).toContain("accepted");
 });
 
+test("accept refuses when functions.md changed after the shortlist proposal was written", async () => {
+  t = tempFactory();
+  const { resolveProposal } = await import("../src/cli/client-setup.ts");
+  const { sha256 } = await import("../src/core/fsutil.ts");
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "functions.md"), "# functions\n");
+  writeFileSync(join(dir, "functions.proposed.md"), "# proposed functions\n");
+  mkdirSync(join(dir, "research"), { recursive: true });
+  writeFileSync(join(dir, "research", "functions-last-run.json"), JSON.stringify({ proposalBaseHash: sha256(["# functions\n"]) }));
+  writeFileSync(join(dir, "functions.md"), "# functions\n\nEdited after the proposal.\n");
+  expect(() => resolveProposal(t.f, "acme", "functions", "accept")).toThrow("functions.md changed since this proposal was written");
+  expect(readFileSync(join(dir, "functions.md"), "utf8")).toContain("Edited after the proposal.");
+  expect(resolveProposal(t.f, "acme", "functions", "discard")).toContain("discarded");
+  expect(readFileSync(join(dir, "functions.md"), "utf8")).toContain("Edited after the proposal.");
+});
+
 test("a real hand edit after research still says the edit was kept", async () => {
   t = tempFactory();
   await onboardClient(t.f, "acme", { domain: "acme.example" });
