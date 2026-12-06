@@ -53,7 +53,7 @@ And for every standard the plan applies that has golden records, `contract.json`
 
 Verify runs those records through the draft. A golden record that comes out wrong fails the assertion, however good the rest looks.
 
-Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is an `audience_signal`, a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs:
+Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is an `audience_signal`, a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs:
 
 ```json
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "tool": "gw clay workflows nodes test <wf> <suppression node> --inputs gold/golden.json", "status": "pending" }

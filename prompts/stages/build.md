@@ -30,11 +30,12 @@ For an Audiences ledger, map the shared fields in `05-field-lessons.md` P1 and t
 4. Write `build.json`:
 ```json
 { "workflowId": "wf_…", "workflowName": "…", "triggerIds": ["trg_…"],
+  "triggers": [{ "name": "closed-won", "id": "trg_…" }],
   "nodes": [{ "id": "nd_…", "name": "…", "nodeType": "tool" }],
   "planDeltas": [{ "kind": "node-added", "node": "…", "reason": "…" }],
   "claims": ["A1", "A4"], "notes": "…" }
 ```
-`claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides. `planDeltas` is only for a difference from plan.md's `## Graph` table you mean to keep (`node-added`, `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`, each with a `reason`); an empty list says the draft is the approved graph.
+`claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides. `planDeltas` is only for a difference from plan.md's `## Graph` table you mean to keep (`node-added`, `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`, each with a `reason`); an empty list says the draft is the approved graph. `triggers` maps each `prereqs.json` trigger `name` to the id you created for it: it is required when `golive.md` names a trigger. The engine checks each mapping against the plan's declared need/type and records it in the signed `snapshot.json`; Gate B and Publish resolve named edits only through that signed record, so editing `build.json` after Build does not retarget an edit.
    7. When `.greenware/context/client/workspace.json` says `audiencesAvailable: false`: use no `gw clay audiences` command and no Write to Audiences node. Each suppression list in `plan.md` becomes a code node named `[GREENWARE] suppress: <name>` whose `code` is `.greenware/context/client/suppression/<name>.py` **verbatim** (input `domain` or `email`; outputs `suppressed`, `key`). The workflow ends in a code node named `[GREENWARE] result` whose output holds the columns of `deliverables/results.csv`, on every route, including rejections. The validator checks `build.json` for it.
 5. Write `build.md` with `## Built` (what exists and where, in plain English), `## Deviations from plan` (and why), and `## Open issues` (anything Verify should look at hard).
 

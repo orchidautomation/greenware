@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -8,13 +8,14 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { parseGoLive } from "../src/core/golive.ts";
+import { type DraftView, checkedPlanTriggers, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
-import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { validateStage } from "../src/core/validate.ts";
+import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -101,6 +102,68 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
     expect(errors("# Go-live\n\nNothing to change.\n")).toMatch(/names no edit/);
   });
 
+  test("a trigger edit can name one of two triggers of the same type, and the engine checks the name (ORCHID-431)", () => {
+    const named = parseGoLive('- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}\n');
+    expect(named.errors).toEqual([]);
+    expect(named.edits[0]!.target).toEqual({ kind: "trigger", triggerType: "audience_segment", name: "new-customers" });
+    const view: DraftView = { nodes: [], triggers: [
+      { id: "trg_a", triggerType: "audience_segment", settings: { triggerType: "audience_segment", batchProcessing: null } },
+      { id: "trg_b", triggerType: "audience_segment", settings: { triggerType: "audience_segment", batchProcessing: null } },
+      { id: "trg_c", triggerType: "webhook", settings: { triggerType: "webhook" } },
+    ] };
+    const names = new Map([["closed-won", "trg_a"], ["new-customers", "trg_b"]]);
+    const resolved = resolve(view, named.edits, names) as Array<{ id: string }>;
+    expect(resolved[0]!.id).toBe("trg_b");
+    const unnamed = parseGoLive('- trigger audience_segment batchProcessing: null → {"batchSize": 50}\n');
+    expect((resolve(view, unnamed.edits, names) as string[])[0]).toContain("the draft has 2 (trg_a, trg_b)");
+    expect((resolve(view, named.edits, new Map([["closed-won", "trg_a"]])) as string[])[0]).toContain("records no trigger with that name");
+    expect((resolve(view, named.edits, new Map([["new-customers", "trg_c"]])) as string[])[0]).toContain("a webhook");
+  });
+
+  test("Plan accepts a named go-live edit with two same-type triggers, and refuses an unnamed one", () => {
+    t = tempFactory();
+    const dir = join(t.f.root, "play");
+    mkdirSync(dir, { recursive: true });
+    for (const f of ["plan.md", "workflow.mmd"]) writeFileSync(join(dir, f), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", f), "utf8"));
+    const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json"), "utf8"));
+    prereqs.triggers = [
+      { name: "closed-won", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
+      { name: "new-customers", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
+    ];
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify(prereqs));
+    writeFileSync(join(dir, "contract.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "spec", "contract.json"), "utf8"));
+    writeFileSync(join(dir, "golive.md"), '- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}\n');
+    expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+    writeFileSync(join(dir, "golive.md"), '- trigger audience_segment batchProcessing: null → {"batchSize": 50}\n');
+    const errors = validateStage("plan", dir, t.f.config).join(" ");
+    expect(errors).toContain('but the plan declares 2 ("closed-won", "new-customers")');
+    expect(errors).toContain("name the one it edits");
+  });
+
+  test("a named edit resolves only through the engine-signed snapshot, never build.json (Pullfrog security finding)", () => {
+    const view: DraftView = { nodes: [], triggers: [
+      { id: "trg_a", triggerType: "audience_segment", settings: { triggerType: "audience_segment" } },
+      { id: "trg_b", triggerType: "audience_segment", settings: { triggerType: "audience_segment" } },
+    ] };
+    const edit = parseGoLive('- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}\n').edits;
+    const signed = { workflowId: "wf", snapshotId: "snap", takenAt: "x", estimatedCredits: null, triggerSettings: {}, planTriggers: { trg_b: "new-customers" } };
+    const names = signedTriggerNames(signed);
+    expect(names.get("new-customers")).toBe("trg_b");
+    expect((resolve(view, edit, names) as Array<{ id: string }>)[0]!.id).toBe("trg_b");
+    // No signed record: refuse, never fall back to an unsigned map.
+    expect(signedTriggerNames({ ...signed, planTriggers: undefined }).size).toBe(0);
+    expect((resolve(view, edit, new Map()) as string[])[0]).toContain("build.json records no trigger with that name");
+  });
+
+  test("Build's name → id map is checked against the plan type and the draft before it is signed", () => {
+    const plan = [{ name: "new-customers", type: "audience_segment" }];
+    const draft = [{ id: "trg_a", triggerType: "audience_segment" }, { id: "trg_b", triggerType: "webhook" }];
+    expect(checkedPlanTriggers(new Map([["new-customers", "trg_b"]]), plan, draft).errors[0]).toContain("but the plan declares");
+    expect(checkedPlanTriggers(new Map([["typo", "trg_a"]]), plan, draft).errors[0]).toContain("not a plan trigger");
+    expect(checkedPlanTriggers(new Map([["new-customers", "trg_x"]]), plan, draft).errors[0]).toContain("not a trigger in this draft");
+    expect(checkedPlanTriggers(new Map([["new-customers", "trg_a"]]), plan, draft)).toEqual({ planTriggers: { trg_a: "new-customers" }, errors: [] });
+  });
+
   test("Plan fails on a golive.md Publish couldn't apply, naming the line", async () => {
     t = tempFactory();
     const { play } = await toGateA("- Find similar companies: limit 25 → 50\n");
@@ -126,6 +189,32 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     expect(gateBReport(t.f, play).goLive?.triggers).toEqual([
       { id: expect.stringMatching(/^trg_/), type: "audience_scheduled", audience: null, schedule: "daily from 2026-12-05T09:00:00Z (America/New_York)", batch: "50 per run", endDate: "2027-01-31" },
     ]);
+  }, 60_000);
+
+  test("the signed snapshot records each plan trigger's draft id", async () => {
+    t = tempFactory();
+    const { snap } = await toGateB();
+    const id = Object.keys(snap.triggerSettings!)[0]!;
+    expect(snap.planTriggers).toEqual({ [id]: "closed-won" });
+  }, 60_000);
+
+  test("editing build.json's triggers after Build does not retarget a named go-live edit (Pullfrog security finding)", async () => {
+    t = tempFactory();
+    const named = '# Go-live\n\n- trigger audience_scheduled "closed-won" batchProcessing: null → {"batchSize": 50}\n';
+    const { ref, snap } = await toGateB(named);
+    const id = Object.keys(snap.triggerSettings!)[0]!;
+    const dir = playDir(t.f, ref);
+    const buildFile = join(dir, "build.json");
+    const build = JSON.parse(readFileSync(buildFile, "utf8"));
+    writeFileSync(buildFile, JSON.stringify({ ...build, triggers: [{ name: "closed-won", id: "trg_attacker" }] }));
+    // Gate B resolves from the signed snapshot, so the tampered map changes nothing.
+    const report = gateBReport(t.f, loadPlay(t.f, ref));
+    expect(report.goLive?.triggers.map((x) => x.id)).toEqual([id]);
+    expect(report.problems.join(" ")).not.toContain("no signed record");
+    approveB(ref);
+    const play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play.status).toBe("done");
+    expect(goLiveCalls().some((c) => c.args.join(" ").startsWith(`workflows triggers update ${id}`))).toBe(true);
   }, 60_000);
 
   test("a run-mode edit is named as the run mode that goes live", async () => {
