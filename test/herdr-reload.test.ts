@@ -6,7 +6,7 @@ import { codeStamp, gitHead, LOADED_CODE, markUpdating, setInstalledStampForTest
 import { acquireLease, bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
-import { activitySentence, runWatch } from "../src/herdr/watch.ts";
+import { activitySentence, reloadArgv, runWatch } from "../src/herdr/watch.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // Every Herdr call is a real subprocess (the fake herdr).
@@ -182,5 +182,22 @@ test("codeStamp follows a checkout's commit: branch, packed ref, detached HEAD, 
     expect(gitHead(wt)).toBe(a);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a reloading driver keeps Bun's flags and never reads a bunfig.toml or .env from the play folder", () => {
+  const root = mkdtempSync(join(tmpdir(), "gw-root-"));
+  try {
+    const argv = ["/usr/bin/bun", `${root}/src/cli/main.ts`, "watch", "acme/p1", "--drive"];
+    // A copy without its own runtime config: the flags the driver was started with carry over, plus --no-env-file.
+    expect(reloadArgv(argv, ["--config", "/pinned.toml", "--smol"], root)).toEqual(["/usr/bin/bun", "--smol", "--config=/pinned.toml", "--no-env-file", ...argv.slice(1)]);
+    // A driver started with no flags (before ORCHID-332) still never reads .env from the play folder.
+    expect(reloadArgv(argv, [], root)).toEqual(["/usr/bin/bun", "--no-env-file", ...argv.slice(1)]);
+    // A copy that ships its own empty runtime config: that one is pinned.
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "runtime.bunfig.toml"), "");
+    expect(reloadArgv(argv, ["--config=/old.toml", "--no-env-file"], root)).toEqual(["/usr/bin/bun", `--config=${join(root, "src", "runtime.bunfig.toml")}`, "--no-env-file", ...argv.slice(1)]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

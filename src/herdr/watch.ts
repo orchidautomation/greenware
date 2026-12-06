@@ -3,7 +3,9 @@ import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.
 import { humanNext, statusCell } from "../cli/views.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
-import type { Factory } from "../core/factory.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
@@ -304,10 +306,31 @@ export interface WatchOptions {
 /** How long a changed install must stay unchanged before a driver reloads it: a checkout's pull lands before its bun install. */
 export const RELOAD_SETTLE_MS = 10_000;
 
+/**
+ * The argv a reloading driver execs: Bun, its own flags, then the same script and arguments. Bun keeps its flags in
+ * execArgv, not argv, so they are passed on explicitly; the driver runs in the play folder, which stage agents
+ * write, so the reloaded Bun never reads a bunfig.toml (its preload runs code) or .env from there (ORCHID-332). The
+ * new copy's own empty runtime config is pinned when it ships one.
+ */
+export function reloadArgv(argv: readonly string[], execArgv: readonly string[], root: string = PACKAGE_ROOT): string[] {
+  const config = join(root, "src", "runtime.bunfig.toml");
+  const kept: string[] = [];
+  const given: string[] = [];
+  for (let i = 0; i < execArgv.length; i++) {
+    const a = execArgv[i]!;
+    if (a === "--no-env-file") continue;
+    if (/^(?:--config|-c)=/.test(a)) given.push(a);
+    else if (a === "--config" || a === "-c") given.push(`--config=${execArgv[++i] ?? ""}`);
+    else kept.push(a);
+  }
+  const pinned = existsSync(config) ? [`--config=${config}`] : given;
+  return [argv[0] ?? process.execPath, ...kept, ...pinned, "--no-env-file", ...argv.slice(1)];
+}
+
 /** Replace this process with a fresh one running the same command (`gw watch <ref> --drive`) on the code installed now. */
 function execSelf(): void {
   if (typeof process.execve !== "function") throw new Error("this Bun has no process.execve");
-  process.execve(process.execPath, process.argv, process.env);
+  process.execve(process.execPath, reloadArgv(process.argv, process.execArgv), process.env);
 }
 
 /**
