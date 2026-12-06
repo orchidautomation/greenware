@@ -65,9 +65,13 @@ The repo's `.gitignore` would let a Clay login into the commit. Add the ignores 
 
 The client command failed after `--branch` made its branch, and left partial changes there. Your original branch is as it was. Either fix what the error names and commit on that branch, or drop the changes and go back with the commands it printed.
 
-### "clients/<id>/client.yaml says id: <other>, but its folder is clients/<id>"
+### "`clients/<id>/client.yaml` says `id: <other>`, but its folder is `clients/<id>`"
 
 The folder was copied, restored or templated without changing `client.yaml`'s `id`, so every path and Clay call in it would act as `<other>`: its workspace, login, standards, holdouts, waivers and ledger. `gw` refuses every command for that folder until the two agree, and `gw doctor` lists it as `client <id> identity`. Set `id: <id>` in `clients/<id>/client.yaml` (and check `clayWorkspaceId`), or move the folder back to `clients/<other>`. To start a client from a template, run `gw client add <id> --domain <company.com>` instead of copying a folder.
+
+### "Claude Code … is older than 2.1.314"
+
+The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw doctor` fails `claude (Claude Code) version` and names the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
 
 ## Clay workspace
 

@@ -65,10 +65,14 @@ export const SETTING_SOURCES = ["--setting-sources", "user"];
  */
 export const NO_USER_HOOKS = { disableAllHooks: true } as const;
 
+/** The oldest Claude Code that understands both working-directory blocks; older versions ignore them silently. */
+export const MIN_CLAUDE_CODE_VERSION = "2.1.314";
+
 /**
- * A stage's working directory is its play folder, and these blocks make that the boundary: Claude Code refuses
- * Reads, Writes and Edits outside it, and shell commands that name an outside path, with no directory granted
- * back. A stage keeps reading and writing its own play, including its context snapshot.
+ * A stage's working directory is its play folder. Claude Code 2.1.314 or newer refuses the file tools outside
+ * it, and the read block also covers shell commands; the only shell a stage gets is `gw clay`. `additionalDirectories`
+ * is empty here, but Claude Code merges list settings, so a directory the user or managed settings adds is still
+ * in bounds (see docs/reference/security.mdx). A stage keeps reading and writing its own play.
  */
 export const STAGE_FILESYSTEM_SETTINGS = {
   blockReadsOutsideWorkingDirectories: true,

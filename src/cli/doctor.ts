@@ -11,9 +11,11 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
+import { MIN_CLAUDE_CODE_VERSION } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
+import { compareVersions } from "./update-check.ts";
 
 export interface Check {
   name: string;
@@ -58,6 +60,18 @@ export function toolCheckout(dir: string, live: boolean): Check {
     ok: live ? false : null,
     detail: `${where} · ${problem}`,
     fix: "run live plays from an installed release (curl -fsSL greenware.sh | sh), or a clean checkout of main separate from development (git worktree add --detach ~/.greenware/live origin/main)",
+  };
+}
+
+/** `claude --version` → a check that stage agents get the play-folder boundary; null when fine or unreadable. */
+export function claudeVersionCheck(versionLine: string | null): Check | null {
+  const found = versionLine?.match(/\d+\.\d+\.\d+/)?.[0];
+  if (!found || compareVersions(found, MIN_CLAUDE_CODE_VERSION) >= 0) return null;
+  return {
+    name: "claude (Claude Code) version",
+    ok: false,
+    detail: `Claude Code ${found} is older than ${MIN_CLAUDE_CODE_VERSION}: older versions ignore the settings that keep a stage agent inside its play folder`,
+    fix: "update Claude Code (run `claude update`), then gw doctor again",
   };
 }
 
@@ -232,6 +246,8 @@ export function runDoctor(): Check[] {
   checks.push({ name: "bun", ok: true, detail: Bun.version });
   const claude = version(process.env.GW_CLAUDE_BIN ?? "claude");
   checks.push({ name: "claude (Claude Code)", ok: Boolean(claude), detail: claude ?? "not found", fix: "Install Claude Code and sign in: https://code.claude.com" });
+  const oldClaude = claudeVersionCheck(claude);
+  if (oldClaude) checks.push(oldClaude);
   const bin = clayBin();
   const clay = clayVersion(bin);
   const clayCheck: Check = {
