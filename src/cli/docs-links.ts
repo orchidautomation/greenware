@@ -1,0 +1,39 @@
+/**
+ * The `docs:` line every human error carries: the troubleshooting entry that matches the message, or the
+ * page itself when nothing does. Keep these patterns in step with the headings in
+ * docs/reference/troubleshooting.mdx; test/cli-docs.test.ts checks every anchor exists.
+ */
+
+export const DOCS_BASE = "https://docs.greenware.sh/reference/troubleshooting";
+
+const ENTRIES: readonly [RegExp, string][] = [
+  [/^No factory yet\b/, "no-factory-yet"],
+  [/^factory\.yaml in .* is invalid\b/, "factoryyaml--is-invalid"],
+  [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
+  [/^Clay unavailable\b/, "a-stage-is-blocked-with-clay-unavailable"],
+  [/^workspace_unpinned\b/, "workspace_unpinned"],
+  [/workspace check failed|workspace_mismatch/, "workspace-check-failed--workspace_mismatch-exit-78"],
+  [/^workspace_check_unavailable\b/, "workspace_check_unavailable-exit-82"],
+  [/workspace\.json can't be used/, "workspacejson-cant-be-used-a-stage-stops-or-gw-doctor-reports-it"],
+  [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
+  [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
+  [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
+  [/changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/, "publish-failed-the-draft-changed-after-gate-b"],
+  [/may have been accepted by Clay/, "publish-says-may-have-been-accepted-by-clay"],
+  [/signature doesn't verify|failed signature verification/, "setupjson-failed-signature-verification-edited-by-hand"],
+  [/\.greenware\/secret/, "your-factory-in-git"],
+  [/no build loop left|build loops without passing verify/, "a-play-stopped-with-n-build-loops-without-passing-verify"],
+  [/failed with the same errors as attempt/, "attempt-2-failed-with-the-same-errors-as-attempt-1"],
+  [/contract names no pathNode/, "a-play-is-blocked-with-the-contract-names-no-pathnode"],
+  [/golive\.md can't be applied as written/, "a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran"],
+  [/^busy\b|is already running/i, "busy-exit-4"],
+  [/Gate A needs gold data/, "gate-a-needs-gold-data"],
+  [/a newer research proposal is waiting/, "a-newer-research-proposal-is-waiting"],
+];
+
+/** The troubleshooting URL for an error's message; a usage error goes to the typo entry. */
+export function docsFor(message: string, code?: string): string {
+  if (code === "usage") return `${DOCS_BASE}#a-mistyped-command-or-flag`;
+  const hit = ENTRIES.find(([pattern]) => pattern.test(message));
+  return hit ? `${DOCS_BASE}#${hit[1]}` : DOCS_BASE;
+}

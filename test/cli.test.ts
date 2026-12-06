@@ -38,14 +38,16 @@ function twinPlay(): string {
   return "acme/p-01";
 }
 
-/** stderr is one `gw: …` line with no stack trace; a usage error adds a `next:` line, which this returns without. */
+/** stderr is one `gw: …` line with no stack trace, a usage error adds `next:`, and every text error ends with `docs:`. */
 function oneLine(err: string): string {
   const lines = err.trim().split("\n");
-  if (lines.length === 2) expect(lines[1]).toStartWith("next: gw ");
-  expect(lines.length).toBeLessThanOrEqual(2);
-  expect(err).toStartWith("gw: ");
+  expect(lines.at(-1)).toStartWith("docs: https://docs.greenware.sh/reference/troubleshooting");
+  const body = lines.slice(0, -1);
+  if (body.length === 2) expect(body[1]).toStartWith("next: gw ");
+  expect(body.length).toBeLessThanOrEqual(2);
+  expect(body[0]).toStartWith("gw: ");
   expect(err).not.toContain("    at ");
-  return lines[0]!;
+  return body[0]!;
 }
 
 test("gw end to end in twin mode: init → client → idea → answer → approve", () => {
@@ -425,7 +427,7 @@ test("gw idea refuses an unpinned client; reading, stop and retry are wired", ()
   expect(gw("questions", ref).out).toContain("answer:  the client's own MCP launch");
   const stopped = gw("stop", ref, "--comment", "practice run");
   expect(stopped.out).toContain("is stopped at");
-  expect(stopped.out).toContain(`next: gw retry ${ref}`);
+  expect(stopped.out).toContain(`→ gw retry ${ref}`);
   expect(gw("retry", ref).out).toContain("is waiting on you in Clarify");
 });
 
@@ -716,7 +718,7 @@ test("an empty flag value is a usage error that writes nothing (--workspace-id \
   // An empty waiver reason at Gate A used to say it "applies only to approval at Gate A".
   const waiver = gw("approve", ref, "--gate", "A", "--waive-gold", "  ", "--no-run", "--json");
   expect(waiver.code).toBe(2);
-  expect(JSON.parse(waiver.out).error).toEqual({ code: "usage", message: "--waive-gold needs a value, got an empty one (gw approve)" });
+  expect(JSON.parse(waiver.out).error).toEqual({ code: "usage", message: "--waive-gold needs a value, got an empty one (gw approve)", docs: "https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag" });
   expect(gw("show", ref).out).toContain("Gate A · gate");
 }, 60_000);
 
@@ -780,10 +782,15 @@ test("reads of a missing play or client fail instead of looking like success", (
   for (const args of [["client", "standards", "nope"], ["client", "decisions", "nope"], ["client", "suppression", "nope"], ["status", "nope"], ["status", "nope", "--json"]]) {
     const r = gw(...args);
     expect(r.code).toBe(1);
-    // With --json the same error is also the one line on stdout.
-    if (args.includes("--json")) expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"') } });
-    else expect(r.out).toBe("");
-    expect(oneLine(r.err)).toStartWith('gw: Unknown client "nope"');
+    // With --json the same error is also the one line on stdout, and stderr keeps its single `gw:` line.
+    if (args.includes("--json")) {
+      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting" } });
+      expect(r.err.trim().split("\n")).toHaveLength(1);
+      expect(r.err).toStartWith('gw: Unknown client "nope"');
+    } else {
+      expect(r.out).toBe("");
+      expect(oneLine(r.err)).toStartWith('gw: Unknown client "nope"');
+    }
   }
 }, 60_000);
 
@@ -814,7 +821,7 @@ test("client usage comes from the help text; empty and unconfirmed results say s
   gw("init");
   const frob = gw("client", "frob");
   expect(frob.code).toBe(2);
-  expect(frob.err).toBe('gw: Unknown client subcommand "frob".\nnext: gw help client\n');
+  expect(frob.err).toBe('gw: Unknown client subcommand "frob".\nnext: gw help client\ndocs: https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag\n');
   const usage = gw("help", "client").out;
   for (const sub of ["add", "research", "login", "pin", "functions", "status", "refresh", "standard", "standards", "decide", "decisions", "gold", "suppression", "list"]) {
     expect(usage).toContain(`gw client ${sub}`);
@@ -826,7 +833,7 @@ test("client usage comes from the help text; empty and unconfirmed results say s
   writeFileSync(csv, "domain\na.com\n");
   const unsaved = gw("client", "suppression", "acme", "customers", "--csv", csv);
   expect(unsaved.code).toBe(1);
-  expect(unsaved.err).toBe(`gw: Not saved: a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression acme customers --csv ${csv}\n`);
+  expect(unsaved.err).toBe(`gw: Not saved: a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression acme customers --csv ${csv}\ndocs: https://docs.greenware.sh/reference/troubleshooting\n`);
   expect(unsaved.out).not.toContain("Not saved");
   // --yes stands in for a person at a keyboard: an agent's shell has none, so it is refused and nothing is saved.
   const forced = gw("client", "suppression", "acme", "customers", "--csv", csv, "--yes");
