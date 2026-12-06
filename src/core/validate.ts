@@ -3,8 +3,9 @@ import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
-import { checkStandardConstraints, primitiveNodes } from "./standard-constraints.ts";
+import { checkStandardConstraints } from "./standard-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
+import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
@@ -16,7 +17,7 @@ import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
-import { AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { Assertion, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -506,35 +507,62 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
   else if (unmapped.length) errors.push(`spec.md: ${unmapped.length} acceptance criteri${unmapped.length === 1 ? "on doesn't" : "a don't"} cite a contract assertion id, like (A1): "${unmapped[0]!.trim().slice(0, 50)}"`);
 }
 
-/** golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it can apply. */
-function checkGoLive(dir: string, errors: string[]): void {
+const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSON to>';
+
+/**
+ * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
+ * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
+ * allowed only while the plan declares exactly one trigger of its type.
+ */
+function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigger[]): void {
   const plan = loadGoLive(dir);
-  if (plan) errors.push(...plan.errors);
+  if (!plan) return;
+  errors.push(...plan.errors);
+  for (const e of plan.edits) {
+    if (e.target.kind !== "trigger") continue;
+    const target = e.target;
+    const ofType = triggers.filter((t) => t.type === target.triggerType);
+    if (target.name) {
+      if (!ofType.some((t) => t.name === target.name)) {
+        errors.push(`golive.md line ${e.line}: the plan declares no ${target.triggerType} trigger named "${target.name}"${ofType.length ? ` (it declares ${ofType.map((t) => `"${t.name}"`).join(", ")})` : ""}; name one from prereqs.json triggers`);
+      }
+    } else if (ofType.length > 1) {
+      errors.push(`golive.md line ${e.line} edits a trigger of type ${target.triggerType}, but the plan declares ${ofType.length} (${ofType.map((t) => `"${t.name}"`).join(", ")}); name the one it edits: \`- ${NAMED_TRIGGER_EDIT}\``);
+    } else if (!ofType.length) {
+      errors.push(`golive.md line ${e.line} edits a trigger of type ${target.triggerType}, but prereqs.json triggers declares none`);
+    }
+  }
+}
+
+/** The contract's assertion ids and tools; an unreadable contract is Spec's error, so it adds none here. */
+function contractAssertions(dir: string): Array<{ id: string; tool: string }> {
+  const raw = readOptionalJson(join(dir, "contract.json"));
+  if (!raw || !Array.isArray(raw.assertions)) return [];
+  return raw.assertions.flatMap((a) => {
+    const parsed = Assertion.safeParse(a);
+    return parsed.success ? [{ id: parsed.data.id, tool: parsed.data.tool }] : [];
+  });
 }
 
 /**
- * Golden records against the plan's trigger (GitHub #161). Verify loads a standard's golden records as record rows
- * (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on an `audience_signal` (or a
- * webhook, a CSV, a schedule) Clay refuses them and Verify ends with no real rows. So when every trigger the plan
- * declares (the `## Primitives` "Trigger" item, the `## Build steps` `triggers create` line) can't hold record
- * samples, each applied standard with golden records needs its `std:` assertion to test the gate logic directly
- * (`nodes test` or `code test` with the record's fields as inputs). A plan whose trigger type can't be read is left
- * to Verify; a plan with any segment trigger passes.
+ * Golden records against the plan's triggers (GitHub #161, ORCHID-431). Verify loads a standard's golden records as
+ * record rows (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on an `audience_signal`
+ * (or a webhook, a CSV, a schedule) Clay refuses them and Verify ends with no real rows. So when no trigger the plan
+ * declares can hold record samples, each applied standard with golden records needs its `std:` assertion to test the
+ * gate logic directly (`nodes test` or `code test` with the record's fields as inputs). The plan's machine-readable
+ * triggers decide; prose in plan.md is never read here. A plan that declares no trigger is refused by
+ * {@link realRowTriggerErrors}.
  */
-export function checkGoldenTrigger(dir: string, planText: string): string[] {
-  const triggerText = [
-    ...primitiveNodes(planText).filter((n) => /^[\s`*_]*trigger\b/i.test(n.text)).map((n) => n.text),
-    ...section(planText, "## Build steps").split("\n").filter((l) => /\btriggers create\b/.test(l)),
-  ].join("\n");
-  const triggers = triggerTypesIn(triggerText);
-  if (!triggers.length || triggers.some(holdsRecordSamples)) return [];
+export function checkGoldenTrigger(dir: string, triggers: readonly PlanTrigger[]): string[] {
+  if (!triggers.length || triggers.some((t) => holdsRecordSamples(t.type))) return [];
+  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const errors: string[] = [];
   for (const s of standardsIn(dir)) {
     if (!s.golden.length || !standardApplies(planText, s.key)) continue;
     if (stdAssertions(dir, s.key).some((a) => /\b(nodes|code) test\b/.test(a.text))) continue;
     const golden = s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ");
     errors.push(
-      `plan.md: the trigger (${triggers.join(", ")}) can't hold record test samples, so Verify can't load the golden records of std:${s.key} (${golden}); ` +
+      `plan.md: the trigger (${triggers.map((t) => t.type).join(", ")}) can't hold record test samples, so Verify can't load the golden records of std:${s.key} (${golden}); ` +
         `Clay refuses them ("${RECORD_SAMPLE_REFUSAL}"; only ${RECORD_SAMPLE_TRIGGERS.join(" and ")} take them). ` +
         `Add an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} entry point Verify can run them on, or test the gate logic instead: ` +
         `make the std:${s.key} assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)`,
@@ -648,13 +676,20 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         }
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
-      if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
+      const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+      // The plan's triggers are a fact in prereqs.json, not prose in plan.md (ORCHID-431).
+      if (prereqs) {
+        errors.push(...triggerOriginErrors(prereqs.triggers));
+        errors.push(...realRowTriggerErrors(prereqs.triggers, contractAssertions(dir), { minRows: config.minRealRowsPerAssertion, proseTypes: triggerTypesIn(planText) }));
+        errors.push(...checkGoldenTrigger(dir, prereqs.triggers));
+        checkGoLive(dir, errors, prereqs.triggers);
+      }
+      if (planText) {
+        errors.push(...checkStandards(dir, planText, "plan.md"));
+        errors.push(...signalPriceErrors(planText));
+      }
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
-      // Golden records Verify can only load on a segment trigger (GitHub #161).
-      if (existsSync(join(dir, "plan.md"))) errors.push(...checkGoldenTrigger(dir, readFileSync(join(dir, "plan.md"), "utf8")));
-      checkGoLive(dir, errors);
-      if (existsSync(join(dir, "plan.md"))) errors.push(...signalPriceErrors(readFileSync(join(dir, "plan.md"), "utf8")));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {

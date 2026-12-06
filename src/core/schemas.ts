@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { closest } from "./fsutil.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
-import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS } from "./coverage.ts";
+import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS, RECORD_ORIGINS } from "./coverage.ts";
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -275,6 +276,8 @@ export const BuildRecord = z.object({
   functionGroupId: z.string().min(1).optional(),
   workflowName: z.string().min(1),
   triggerIds: z.array(z.string()).min(1),
+  /** Each plan trigger's `name` (prereqs.json) and the draft trigger id Build created for it, so a named go-live edit resolves by id. */
+  triggers: z.array(z.object({ name: z.string().trim().min(1), id: z.string().trim().min(1) })).optional(),
   nodes: z.array(z.object({ id: z.string(), name: z.string(), nodeType: z.string() })).min(1),
   /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
   claims: z.array(z.string()).default([]),
@@ -469,9 +472,22 @@ export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as co
 const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: gate_a = a person does it before approving the plan, build = before Build starts, verify = before Verify, gate_b = before approving the build, launch = after approval, before go-live (e.g. "neededBy":"launch")` });
 const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
+/** One trigger the plan builds: its plan-level handle, Clay type, and the origin of the rows its test dataset holds. */
+export const PlanTrigger = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/, "use lowercase letters, digits, _ or -, starting with a letter (golive.md names the trigger by it)"),
+  type: z.enum(TRIGGER_TYPES, { error: () => `type must be a Clay trigger type: ${TRIGGER_TYPES.join(", ")}` }),
+  recordOrigin: z.enum(RECORD_ORIGINS, { error: () => `recordOrigin must be one of ${RECORD_ORIGINS.join(", ")}: the origin Clay gives this trigger's test rows` }),
+});
+export type PlanTrigger = z.infer<typeof PlanTrigger>;
+
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
   existingTables: TableUses.default([]),
+  /**
+   * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): the plan-level
+   * `name` a golive.md edit may use, Clay's `type`, and the `recordOrigin` of the rows its test dataset holds.
+   */
+  triggers: z.array(PlanTrigger).default([]),
   fields: z
     .array(
       z.object({
@@ -491,6 +507,9 @@ export const Prereqs = z.object({
     .default([]),
   signals: z.array(SignalPrereq).default([]),
 }).superRefine((p, ctx) => {
+  p.triggers.forEach((t, i) => {
+    if (p.triggers.findIndex((x) => x.name === t.name) !== i) ctx.addIssue({ code: "custom", path: ["triggers", i, "name"], message: `two triggers are named "${t.name}"; each needs its own name so golive.md can name one` });
+  });
   for (const [i, s] of p.signals.entries()) signalPrereqIssues(p, s, i).forEach((message) => ctx.addIssue({ code: "custom", path: ["signals", i], message }));
   const fields = new Map<string, string>();
   for (const [i, f] of p.fields.entries()) {

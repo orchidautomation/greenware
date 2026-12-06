@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { goLiveEdits, goLiveTriggers, type Read, readDraft, triggerAudience } from "./golive.ts";
+import { buildTriggerNames, goLiveEdits, goLiveTriggers, type Read, readDraft, triggerAudience } from "./golive.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -146,7 +146,7 @@ export function gateBAudienceNote(f: Factory, ref: PlayRef, read: Read): string 
   const snap = snapshotOf(f, ref);
   if (!snap) return "";
   const edits = goLiveEdits(f, ref);
-  const rec = record(f, ref, "gate_b", snap.workflowId, readAudiences(f, ref, read, goLiveTriggers(snap, typeof edits === "string" ? [] : edits)));
+  const rec = record(f, ref, "gate_b", snap.workflowId, readAudiences(f, ref, read, goLiveTriggers(snap, typeof edits === "string" ? [] : edits, buildTriggerNames(playDir(f, ref)))));
   if (rec.error) return ` · could not read the trigger's audience from Clay (${rec.error}): check it with gw clay audiences get before you approve`;
   const mismatches = rec.audiences.flatMap((a) => a.mismatches);
   return mismatches.length ? ` · ${mismatches.join("; ")}` : "";

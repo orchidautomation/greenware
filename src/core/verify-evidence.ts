@@ -6,7 +6,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { readJson, sha256 } from "./fsutil.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
 import { Contract, type PlayState, Verification } from "./schemas.ts";
-import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors } from "./coverage.ts";
 
 export function reportHash(f: Factory, ref: PlayRef): string {
   return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
@@ -107,7 +107,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
-    if (!REAL_ORIGINS.includes(dataset.get(rowId)!)) continue;
+    if (!isRealOrigin(dataset.get(rowId)!)) continue;
     real.add(rowId);
     for (const n of result.nodes ?? []) {
       if (!n.nodeId || !n.nodeName || n.status !== "completed") continue;

@@ -36,7 +36,7 @@ function atGate(uses: string[]) {
   const contract = join(dir, "contract.json");
   writeFileSync(contract, readFileSync(contract, "utf8").replace("acme/lookalikes-01", "acme/table-play"));
   const pre = join(dir, "prereqs.json");
-  writeFileSync(pre, JSON.stringify({ existingTables: uses }));
+  writeFileSync(pre, JSON.stringify({ triggers: fixturePrereqs.triggers, existingTables: uses }));
   writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
   savePlay(t.f, { ...ref, stage: "gate_a", status: "gate" });
   const approve = (...allowTables: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", allowTables });

@@ -79,6 +79,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
   writeFileSync(
     join(playDir(t.f, ref), "prereqs.json"),
     JSON.stringify({
+      triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }],
       fields: [
         { entityType: "people", name: "[GREENWARE] Play Outcome", dataType: "text", purpose: "ledger" },
         { entityType: "companies", name: "Active Customer", dataType: "boolean", purpose: "reuse an existing field" },
@@ -137,6 +138,7 @@ test.each([
   await advance(t.f, ref);
   const dir = playDir(t.f, ref);
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
+    triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }],
     fields: [{ entityType: "companies", name: "[GREENWARE] Routing result", purpose: "routing" }],
     audiences: [{
       entityType: "companies", name: "[GREENWARE] Deal cut", description: "Has a won deal",

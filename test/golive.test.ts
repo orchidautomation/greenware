@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -8,13 +8,14 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { parseGoLive } from "../src/core/golive.ts";
+import { type DraftView, parseGoLive, resolve } from "../src/core/golive.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
-import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { validateStage } from "../src/core/validate.ts";
+import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -99,6 +100,44 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
     expect(errors('- node "Mode" run_mode: "test" → "test"\n')).toMatch(/same value/);
     expect(errors('- node "Mode" a: {"b":1} → {"b":2}\n- node "Mode" a.b: 1 → 2\n')).toMatch(/lines 1 and 2 edit the same value/);
     expect(errors("# Go-live\n\nNothing to change.\n")).toMatch(/names no edit/);
+  });
+
+  test("a trigger edit can name one of two triggers of the same type, and the engine checks the name (ORCHID-431)", () => {
+    const named = parseGoLive('- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}\n');
+    expect(named.errors).toEqual([]);
+    expect(named.edits[0]!.target).toEqual({ kind: "trigger", triggerType: "audience_segment", name: "new-customers" });
+    const view: DraftView = { nodes: [], triggers: [
+      { id: "trg_a", triggerType: "audience_segment", settings: { triggerType: "audience_segment", batchProcessing: null } },
+      { id: "trg_b", triggerType: "audience_segment", settings: { triggerType: "audience_segment", batchProcessing: null } },
+      { id: "trg_c", triggerType: "webhook", settings: { triggerType: "webhook" } },
+    ] };
+    const names = new Map([["closed-won", "trg_a"], ["new-customers", "trg_b"]]);
+    const resolved = resolve(view, named.edits, names) as Array<{ id: string }>;
+    expect(resolved[0]!.id).toBe("trg_b");
+    const unnamed = parseGoLive('- trigger audience_segment batchProcessing: null → {"batchSize": 50}\n');
+    expect((resolve(view, unnamed.edits, names) as string[])[0]).toContain("the draft has 2 (trg_a, trg_b)");
+    expect((resolve(view, named.edits, new Map([["closed-won", "trg_a"]])) as string[])[0]).toContain("records no trigger with that name");
+    expect((resolve(view, named.edits, new Map([["new-customers", "trg_c"]])) as string[])[0]).toContain("a webhook");
+  });
+
+  test("Plan accepts a named go-live edit with two same-type triggers, and refuses an unnamed one", () => {
+    t = tempFactory();
+    const dir = join(t.f.root, "play");
+    mkdirSync(dir, { recursive: true });
+    for (const f of ["plan.md", "workflow.mmd"]) writeFileSync(join(dir, f), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", f), "utf8"));
+    const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json"), "utf8"));
+    prereqs.triggers = [
+      { name: "closed-won", type: "audience_segment", recordOrigin: "record" },
+      { name: "new-customers", type: "audience_segment", recordOrigin: "record" },
+    ];
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify(prereqs));
+    writeFileSync(join(dir, "contract.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "spec", "contract.json"), "utf8"));
+    writeFileSync(join(dir, "golive.md"), '- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}\n');
+    expect(validateStage("plan", dir, t.f.config)).toEqual([]);
+    writeFileSync(join(dir, "golive.md"), '- trigger audience_segment batchProcessing: null → {"batchSize": 50}\n');
+    const errors = validateStage("plan", dir, t.f.config).join(" ");
+    expect(errors).toContain('but the plan declares 2 ("closed-won", "new-customers")');
+    expect(errors).toContain("name the one it edits");
   });
 
   test("Plan fails on a golive.md Publish couldn't apply, naming the line", async () => {

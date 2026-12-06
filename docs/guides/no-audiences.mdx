@@ -50,7 +50,7 @@ Validation enforces this. Without Audiences, Decompose must name the run export 
 Workflows can't create tables or write table rows, so an idea like "write the results to a `[GREENWARE] accounts` Clay table" never goes to the table directly. The plan sends results to the run export and lists the table as a to-do for a person. When the table doesn't exist yet it has no id, so it stays out of `existingTables`. `prereqs.json` carries:
 
 ```json
-{"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
+{"triggers":[{"name":"closed-won-csv","type":"csv_upload","recordOrigin":"csv"}],"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
 ```
 
 Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it under "Do these before you approve", and approving confirms it), `build` (listed there too; approving needs `--ack-todo <key>` for it, and Build stops as `blocked` until it's done), `verify`, `gate_b` or `launch`.

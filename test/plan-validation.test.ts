@@ -46,7 +46,7 @@ function write(dir: string, rows: string, extra: string, prereqs: unknown, desti
   }
   return validateStage("plan", dir, t.f.config);
 }
-const empty = { fields: [], audiences: [], records: [], external: [] };
+const empty = { triggers: [{ name: "closed-won-csv", type: "csv_upload", recordOrigin: "csv" }], fields: [], audiences: [], records: [], external: [] };
 
 test("a TAM-shaped plan passes: search/list/export rows, a second table in the section, a second table output, neededBy gate_a", () => {
   const dir = folder();

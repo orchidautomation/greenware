@@ -80,7 +80,7 @@ esac
 
 test("a source cut that matches no records needs the person's ruling before anything is written (13 #10)", async () => {
   const ref = await toGateA({ gold: true });
-  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ fields: [], audiences: [CUT], records: [], external: [] }));
+  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [] }));
   dropOutputAudience(ref);
   const clay = fakeClay({ cut: 0, existing: 40 });
   const restore = clay.env();
@@ -100,7 +100,7 @@ test("a source cut that matches no records needs the person's ruling before anyt
 
 test("a source cut with records needs no ruling, and an existing audience Clay can't find stops the approval (13 #10, #20)", async () => {
   const ref = await toGateA({ gold: true });
-  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ fields: [], audiences: [CUT], records: [], external: [] }));
+  writeFileSync(join(playDir(t!.f, ref), "prereqs.json"), JSON.stringify({ triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }], fields: [], audiences: [CUT], records: [], external: [] }));
   dropOutputAudience(ref);
   const missing = fakeClay({ cut: 1, existing: 40 }, "echo '{\"error\":{\"code\":\"not_found\",\"message\":\"No audience\"}}' >&2; exit 6");
   const restore = missing.env();

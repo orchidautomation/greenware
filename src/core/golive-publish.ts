@@ -7,7 +7,8 @@ import { type Factory, loadClient } from "./factory.ts";
 import { readJson, writeJson } from "./fsutil.ts";
 import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
-import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, stable, valueAt, withValueAt } from "./golive.ts";
+import { type DraftView, buildTriggerNames, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, stable, valueAt, withValueAt } from "./golive.ts";
+import { playDir } from "./play.ts";
 
 /**
  * Publish's half of the go-live edits (src/core/golive.ts holds the format and the Gate B view): after Gate B,
@@ -64,10 +65,10 @@ function engineCall(f: Factory, play: PlayState) {
 }
 
 /** Every edit's target holds its go-live value right now; the errors name each one that doesn't. */
-function readBack(read: Read, workflowId: string, edits: GoLiveEdit[]): { applied: AppliedEdit[]; errors: string[] } | string {
+function readBack(read: Read, workflowId: string, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): { applied: AppliedEdit[]; errors: string[] } | string {
   const draft = readDraft(read, workflowId);
   if (typeof draft === "string") return draft;
-  const resolved = resolve(draft, edits);
+  const resolved = resolve(draft, edits, triggerNames);
   if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
   const applied: AppliedEdit[] = [];
   const errors: string[] = [];
@@ -88,6 +89,7 @@ function readBack(read: Read, workflowId: string, edits: GoLiveEdit[]): { applie
 export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[], fresh: () => string | null): GoLivePrepared | string {
   const { read, write } = engineCall(f, play);
   const wf = snap.workflowId;
+  const triggerNames = buildTriggerNames(playDir(f, play));
   const reopen = `gw reopen ${play.client}/${play.id} --gate B`;
   let journal = goLiveJournal(f, play, review);
   if (!journal) {
@@ -96,7 +98,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     if (why) return why;
     const draft = readDraft(read, wf);
     if (typeof draft === "string") return draft;
-    const resolved = resolve(draft, edits);
+    const resolved = resolve(draft, edits, triggerNames);
     if (typeof resolved[0] === "string") return `${(resolved as string[]).join("; ")}; nothing was changed`;
     const nodes: Journal["nodes"] = {};
     for (const r of resolved as Resolved[]) if (r.kind === "node") nodes[r.id] = r.body;
@@ -107,7 +109,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   }
   const draft = readDraft(read, wf);
   if (typeof draft === "string") return draft;
-  const resolved = resolve(draft, edits);
+  const resolved = resolve(draft, edits, triggerNames);
   if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
   for (const r of resolved as Resolved[]) {
     const { edit } = r;
@@ -128,12 +130,12 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   }
   // Read back every edit, then prove nothing else moved: untargeted nodes by fingerprint, targeted nodes and
   // triggers with their edited paths set back to the tested value, the wiring and the workflow's settings.
-  const back = readBack(read, wf, edits);
+  const back = readBack(read, wf, edits, triggerNames);
   if (typeof back === "string") return `go-live read-back: ${back}. Nothing was published`;
   if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. Nothing was published; inspect the draft in Clay, then ${reopen}`;
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;
-  const extra = extraChanges(snap, journal, after, edits);
+  const extra = extraChanges(snap, journal, after, edits, triggerNames);
   if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. Nothing was published: ${reopen}, then re-verify and re-approve`;
   const workflow = read(["workflows", "get", wf]);
   const settings = workflow.json as Record<string, unknown> | undefined;
@@ -153,11 +155,11 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
  * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
  * a new id, or a node's recent output paths, is not a change.
  */
-function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[]): string[] {
+function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): string[] {
   const errors: string[] = [];
   const byNode = new Map<string, GoLiveEdit[]>();
   const byTrigger = new Map<string, GoLiveEdit[]>();
-  const resolved = resolve(now, edits);
+  const resolved = resolve(now, edits, triggerNames);
   if (typeof resolved[0] === "string") return resolved as string[];
   for (const r of resolved as Resolved[]) (r.kind === "node" ? byNode : byTrigger).set(r.id, [...((r.kind === "node" ? byNode : byTrigger).get(r.id) ?? []), r.edit]);
   const reset = (body: unknown, list: GoLiveEdit[], original: unknown) =>
@@ -221,5 +223,5 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
 
 /** After `workflows publish`: every go-live edit, read back from Clay once more. */
 export function readBackPublished(f: Factory, play: PlayState, workflowId: string, edits: GoLiveEdit[]): { applied: AppliedEdit[]; errors: string[] } | string {
-  return readBack(engineCall(f, play).read, workflowId, edits);
+  return readBack(engineCall(f, play).read, workflowId, edits, buildTriggerNames(playDir(f, play)));
 }

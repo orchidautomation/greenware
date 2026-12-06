@@ -160,7 +160,7 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
     expect(oneLine(blocked.err)).toContain("prereqs.json");
     expect(existsSync(join(dir, "approvals", "A.json"))).toBe(false);
   }
-  writeFileSync(pre, JSON.stringify({ audiences: [{ ...a, filter }] }));
+  writeFileSync(pre, JSON.stringify({ triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }], audiences: [{ ...a, filter }] }));
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("is at Gate B");
   expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(2);
 }, 60_000);
