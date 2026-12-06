@@ -12,7 +12,7 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
-import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories } from "../runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -88,6 +88,22 @@ export function claudeBoundaryCheck(env: NodeJS.ProcessEnv = process.env, platfo
     ok: false,
     detail: `stage agents would get working directories outside their play folder from ${where}, and gw refuses to run a stage until they are gone`,
     fix: "remove permissions.additionalDirectories from those Claude Code settings (or scope it to a project), then gw doctor again",
+  };
+}
+
+/**
+ * Managed Claude Code settings apply to every stage (stages load no other settings files), and their allow rules or a
+ * permissive defaultMode would auto-approve tools a stage's rules deny. A failure: the stage runner refuses to run.
+ */
+export function claudeManagedRulesCheck(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Check | null {
+  const widened = managedSettingsWidening(env, platform);
+  if (!widened.length) return null;
+  const where = widened.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+  return {
+    name: "claude managed permissions",
+    ok: false,
+    detail: `Claude Code's managed settings would let stage agents use tools outside their rules (${where}), and gw refuses to run a stage until they are gone`,
+    fix: "ask whoever manages Claude Code on this machine to remove those permissions.allow rules or that defaultMode, then gw doctor again",
   };
 }
 
@@ -285,6 +301,8 @@ export function runDoctor(): Check[] {
   if (oldClaude) checks.push(oldClaude);
   const widenedClaude = claudeBoundaryCheck();
   if (widenedClaude) checks.push(widenedClaude);
+  const managedClaude = claudeManagedRulesCheck();
+  if (managedClaude) checks.push(managedClaude);
   const bin = clayBin();
   const clay = clayVersion(bin);
   const clayCheck: Check = {

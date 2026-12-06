@@ -48,7 +48,7 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
   if (dirty) return { ok: false, reason: `${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}; it's a development checkout, so update it by hand` };
   const refresh: UpdateStep[] = [
     { argv: ["bun", "install", "--frozen-lockfile"], cwd: dir, label: `install the new code's dependencies; run bun install --frozen-lockfile in ${dir} before using gw` },
-    { argv: [process.execPath, join(dir, "src", "cli", "clay-maintenance.ts")], cwd: dir, label: "refresh the Clay CLI and catalog; gw doctor --fix retries it" },
+    { argv: [process.execPath, `--config=${join(dir, "src", "runtime.bunfig.toml")}`, "--no-env-file", join(dir, "src", "cli", "clay-maintenance.ts")], cwd: dir, label: "refresh the Clay CLI and catalog; gw doctor --fix retries it" },
   ];
   if (branch === "main") return { ok: true, how: `pull main in ${dir}`, steps: [{ argv: ["git", "-C", dir, "pull", "--ff-only"], label: `pull main in ${dir}` }, ...refresh] };
   if (branch !== "HEAD") return { ok: false, reason: `${dir} is on branch ${branch}; it's a development checkout, so update it by hand` };

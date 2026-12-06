@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
-import { type Factory, FactoryError } from "../core/factory.ts";
+import { BUN_RUN_FLAGS, type Factory, FactoryError } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -142,7 +142,7 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
   let child: ReturnType<typeof spawn>;
   try {
     writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
-    child = spawn(process.execPath, [MAIN, "run", refString(ref)], {
+    child = spawn(process.execPath, [...BUN_RUN_FLAGS, MAIN, "run", refString(ref)], {
       detached: true,
       stdio: ["ignore", fd, fd],
       env: { ...process.env, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1" },

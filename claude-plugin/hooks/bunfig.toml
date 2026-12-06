@@ -1,0 +1,2 @@
+# The hook's own Bun config, deliberately empty. signed-files.sh passes it with --config so Bun never reads a
+# bunfig.toml (whose preload runs code first) from the session's folder, which may be a play folder (ORCHID-332).

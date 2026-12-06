@@ -1389,9 +1389,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       const { spawnSync } = await import("node:child_process");
-      const { PACKAGE_ROOT } = await import("../core/factory.ts");
+      const { BUN_RUN_FLAGS, PACKAGE_ROOT } = await import("../core/factory.ts");
       const preload = Bun.resolveSync("@opentui/solid/preload", PACKAGE_ROOT);
-      const r = spawnSync(process.execPath, ["--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
+      const r = spawnSync(process.execPath, [...BUN_RUN_FLAGS, "--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
         stdio: "inherit",
         env: { ...process.env, GW_HOME: f.root, ...(client !== undefined ? { GW_BOARD_CLIENT: client } : {}) },
       });

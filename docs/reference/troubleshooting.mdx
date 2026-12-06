@@ -75,7 +75,15 @@ The two working-directory blocks that keep a stage agent inside its play folder 
 
 ### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
 
-Claude Code merges `permissions.additionalDirectories` from `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) and managed settings, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Remove `permissions.additionalDirectories` from the named file (or scope the directories in a Claude Code project instead), then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`.
+Stages load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block a stage: it doesn't load that file.
+
+### "… did not run: Claude Code's managed settings would let stage agents use tools outside their rules"
+
+A stage runs in `dontAsk` mode: what its allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let a stage run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Stages can't opt out of managed settings, so `gw` blocks the stage and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>`. `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
+
+### A stage can't sign in to Claude after updating Greenware
+
+Stages no longer load your `~/.claude/settings.json`. Your `claude /login` session keeps working, and `gw` carries the sign-in keys from that file into the stage (`apiKeyHelper`, the AWS and GCP refresh commands, `forceLoginMethod`, `forceLoginOrgUUID`, and provider `env` entries such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION`). If your setup needs another setting, set it as an environment variable where `gw` (or, for Herdr stages, Herdr) runs instead: stage agents inherit that environment.
 
 ## Clay workspace
 

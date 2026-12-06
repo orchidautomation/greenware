@@ -90,7 +90,9 @@ test("neither play runner enables web or MCP, even with a legacy MCP stage confi
     const interactive = interactiveClaudeArgs(ctx);
     for (const launch of [args, interactive]) {
       // The play folder is the agent's cwd and it can write there: Claude Code must not load project or local settings from it.
-      expect(launch.slice(launch.indexOf("--setting-sources"), launch.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
+      // Nor the user's own settings.json (ORCHID-234): one `--setting-sources=` token loads no settings files at all.
+      expect(launch).toContain("--setting-sources=");
+      expect(launch.some((a) => a === "user" || a.startsWith("--setting-sources=u"))).toBe(false);
       expect(launch).toContain("--strict-mcp-config");
       expect(launch).not.toContain("--mcp-config");
       expect(launch).toContain("--disable-slash-commands");
@@ -156,10 +158,8 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
     expect(JSON.parse(readFileSync(settings, "utf8")).disableAllHooks).toBe(true);
     // Claude Code's working-directory blocks: the play folder is the whole boundary, with nothing granted back.
     expect(perms).toMatchObject({ blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] });
-    expect(JSON.parse(headless[headless.indexOf("--settings") + 1]!)).toEqual({
-      disableAllHooks: true,
-      permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] },
-    });
+    // Headless loads the very same file (a file, so no carried sign-in key ever shows on a command line).
+    expect(headless[headless.indexOf("--settings") + 1]).toBe(settings);
     // The old flags put the same rules on the line: well over a shell's 1024-byte limit.
     expect(Buffer.byteLength(typedLaunchLine("claude", headless))).toBeGreaterThan(1024);
   }
@@ -177,9 +177,9 @@ test("a stage reads and writes only its own play folder: cross-play paths are ou
   const dirB = join(t.f.root, "plays", "acme", "b1");
   const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, a), stage: "plan", dir: dirA, attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
   const args = claudeArgs(ctx);
-  const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
+  const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8"));
   expect(args).not.toContain("--add-dir");
-  expect(settings.permissions).toEqual({ blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] });
+  expect(settings.permissions).toMatchObject({ blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] });
 
   // Every cross-play path, and the factory's own client folders, lie outside the stage's working directory.
   const outside = [
@@ -211,7 +211,8 @@ test("a stage does not run when Claude Code's settings would give it working dir
   const config = mkdtempSync(join(tmpdir(), "gw-claude-config-"));
   const previous = process.env.CLAUDE_CONFIG_DIR;
   try {
-    writeFileSync(join(config, "settings.json"), JSON.stringify({ permissions: { additionalDirectories: [join(t.f.root, "..")] } }));
+    // Server-managed settings (cached in the config folder) apply to every session; the user's own settings.json no longer loads.
+    writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { additionalDirectories: [join(t.f.root, "..")] } }));
     process.env.CLAUDE_CONFIG_DIR = config;
     const ref = createPlay(t.f, "acme", "lookalikes");
     let ran = false;
@@ -220,7 +221,7 @@ test("a stage does not run when Claude Code's settings would give it working dir
     expect(ran).toBe(false);
     expect(play.status).toBe("blocked");
     expect(play.statusMessage).toContain("outside their play folder");
-    expect(play.statusMessage).toContain(join(config, "settings.json"));
+    expect(play.statusMessage).toContain(join(config, "remote-settings.json"));
     expect(play.statusMessage).toContain(`gw retry acme/${play.id}`);
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;

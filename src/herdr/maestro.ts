@@ -1,4 +1,4 @@
-import { NO_USER_HOOKS } from "../runner/headless.ts";
+import { managedSettingsWidening, SETTING_SOURCES, writeAgentSettings } from "../runner/headless.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
@@ -77,7 +77,9 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   const settings = agentSettings(f, "maestro");
   // No user hooks: another plugin's injected instructions made the maestro chain its own commands onto gw ones,
   // which then matched no allow rule and asked the person to approve each one (ORCHID-277).
-  writeAtomic(settingsFile, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
+  // No settings files either (ORCHID-234): the user's own allow rules would let the maestro, which reads files stage
+  // agents wrote, run commands without asking. Its sign-in settings are carried over.
+  writeAgentSettings(settingsFile, { permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } });
   return [
     "--model",
     settings.model.value,
@@ -86,6 +88,7 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
     // Explicit, so a user default of bypassPermissions can't wave a gate command through.
     "--permission-mode",
     "default",
+    ...SETTING_SOURCES,
     "--settings",
     settingsFile,
     "--strict-mcp-config",
@@ -180,6 +183,13 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
+  // Managed settings load whatever --setting-sources says, and a managed allow rule auto-approves even in default
+  // mode: the maestro reads files stage agents wrote, so it never starts while one would widen it (ORCHID-234). The
+  // driver runs the play without a maestro and notes why.
+  const managed = managedSettingsWidening();
+  if (managed.length) {
+    throw new Error(`the maestro did not start: Claude Code's managed settings would let it run commands without asking (${managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ")}); ask whoever manages Claude Code on this machine to remove them`);
+  }
   // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
   // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
   const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });

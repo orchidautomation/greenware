@@ -1,6 +1,6 @@
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../core/factory.ts";
+import { BUN_RUN_FLAGS, PACKAGE_ROOT } from "../core/factory.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
 
@@ -41,7 +41,7 @@ export class ScriptedRunner implements Runner {
     // A fixture may drive Clay like an agent would (through `gw clay`, so clayx and the twin apply).
     const script = join(src, "script.ts");
     if (existsSync(script)) {
-      const r = Bun.spawnSync([process.execPath, script], { cwd: ctx.dir, env: { ...process.env, ...ctx.env }, stdout: "pipe", stderr: "pipe" });
+      const r = Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, script], { cwd: ctx.dir, env: { ...process.env, ...ctx.env }, stdout: "pipe", stderr: "pipe" });
       if (r.exitCode !== 0) return { ok: false, error: `scripted ${ctx.stage} script failed: ${stderrTail(r.stderr.toString())}` };
     }
     // A recorded contract names the play it was recorded for; an agent writes the play it is running.

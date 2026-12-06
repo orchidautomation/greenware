@@ -229,7 +229,8 @@ tab_bar_right = [{ type = "command", command = "/x/herdr-projects needs-you --li
     expect(statSync(path).mode & 0o111).toBeTruthy();
     const body = readFileSync(path, "utf8");
     expect(body).toContain(`cat "$(dirname "$0")/factory-root"`);
-    expect(body).toContain(`exec '/opt/bun' '/pkg/src/cli/main.ts' inbox --line`);
+    // Greenware's own Bun config and no .env files (ORCHID-332).
+    expect(body).toContain(`exec '/opt/bun' '--config=/pkg/src/runtime.bunfig.toml' --no-env-file '/pkg/src/cli/main.ts' inbox --line`);
   });
 });
 

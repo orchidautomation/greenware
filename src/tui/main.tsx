@@ -5,7 +5,7 @@ import { mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { render, useRenderer } from "@opentui/solid";
 import { resetForRetry } from "../core/engine.ts";
-import { loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { BUN_RUN_FLAGS, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { herdrFor } from "../herdr/layout.ts";
@@ -24,7 +24,7 @@ function kick(ref: { client: string; id: string }) {
   const dir = join(playDir(f, play), ".greenware");
   mkdirSync(dir, { recursive: true });
   const out = openSync(join(dir, "run.log"), "a");
-  const child = spawn(process.execPath, [join(PACKAGE_ROOT, "src", "cli", "main.ts"), "run", refString(play)], {
+  const child = spawn(process.execPath, [...BUN_RUN_FLAGS, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "run", refString(play)], {
     detached: true,
     stdio: ["ignore", out, out],
     env: { ...process.env, GW_HOME: f.root },
