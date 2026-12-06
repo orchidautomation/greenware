@@ -163,7 +163,9 @@ test("an unreadable test dataset after Verify blocks it, and the retry re-checks
   play = await advance(t.f, ref, { runner });
   expect(verifyRuns).toBe(1);
   expect(play.stage).not.toBe("verify");
-  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["success"]);
+  // The blocked attempt stays in the record; the recheck's success follows it.
+  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["blocked", "success"]);
+  expect(play.attempts.length).toBe(play.attemptSeq);
 }, 40_000);
 
 test("an unreadable cited run is a transport failure of the evidence check, not a stale or missing run", async () => {
@@ -234,7 +236,9 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
   resetForRetry(t.f, ref);
   play = await advance(t.f, ref, { runner, maxSteps: 1 });
   expect(buildRuns).toBe(1);
-  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+  // The blocked attempt stays in the record; the recheck's success follows it.
+  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["blocked", "success"]);
+  expect(play.attempts.length).toBe(play.attemptSeq);
 }, 40_000);
 
 test("a recheck marker a stage agent plants doesn't let the next stage skip its agent", async () => {
