@@ -1,4 +1,11 @@
 {
+  "triggers": [
+    {
+      "name": "closed-won",
+      "need": "sweep", "type": "audience_scheduled",
+      "recordOrigin": "record"
+    }
+  ],
   "fields": [
     {
       "entityType": "companies",
