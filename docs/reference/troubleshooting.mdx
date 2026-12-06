@@ -451,7 +451,7 @@ A stage sent back by a rejection or a reading correction must address the feedba
 
 ### A stage stopped as `blocked`
 
-Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. A malformed `blocked.json` is a normal validation error instead, and `gw logs` shows the schema problem.
+Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: remove blocked.json and finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
