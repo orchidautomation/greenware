@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
@@ -14,6 +14,58 @@ import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
 export const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts", "stages");
 export const KNOWLEDGE_DIR = join(PACKAGE_ROOT, "knowledge", "synthesis");
+
+/**
+ * How much of one feedback file (or one recorded ruling) reaches a prompt, in characters. A longer text keeps its
+ * head and its tail, with a marker naming what was cut: the tail is usually where the row ids are.
+ */
+export const FEEDBACK_BUDGET = 1500;
+
+/**
+ * The ids and keys a person names: Clay ids (`wfts_21`, `wf_…`, `trg_…`), dotted requirement keys
+ * (`crm.customer.flag`) and the stage's own ids (`F1`, `Q3`, `D2`, `A4`, `U2`).
+ */
+const NAMED_ID = /\b(?:wfts|wfs|wfn|wf|trg|ws|sig|fld|tbl|audseg|snap|fn)_[A-Za-z0-9]{1,}\b|\b[a-z][a-z0-9_]+\.[a-z][a-z0-9_]+(?:\.[a-z][a-z0-9_]+)*\b|\b(?:F|Q|D|A|R|U)[1-9][0-9]*\b/g;
+
+/** Every named id or key in `text`, in the order it appears, without duplicates. Read the whole text, never an excerpt. */
+export function namedIds(text: string): string[] {
+  return [...new Set([...text.matchAll(NAMED_ID)].map((m) => m[0]))];
+}
+
+/** Head and tail of a long feedback text within `budget` characters, with a marker saying how much was cut. */
+export function feedbackExcerpt(text: string, budget = FEEDBACK_BUDGET): string {
+  if (text.length <= budget) return text;
+  const marker = ` … [${text.length - budget} characters cut] … `;
+  const keep = budget - marker.length;
+  if (keep < 40) return text.slice(0, budget);
+  const head = Math.ceil(keep * 0.6);
+  return `${text.slice(0, head).trimEnd()}${marker}${text.slice(text.length - (keep - head)).trimStart()}`;
+}
+
+/** The newest five feedback files by modification time, so a stop reason just written isn't crowded out by name order. */
+function recentFeedback(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".md"))
+    .flatMap((name) => {
+      try {
+        return [{ name, at: statSync(join(dir, name)).mtimeMs }];
+      } catch {
+        return []; // a person removed it while the prompt was being built
+      }
+    })
+    .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name))
+    .slice(-5)
+    .map((x) => x.name);
+}
+
+/** A feedback file as one line: its headings and code fences dropped, its lines joined, so an excerpt reads as prose. */
+function flattenFeedback(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => line.trim() && !line.trim().startsWith("#") && !line.trim().startsWith("```"))
+    .join(" ")
+    .trim();
+}
 
 function headingsBlock(): string {
   return Object.entries(REQUIRED_HEADINGS)
@@ -80,20 +132,32 @@ export function renderStagePrompt(
   const rulings = currentRulings(f, play);
   const inForce = [...rulings.accepted, ...rulings.sent].filter((r) => r.text.trim());
   const feedbackDir = join(playDir(f, play), "feedback");
-  const feedback = existsSync(feedbackDir) ? readdirSync(feedbackDir).filter((name) => name.endsWith(".md")).sort().slice(-5) : [];
-  const rulingLines = [
-    ...inForce.map((r) => `- ${r.stage} ${r.finding ?? "stop"}: ${r.text.trim()}`),
-    ...feedback.flatMap((name) => {
-      const text = readFileSync(join(feedbackDir, name), "utf8")
-        .split("\n")
-        .filter((line) => line.trim() && !line.trim().startsWith("#") && !line.trim().startsWith("```"))
-        .join(" ")
-        .trim();
-      return text ? [`- ${name}: ${text.slice(0, 400)}`] : [];
-    }),
+  const feedback = existsSync(feedbackDir) ? recentFeedback(feedbackDir) : [];
+  const entries = feedback.flatMap((name) => {
+    const text = flattenFeedback(readFileSync(join(feedbackDir, name), "utf8"));
+    return text ? [{ label: name, text }] : [];
+  });
+  // A stop reason explains a pause; `gw retry` is the person's decision to carry on, so it is context, not a ruling.
+  const stopped = entries.filter((x) => /^stop-\d+\.md$/.test(x.label));
+  const sources = [
+    ...inForce.map((r) => ({ label: `${r.stage} ${r.finding ?? "stop"}`, text: r.text.trim() })),
+    ...entries.filter((x) => !/^stop-\d+\.md$/.test(x.label)),
   ];
-  if (rulingLines.length) {
+  if (sources.length) {
+    const rulingLines = sources.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);
     prompt += `\n\n## Rulings in force\n\nThis person's rulings hold for this stage. Do not contradict one; if this stage cannot follow one, stop and say why instead of deciding for them.\n\n${rulingLines.join("\n")}\n`;
+    prompt += `\nIf this stage cannot honour one of these rulings — for example, it names an id or key that is no longer in the draft or the client — do not decide for the person: write \`blocked.json\` with \`blocked: true\`, \`kind: "person_todo"\`, the ruling and the id in \`blockedReason\`, and what they must re-rule in \`personAction\`. The play stops as blocked and waits for \`gw retry\`.\n`;
+  }
+  if (stopped.length) {
+    const stopLines = stopped.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);
+    prompt += `\n\n## Why the play was last stopped\n\nA person stopped this play and gave this reason. It explains the pause and is not a standing ruling: \`gw retry\` is their decision to carry on, so do not refuse to work because of it. Use it to understand what changed since this stage last ran.\n\n${stopLines.join("\n")}\n`;
+  }
+  const idLines = [...sources, ...stopped].flatMap((s) => {
+    const ids = namedIds(s.text);
+    return ids.length ? [`- ${s.label}: ${ids.join(", ")}`] : [];
+  });
+  if (idLines.length) {
+    prompt += `\n\n### Ids named in this person's words\n\nThese are every id and key in the words above, read from the whole text so a shortened excerpt never hides one. Use the id a ruling names; never substitute another.\n\n${idLines.join("\n")}\n`;
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;
