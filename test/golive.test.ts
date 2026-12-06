@@ -8,7 +8,7 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { type DraftView, checkedPlanTriggers, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
+import { type DraftView, checkedPlanTriggers, editDoor, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
@@ -17,7 +17,7 @@ import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -77,7 +77,7 @@ const limitOf = (ref: PlayRef, wf: string) => nodeNamed(ref, wf, "Find similar c
 const triggerOf = (ref: PlayRef, snap: { triggerSettings?: Record<string, unknown> }) => read(ref, ["workflows", "triggers", "get", Object.keys(snap.triggerSettings!)[0]!]);
 const publishedId = (ref: PlayRef, wf: string) => read(ref, ["workflows", "get", wf]).publishedSnapshotId as string | null;
 const goLiveCalls = () =>
-  readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number })
+  readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number })
     .filter((e) => e.stage === "publish" && (e.args.join(" ").startsWith("workflows nodes update") || e.args.join(" ").startsWith("workflows triggers update")));
 
 describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
@@ -185,7 +185,7 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     expect(text).toContain("Run mode: as tested: golive.md changes no run mode");
     expect(text).toContain("Schedule: daily from 2026-12-05T09:00:00Z (America/New_York) · end date: 2027-01-31");
     expect(text).toContain("Batch: 50 per run");
-    expect(text).toContain('Go-live edit: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50');
+    expect(text).toContain('Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)');
     expect(gateBReport(t.f, play).goLive?.triggers).toEqual([
       { id: expect.stringMatching(/^trg_/), type: "audience_scheduled", audience: null, schedule: "daily from 2026-12-05T09:00:00Z (America/New_York)", batch: "50 per run", endDate: "2027-01-31" },
     ]);
@@ -233,7 +233,7 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     const text = gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n");
     expect(text).toContain("Will go live as (no golive.md: the tested draft, unchanged):");
     expect(text).toContain("Batch: none: every run processes the whole segment");
-    expect(text).not.toContain("Go-live edit:");
+    expect(text).not.toContain("Go-live edit");
   }, 60_000);
 
   test("Build that applies a go-live value to the draft fails, naming the edit", async () => {
@@ -509,4 +509,52 @@ describe("a play past Gate A with a free-form golive.md from before 0.15.0 (ORCH
     expect(play.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
     expect(errors.some((e) => e.includes("golive.md line 3 has an arrow but is not an edit") && e.endsWith(FIX))).toBe(true);
   }, 60_000);
+});
+
+describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () => {
+  test("from the signed snapshot: trigger edits are one-way and listed first, an enrichment's edit is two-way", async () => {
+    t = tempFactory();
+    const { play, snap } = await toGateB();
+    const findSimilar = Object.values(snap.draftNodes!).find((n) => n.name === "Find similar companies")!;
+    expect(findSimilar).toMatchObject({ nodeType: "tool", tools: ["clay_action:pkg_clay/find-similar-companies"] });
+    const report = gateBReport(t.f, play);
+    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "two-way"]);
+    const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit"));
+    expect(lines.map((l) => l.text)).toEqual([
+      '  Go-live edit [one-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when the workflow runs)',
+      `  Go-live edit [one-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when the workflow runs)`,
+      '  Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)',
+    ]);
+    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", undefined]);
+  }, 60_000);
+
+  const edit = (line: string) => parseGoLive(line).edits[0]!;
+  const nodes = {
+    nd_crm: { name: "Create SF task", hash: "h1", nodeType: "tool", tools: ["clay_action:pkg_salesforce/create-task"] },
+    nd_code: { name: "Score fit", hash: "h2", nodeType: "code", tools: [] },
+    nd_new: { name: "Hologram", hash: "h3", nodeType: "teleport", tools: [] },
+    nd_old: { name: "Recorded before types", hash: "h4" },
+    nd_msg: { name: "Tell the AE", hash: "h5", nodeType: "tool", tools: ["message"] },
+    nd_fn: { name: "Call function", hash: "h6", nodeType: "tool", tools: ["clay_function:t_123/"] },
+    nd_ai: { name: "Classify", hash: "h7", nodeType: "tool", tools: ["clay_action:pkg_clay/use-ai"] },
+    nd_agent: { name: "Research agent", hash: "h8", nodeType: "agent", tools: [] },
+    nd_add: { name: "Add contact", hash: "h9", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/add-contact"] },
+    nd_hs: { name: "HubSpot lookup", hash: "h10", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/hubspot-company"] },
+  };
+  test.each([
+    ["a trigger edit", 'trigger audience_scheduled scheduleConfig: null → {"a":1}', "one-way", "changes when the workflow runs"],
+    ["a CRM-write node", 'node "Create SF task" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls create-task, which can reach outside Clay"],
+    ["a formula (code) node", 'node "Score fit" code: "a" → "b"', "two-way", "a code node stays inside Clay"],
+    ["an unknown node type", 'node "Hologram" x: 1 → 2', "one-way", "a teleport node: Greenware can't tell what it reaches"],
+    ["a node from a snapshot without types", 'node "Recorded before types" x: 1 → 2', "one-way", "the snapshot doesn't record the node's type"],
+    ["a node the snapshot doesn't have", 'node "Nowhere" x: 1 → 2', "one-way", "the snapshot has no record of this node"],
+    ["a message node", 'node "Tell the AE" message: "a" → "b"', "one-way", "calls message, which can reach outside Clay"],
+    ["a table function call", 'node "Call function" x: 1 → 2', "one-way", "calls clay_function:t_123/, which can reach outside Clay"],
+    ["a Use AI node", 'node "Classify" x: 1 → 2', "two-way", "calls use-ai, inside Clay"],
+    ["an agent with no recorded tools", 'node "Research agent" x: 1 → 2', "one-way", "an agent with no recorded tool: Greenware can't tell what it reaches"],
+    ["a write whose verb is add", 'node "Add contact" x: 1 → 2', "one-way", "calls add-contact, which can reach outside Clay"],
+    ["an action naming a CRM", 'node "HubSpot lookup" x: 1 → 2', "one-way", "calls hubspot-company, which can reach outside Clay"],
+  ])("%s", (_name, line, door, why) => {
+    expect(editDoor(edit(line), nodes)).toEqual({ door: door as "one-way" | "two-way", why });
+  });
 });

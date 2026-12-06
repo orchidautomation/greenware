@@ -34,4 +34,6 @@ command -v "$BUN" >/dev/null 2>&1 || BUN="$HOME/.bun/bin/bun"
 if [ -z "${GW_HOME:-}" ] && [ ! -f "${GREENWARE_STATE_DIR:-$HOME/.greenware}/factory" ]; then
   fail "no factory yet. Run 'gw start' in a terminal first."
 fi
-exec "$BUN" "$main" "$@"
+# Greenware's own empty runtime config and no .env files: Bun reads both from its working directory, which may be a play
+# folder a stage agent wrote (ORCHID-332).
+exec "$BUN" --config="$here/../src/runtime.bunfig.toml" --no-env-file "$main" "$@"

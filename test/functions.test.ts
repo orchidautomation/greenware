@@ -6,7 +6,7 @@ import { clientDir, loadClient } from "../src/core/factory.ts";
 import { catalogPath, collectFunctions, type FunctionCatalog, functionRef, shortlistArgs, shortlistFunctions, validateShortlist } from "../src/core/functions.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 // The live-mode tests below run a fake `clay` subprocess; bun's 5 s default is tight on a busy machine.
 setDefaultTimeout(30_000);
@@ -24,7 +24,7 @@ afterEach(() => {
 const getsInLedger = (): string[] =>
   readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8")
     .trim()
-    .split("\n")
+    .split("\n").filter(callRecord)
     .map((l) => JSON.parse(l) as { args: string[] })
     .filter((e) => e.args[0] === "functions" && e.args[1] === "get")
     .map((e) => e.args[2]!)

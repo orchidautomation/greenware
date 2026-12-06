@@ -1,0 +1,4 @@
+# Bun's config for every process that runs Greenware's code, deliberately empty. The launchers pass it with
+# --config (plus --no-env-file) so Bun never reads a bunfig.toml (whose preload runs code first) or .env from its
+# working directory, which may be a play folder a stage agent wrote (ORCHID-332). It lives in src/ so every copy
+# of Greenware ships it. The repository's bunfig.toml configures `bun test` only.

@@ -5,7 +5,7 @@ sidebar:
   icon: users
 ---
 
-Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com> --workspace-id ws_demo` (see [step by step in twin mode](/install#step-by-step-in-twin-mode)): the recorded research proposes no standards, so `gw client standards <id> --accept` there says to run research first even after you have. A twin play runs without standards.
+Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com>` and `gw client login <id>`, which pins the twin workspace of that client's own login (`ws_demo` for the first client, `ws_demo2` for the next, and so on; see [step by step in twin mode](/install#step-by-step-in-twin-mode)). `--workspace-id ws_demo` works for the first client only, because one workspace belongs to one client: the recorded research proposes no standards, so `gw client standards <id> --accept` there says to run research first even after you have. A twin play runs without standards.
 
 Ask Claude Code to "onboard acme.com", run `gw start`, or do it by hand:
 
@@ -29,7 +29,7 @@ The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits
 
 - `--name "Acme Corp"`: display name (defaults to the id).
 - `--domain acme.com`: the primary web domain research starts from.
-- `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all a client needs.
+- `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all the first client needs; a second one uses `gw client login <id>` to get its own twin workspace.
 - `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`).
 
 Start each client with `gw client add`, not by copying another client's folder: `client.yaml`'s `id` must equal the folder name, and a folder whose id differs is refused by every command (`gw doctor` lists it).
@@ -46,7 +46,14 @@ Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two client
 - **Name doesn't look like the client's?** A workspace whose name contains "personal" or shares no word with the client's name, id or domain is in doubt. Login warns and asks `[y/N]`. Only a person at a terminal can answer: without one, login refuses and prints the command to run, and `--yes` is refused too, so an agent can't confirm a workspace for you. A yes is recorded as `clayWorkspaceConfirmed: true`, so you're asked once.
 - `gw client pin acme` re-pins whatever workspace the client's login now resolves to, with the same name check. `gw client research` and `gw idea` apply it too: none of them pins or uses a workspace that doesn't look like the client's until you've confirmed it with `gw client login`.
 
-From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call.
+- **One client per workspace.** A workspace another client in the factory already pins is refused: by login, by `gw client pin` and by `gw client add --workspace-id`, naming the client that has it. Two clients for one company share a client folder, not a workspace. This catches the usual copy mistake: a client folder copied to start a new client keeps the old `clayWorkspaceId` and the old login in `.clay/`.
+
+  ```text
+  $ gw client add dupe --workspace-id ws_demo
+  gw: Clay workspace ws_demo is already pinned to client kestrel; one workspace belongs to one client. Add dupe without --workspace-id and run gw client login dupe to sign it in to its own workspace. Nothing was added.
+  ```
+
+From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call. A client whose `client.yaml` was copied or edited onto another client's workspace can make no Clay call at all (`workspace_shared`, exit 78), and `gw doctor` names both clients.
 
 ## 3. Research the company and its workspace
 

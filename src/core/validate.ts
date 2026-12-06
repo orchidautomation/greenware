@@ -467,6 +467,44 @@ function checkHumanAnswersCited(dir: string, errors: string[]): void {
   }
 }
 
+/** The spec.md heading listing the person's answers no contract assertion tests, each with why (prompts/stages/spec.md). */
+export const ANSWERS_NOT_TESTED = "## Answers not tested";
+
+/**
+ * A person's Clarify answers bind the contract as they bind the spec (ORCHID-241): each answer the person typed is
+ * cited by at least one assertion's `answers`, so Verify tests it and Gate B shows its verdict, or is listed under
+ * ANSWERS_NOT_TESTED with the reason, which Gate A shows the person. Only the person's own answers bind (the same
+ * `humanAnswered` the spec and plan citations use, standing answers included): an agent's or default answer is an
+ * assumption, shown at Gate A, that nobody chose, and binding it would make Verify test defaults. An `answers`
+ * entry must name a question the person answered.
+ */
+function checkContractAnswers(dir: string, contract: Contract, errors: string[]): void {
+  const qPath = join(dir, "questions.json");
+  const q = existsSync(qPath) ? checkJson(dir, "questions.json", QuestionsFile, []) : null;
+  const questions = q?.questions ?? [];
+  for (const a of contract.assertions) {
+    for (const id of a.answers ?? []) {
+      const x = questions.find((y) => y.id === id);
+      if (!x) errors.push(`contract.json: ${a.id} answers ${id}, but questions.json has no ${id}; cite only questions the person answered`);
+      else if (!humanAnswered(x)) errors.push(`contract.json: ${a.id} answers ${id}, but the person didn't answer ${id} (it is ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}); \`answers\` cites only the person's own answers`);
+    }
+  }
+  const specPath = join(dir, "spec.md");
+  const untested = existsSync(specPath) ? section(readFileSync(specPath, "utf8"), ANSWERS_NOT_TESTED) : "";
+  for (const x of questions.filter(humanAnswered)) {
+    const said = x.answer!.trim().slice(0, 60);
+    const by = contract.assertions.filter((a) => a.answers?.includes(x.id)).map((a) => a.id);
+    const listed = untested.split("\n").filter((l) => new RegExp(`\\b${x.id}\\b`).test(l));
+    if (by.length && listed.length) {
+      errors.push(`spec.md lists ${x.id} under "${ANSWERS_NOT_TESTED}", but contract.json ${by.join(", ")} tests it; keep one`);
+    } else if (!by.length && !listed.length) {
+      errors.push(`contract.json: no assertion tests ${x.id}, which the person answered ("${said}"): add "${x.id}" to the \`answers\` of the assertion that tests it, or, if no assertion can, list ${x.id} under "${ANSWERS_NOT_TESTED}" in spec.md with the reason`);
+    } else if (listed.length && !listed.some((l) => l.replace(new RegExp(`\\b${x.id}\\b`, "g"), "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").length >= 3)) {
+      errors.push(`spec.md: "${ANSWERS_NOT_TESTED}" lists ${x.id} without a reason: say why no assertion can test the person's answer ("${said}")`);
+    }
+  }
+}
+
 /** The heading under which Plan declares where it doesn't follow a person's answer (prompts/stages/plan.md). */
 export const PLAN_DEVIATIONS = "## Deviations from your answers";
 
@@ -664,6 +702,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         if (play && c.play !== play) errors.push(`contract.json: play is "${c.play}", but this play is "${play}"`);
         for (const a of c.assertions) if (a.kind === "holdout" && !a.threshold?.trim()) errors.push(`contract.json: holdout ${a.id} needs a threshold (the score Verify must reach, like "recall@20% >= 0.60")`);
         checkAcceptanceCriteria(dir, ids, errors);
+        checkContractAnswers(dir, c, errors);
       }
       if (kind !== "workflow") checkUnknownAssumptions(dir, errors);
       break;

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
+import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
@@ -32,7 +33,7 @@ import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow 
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, resolveProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
+import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
@@ -502,6 +503,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
+  const interrupted = interruptedWarning(interruptedClayCalls(f, play));
+  if (interrupted) say(`\n${yellow(block(interrupted, ""))}`);
   const reading = loadReading(f, ref);
   if (reading) {
     const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
@@ -1389,9 +1392,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       const { spawnSync } = await import("node:child_process");
-      const { PACKAGE_ROOT } = await import("../core/factory.ts");
+      const { BUN_RUN_FLAGS, PACKAGE_ROOT } = await import("../core/factory.ts");
       const preload = Bun.resolveSync("@opentui/solid/preload", PACKAGE_ROOT);
-      const r = spawnSync(process.execPath, ["--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
+      const r = spawnSync(process.execPath, [...BUN_RUN_FLAGS, "--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
         stdio: "inherit",
         env: { ...process.env, GW_HOME: f.root, ...(client !== undefined ? { GW_BOARD_CLIENT: client } : {}) },
       });
@@ -1476,8 +1479,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   /** Secondary prose, dimmed and wrapped to the terminal. */
   const note = (text: string) => console.log(dim(wrapHanging(text, termWidth()).join("\n")));
   if (sub === "add") {
+    const newId = clientIdArg(need(id, "client id"));
+    const pin = p.str("workspace-id");
+    // One workspace = one client (ORCHID-243): refuse before the folder is written.
+    const sharers = pin ? otherClientsPinning(f, pin, newId) : [];
+    if (pin && sharers.length) throw new FactoryError(sharedWorkspaceMessage(newId, pin, sharers, true));
     const c = addClient(f, {
-      id: clientIdArg(need(id, "client id")),
+      id: newId,
       name: p.str("name"),
       domain: p.str("domain"),
       clayWorkspaceId: p.str("workspace-id") ?? null,

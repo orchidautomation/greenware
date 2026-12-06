@@ -9,7 +9,8 @@ PATH="$PATH:$HOME/.bun/bin"
 main="${CLAUDE_PLUGIN_ROOT:-.}/../src/cli/main.ts"
 out=""
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$main" ] && command -v bun >/dev/null 2>&1; then
-  out="$(bun "$main" version --check --hook 2>/dev/null)"
+  # The hook's own empty Bun config and no .env files: the session's folder may be a play folder (ORCHID-332).
+  out="$(bun --config="$CLAUDE_PLUGIN_ROOT/hooks/bunfig.toml" --no-env-file "$main" version --check --hook 2>/dev/null)"
 else
   # Only Greenware's own gw: the installer's launcher sets GREENWARE_BIN, and a linked checkout is src/cli/main.ts.
   # Another tool named gw (the Gradle wrapper helper, say) would otherwise run in every session's folder.

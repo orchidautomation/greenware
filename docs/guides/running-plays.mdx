@@ -269,6 +269,22 @@ Your answers, and how spec.md and plan.md say they apply them:
 
 and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject`.
 
+The contract is bound by your answers as well. Each question you answered is tested by at least one assertion in `contract.json` (its `answers` lists the question id), or listed in `spec.md` under `## Answers not tested` with the reason; Spec fails otherwise. Gate A shows the assertions that test each answer, and warns about an untested one:
+
+```txt
+Your answers, and how spec.md and plan.md say they apply them:
+  Q1 you: US + UK, 100-500 employees
+     spec.md: Q1, the person's answer: US + UK, 100-500 employees
+     plan.md: Q1, the person's answer, applied as given: US + UK, 100-500 employees
+     contract: A1 [deterministic] Suppression runs before any paid enrichment node
+  Q4 you: post to #ae-lookalikes
+     spec.md: Q4, the person's answer: post to #ae-lookalikes
+     plan.md: Q4, the person's answer, applied as given: post to #ae-lookalikes
+     contract: not tested: Q4: the channel is set at go-live; no test run can post there  (Verify won't check this answer: accept that, or reject to have it tested)
+```
+
+Verify tests each of those assertions against your answer as you gave it, and Gate B shows which answers each verdict covers (`✗ A1 … FAILED (tests your answer Q1)`). A failure sends the play back to Build like any other; only your ruling lets it through.
+
 Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
 
 ### Rejecting
@@ -330,10 +346,12 @@ Will go live as (golive.md applied by Publish after you approve; the tested draf
   Trigger audience_scheduled (trg_twin2)
     Schedule: daily from 2026-12-07T09:00:00Z (America/New_York) · end date: 2027-01-31
     Batch: 50 per run
-  Go-live edit: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50
-  Go-live edit: trigger audience_scheduled batchProcessing: null → {"batchSize":50}
-  Go-live edit: trigger audience_scheduled scheduleConfig: null → {"recurrenceType":"simple","value":{…,"endDate":"2027-01-31"}}
+  Go-live edit [one-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when the workflow runs)
+  Go-live edit [one-way]: trigger audience_scheduled scheduleConfig: null → {"recurrenceType":"simple","value":{…,"endDate":"2027-01-31"}} (changes when the workflow runs)
+  Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)
 ```
+
+Each edit is labelled, one-way edits first. A **one-way** edit can't be taken back once it runs: it changes a trigger, or a node that reaches outside Clay (an email or message, a CRM write, a Slack or webhook post, a rep task, a function call), like `Go-live edit [one-way]: node "Create SF task" tools.0.inputMappingConfig.dry_run.value: true → false (calls create-task, which can reach outside Clay)`. A **two-way** edit stays inside Clay, so a mistake is a revert. The engine reads the label from the node's type and tools in the signed snapshot; a node it can't place is one-way. Read the one-way edits as the ones you're really approving.
 
 `Run mode` names the edit whose node or field is a run mode (`Run mode: "production" (tested as "test"; node "Run mode" …)`); without such an edit the workflow goes live in the mode Verify tested. With no `golive.md`, the block says the tested draft goes live unchanged and still shows each trigger's audience, schedule, batch and end date. If `verification.md` or `audit.md` states a go-live value as if the draft held it, `gw show` flags that line: the block is the record. The Gate B status line counts the edits: `· Publish then applies 3 go-live edits from golive.md (see "Will go live as")`.
 

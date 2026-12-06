@@ -12,7 +12,7 @@ import { expectedReplan } from "../src/core/replan.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -36,7 +36,7 @@ const file = (ref: PlayRef, name: string) => join(playDir(t.f, ref), name);
 const feedback = (ref: PlayRef) => (existsSync(file(ref, "feedback")) ? readdirSync(file(ref, "feedback")) : []);
 const creates = () => {
   const p = join(clientDir(t.f, "acme"), "ledger.jsonl");
-  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter((l) => l.includes('"create"')) : [];
+  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter((l) => callRecord(l) && l.includes('"create"')) : [];
 };
 
 /** A planner that applies "Plan limit: cap 25 -> 10" (the primitive changes) and either re-prices the plan or leaves the Estimate line. */

@@ -75,7 +75,15 @@ The two working-directory blocks that keep a stage agent inside its play folder 
 
 ### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
 
-Claude Code merges `permissions.additionalDirectories` from `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) and managed settings, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Remove `permissions.additionalDirectories` from the named file (or scope the directories in a Claude Code project instead), then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`.
+Stages load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block a stage: it doesn't load that file.
+
+### "… did not run: Claude Code's managed settings would let stage agents use tools outside their rules"
+
+A stage runs in `dontAsk` mode: what its allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let a stage run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Stages can't opt out of managed settings, so `gw` blocks the stage and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>`. `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
+
+### A stage can't sign in to Claude after updating Greenware
+
+Stages no longer load your `~/.claude/settings.json`. Your `claude /login` session keeps working, and `gw` carries the sign-in keys from that file into the stage (`apiKeyHelper`, the AWS and GCP refresh commands, `forceLoginMethod`, `forceLoginOrgUUID`, and provider `env` entries such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION`). If your setup needs another setting, set it as an environment variable where `gw` (or, for Herdr stages, Herdr) runs instead: stage agents inherit that environment.
 
 ## Clay workspace
 
@@ -106,6 +114,30 @@ Clay didn't answer the `whoami` that precedes every non-read call (a rate limit,
 
 After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout, a workspace mismatch or an expired login, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>` (for an expired login it names `gw client login <id>` first). The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
+### `workspace_shared` (exit 78), or "is already pinned to client …"
+
+Two clients in the factory pin the same Clay workspace, so a play for either could build in the other's workspace with its login. One workspace belongs to one client, so every Clay call for both is refused, reads included, and `gw doctor` reports it on both. The usual cause is a client folder copied to start a new client: it keeps the old `clayWorkspaceId` and the old login in `.clay/`. Fix the copy, not the original:
+
+```bash
+rm -rf clients/<copy>/.clay
+# delete the clayWorkspaceId line from clients/<copy>/client.yaml, then:
+gw client login <copy>   # signs it in to its own workspace and pins it
+```
+
+If the copy is the right owner, fix the other client's `client.yaml` instead. `gw client login`, `gw client pin` and `gw client add --workspace-id` refuse a workspace another client already pins with the same message, and change nothing.
+
+### "Clay call started and never answered" (`gw show`, `gw doctor`)
+
+A Clay call that can change Clay or spend credits writes a `started` line to the client's ledger before it runs. This call has that line and no answer: `gw` was killed, crashed or hit its time limit mid-call (a stage timeout, a closed terminal, a reboot). Clay may have done the work and spent the credits. `gw show <play>` prints it, for example:
+
+```text
+1 Clay call started and never answered, so Clay may have done the work and spent credits:
+2026-12-06T13:53:07.930Z human: clay workflows test-data add wf_twin1 --rows=[test rows]. Check it
+in Clay before running it again.
+```
+
+Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, so `gw doctor` keeps a note (`·`, not a failure) for the client.
+
 ### `workspace_unpinned`
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.
@@ -135,6 +167,18 @@ A question the person answered at Clarify is a binding input, and `plan.md` does
 ### Plan fails: "plan.md lists Q1 under Deviations from your answers, so needs-ruling.md must ask for the person's ruling"
 
 The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation goes in `needs-ruling.md`, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
+
+### Spec fails: "no assertion tests Q1, which the person answered"
+
+A question the person answered at Clarify isn't tested by the contract: no assertion in `contract.json` lists `Q1` in its `answers`, and `spec.md` doesn't list `Q1` under `## Answers not tested`. Spec retries once with the error. The spec agent adds `"answers": ["Q1"]` to the assertion that tests the answer (Verify then gives it a verdict before Gate B), or, when no test run can show the answer, lists it under `## Answers not tested` with the reason, which Gate A shows you as a warning. If Spec lands in `manual`, `gw retry <client>/<play>`. Only the person's own answers bind the contract; an agent's or a default answer doesn't need an assertion.
+
+### Spec fails: "A2 answers Q99, but questions.json has no Q99" or "the person didn't answer Q3"
+
+An assertion's `answers` names a question that doesn't exist, or one the person didn't answer (still open, or settled by the agent or its default). `answers` cites only questions the person answered. Spec retries once; fix the id, or drop it from `answers`.
+
+### Spec fails: "lists Q1 without a reason" or "lists Q1 under Answers not tested, but contract.json A2 tests it"
+
+Every line under `## Answers not tested` says why no assertion can test that answer (a few words after the id), and an answer is either tested or listed, not both. Spec retries once with the error.
 
 ### `gw client functions` says "N functions (M unreadable)"
 
@@ -552,7 +596,7 @@ Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "ki
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
-- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. A play tab's driver in Herdr normally restarts itself on the new code between stages ([Herdr](/guides/herdr#when-you-update-greenware)); you see this when it couldn't (a tab opened by an older release, or a restart that failed: `gw logs <client>/<play>` then shows a note `{"reload":"failed",…}` with the error), or from a shell that stayed open. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
 - **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
 
 ### "Gate A has decisions only you can make"

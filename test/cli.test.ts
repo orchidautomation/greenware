@@ -9,7 +9,7 @@ import { loadFactory } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadPlay, parseRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, tempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -203,7 +203,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   expect(gw("test-data", playRef, "delete", "--rows", row).err).toContain("person_confirmation_required");
   expect(JSON.parse(gw("test-data", playRef, "delete", "--rows", row, "--confirm").out).deletedCount).toBe(1);
   const raw = readFileSync(join(root, "clients/acme/ledger.jsonl"), "utf8");
-  const ledger = raw.trim().split("\n").map((line) => JSON.parse(line));
+  const ledger = raw.trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   for (const operation of ["add", "delete", "run"]) {
     expect(ledger).toContainEqual(expect.objectContaining({ stage: "human", actor: userInfo().username, play: playRef, operation, exitCode: 0 }));
   }
@@ -470,7 +470,7 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   const onMain = updatePlan(root);
   const refresh = [
     { argv: ["bun", "install", "--frozen-lockfile"], cwd: root, label: expect.stringContaining("dependencies") },
-    { argv: [process.execPath, join(root, "src/cli/clay-maintenance.ts")], cwd: root, label: expect.stringContaining("Clay") },
+    { argv: [process.execPath, `--config=${join(root, "src", "runtime.bunfig.toml")}`, "--no-env-file", join(root, "src/cli/clay-maintenance.ts")], cwd: root, label: expect.stringContaining("Clay") },
   ];
   expect(onMain.ok && onMain.steps).toEqual([{ argv: ["git", "-C", root, "pull", "--ff-only"], label: `pull main in ${root}` }, ...refresh]);
   sh("checkout", "-q", "--detach");
@@ -499,18 +499,26 @@ test("gw update offline (or for a tag with no release) says it couldn't download
   writeFileSync(join(bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host" >&2\nexit 6\n', { mode: 0o755 });
   // No gh on PATH (the private-fork fallback), as on most machines.
   const path = process.env.PATH;
+  const state = process.env.GREENWARE_STATE_DIR;
   const error = console.error;
   const errors: string[] = [];
   process.env.PATH = `${bin}:/usr/bin:/bin`;
+  // The update marks itself running in the state folder (ORCHID-289): keep it off the real ~/.greenware.
+  process.env.GREENWARE_STATE_DIR = join(root, "state");
   console.error = (...a: unknown[]) => void errors.push(a.join(" "));
   let code: number;
   try {
     code = runUpdate("v9.9.9", app);
   } finally {
     process.env.PATH = path;
+    if (state === undefined) delete process.env.GREENWARE_STATE_DIR;
+    else process.env.GREENWARE_STATE_DIR = state;
     console.error = error;
   }
   expect(code).toBe(1);
+  // A failed update clears its marker, so Herdr drivers aren't held back by it.
+  expect(existsSync(join(root, "state", "updating"))).toBe(false);
+  expect(existsSync(join(root, "state"))).toBe(true);
   expect(errors.join("\n")).toContain("couldn't reinstall v9.9.9");
   expect(errors.join("\n")).not.toContain("set -eu");
   expect(readFileSync(join(app, "keep"), "utf8")).toBe("installed\n");

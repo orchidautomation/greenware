@@ -263,6 +263,11 @@ export const Assertion = z.object({
   status: z.enum(["pending", "claimed", "passed", "failed", "unverified"]).default("pending"),
   /** Set only by the engine from the Verify stage's verdicts. */
   verdictEvidence: z.string().optional(),
+  /**
+   * The Clarify questions (Q1, Q2, …) whose answers the person gave this assertion tests (ORCHID-241). Every
+   * answer the person typed is cited here by some assertion, or listed under spec.md "## Answers not tested".
+   */
+  answers: z.array(z.string().regex(/^Q\d+$/)).optional(),
 });
 export type Assertion = z.infer<typeof Assertion>;
 
@@ -348,8 +353,18 @@ export const SnapshotRecord = z.object({
   planTriggers: z.record(z.string(), z.string()).optional(),
   /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
-  /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */
-  draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+  /**
+   * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
+   * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
+   * two-way from them (golive.ts editDoor). A snapshot recorded without them labels every node edit one-way.
+   */
+  draftNodes: z.record(z.string(), z.object({
+    name: z.string(),
+    hash: z.string(),
+    nodeType: z.string().optional(),
+    /** Each tool the node calls, as `<toolType>:<packageId>/<actionKey>` (missing parts empty); a message or rep task as `message` or `rep_task`. */
+    tools: z.array(z.string()).optional(),
+  })).optional(),
   /**
    * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
    * differences mean the draft is the approved graph. Gate B shows these beside the graph.

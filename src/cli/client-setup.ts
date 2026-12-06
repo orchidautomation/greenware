@@ -5,6 +5,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } fro
 import { functionsProposalBase } from "../core/functions.ts";
 import { sha256 } from "../core/fsutil.ts";
 import { ProposedStandards } from "../core/standards.ts";
+import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
@@ -73,6 +74,9 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
     target = answer ? (all[Number(answer) - 1] ?? all.find((w) => w.id === answer)) : active;
     if (!target) throw new FactoryError(`"${answer}" isn't one of the listed workspaces. Nothing was pinned.`);
   }
+  // One workspace = one client (ORCHID-243): refuse before switching the login, so nothing changes.
+  const others = otherClientsPinning(f, (target ?? active).id, c.id);
+  if (others.length) throw new FactoryError(sharedWorkspaceMessage(c.id, (target ?? active).id, others));
   if (target && target.id !== active.id) {
     switchWorkspace(f, c, target.id);
     log(`Switched ${c.id}'s Clay login to ${label(target)}.`);

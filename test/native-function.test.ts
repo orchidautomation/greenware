@@ -10,7 +10,7 @@ import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { tempFactory, type TempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -31,7 +31,7 @@ const file = (ref: PlayRef, name: string) => join(playDir(t.f, ref), name);
 const json = (ref: PlayRef, name: string) => JSON.parse(readFileSync(file(ref, name), "utf8"));
 
 function ledger() {
-  return readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  return readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
 }
 
 test("Build rejects an ordinary workflow, an absent group, or a group from another play", async () => {

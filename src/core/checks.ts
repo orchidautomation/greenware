@@ -8,6 +8,7 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
+import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical, signRecord } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
@@ -60,22 +61,11 @@ function errorMessage(stderr: string): string {
   }
 }
 
-interface LedgerCall {
-  ts: string;
-  play: string | null;
-  mode: string;
-  stage: string;
-  args: string[];
-  exitCode: number;
-  testRuns?: { triggerId: string; rowId: string; runId: string }[];
-  heldTestId?: string;
-}
+/** A Verify call of a function play: clayx records its dataset runs with their trigger. */
+type StageCall = Omit<LedgerCall, "testRuns"> & { testRuns?: { triggerId: string; rowId: string; runId: string }[] };
 
-function stageCalls(f: Factory, play: PlayState, stage: StageId, since: string): LedgerCall[] {
-  const path = join(clientDir(f, play.client), "ledger.jsonl");
-  return (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [])
-    .map((line) => JSON.parse(line) as LedgerCall)
-    .filter((e) => e.play === refString(play) && e.stage === stage && e.mode === f.config.clay && e.ts >= since);
+function stageCalls(f: Factory, play: PlayState, stage: StageId, since: string): StageCall[] {
+  return (readLedger(f, play.client).calls as StageCall[]).filter((e) => e.play === refString(play) && e.stage === stage && e.mode === f.config.clay && e.ts >= since);
 }
 
 const groupGraph = z.object({ summary: z.object({ workflowId: z.string(), nodeGroups: z.array(z.object({ id: z.string(), nodes: z.array(z.object({ id: z.string().min(1) })).min(2) })) }) });
@@ -117,10 +107,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // Read-back discipline: `nodes update` replaces incomingEdges wholesale, so every update must be followed
   // by a read of that node (or the graph) before the stage ends. Read from the client's ledger, which clayx
   // writes outside the play folder (the play's events.jsonl is agent-writable).
-  const ledgerPath = join(clientDir(f, play.client), "ledger.jsonl");
-  const buildCalls = (existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean) : [])
-    .map((l) => JSON.parse(l) as { ts: string; play: string | null; stage: string; args: string[]; class: string; exitCode: number; changedRows?: boolean })
-    .filter((e) => e.play === refString(play) && e.stage === "build");
+  const buildCalls = readLedger(f, play.client).calls.filter((e) => e.play === refString(play) && e.stage === "build");
   const feedback = play.gateFeedback;
   const calls = buildCalls.filter((e) => e.ts >= attemptStartedAt);
   calls.forEach((e, i) => {

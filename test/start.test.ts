@@ -211,8 +211,9 @@ test("client login in twin mode pins the twin workspace; the readiness hint name
     const { addClient } = require("../src/core/factory.ts");
     addClient(t.f, { id: "initech", domain: "initech.com" });
     expect(clientReadiness(t.f, "initech").items.find((i) => i.key === "login")?.next).toBe("gw client login initech");
-    expect((await clientLogin(t.f, "initech", { log: () => {} })).id).toBe("ws_demo");
-    expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_demo");
+    // acme already pins ws_demo, so initech's own login gets the next twin workspace: one workspace per client.
+    expect((await clientLogin(t.f, "initech", { log: () => {} })).id).toBe("ws_demo2");
+    expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_demo2");
   } finally {
     t.cleanup();
   }

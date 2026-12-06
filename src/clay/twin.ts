@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { parse as parseYaml } from "yaml";
 import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
@@ -350,6 +351,24 @@ function estimate(wf: Wf) {
   return { data, action: wf.nodes.length, isEstimate: true, hasFanOut: wf.nodes.some((n) => ["repeat", "map", "fork"].includes(n.nodeType)) };
 }
 
+/** Workspace ids the factory's client.yaml files pin for a login other than `home` (resolved like clayConfigHome). */
+function pinnedByOtherLogins(root: string, home: string): Set<string> {
+  const dir = join(root, "clients");
+  const ids = new Set<string>();
+  if (!existsSync(dir)) return ids;
+  for (const folder of readdirSync(dir)) {
+    try {
+      const c = parseYaml(readFileSync(join(dir, folder, "client.yaml"), "utf8")) as { clayWorkspaceId?: unknown; clayConfigHome?: unknown };
+      if (typeof c?.clayWorkspaceId !== "string") continue;
+      const raw = (typeof c.clayConfigHome === "string" ? c.clayConfigHome : ".clay").replace(/^~(?=$|\/)/, process.env.HOME ?? "~");
+      if (resolve(isAbsolute(raw) ? raw : join(dir, folder, raw)) !== home) ids.add(c.clayWorkspaceId);
+    } catch {
+      // no client.yaml, or unreadable: it pins nothing
+    }
+  }
+  return ids;
+}
+
 export class ClayTwin {
   private rowFailures: FaultRule["rows"];
   constructor(
@@ -386,7 +405,9 @@ export class ClayTwin {
       const first = Object.values(registry)[0];
       if (first) return first;
     }
-    const used = new Set(Object.values(registry).map((w) => w.id));
+    // A new login never takes an id another client's client.yaml already pins (a first client pinned to ws_demo by
+    // hand, before its login ever called the twin): one workspace belongs to one client (ORCHID-243).
+    const used = new Set([...Object.values(registry).map((w) => w.id), ...(home ? pinnedByOtherLogins(this.root, home) : [])]);
     let id = "";
     for (let n = 1; !id; n++) {
       const candidate = n === 1 ? DEFAULT_WS.id : `${DEFAULT_WS.id}${n}`;

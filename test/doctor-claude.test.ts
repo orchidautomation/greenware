@@ -25,21 +25,21 @@ test("gw doctor requires the Claude Code version that has both working-directory
 
 test("gw doctor fails when Claude settings would give stage agents working directories outside their play folder", () => {
   const dir = mkdtempSync(join(tmpdir(), "gw-claude-"));
-  // Windows paths: ProgramData points nowhere, so only the user settings file is read.
+  // Windows paths: ProgramData points nowhere, so only the cached server-managed settings in the config folder are read.
   const env = { CLAUDE_CONFIG_DIR: dir, ProgramData: join(dir, "no-program-data") };
   try {
     expect(claudeBoundaryCheck(env, "win32")).toBeNull();
-    writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: { additionalDirectories: ["/tmp/shared", ""] } }));
+    writeFileSync(join(dir, "remote-settings.json"), JSON.stringify({ permissions: { additionalDirectories: ["/tmp/shared", ""] } }));
     const check = claudeBoundaryCheck(env, "win32")!;
     expect(check.name).toBe("claude settings boundary");
     expect(check.ok).toBe(false);
-    expect(check.detail).toContain(join(dir, "settings.json"));
+    expect(check.detail).toContain(join(dir, "remote-settings.json"));
     expect(check.detail).toContain("/tmp/shared");
     expect(check.fix).toContain("permissions.additionalDirectories");
     // An empty list adds nothing; an unreadable file is Claude Code's to report.
-    writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: { additionalDirectories: [] } }));
+    writeFileSync(join(dir, "remote-settings.json"), JSON.stringify({ permissions: { additionalDirectories: [] } }));
     expect(claudeBoundaryCheck(env, "win32")).toBeNull();
-    writeFileSync(join(dir, "settings.json"), "{");
+    writeFileSync(join(dir, "remote-settings.json"), "{");
     expect(claudeBoundaryCheck(env, "win32")).toBeNull();
   } finally {
     rmSync(dir, { recursive: true, force: true });

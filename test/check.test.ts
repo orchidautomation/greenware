@@ -10,7 +10,7 @@ import { injectFault, clearFaults } from "../src/clay/twin-faults.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { acknowledge, parseDuration } from "../src/core/inbox-acks.ts";
 import { loadPlay, savePlay, type PlayRef } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 import { addRuns, pauseTriggers, publishedPlay, republishEdited, schedule, unpublish } from "./twin-post-publish.ts";
 
 // The post-publish check behind the triage inbox (ORCHID-280), on twin fixtures. One play is published once; each
@@ -45,7 +45,7 @@ beforeEach(() => {
   t = { f: loadFactory(root), root };
 });
 
-const ledger = () => readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { class: string; stage: string; args: string[]; play: string | null });
+const ledger = () => readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { class: string; stage: string; args: string[]; play: string | null });
 const kinds = () => listInbox(t.f).map((x) => x.kind);
 
 test("a healthy published workflow raises nothing, and the check is cached so gw inbox makes no Clay call", () => {
