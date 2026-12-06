@@ -82,7 +82,8 @@ Run and watch
       every call goes to the client's ledger. Exit 1 when one couldn't be read
   gw show <client>/<play> [--json]
       one play in full, with its next step
-      (state, artifacts, questions, gate, the gate hash to pass to --expect, the run, the last errors)
+      (state, artifacts, questions, gate, the gate hash for --expect,
+      the run, the last errors)
   gw questions <client>/<play> [--json]
       what a play needs you to answer
   gw questions <client>/<play> --asking <Qn>
