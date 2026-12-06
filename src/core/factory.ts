@@ -13,7 +13,7 @@ export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..
  * Flags for every Bun that runs Greenware's own code: Bun otherwise reads bunfig.toml (whose `preload` runs code
  * first) and .env files from its working directory, which may be a play folder a stage agent wrote (ORCHID-332).
  */
-export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "bunfig.toml")}`, "--no-env-file"] as const;
+export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "src", "runtime.bunfig.toml")}`, "--no-env-file"] as const;
 
 export { FactoryError };
 

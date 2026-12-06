@@ -48,10 +48,11 @@ function plantBun(dir: string, marker: string): void {
 test("the gw shim pins Greenware's own Bun config and skips .env files", () => {
   t = tempFactory();
   const body = readFileSync(join(ensureShim(t.f), "gw"), "utf8");
-  expect(BUN_RUN_FLAGS).toEqual([`--config=${join(PACKAGE_ROOT, "bunfig.toml")}`, "--no-env-file"]);
-  expect(body).toBe(`#!/bin/sh\nexec bun "--config=${join(PACKAGE_ROOT, "bunfig.toml")}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
-  // The config it pins is safe to run with: it only configures `bun test`.
-  expect(readFileSync(join(PACKAGE_ROOT, "bunfig.toml"), "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))[0]).toBe("[test]");
+  const config = join(PACKAGE_ROOT, "src", "runtime.bunfig.toml");
+  expect(BUN_RUN_FLAGS).toEqual([`--config=${config}`, "--no-env-file"]);
+  expect(body).toBe(`#!/bin/sh\nexec bun "--config=${config}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
+  // The config it pins sets nothing (it ships in src/, so every install has it).
+  expect(readFileSync(config, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))).toEqual([]);
 });
 
 test("a bunfig.toml and .env planted in a play folder do nothing to gw clay run through the shim", () => {
@@ -96,7 +97,7 @@ test("the Herdr plugin launcher pins Greenware's Bun config and skips .env files
   const pluginDir = join(PACKAGE_ROOT, "herdr-plugin");
   const r = Bun.spawnSync(["sh", "bin/gw-plugin", "status"], { cwd: pluginDir, env: { PATH: "/usr/bin:/bin", HOME: dir, BUN: fakeBun, GW_HOME: factory } });
   const args = r.stdout.toString();
-  expect(args).toContain(`args=--config=${pluginDir}/../bunfig.toml --no-env-file `);
+  expect(args).toContain(`args=--config=${pluginDir}/../src/runtime.bunfig.toml --no-env-file `);
   expect(args).toContain("src/cli/main.ts status");
 });
 

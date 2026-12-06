@@ -90,7 +90,7 @@ cat > "$BIN_DIR/gw" <<EOS
 #!/bin/sh
 export GREENWARE_BIN="$BIN_DIR"
 export PATH="$BIN_DIR:\$PATH:\$HOME/.bun/bin"
-exec bun --config="$DEST/bunfig.toml" --no-env-file "$DEST/src/cli/main.ts" "\$@"
+exec bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/main.ts" "\$@"
 EOS
 chmod +x "$BIN_DIR/gw"
 say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
