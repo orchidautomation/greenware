@@ -52,8 +52,8 @@ test("the checks agent.yaml requires for an agent merge exist", () => {
   expect(agent.merge.requiredChecks).toEqual(["validate", "main-current", "pullfrog-approval"]);
   expect(Object.keys(workflow(".github/workflows/ci.yml").jobs)).toContain("validate");
   expect(read("scripts/ci/main-current.ts")).toContain('export const statusContext = "main-current";');
-  // Critical changes are never agent-merged.
-  expect(agent.merge.sizes).toEqual(["Routine"]);
+  // Critical and one-way-door changes are never agent-merged; Elevated two-way doors are (RELAY-187).
+  expect(agent.merge.sizes).toEqual(["Routine", "Elevated"]);
 });
 
 test("every risk.critical path also gets Pullfrog's security review", () => {

@@ -24,9 +24,11 @@ risk:
     - src/core/gates.ts           # human approval gates
     - src/core/integrity.ts       # signatures on engine-owned play records
     - src/runner/headless.ts      # what a stage agent may run
+    - src/runner/herdr.ts         # interactive Herdr runner: writes the stage tool policy
     - src/runner/claude-trust.ts  # writes Claude Code's folder trust
     - claude-plugin/hooks/**      # runs on every user's machine
     - herdr-plugin/**             # runs in every user's Herdr
+    - src/herdr/**                # the only module that talks to Herdr
     - scripts/release.sh
     - scripts/install.sh
     - scripts/ci/**               # merge gate inputs: test selection, main-current, autofix
@@ -44,19 +46,22 @@ risk:
     - src/core/gates.ts
     - src/core/integrity.ts
     - src/runner/headless.ts
+    - src/runner/herdr.ts
     - src/runner/claude-trust.ts
     - claude-plugin/hooks/**
     - herdr-plugin/**
+    - src/herdr/**
     - scripts/release.sh
     - scripts/install.sh
     - scripts/ci/**
     - .github/**
     - .entire/**
-# Agents may merge their own Routine PRs once orchid-pr's merge gate passes on the exact
-# head. Anything in risk.critical, releases and publishing stay Brandon's.
+# Agents may merge their own Routine and Elevated PRs once orchid-pr's merge gate passes on
+# the exact head (RELAY-187: Elevated two-way doors). One-way doors, risk.critical paths,
+# releases and publishing stay Brandon's.
 merge:
   agents: true
-  sizes: [Routine]
+  sizes: [Routine, Elevated]
   requiredChecks: [validate, main-current, pullfrog-approval]
   method: merge
   # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge

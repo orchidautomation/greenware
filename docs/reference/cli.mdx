@@ -77,7 +77,7 @@ A full play on a simulated Clay in `~/.greenware/demo`: no account, no model cal
 gw doctor [--fix]
 ```
 
-Checks Bun, Claude Code, each client's `workspace.json` (a hand-written or out-of-date one is a problem), the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` collects a bad `workspace.json` again from Clay, installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo), removes the retired `agents.mcpStages` key from `factory.yaml` after a backup of the file, and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
+Checks Bun, Claude Code (2.1.314 or newer, so stage agents get the play-folder blocks, and no user or managed setting that adds working directories a stage would inherit), each client's `workspace.json` (a hand-written or out-of-date one is a problem), each client folder whose `client.yaml` names a different id, the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` collects a bad `workspace.json` again from Clay, installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo), removes the retired `agents.mcpStages` key from `factory.yaml` after a backup of the file, and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
 
 It also warns, per client, about play-scoped entries still in the client's precedent (recorded before Gate B limited precedent to client-level facts) and prints the exact `gw client precedent <id> --forget <key>` command for each one; it never forgets precedent itself, since which entries are client defaults is your call. It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field.
 
@@ -315,6 +315,13 @@ Records a client decision. The latest per key wins; every stage reads `decisions
 gw client decide acme outreach.sequencer "instantly" --note "AEs already use it"
 ```
 
+A decision keyed `constraint.<slug>` is **machine-checked**. Its value is a JSON object with any of `requiresInput`, `precedes` or `writeSwitch` — the same shapes a standard takes — and Plan validates the plan against it: every node calling the function passes the input, the graph orders the nodes, or the switch stays in dry run. Gate A compares these decisions live against the plan's snapshot and refuses if one changed, and the gate hash includes them. Every other decision is context (`decisions.md` says so); only a person outside a play stage can record a checked one.
+
+```bash
+gw client decide acme constraint.persona-input \
+  '{"requiresInput":[{"function":"t_persona","input":"Persona","matches":"ICP-A"}]}'
+```
+
 `verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then approves without `--waive-gold`, and Gate B without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
 
 ```bash
@@ -476,7 +483,7 @@ acme/lookalikes-01  ✓✓✓✓✓✓✓✓✓✓✓✓  done
 gw show <client>/<play> [--json]
 ```
 
-State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes; one an earlier `--fix` left unruled is marked "raised on an earlier draft and still unruled", and `earlier: true` in `--json`), gate status and pending rulings, credits, and the next step. A file under `build/` or `evidence/` that no other play artifact names is listed in a note, so a stray file from an earlier attempt doesn't pass as working evidence. At a gate it prints the engine's own figures, never an agent's prose: the cost per run as data, action and total credits (a graph that fans out reads "at least": its estimate is a per-item floor) next to the hard ceiling and, once a person has stated one at Gate A, the maximum fan-out and floor × that maximum; at Gate A what approving creates in the workspace (fields, audiences, named records, table uses) from `prereqs.json`; at Gate B each assertion's verdict and evidence from `verification.json` and `contract.json`, the audit from `audit.json` with its findings numbered `F1…`, the findings a person accepted and the ones they had fixed, and a line for anything the agents' `verification.md` or `audit.md` says that those records don't. For a client that was never onboarded (a live factory), Gate A names what is missing. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). A stage that stopped with `blocked.json` says which kind (environment, permission or person to-do), the action a person takes, and any fact the engine observed itself (a runner exit code, a named prerequisite the signed `setup.json` still lacks). A blocked attempt stays listed after a retry. When the last attempt failed, its errors print in full. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text, earlier?}], accepted, fixed, gate?:{id, approved, creditWarning, needsRuling, blocked, review, summary, report?}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, buildLoops, next}`.
+State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes; one an earlier `--fix` left unruled is marked "raised on an earlier draft and still unruled", and `earlier: true` in `--json`), gate status and pending rulings, credits, and the next step. At a gate it prints the **gate hash** (`gate A hash <sha>`), the value to pass to `gw approve --expect` so the approval covers exactly the review you read. A file under `build/` or `evidence/` that no other play artifact names is listed in a note, so a stray file from an earlier attempt doesn't pass as working evidence. At a gate it prints the engine's own figures, never an agent's prose: the cost per run as data, action and total credits (a graph that fans out reads "at least": its estimate is a per-item floor) next to the hard ceiling and, once a person has stated one at Gate A, the maximum fan-out and floor × that maximum; at Gate A what approving creates in the workspace (fields, audiences, named records, table uses) from `prereqs.json`; at Gate B each assertion's verdict and evidence from `verification.json` and `contract.json`, the audit from `audit.json` with its findings numbered `F1…`, the findings a person accepted and the ones they had fixed, and a line for anything the agents' `verification.md` or `audit.md` says that those records don't. For a client that was never onboarded (a live factory), Gate A names what is missing. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). A stage that stopped with `blocked.json` says which kind (environment, permission or person to-do), the action a person takes, and any fact the engine observed itself (a runner exit code, a named prerequisite the signed `setup.json` still lacks). A blocked attempt stays listed after a retry. When the last attempt failed, its errors print in full. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text, earlier?}], accepted, fixed, gate?:{id, approved, hash, creditWarning, needsRuling, blocked, review, summary, report?}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, buildLoops, next}`.
 
 ### gw questions
 
@@ -503,10 +510,12 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--no-run | --detach] [--json]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--waive-field-budget <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--no-run | --detach] [--json]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a `--waive-gold`, `--accept-unverified` or `--accept-failed` reason needs words, not one either (see "Reasons need words" below). Any non-empty Gate A comment is written to `feedback/gate-A-rulings-*.md`, which is how a function or routine plan's open decisions reach Build.
+
+`--expect <gate hash>` binds the approval to the review `gw show` printed. Before anything is written or created, the engine compares the hash with the artifacts now: on a mismatch it refuses with both hashes and the files that changed (or says the client's standards or checked decisions changed), so an edit between reading and approving is never approved by accident. Without the flag the approval still covers the bytes on disk. The Herdr gates popup passes the hash it displayed.
 
 The normal budget is `maxNewFieldsPerPlay` (default five) new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. The five shared ledger fields do not count, and neither does reusing an existing field; the play's own `[GREENWARE] <play-id>: Status` field does. A reused field must have the data type the plan declares: Plan and Gate A refuse a clash. Gate A also refuses a held, review or output audience that filters on a shared ledger field, because another play's write overwrites it; filter on the play's own status field. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
 
@@ -605,7 +614,7 @@ gw wait acme/inbound-01 --timeout 300 || echo "exit $?"
 gw logs <client>/<play> [-n 40] [--errors] [--json]
 ```
 
-The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
+The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. Under a Herdr stage, tool calls are read from the stage pane's transcript while it runs, so a call the pane never showed (or had already scrolled past) is missing; a headless stage streams every call, and clayx records every Clay call either way. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
 ### gw brief
 
@@ -623,7 +632,7 @@ Each brief records what it was written from: the published version, the client's
 gw export <client>/<play> [--status completed] [--table t_ID]
 ```
 
-Writes the play's results to `deliverables/results.csv` from its `[GREENWARE] result` node, through Clay's run export. `--status` picks which runs (default `completed`).
+Writes the play's results to `deliverables/results.csv` from its `[GREENWARE] result` node, through Clay's run export. `--status` picks which runs (default `completed`). A stage agent may run the same `workflows runs export start` only for its own play's workflow; without a workflow ID Clay exports every run in the workspace, so that form is refused. To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`.
 
 For an approved existing table destination, `--table t_ID` writes `deliverables/t_ID.csv` instead. It exports completed runs of the recorded workflow, takes only the flat output of its `[GREENWARE] result t_ID` node, and turns the output keys into importable CSV columns. Review the file and import it into the named table in Clay. The command does not import it.
 
@@ -667,7 +676,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | --- | --- | --- |
 | `stage_permission_denied` | 77 | This stage (or a person) may not run that command class. `details` has `stage`, `class`, `allowedClasses`, `permittedStages`, `retryable` and a `hint` |
 | `segment_denied`, `path_outside_play` | 77 | A name, audience or file argument the factory may not use. Retryable with fixed arguments |
-| `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, or a destructive command needs a person |
+| `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, a stage's run export names another play's workflow, or a destructive command needs a person |
 | `synthetic_test_rows_denied` | 77 | Verify tried to add synthetic rows with `--count`; use `--rows` with real record ids |
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
@@ -675,12 +684,15 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds). A bare `--wait` or one above 570 reaches Clay as `--wait 570`, so Clay answers before clayx stops the call |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | 78 | Wrong or unpinned workspace for this client: fix the login |
+| `clay_session_expired` | 78 | The client's Clay login expired or was rejected, so the pre-call `whoami` could not confirm the workspace. A person runs `gw client login <client>`; `gw retry` then resumes the same attempt |
 | `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
 | `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |
 
 `GW_STAGE` must match the engine's context for an active stage. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
+
+Toggling a trigger's status is a person's decision, like publishing. `workflows triggers update` is classified `gated` when its `--input` names `status` (inline or in a file) or the call passes `--resume-paused-runs`, so neither a stage nor a terminal `gw clay` call can pause or resume a client's automation. The refusal points to the Clay UI, since there is no `gw action` for a trigger. Settings and graph edits (`scheduleConfig`, `batchProcessing`, an input schema) stay Build's.
 
 ### gw clay-read
 

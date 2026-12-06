@@ -32,7 +32,7 @@ const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), 
 /** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
 const write = (path: string, value: unknown) => {
   const body = path.endsWith("prereqs.json") && value && typeof value === "object" && !("triggers" in value)
-    ? { triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }], ...value }
+    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], ...value }
     : value;
   writeFileSync(path, JSON.stringify(body));
   if (path.endsWith("prereqs.json")) dropOutputAudience(dirname(path));

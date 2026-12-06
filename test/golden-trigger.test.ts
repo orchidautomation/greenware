@@ -16,9 +16,9 @@ const MAPPED = "## Standards\n| Standard | Node | Why |\n|---|---|---|\n| `custo
 const VIA_TEST_DATA = { id: "A1", statement: "std:customer.definition: company 101 is excluded as a customer", kind: "deterministic", evidence: "std:customer.definition run over the golden record", tool: "gw clay workflows test-data run" };
 const VIA_NODE_TEST = { ...VIA_TEST_DATA, tool: "gw clay workflows nodes test <wf> <gate node> --inputs gold/101.json" };
 const NODE_ONLY = { id: "A1", statement: "A1: routes to the owner", kind: "deterministic", evidence: "nodes test over the gate node", tool: "gw clay workflows nodes test <wf> <gate node> --inputs gold/101.json" };
-const ROWS: Trigger = { type: "audience_scheduled", recordOrigin: "record", name: "closed-won" };
+const ROWS: Trigger = { need: "sweep", type: "audience_scheduled", recordOrigin: "record", name: "closed-won" };
 
-type Trigger = { name: string; type: string; recordOrigin: string };
+type Trigger = { name: string; need: string; type: string; recordOrigin: string };
 
 /** The lookalikes fixture plan, with its triggers, standards and contract swapped. */
 function play(opts: { triggers?: Trigger[]; planTrigger?: string; standards?: unknown[]; standardsSection?: string; assertions?: Array<Record<string, string>> }) {
@@ -38,7 +38,7 @@ function play(opts: { triggers?: Trigger[]; planTrigger?: string; standards?: un
 }
 
 test("an audience_signal plan whose golden records Verify would load as test rows fails, naming the trigger and a node test", () => {
-  const signal = { name: "job-change", type: "audience_signal", recordOrigin: "ai" };
+  const signal = { name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" };
   const errors = play({ triggers: [signal] });
   const golden = errors.filter((e) => e.startsWith("plan.md: the trigger (audience_signal) can't hold record test samples"));
   expect(golden).toHaveLength(1);
@@ -49,19 +49,19 @@ test("an audience_signal plan whose golden records Verify would load as test row
 });
 
 test("webhook and csv_upload triggers can't hold record samples either", () => {
-  const webhook = play({ triggers: [{ name: "form", type: "webhook", recordOrigin: "ai" }] });
+  const webhook = play({ triggers: [{ name: "form", need: "incoming-webhook", type: "webhook", recordOrigin: "ai" }] });
   expect(webhook.find((e) => e.startsWith("plan.md: the trigger (webhook)"))).toBeDefined();
-  const csv = play({ triggers: [{ name: "upload", type: "csv_upload", recordOrigin: "csv" }] });
+  const csv = play({ triggers: [{ name: "upload", need: "file-upload", type: "csv_upload", recordOrigin: "csv" }] });
   expect(csv.find((e) => e.startsWith("plan.md: the trigger (csv_upload)"))).toBeDefined();
 });
 
 test("an audience trigger with golden assertions still passes", () => {
   expect(play({})).toEqual([]);
-  expect(play({ triggers: [{ name: "on-entry", type: "audience_segment", recordOrigin: "record" }] })).toEqual([]);
+  expect(play({ triggers: [{ name: "on-entry", need: "on-membership", type: "audience_segment", recordOrigin: "record" }] })).toEqual([]);
 });
 
 test("a plan with a segment entry point next to its signal trigger passes", () => {
-  expect(play({ triggers: [{ name: "job-change", type: "audience_signal", recordOrigin: "ai" }, { name: "weekly", type: "audience_scheduled", recordOrigin: "record" }] })).toEqual([]);
+  expect(play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" }, { name: "weekly", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }] })).toEqual([]);
 });
 
 test("a plan without a machine-readable trigger is refused, and prose is not read", () => {
@@ -74,14 +74,14 @@ test("a plan without a machine-readable trigger is refused, and prose is not rea
 test("prose that names a trigger never decides: the declared type is the read, and the prose is a hint", () => {
   // plan.md still says audience_scheduled, but the plan declares an ai-origin signal: the real-row rule fails, and
   // the error says the prose is only a suggestion.
-  const errors = play({ triggers: [{ name: "job-change", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_TEST_DATA] });
+  const errors = play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_TEST_DATA] });
   const rows = errors.find((e) => e.startsWith("prereqs.json: none of the declared triggers can produce real test rows"));
   expect(rows).toBeDefined();
   expect(rows).toContain("plan.md's prose mentions audience_scheduled, but that is a suggestion only");
 });
 
 test("a signal plan with no golden assertions passes only when its assertions are named node tests", () => {
-  const signal = { name: "job-change", type: "audience_signal", recordOrigin: "ai" };
+  const signal = { name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" };
   const standards = "## Standards\n| `geo.default` | 4 | US only |";
   expect(play({ triggers: [signal], standards: [plain], standardsSection: standards, assertions: [NODE_ONLY] })).toEqual([]);
   expect(play({ triggers: [signal], standardsSection: "## Standards\n| `customer.definition` | n/a | contacts only, no customer check |", assertions: [NODE_ONLY] })).toEqual([]);
@@ -90,15 +90,15 @@ test("a signal plan with no golden assertions passes only when its assertions ar
 });
 
 test("a signal plan whose std: assertion tests the gate logic with a node test passes", () => {
-  expect(play({ triggers: [{ name: "job-change", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_NODE_TEST] })).toEqual([]);
+  expect(play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_NODE_TEST] })).toEqual([]);
 });
 
 test("a non-segment trigger that claims record rows is refused", () => {
-  const errors = play({ triggers: [{ name: "job-change", type: "audience_signal", recordOrigin: "record" }], assertions: [VIA_NODE_TEST] });
+  const errors = play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "record" }], assertions: [VIA_NODE_TEST] });
   expect(errors.some((e) => e.includes('trigger "job-change"') && e.includes("can't hold record test samples"))).toBe(true);
 });
 
 test("two triggers with the same plan name are refused", () => {
-  const errors = play({ triggers: [{ name: "same", type: "audience_segment", recordOrigin: "record" }, { name: "same", type: "audience_scheduled", recordOrigin: "record" }] });
+  const errors = play({ triggers: [{ name: "same", need: "on-membership", type: "audience_segment", recordOrigin: "record" }, { name: "same", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }] });
   expect(errors.some((e) => e.includes('two triggers are named "same"'))).toBe(true);
 });

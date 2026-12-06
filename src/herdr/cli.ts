@@ -202,11 +202,17 @@ export class Herdr {
     this.call(["pane", "run", id, command]);
   }
 
-  /** The pane's visible screen as plain text (`pane read` prints text, not JSON). Empty when it can't be read. */
-  async paneText(id: string): Promise<string> {
+  /**
+   * The pane's output as plain text (`pane read` prints text, not JSON). Defaults to the visible screen;
+   * `recent-unwrapped` with `lines` reaches into the pane's scrollback, which is where a finished tool
+   * call has gone by the time a reporter reads the pane. Empty when the pane can't be read.
+   */
+  async paneText(id: string, opts: { source?: "visible" | "recent" | "recent-unwrapped" | "detection"; lines?: number } = {}): Promise<string> {
     const env = { ...process.env, ...(this.session ? { HERDR_SESSION: this.session } : {}) };
     try {
-      const proc = Bun.spawn([this.bin, "pane", "read", id, "--source", "visible"], { env, stdout: "pipe", stderr: "ignore" });
+      const args = [this.bin, "pane", "read", id, "--source", opts.source ?? "visible"];
+      if (opts.lines) args.push("--lines", String(opts.lines));
+      const proc = Bun.spawn(args, { env, stdout: "pipe", stderr: "ignore" });
       const [text, status] = await Promise.all([new Response(proc.stdout as ReadableStream).text(), proc.exited]);
       return status === 0 ? text : "";
     } catch {

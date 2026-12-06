@@ -6,7 +6,7 @@ import { ensureShim, type Factory } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { type PlayRef, playDir, refString } from "../core/play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { agentName, type Herdr, HerdrError } from "./cli.ts";
 import { PLAY_LAYOUT } from "./layout.ts";
@@ -100,6 +100,20 @@ export interface MaestroMessage {
   text: string;
 }
 
+/**
+ * The stage the current stop happened in. A stop that spends no attempt (a stale engine, a missing approval) leaves
+ * `attempts` naming an earlier stage, so read the `status.changed` event that set this status; fall back to the last
+ * attempt, then the play's own stage.
+ */
+function stopStage(f: Factory, play: PlayState): PlayState["stage"] {
+  const events = readEvents(f, play);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === "status.changed" && e.data.to === play.status && e.stage) return e.stage;
+  }
+  return play.attempts.at(-1)?.stage ?? play.stage;
+}
+
 /** What the engine tells the maestro about the play's current state, or null when nothing needs the user. */
 export function maestroMessage(f: Factory, play: PlayState, openCount: number): MaestroMessage | null {
   const ref = refString(play);
@@ -127,7 +141,7 @@ export function maestroMessage(f: Factory, play: PlayState, openCount: number): 
     case "blocked": {
       // The engine's own next step decides what to offer: a stop that failed validation takes a retry, and accept or --fix are refused there.
       const n = nextStep(f, play);
-      const stoppedStage = play.attempts.at(-1)?.stage ?? play.stage;
+      const stoppedStage = stopStage(f, play);
       const lead =
         n.action === "accept_or_reopen"
           ? `${stageDef(stoppedStage).title} stopped for the user's ruling: ${play.statusMessage ?? "see gw show"}. Put each finding \`gw show ${ref}\` lists to the user and ask for their ruling; the ruling is theirs.`

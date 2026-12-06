@@ -4,7 +4,7 @@
  * and its `next:` line.
  */
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -118,6 +118,26 @@ test("models: one line on what it shows, then the fitted table", () => {
   expect(ls[2]).toMatch(/^AGENT\s+TIER\s+MODEL\s+FROM\s+EFFORT\s+FROM$/);
   expect(ls.find((l) => l.startsWith("verify "))).toMatch(/^verify\s+mid\s+\S+\s+\S+\s+\S+\s+\S+$/);
 }, 30_000);
+
+test("a copied client folder: every command refuses with the one-line fix, and gw doctor lists it", () => {
+  factory();
+  cpSync(join(root, "clients", "acme"), join(root, "clients", "acme-copy"), { recursive: true });
+  const says = /clients\/acme-copy\/client\.yaml says id: acme, but its folder is clients\/acme-copy/;
+  for (const args of [["client", "status", "acme-copy"], ["client", "list"], ["idea", "acme-copy", "lookalikes off closed-won", "--no-run"], ["client", "login", "acme-copy"]]) {
+    const r = gw(...args);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(says);
+  }
+  expect(existsSync(join(root, "plays", "acme-copy"))).toBe(false);
+  // gw doctor survives the mismatch: it names the folder and keeps checking the healthy client.
+  const d = gw("doctor");
+  expect(d.code).toBe(1);
+  expect(d.out).toContain("client acme-copy identity");
+  expect(d.out).toMatch(/clients\/acme-copy\/client\.yaml says id: acme/);
+  expect(d.out).toContain("next: set id: acme-copy");
+  expect(d.out).toContain("folder to clients/acme");
+  expect(d.out).toMatch(/✓ client acme\s+twin mode/);
+}, 60_000);
 
 test("doctor groups its checks, and every ✗ has its next:", () => {
   root = mkdtempSync(join(tmpdir(), "gw-out-"));

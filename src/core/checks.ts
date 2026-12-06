@@ -13,6 +13,7 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
+import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, graphDifferences, planGraph, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors } from "./coverage.ts";
@@ -137,6 +138,36 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   });
   if (errors.length) return errors;
 
+  // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
+  // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
+  let planDiff: { source: "table"; differences: string[] } | undefined;
+  if (play.deliverable === "workflow") {
+    const plan = planGraph(dir);
+    if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
+    const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
+    if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
+    const differences = graphDifferences(plan.graph, built);
+    const unrecordedGraph = uncoveredDifferences(differences, build.planDeltas);
+    if (unrecordedGraph.length) return unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`);
+    const contractFile = join(dir, "contract.json");
+    if (existsSync(contractFile)) {
+      let contract: Contract | null = null;
+      try {
+        contract = Contract.parse(JSON.parse(readFileSync(contractFile, "utf8")));
+      } catch {
+        contract = null;
+      }
+      if (!contract) return ["contract.json is unreadable, so Build cannot check that each assertion's pathNode exists in the built graph"];
+      const normName = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+      const nodeNames = new Set(built.nodes.map((n) => normName(n.name)));
+      const missing = contract.assertions.filter((a) => a.pathNode && !nodeNames.has(normName(a.pathNode)));
+      if (missing.length) return missing.map((a) => `contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name; build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
+    }
+    const reasons = deltaReasons(differences, build.planDeltas);
+    planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
+  }
+
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
@@ -189,6 +220,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       draftNodes: freeze.draftNodes,
+      ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
@@ -242,10 +274,12 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const result = z.object({ status: z.literal(200).optional(), body: z.object({
       failedRowIds: z.array(z.unknown()).max(0),
     }) }).safeParse(held.data.result);
-    if (!result.success || JSON.stringify(runs.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
+    // This held test named exact rows, so a run with no row cannot account for one of them.
+    const rowRuns = runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
+    if (!result.success || JSON.stringify(rowRuns.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
       return [`Approved test ${id} did not return run IDs for its exact rows; inspect the executed request in Clay, do not resubmit`];
     }
-    receipts.push(...runs.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
+    receipts.push(...rowRuns.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
   if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);

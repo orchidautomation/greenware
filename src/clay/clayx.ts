@@ -27,7 +27,7 @@ import { z } from "zod";
  */
 /** Refused: the stage may not run this class, a bad argument (path, name), or not a Clay command. See error.details.retryable. */
 export const EXIT_DENIED = 77;
-/** The client's Clay login is unpinned or resolves to another workspace. */
+/** The client's Clay login is unpinned, resolves to another workspace, or was rejected (expired session). */
 export const EXIT_WORKSPACE = 78;
 /** The play's credit budget is spent. */
 export const EXIT_BUDGET = 79;
@@ -305,7 +305,10 @@ function callDir(o: ClayCallOptions): string {
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, callDir(o), scenario);
+    const simulated = new ClayTwin(o.factory.root, {
+      workspaceName: `${o.client.name} (twin)`,
+      configHome: clayConfigHome(o.factory, o.client),
+    }).exec(args, callDir(o), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
@@ -355,6 +358,12 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** The `error.code` from a Clay CLI error envelope on stderr, when there is one. */
+function clayErrorCode(stderr: string): string | undefined {
+  const err = parseJson(stderr) as { error?: { code?: unknown } } | undefined;
+  return typeof err?.error?.code === "string" ? err.error.code : undefined;
+}
+
 function workspaceIdOf(json: unknown): string | undefined {
   if (json && typeof json === "object") {
     const ws = (json as { workspace?: { id?: unknown } }).workspace;
@@ -364,8 +373,11 @@ function workspaceIdOf(json: unknown): string | undefined {
   return undefined;
 }
 
-/** Normalize the two Clay test-run receipt shapes used by workflow and function plays. */
-export function extractTestRuns(json: unknown): { rowId: string; runId: string }[] {
+/**
+ * Normalize the two Clay test-run receipt shapes used by workflow and function plays. A run with no row is still a
+ * run (metering counts it), so `rowId` is null rather than dropping it.
+ */
+export function extractTestRuns(json: unknown): { rowId: string | null; runId: string }[] {
   if (!json || typeof json !== "object") return [];
   const value = json as {
     data?: unknown;
@@ -384,15 +396,15 @@ export function extractTestRuns(json: unknown): { rowId: string; runId: string }
     resultBody && typeof resultBody === "object" ? (resultBody as { runs?: unknown }).runs : undefined,
     nested && typeof nested === "object" ? (nested as { data?: unknown; runs?: unknown }).data ?? (nested as { runs?: unknown }).runs : undefined,
     value.body && typeof value.body === "object" ? (value.body as { runs?: unknown }).runs : undefined];
-  const out: { rowId: string; runId: string }[] = [];
+  const out: { rowId: string | null; runId: string }[] = [];
   for (const candidate of candidates) {
     if (!Array.isArray(candidate)) continue;
     for (const item of candidate) {
       if (!item || typeof item !== "object") continue;
       const row = item as { row?: { id?: unknown }; run?: { id?: unknown }; rowId?: unknown; workflowRunId?: unknown };
-      const rowId = typeof row.rowId === "string" ? row.rowId : row.row?.id;
+      const rowId = typeof row.rowId === "string" ? row.rowId : typeof row.row?.id === "string" ? row.row.id : null;
       const runId = typeof row.workflowRunId === "string" ? row.workflowRunId : row.run?.id;
-      if (typeof rowId === "string" && typeof runId === "string" && !out.some((r) => r.rowId === rowId && r.runId === runId)) out.push({ rowId, runId });
+      if (typeof runId === "string" && !out.some((r) => r.runId === runId)) out.push({ rowId, runId });
     }
   }
   return out;
@@ -427,8 +439,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
   const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
   const response = r.json as { data?: unknown[] } | undefined;
-  const approvalRuns = extractTestRuns(receiptJson);
-  const receiptRuns = approvalRuns.length ? approvalRuns : extractTestRuns(r.json);
+  // The ledger's testRuns are row evidence: a run with no row (a workflow-level receipt) is counted by metering but
+  // cannot be attributed to a row here.
+  const rowRuns = (runs: { rowId: string | null; runId: string }[]) =>
+    runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
+  const approvalRuns = rowRuns(extractTestRuns(receiptJson));
+  const receiptRuns = approvalRuns.length ? approvalRuns : rowRuns(extractTestRuns(r.json));
   const confirmation = o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
@@ -494,6 +510,33 @@ function realOrSelf(p: string): string {
 function isInside(root: string, p: string): boolean {
   const rel = relative(root, p);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Whether a `workflows triggers update` would change a trigger's status: `--resume-paused-runs`, or any
+ * `--input` naming `status`. Every occurrence is inspected (commander applies the last repeated option, so
+ * looking only at the first would let a second `--input` smuggle one past). Inline JSON is read as-is; a file
+ * resolves in the call folder (the play folder for a stage). Stdin (`-`) can't be read before Clay, so it fails
+ * closed.
+ */
+function triggerUpdateChangesStatus(args: string[], cwd: string): boolean {
+  if (args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="))) return true;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const raw = a === "--input" ? args[i + 1] : a.startsWith("--input=") ? a.slice(8) : undefined;
+    if (raw === undefined) continue;
+    const t = raw.trim();
+    if (!t) continue;
+    if (t === "-") return true;
+    let body: unknown;
+    try {
+      body = JSON.parse(/^[{[]/.test(t) ? t : readFileSync(isAbsolute(t) ? t : resolve(cwd, t), "utf8"));
+    } catch {
+      continue;
+    }
+    if (body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "status")) return true;
+  }
+  return false;
 }
 
 /** Meter every finished run of a workflow (before spend commands), so an agent that never polls is still charged. */
@@ -866,6 +909,11 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
+  // A trigger update that names `status` (inline or in a file under the call folder) is a person's decision,
+  // not a draft edit: reclassify so no stage, and no terminal `gw clay`, can pause or resume automation.
+  const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
+  if (triggerStatus) classified = { ...classified, cls: "gated", reason: "changes a trigger's status: a person decides when a client's automation pauses or resumes" };
+
   if (o.engineSignalCreate) {
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
@@ -887,7 +935,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       `stage ${o.stage} may run ${allowed.join("/") || "no"} Clay commands; \`clay ${classified.path.join(" ")}\` is ${classified.cls} (${classified.reason})`,
       {
         retryable: false,
-        hint: o.stage === "human" && command === "workflows nodes delete" && o.play
+        hint: triggerStatus
+          ? "a person pauses or resumes a trigger in the Clay UI; there is no gw action for it, and a stage never changes a client's automation"
+          : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
             ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls)}`
@@ -965,6 +1015,20 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
+  // A run export can carry every run in the workspace, and the login places no limit on it. A stage may export
+  // only its own play's workflow; without a workflow id Clay exports all runs, so that form is refused too.
+  // People (including `gw export`) keep the unrestricted read; `runs list` and `runs get` stay plain reads.
+  if (!classified.help && command === "workflows runs export start" && o.stage !== "human") {
+    const target = args[classified.path.length];
+    if (!target || !/^wf_[A-Za-z0-9_-]+$/.test(target) || !workflowScope(o.factory, o.client, o.play).ids.has(target)) {
+      return deny(EXIT_DENIED, "workflow_scope_denied",
+        "a run export must name a workflow this play owns; without a workflow id Clay exports every run in the workspace", {
+        retryable: true,
+        hint: "name the play's workflow id right after start (`workflows runs export start <workflowId> --node <nodeId>`); to read runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; a person writes a play's results CSV with `gw export <client>/<play>`",
+      });
+    }
+  }
+
   const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "testdata" || classified.cls === "spend") && !engineSearch;
   const creates = command === "workflows create";
   const sandbox = command === "workflows code test";
@@ -984,7 +1048,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       }
       workflowId = target;
     }
-    if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
+    if (triggerTarget && (!target || !scope?.ids.size)) {
       return scopeDenied("this command must target a trigger of a workflow owned by this play");
     }
   }
@@ -1027,6 +1091,14 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         return deny(EXIT_WORKSPACE_UNAVAILABLE, "workspace_check_unavailable", `workspace check unavailable: Clay's whoami failed with exit ${who.exitCode}, so the login for client ${o.client.id} could not be checked`, {
           retryable: true,
           hint: "Clay was busy or unreachable and nothing was sent; wait a moment and run the same command again. If it keeps failing, record it as a blocker rather than a wrong workspace",
+        });
+      }
+      const authCode = clayErrorCode(who.stderr);
+      if (who.exitCode === 3 || authCode?.startsWith("auth_")) {
+        forgetWorkspaceCheck(o.factory, key);
+        return deny(EXIT_WORKSPACE, "clay_session_expired", `Clay session expired or was rejected: client ${o.client.id}'s login is no longer valid (whoami exit ${who.exitCode}${authCode ? `, ${authCode}` : ""}); run \`gw client login ${o.client.id}\``, {
+          retryable: false,
+          hint: `a person signs the client in once with \`gw client login ${o.client.id}\` in their own terminal; \`gw retry\` then resumes the same attempt`,
         });
       }
       if (who.exitCode !== 0 || actual !== expected) {
@@ -1502,7 +1574,9 @@ function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], h
   if (!snap) return "snapshot.json is missing or was not written by the engine";
   const input = (i: number) => args[i] === "--input" && typeof args[i + 1] === "string";
   if (command === "workflows nodes update" && args.length === 7 && args[3] === snap.workflowId && /^[A-Za-z0-9_-]+$/.test(args[4] ?? "") && input(5)) return null;
-  if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) return null;
+  if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) {
+    return triggerUpdateChangesStatus(args, callDir(o)) ? "a go-live edit never changes a trigger's status; a person pauses or resumes it in the Clay UI" : null;
+  }
   return "a go-live edit is one `workflows nodes update <approved workflow> <node> --input <json>` or `workflows triggers update <its trigger> --input <json>`";
 }
 

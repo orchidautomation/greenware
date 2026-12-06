@@ -22,6 +22,19 @@ test("decisions are keyed and append-only; the latest per key is in force and re
   expect(md).toContain("`outreach.sequencer`: instantly (Amplemarket isn't connected). sam");
   expect(md).not.toContain("amplemarket.");
   expect(md).toContain("from acme/p1");
+  // It no longer promises an authority nothing checks (ORCHID-430).
+  expect(md).not.toContain("override");
+});
+
+test("a constraint decision is machine-checked; its row says so and a bad value is refused", () => {
+  t = tempFactory();
+  const value = JSON.stringify({ requiresInput: [{ function: "t_persona", input: "Persona", matches: "A" }] });
+  decide(t.f, "acme", { key: "constraint.persona", value, by: "sam" });
+  const md = readFileSync(join(clientDir(t.f, "acme"), "decisions.md"), "utf8");
+  expect(md).toContain("machine-checked at Plan");
+  expect(md).toContain("`constraint.persona`");
+  expect(() => decide(t.f, "acme", { key: "constraint.bad", value: "not json", by: "sam" })).toThrow(/isn't JSON/);
+  expect(() => decide(t.f, "acme", { key: "constraint.empty", value: "{}", by: "sam" })).toThrow(/name at least one of requiresInput, precedes or writeSwitch/);
 });
 
 test("bad keys and empty values are refused", () => {

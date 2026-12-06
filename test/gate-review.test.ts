@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -57,6 +57,13 @@ function setSnapshotEstimate(ref: { client: string; id: string }, estimatedCredi
   const { mac: _mac, ...snap } = JSON.parse(readFileSync(p, "utf8"));
   writeFileSync(p, JSON.stringify(signRecord(t.f.root, { ...snap, estimatedCredits })));
 }
+
+test("gw show prints the gate hash and --json reports the same one (ORCHID-427)", async () => {
+  const ref = await gateA();
+  const hash = gateHash(t.f, ref, "A");
+  expect(showJson(t.f, loadPlay(t.f, ref)).gate?.hash).toBe(hash);
+  expect(flat(gw("show", "acme/gates").out)).toContain(`gate A hash ${hash}`);
+});
 
 test("the estimate shows data, action and total credits, and marks fan-out as at least (GREE-13 #19, GREE-14 #14, GREE-16 #19, GREE-17 #12)", async () => {
   const ref = await gateB();

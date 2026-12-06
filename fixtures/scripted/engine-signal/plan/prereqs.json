@@ -2,7 +2,7 @@
   "triggers": [
     {
       "name": "closed-won",
-      "type": "audience_scheduled",
+      "need": "sweep", "type": "audience_scheduled",
       "recordOrigin": "record"
     }
   ],

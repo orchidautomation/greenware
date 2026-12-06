@@ -143,13 +143,54 @@ test("unchanged.md with a reason permits an unchanged stamped output", async () 
     runStage: async (ctx) => {
       const spec = join(ctx.dir, "spec.md");
       writeFileSync(spec, readFileSync(spec, "utf8"));
-      writeFileSync(join(ctx.dir, "unchanged.md"), "- contract.json: The approved assertions still match the requested behavior.\n");
+      writeFileSync(join(ctx.dir, "unchanged.md"), "- contract.json: contract.json's approved assertions still match the requested behavior.\n");
       return { ok: true };
     },
   };
   const play = await advance(t.f, ref, { runner: withReason, maxSteps: 1 });
   expect(play).toMatchObject({ stage: "plan", status: "ready" });
   expect(play.attempts.filter((a) => a.stage === "spec").at(-1)?.errors).toEqual([]);
+}, 30_000);
+
+test("a reason that names no file does not excuse an unchanged stamped output", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Change the spec" });
+  const withJunk: Runner = {
+    name: "spec-with-junk-reason",
+    runStage: async (ctx) => {
+      const spec = join(ctx.dir, "spec.md");
+      writeFileSync(spec, readFileSync(spec, "utf8"));
+      writeFileSync(join(ctx.dir, "unchanged.md"), "- contract.json: nothing to change here, it is all fine as it stands.\n");
+      return { ok: true };
+    },
+  };
+  const play = await advance(t.f, ref, { runner: withJunk, maxSteps: 1 });
+  expect(play.attempts.filter((a) => a.stage === "spec").at(-1)?.errors.join(" ")).toContain("contract.json was not rewritten");
+}, 30_000);
+
+test("a reason below the minimum length does not excuse an unchanged stamped output", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "spec", comment: "Change the spec" });
+  const tooShort: Runner = {
+    name: "spec-with-short-reason",
+    runStage: async (ctx) => {
+      const spec = join(ctx.dir, "spec.md");
+      writeFileSync(spec, readFileSync(spec, "utf8"));
+      writeFileSync(join(ctx.dir, "unchanged.md"), "- contract.json: spec.md is fine\n");
+      return { ok: true };
+    },
+  };
+  const play = await advance(t.f, ref, { runner: tooShort, maxSteps: 1 });
+  expect(play.attempts.filter((a) => a.stage === "spec").at(-1)?.errors.join(" ")).toContain("contract.json was not rewritten");
+}, 30_000);
+
+test("a rejection whose comment names no file still stamps every output", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "plan", comment: "Fix the plan" });
+  const play = await advance(t.f, ref, { runner: nothing, maxSteps: 1 });
+  const errors = play.attempts.filter((a) => a.stage === "plan").at(-1)?.errors.join(" ") ?? "";
+  expect(errors).toContain("plan.md was not rewritten");
+  expect(play.status).toBe("ready"); // one retry with the errors
 }, 30_000);
 
 test("gate decision comments reject angle-bracket placeholders", async () => {

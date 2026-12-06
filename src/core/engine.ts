@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, wr
 import { join } from "node:path";
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
+import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, MIN_CLAUDE_CODE_VERSION } from "../runner/headless.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { snapshotVersion } from "./blueprints.ts";
@@ -21,6 +22,8 @@ import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
   acquireLease,
+  attemptChild,
+  bootId,
   breakLease,
   heldLease,
   hostName,
@@ -28,12 +31,14 @@ import {
   KILL_GRACE_MS,
   killGroupSync,
   type Lease,
+  type LeaseInfo,
   newRunId,
   openAttempt,
   PlayBusyError,
-  pidAlive,
+  procStartTime,
   readLease,
   type RunInspection,
+  sameProcess,
   signalGroup,
   waitForExitSync,
   withPlayLease,
@@ -46,7 +51,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { requireSubstance } from "./reasons.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
@@ -96,6 +101,7 @@ function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undef
     raw = null;
   }
   rmSync(path, { force: true });
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`can't verify ${RECHECK_FILE}: ${MISSING_SECRET_HINT}`);
   const signed = !!raw && typeof raw === "object" && verifyRecord(f.root, raw as Record<string, unknown>);
   const marker = Recheck.safeParse(raw);
   if (!signed || !marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
@@ -134,14 +140,22 @@ function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[]
   }).map(([name]) => name);
 }
 
-/** A stage may leave a stamped output as-is only with a non-empty, file-specific reason. */
+/** A stage may leave a stamped output as-is only with a reason that names a file fact and says why in words. */
+const UNCHANGED_REASON_MIN = 40;
+/** A path or output name: a token with an artifact extension, so prose like "e.g." is not taken for a file. */
+const FILE_FACT = /[\w./-]+\.(?:md|json|jsonl|mmd|csv|txt|ya?ml|log|html)\b/i;
+
+function unchangedReasonIsSpecific(reason: string): boolean {
+  return reason.length >= UNCHANGED_REASON_MIN && FILE_FACT.test(reason);
+}
+
 function unchangedReasons(dir: string): Set<string> {
   const path = join(dir, "unchanged.md");
   if (!existsSync(path)) return new Set();
   const reasons = new Set<string>();
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     const match = /^\s*-\s+([^:]+):\s*(.*?)\s*$/.exec(line);
-    if (match?.[2]) reasons.add(match[1]!.trim());
+    if (match?.[2] && unchangedReasonIsSpecific(match[2])) reasons.add(match[1]!.trim());
   }
   return reasons;
 }
@@ -161,7 +175,12 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
     if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
     text += `\n${readFileSync(path, "utf8")}`;
   }
-  return new Set(outputs.filter((name) => text.includes(name)));
+  const named = new Set(outputs.filter((name) => text.includes(name)));
+  if (named.size) return named;
+  // A comment that names no file at all ("fix the plan") is still a person asking for a change: stamp every output
+  // rather than none, so an unchanged stage cannot pass and return to the gate unaddressed. A comment that names
+  // another file (golive.md, say) leaves this stage's outputs alone.
+  return FILE_FACT.test(text) ? new Set() : new Set(outputs);
 }
 
 /** Only a blocked.json written during this attempt is a stage stop report. */
@@ -307,13 +326,15 @@ function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcom
 }
 
 /**
- * Close the open attempt as `interrupted` and make the play ready to resume. With `kill`, a stage agent
- * still alive on this host (its own process group) is killed first: SIGTERM, then SIGKILL after 5 s.
- * The caller must hold the play's lease (or be the process that owns the run).
+ * Close the open attempt as `interrupted` and make the play ready to resume. With `kill`, a stage agent is killed
+ * first (SIGTERM, then SIGKILL after 5 s) only while the attempt still names the very process it started: same host,
+ * same boot, same start time. An unidentified pid is never signalled. The caller must hold the play's lease (or be
+ * the process that owns the run).
  */
 function closeInterrupted(f: Factory, play: PlayState, reason: string, kill: boolean): PlayState {
   const open = openAttempt(play);
-  if (kill && open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid);
+  const child = attemptChild(open);
+  if (kill && child) killGroupSync(child);
   const attempts = [...play.attempts];
   if (open) {
     const i = attempts.lastIndexOf(open);
@@ -387,7 +408,8 @@ export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): P
     if (play.status !== "running") return play;
     const open = openAttempt(play);
     if (open?.runId && open.runId !== lease.info.runId) return play;
-    if (open?.childPid && open.owner?.host === hostName()) signalGroup(open.childPid, "SIGTERM");
+    const child = attemptChild(open);
+    if (child) signalGroup(child, "SIGTERM");
     return closeInterrupted(f, play, reason, false);
   } finally {
     lease.release();
@@ -919,12 +941,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
   const attemptStartedAt = nowIso();
   const totalAttempt = play.attemptSeq + 1;
+  const selfStart = procStartTime(process.pid);
 
   play = savePlay(f, {
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
@@ -939,6 +962,27 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ? previousErrors.length ? feedbackNames.filter((name) => previousErrors.some((e) => e.startsWith(`${name} was not rewritten`))) : feedbackNames
     : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
+  // Claude Code merges `permissions.additionalDirectories` from the user's and managed settings, so a stage's
+  // own empty list cannot keep it inside its play folder. Refuse to run rather than leave the boundary silent.
+  if (!recheck) {
+    const widened = inheritedAdditionalDirectories();
+    if (widened.length) {
+      const where = widened.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+      const why = `${def.title} did not run: Claude Code's settings give stage agents working directories outside their play folder (${where}), so one play could read or write another's files. Remove permissions.additionalDirectories from ${widened.length === 1 ? "that file" : "those files"}, then gw retry ${refString(play)}.`;
+      play = finishAttempt(f, ref, run, key, "blocked", [why]);
+      return setStatus(f, play, "blocked", why);
+    }
+    if (f.config.runner !== "scripted") {
+      // Older Claude Code ignores both working-directory blocks instead of refusing them, so it must not run a stage.
+      const bin = f.config.runner === "herdr" ? "claude" : (process.env.GW_CLAUDE_BIN ?? "claude");
+      const old = claudeVersionBelowMinimum(claudeVersionLine(bin));
+      if (old) {
+        const why = `${def.title} did not run: Claude Code ${old} is older than ${MIN_CLAUDE_CODE_VERSION}, and older versions ignore the settings that keep a stage agent inside its play folder. Update Claude Code (run \`claude update\`), then gw retry ${refString(play)}.`;
+        play = finishAttempt(f, ref, run, key, "blocked", [why]);
+        return setStatus(f, play, "blocked", why);
+      }
+    }
+  }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
   const settings = agentSettings(f, stageAgent(play.stage));
@@ -953,8 +997,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     model: settings.model.value,
     effort: settings.effort.value,
     env: stageEnv(f, play),
-    // Everything readable is inside the play folder (.greenware/context), so no extra directories.
-    readDirs: [],
     onEvent: (type, data) => {
       appendEvent(f, ref, type, data, play.stage);
       opts.onEvent?.(type, data);
@@ -977,7 +1019,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       const i = findAttempt(cur, key);
       if (i < 0 || cur.attempts[i]!.endedAt) return;
       const attempts = [...cur.attempts];
-      attempts[i] = { ...attempts[i]!, childPid: pid };
+      const childStart = procStartTime(pid);
+      attempts[i] = { ...attempts[i]!, childPid: pid, ...(childStart ? { childStart } : {}) };
       savePlay(f, { ...cur, attempts });
     },
     timeoutMs: f.config.agents.stageTimeoutMs,
@@ -1068,7 +1111,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   let errors: string[];
   try {
-    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`));
+    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
@@ -1275,7 +1318,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     if (lease.host !== hostName()) {
       throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
     }
-    forceEnd(f, before, lease.pid, d.killGraceMs ?? KILL_GRACE_MS);
+    forceEnd(f, before, lease, d.killGraceMs ?? KILL_GRACE_MS);
     reason = `stopped by ${by} (--force)`;
     forced = openAttempt(before);
   }
@@ -1312,29 +1355,32 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
 
 /**
  * `gw stop --force`: end a live same-host run (its gw process, then its stage agent's group) and drop its lease. Each
- * gets `graceMs` between SIGTERM and SIGKILL.
+ * gets `graceMs` between SIGTERM and SIGKILL. Only processes the records still identify are signalled — the lease's
+ * owner and the attempt's own agent, in this boot, with the start time recorded then. A pid that now belongs to some
+ * other process is never signalled, and the lease is still dropped so the play is free.
  */
-function forceEnd(f: Factory, play: PlayState, ownerPid: number, graceMs: number): void {
+function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number): void {
   const open = openAttempt(play);
-  const runId = readLease(f, play)?.runId;
-  const other = ownerPid !== process.pid && pidAlive(ownerPid);
+  const runId = lease.runId;
+  const other = lease.pid !== process.pid && sameProcess({ pid: lease.pid, host: lease.host, bootId: lease.bootId, start: lease.pidStart });
   if (other) {
     try {
-      process.kill(ownerPid, "SIGTERM");
+      process.kill(lease.pid, "SIGTERM");
     } catch {
       /* already gone */
     }
   }
-  if (open?.childPid && open.owner?.host === hostName()) killGroupSync(open.childPid, graceMs);
-  if (other && !waitForExitSync(ownerPid, graceMs)) {
+  const child = attemptChild(open);
+  if (child) killGroupSync(child, graceMs);
+  if (other && !waitForExitSync(lease.pid, graceMs)) {
     try {
-      process.kill(ownerPid, "SIGKILL");
+      process.kill(lease.pid, "SIGKILL");
     } catch {
       /* gone */
     }
-    waitForExitSync(ownerPid, Math.min(1_000, graceMs));
+    waitForExitSync(lease.pid, Math.min(1_000, graceMs));
   }
-  if (ownerPid === process.pid) heldLease(f, play)?.release();
+  if (lease.pid === process.pid) heldLease(f, play)?.release();
   if (readLease(f, play)?.runId === runId) breakLease(f, play);
 }
 

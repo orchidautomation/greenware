@@ -1,8 +1,9 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { DATASET_TRIGGER_TYPES, RECORD_SAMPLE_TRIGGERS } from "../clay/triggers.ts";
+import { RECORD_SAMPLE_TRIGGERS } from "../clay/triggers.ts";
 import { FactoryError } from "./fsutil.ts";
 import type { Assertion, Verification } from "./schemas.ts";
+import { holdsTestDataset, lacksTestDataset } from "./trigger-plan.ts";
 
 /** The test-row origins that are real records in live Clay (clay workflows test-data list --help); "manual" and "ai" rows are typed or generated. */
 export const REAL_ORIGINS = ["search", "csv", "record", "run"] as const;
@@ -26,7 +27,7 @@ export interface PlannedTrigger {
 
 /** The declared triggers whose test rows count as real records: a trigger that holds a dataset, with a real origin. */
 export function countableTriggers(triggers: readonly PlannedTrigger[]): PlannedTrigger[] {
-  return triggers.filter((t) => DATASET_TRIGGER_TYPES.includes(t.type) && isRealOrigin(t.recordOrigin));
+  return triggers.filter((t) => holdsTestDataset(t.type) && isRealOrigin(t.recordOrigin));
 }
 
 /** An assertion whose tool tests a node or code directly with inputs, so it needs no test row to pass. */
@@ -41,7 +42,7 @@ export function triggerOriginErrors(triggers: readonly PlannedTrigger[]): string
     .filter((t) => t.recordOrigin === "record" && !RECORD_SAMPLE_TRIGGERS.includes(t.type))
     .map((t) => `prereqs.json: trigger "${t.name}" is a ${t.type}, which can't hold record test samples (only ${RECORD_SAMPLE_TRIGGERS.join(" and ")} do), so recordOrigin "record" can't be true; declare the origin its dataset really holds (${RECORD_ORIGINS.join(", ")})`);
   const noDataset = triggers
-    .filter((t) => !DATASET_TRIGGER_TYPES.includes(t.type) && isRealOrigin(t.recordOrigin))
+    .filter((t) => lacksTestDataset(t.type) && isRealOrigin(t.recordOrigin))
     .map((t) => `prereqs.json: trigger "${t.name}" is a ${t.type}, which holds no test dataset (Clay's test-data commands reject it), so recordOrigin "${t.recordOrigin}" can never supply a real row; declare a trigger whose dataset holds real rows, or make the assertions node tests`);
   return [...noRecord, ...noDataset];
 }
@@ -57,7 +58,7 @@ export function realRowTriggerErrors(
   opts: { minRows?: number; proseTypes?: readonly string[] } = {},
 ): string[] {
   if (!triggers?.length) {
-    return ['prereqs.json: triggers is missing; list every trigger this plan builds as {"name":"<handle>","type":"<Clay trigger type>","recordOrigin":"<search|csv|record|run|ai|manual>"}. Build and Verify read that field, never the prose'];
+    return ['prereqs.json: triggers is missing; list every trigger this plan builds as {"name":"<handle>","need":"<role need>","type":"<Clay trigger type>","recordOrigin":"<search|csv|record|run|ai|manual>"}. Build and Verify read that field, never the prose'];
   }
   if (countableTriggers(triggers).length) return [];
   const unsatisfiable = assertions.filter((a) => !NODE_TEST_TOOL.test(a.tool));

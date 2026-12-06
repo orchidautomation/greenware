@@ -28,6 +28,20 @@
 11. Rep task to seed AE.
 
 ## Graph
+
+| Node | Type | Goes to |
+|---|---|---|
+| audience_scheduled | trigger | Find similar companies |
+| Find similar companies | tool | Suppression check |
+| Suppression check | tool | Hard ICP filters |
+| Hard ICP filters | conditional | Code: fit score, Audiences: rejected |
+| Code: fit score | code | Fit >= 70 |
+| Fit >= 70 | conditional | Find buyers by persona (max 3), Audiences: rejected |
+| Find buyers by persona (max 3) | tool | Code: review card |
+| Code: review card | code | Audiences: pending_ae_review |
+| Audiences: pending_ae_review | tool | Rep task: seed AE |
+| Rep task: seed AE | rep task | — |
+
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 
 ## Gates

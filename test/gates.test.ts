@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadResources } from "../src/clay/resources.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -11,6 +11,9 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } fr
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+
+// These tests run real subprocesses; bun's 5 s default is too tight when CI runs four shards at once.
+setDefaultTimeout(30_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -79,7 +82,7 @@ test("approving Gate A creates the play's prerequisites through clayx and record
   writeFileSync(
     join(playDir(t.f, ref), "prereqs.json"),
     JSON.stringify({
-      triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }],
+      triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
       fields: [
         { entityType: "people", name: "[GREENWARE] Play Outcome", dataType: "text", purpose: "ledger" },
         { entityType: "companies", name: "Active Customer", dataType: "boolean", purpose: "reuse an existing field" },
@@ -138,7 +141,7 @@ test.each([
   await advance(t.f, ref);
   const dir = playDir(t.f, ref);
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
-    triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }],
+    triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
     fields: [{ entityType: "companies", name: "[GREENWARE] Routing result", purpose: "routing" }],
     audiences: [{
       entityType: "companies", name: "[GREENWARE] Deal cut", description: "Has a won deal",

@@ -1,7 +1,8 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { createPlay, loadPlay, savePlay } from "../src/core/play.ts";
-import { acquireLease, hostName, inspectRun, type Lease, leasePath, readLease, STALE_MS } from "../src/core/lease.ts";
+import { acquireLease, bootId, hostName, inspectRun, type Lease, leaseExpiry, leasePath, pidAlive, procStartTime, readLease, STALE_MS } from "../src/core/lease.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -29,6 +30,12 @@ function deadPid(): number {
 
 function writeLease(ref: { client: string; id: string }, info: Record<string, unknown>): void {
   writeFileSync(leasePath(t.f, ref), JSON.stringify(info));
+}
+
+/** A live process on this host that has nothing to do with any play; its own group, so a group signal lands on it. */
+function stranger(): { pid: number; stop: () => void } {
+  const p = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+  return { pid: p.pid, stop: () => p.kill() };
 }
 
 test("one lease per play: a second acquire is busy until the first is released", () => {
@@ -84,7 +91,7 @@ test("on this host a live owner keeps its run even when its heartbeat is old (a 
   const ref = createPlay(t.f, "acme", "lookalikes");
   take(ref, "tmp").release();
   const old = new Date(Date.now() - STALE_MS - 60_000).toISOString();
-  writeLease(ref, { pid: process.pid, host: hostName(), runId: "r1", startedAt: old, heartbeatAt: old });
+  writeLease(ref, { pid: process.pid, host: hostName(), runId: "r1", startedAt: old, heartbeatAt: old, bootId: bootId(), pidStart: procStartTime(process.pid) });
   const play = savePlay(t.f, {
     ...loadPlay(t.f, ref),
     status: "running",
@@ -129,4 +136,61 @@ test("a heartbeat refreshes the lease; once another process has taken it, heartb
   expect(lostWhy).toContain("took over");
   got.release(); // not ours any more: left in place
   expect(readLease(t.f, ref)!.runId).toBe("someone-else");
+});
+
+test("a taken lease records this boot and the owner's process start time", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  take(ref, "r1");
+  const info = readLease(t.f, ref)!;
+  expect(info.bootId).toBe(bootId());
+  expect(info.pidStart).toBe(procStartTime(process.pid));
+});
+
+test("a lease from a previous boot is gone even while its pid is live", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  take(ref, "tmp").release();
+  const ts = new Date().toISOString();
+  writeLease(ref, { pid: process.pid, host: hostName(), runId: "old", startedAt: ts, heartbeatAt: ts, bootId: "a-previous-boot", pidStart: procStartTime(process.pid) });
+  expect(leaseExpiry(readLease(t.f, ref)!)).toContain("before this host booted");
+  const l = take(ref, "new");
+  expect(l.held()).toBe(true);
+  expect(readLease(t.f, ref)!.runId).toBe("new");
+});
+
+test("a lease written before boot ids were kept, older than this boot, is gone", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  take(ref, "tmp").release();
+  const beforeBoot = new Date(Date.now() - (uptime() + 600) * 1000).toISOString();
+  writeLease(ref, { pid: process.pid, host: hostName(), runId: "old", startedAt: beforeBoot, heartbeatAt: new Date().toISOString() });
+  expect(leaseExpiry(readLease(t.f, ref)!)).toContain("before this host booted");
+  expect(readLease(t.f, ref)!.runId).toBe("old"); // the record alone says so
+  expect(take(ref, "new").held()).toBe(true);
+});
+
+test("a lease naming this host's live but unrelated pid is taken over, and the pid is left alone", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const s = stranger();
+  try {
+    take(ref, "tmp").release();
+    const ts = new Date().toISOString();
+    // A run whose pid was reused: the pid is alive, but its start time is not the one the lease recorded.
+    writeLease(ref, { pid: s.pid, host: hostName(), runId: "old", startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: "0" });
+    const play = savePlay(t.f, {
+      ...loadPlay(t.f, ref),
+      status: "running",
+      attempts: [
+        { stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "old", owner: { pid: s.pid, host: hostName(), bootId: bootId(), start: "0" }, childPid: s.pid, childStart: "0" },
+      ],
+    });
+    expect(inspectRun(t.f, play)).toMatchObject({ state: "stale", reason: expect.stringContaining("another process") });
+    expect(take(ref, "new").held()).toBe(true);
+    expect(readLease(t.f, ref)!.runId).toBe("new");
+    expect(pidAlive(s.pid)).toBe(true);
+  } finally {
+    s.stop();
+  }
 });

@@ -6,7 +6,7 @@ import { clientDir } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { currentAnswers, renderRequirementsMermaid, validateRequirements } from "../src/core/requirements.ts";
+import { currentAnswers, renderRequirementsMermaid, requirementsDigest, validateRequirements } from "../src/core/requirements.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -35,6 +35,25 @@ test("requirements.json: every decision covered, verified cites evidence, guesse
   expect(errs).toContain("requirements.json: persona.default is guess without a recommendation");
   expect(errs).toContain("requirements.json: key crm.customer.flag appears twice; merge the decisions it serves");
   expect(renderRequirementsMermaid(base())).toContain("flowchart LR");
+});
+
+test("the stage digest lists blocked requirements first and caps its size with a count", () => {
+  const file = {
+    decisions: [{ id: "D1", title: "Who counts" }],
+    requirements: [
+      { key: "crm.opp.type", decisions: ["D1"], need: "Which opportunity type", status: "verified" as const, answer: "New Business", source: "workspace" as const, evidence: "fields", recommendation: "", questions: [], conflict: "" },
+      { key: "consent.email", decisions: ["D1"], need: "Consent basis", status: "blocked" as const, answer: "", source: "none" as const, evidence: "", recommendation: "Ask legal for the lawful basis", questions: [], conflict: "" },
+      { key: "audience.source.play", decisions: ["D1"], need: "Seed audience", status: "inferred" as const, answer: "The closed-won 45d cut", source: "research" as const, evidence: "audiences list", recommendation: "", questions: [], conflict: "" },
+    ],
+  };
+  const digest = requirementsDigest(file);
+  expect(digest).toContain("consent.email · blocked · Ask legal for the lawful basis");
+  expect(digest.indexOf("consent.email")).toBeLessThan(digest.indexOf("crm.opp.type"));
+  expect(digest.indexOf("audience.source.play")).toBeLessThan(digest.indexOf("crm.opp.type"));
+  const capped = requirementsDigest(file, 60);
+  expect(capped).toContain("more in requirements.json");
+  expect(capped.split("\n").length).toBeLessThan(digest.split("\n").length + 1);
+  expect(requirementsDigest(null)).toContain("requirements.json is missing");
 });
 
 const withBlocked: Runner = {
@@ -81,7 +100,7 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
-  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
+  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
     writeFileSync(join(dir, "plan.md"), withAud(rows));
     return validateStage("plan", dir, t.f.config);
@@ -112,7 +131,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_real1", name: "Real", description: null }] } })));
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
-  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
+  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
     writeFileSync(join(dir, "plan.md"), plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`));
     return validateStage("plan", dir, t.f.config);
@@ -125,7 +144,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   const newAudience = "| source | `audseg_real1` | existing | 40 |\n| output | [GREENWARE] x: y | new (prereqs.json) | 0 |";
   expect(check(newAudience)).toContainEqual(expect.stringContaining("needs a matching prereqs.json entry"));
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
-    triggers: [{ name: "closed-won", type: "audience_scheduled", recordOrigin: "record" }],
+    triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
     audiences: [{ entityType: "companies", name: "[GREENWARE] x: y", description: "qualified records", query: "count from companies", filter: { type: "GroupOp", combinationMode: "And", items: [] } }],
   }));
   expect(check(newAudience)).toEqual([]);

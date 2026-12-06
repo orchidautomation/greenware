@@ -49,7 +49,7 @@ test("Decompose never routes results to a Clay table; without Audiences it names
   expect(errs).toContainEqual(expect.stringContaining('must include "Run export: deliverables/results.csv"'));
 });
 
-function plan(dir: string, rows: string, prereqs = '{"triggers":[{"name":"closed-won-csv","type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[],"records":[],"external":[]}') {
+function plan(dir: string, rows: string, prereqs = '{"triggers":[{"name":"closed-won-csv","need": "file-upload", "type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[],"records":[],"external":[]}') {
   const fx = readFileSync(join(SCRIPTED_DIR, "no-audiences", "plan", "plan.md"), "utf8");
   writeFileSync(join(dir, "plan.md"), fx.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`));
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
@@ -68,7 +68,7 @@ test("without Audiences the plan's data table needs a source, the run export and
   expect(plan(dir, [src].join("\n"))).toContainEqual(expect.stringContaining("needs an output row with origin export"));
   expect(plan(dir, ["| source | `audseg_real1` | existing | 40 |", out].join("\n"))[0]).toContain("must start with csv, webhook");
   expect(plan(dir, [src, "| staging | x | csv | 1 |", out].join("\n"))[0]).toContain('role "staging" needs Audiences');
-  const withSegment = '{"triggers":[{"name":"closed-won-csv","type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[{"entityType":"companies","name":"[GREENWARE] x: y","description":"d","filter":{}}],"records":[],"external":[]}';
+  const withSegment = '{"triggers":[{"name":"closed-won-csv","need": "file-upload", "type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[{"entityType":"companies","name":"[GREENWARE] x: y","description":"d","filter":{}}],"records":[],"external":[]}';
   expect(plan(dir, [src, out].join("\n"), withSegment)).toContainEqual(expect.stringContaining("prereqs.json: lists audiences"));
   // With Audiences, the same export-only table is still an audience plan and fails as one.
   const aud = playFolder(true);

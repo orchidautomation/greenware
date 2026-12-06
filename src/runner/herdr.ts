@@ -4,7 +4,7 @@ import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cl
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
-import { NO_USER_HOOKS, SETTING_SOURCES, stagePermissions } from "./headless.ts";
+import { NO_USER_HOOKS, SETTING_SOURCES, STAGE_FILESYSTEM_SETTINGS, stagePermissions } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
 /**
@@ -23,7 +23,7 @@ export function stageSettingsPath(ctx: StageContext): string {
 export function interactiveClaudeArgs(ctx: StageContext): string[] {
   const { allow, deny } = stagePermissions(ctx);
   const settings = stageSettingsPath(ctx);
-  writeAtomic(settings, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { allow, deny, additionalDirectories: ctx.readDirs } }, null, 2)}\n`);
+  writeAtomic(settings, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { ...STAGE_FILESYSTEM_SETTINGS, allow, deny } }, null, 2)}\n`);
   return [
     "--model",
     ctx.model,
@@ -82,6 +82,117 @@ export const TRUST_ATTENTION =
   'Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder" (that covers this play only; gw doctor --fix trusts the whole factory, so no play asks again)';
 
 /**
+ * Claude Code's rendered tool-use line in a pane: a `⏺` bullet, the tool's title, and its argument in
+ * parentheses (`⏺ Read(src/plan.md)`, `⏺ Update(src/plan.md)`, `⏺ Bash(gw clay …)`). A result line
+ * starts with `⎿` instead, and prose carries no bullet, so neither is mistaken for a call.
+ */
+const PANE_TOOL_LINE = /^\s*[⏺●]\s+([A-Z][A-Za-z]*)(?:\((.*)\))?[.…]*\s*$/;
+
+/** Claude Code's title for a tool whose name differs from the tool that ran. */
+const TOOL_TITLES: Record<string, string> = { Update: "Edit", Search: "Grep" };
+
+export interface PaneToolUse {
+  /** The tool name headless `agent.tool` events carry (`Update` renders as `Edit`, `Search` as `Grep`). */
+  name: string;
+  /** The call's input, keyed the way `gw logs` renders a tool target (`file_path`, `command`, `pattern`). */
+  input: Record<string, unknown>;
+  /** Rendered name and argument; identifies the call across repeated reads of the same transcript. */
+  key: string;
+}
+
+/** A tool's rendered argument, mapped to the input keys a headless `agent.tool` event would carry. */
+function toolInput(name: string, arg: string): Record<string, unknown> {
+  if (!arg) return {};
+  if (name === "Bash") return { command: arg };
+  if (name === "Grep" || name === "Glob") {
+    const pattern = /^pattern:\s*"?([^",]+)"?/.exec(arg)?.[1];
+    const path = /path:\s*"([^"]+)"/.exec(arg)?.[1];
+    return pattern ? { pattern, ...(path ? { path } : {}) } : { path: arg };
+  }
+  if (name === "WebFetch") return { url: arg };
+  return { file_path: arg };
+}
+
+/** Tool uses Claude Code rendered into a pane's text, in the order it rendered them. */
+export function paneToolUses(text: string): PaneToolUse[] {
+  const out: PaneToolUse[] = [];
+  for (const raw of text.split("\n")) {
+    const m = PANE_TOOL_LINE.exec(raw.replace(/\r$/, ""));
+    if (!m) continue;
+    const name = TOOL_TITLES[m[1]!] ?? m[1]!;
+    const arg = (m[2] ?? "").trim();
+    out.push({ name, input: toolInput(name, arg), key: `${name}\u0000${arg}` });
+  }
+  return out;
+}
+
+/**
+ * Records each tool use in a pane's transcript once. The transcript is re-read as it grows and its window
+ * slides, so a call is recorded only when its occurrence count in the window rises above what this reporter
+ * has already recorded: re-reading the same screen adds nothing, while two identical calls are still two.
+ */
+export class PaneToolReporter {
+  private readonly seen = new Map<string, number>();
+  constructor(private readonly record: (use: PaneToolUse) => void) {}
+
+  /** Record the calls in `text` not recorded before; returns how many. */
+  scan(text: string): number {
+    const uses = paneToolUses(text);
+    const total = new Map<string, number>();
+    for (const u of uses) total.set(u.key, (total.get(u.key) ?? 0) + 1);
+    const occurrence = new Map<string, number>();
+    let recorded = 0;
+    for (const u of uses) {
+      const n = (occurrence.get(u.key) ?? 0) + 1;
+      occurrence.set(u.key, n);
+      if (n > (this.seen.get(u.key) ?? 0)) {
+        this.record(u);
+        recorded++;
+      }
+    }
+    // A call that scrolled out of the window keeps its count, so it is not recorded again if it reappears.
+    for (const [key, n] of total) this.seen.set(key, Math.max(this.seen.get(key) ?? 0, n));
+    return recorded;
+  }
+}
+
+/**
+ * A Herdr stage runs in a pane, not as a stream, so its tool calls are read from the pane: sample the recent
+ * output (Herdr's scrollback, not just the viewport) while the agent works, then read once more as it settles.
+ * Best-effort by nature: a call that never appears in the sampled output leaves no event; a call that does
+ * appears in `events.jsonl` exactly as headless would record it.
+ */
+function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: number): () => Promise<void> {
+  const reporter = new PaneToolReporter((u) => ctx.onEvent?.("agent.tool", { name: u.name, input: u.input }));
+  let stopped = false;
+  let inflight: Promise<void> | null = null;
+  const read = async (): Promise<void> => {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      try {
+        reporter.scan(await h.paneText(pane, { source: "recent-unwrapped", lines: 400 }));
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  };
+  const tick = async () => {
+    while (!stopped) {
+      await Bun.sleep(everyMs);
+      if (stopped) return;
+      await read().catch(() => {});
+    }
+  };
+  void tick();
+  return async () => {
+    stopped = true;
+    if (inflight) await inflight.catch(() => {});
+    await read().catch(() => {});
+  };
+}
+
+/**
  * While an agent starts, watch its pane for Claude Code's folder trust prompt and say so on the play at
  * once, instead of looking like a running stage until the start times out. Returns a stop function that
  * reports whether the prompt was seen.
@@ -122,6 +233,8 @@ export class HerdrRunner implements Runner {
     private readonly herdr?: Herdr,
     /** How often a starting stage pane is checked for the folder trust prompt. */
     private readonly trustPollMs = 2_000,
+    /** How often a running stage pane's transcript is read for tool uses. */
+    private readonly toolPollMs = 1_000,
   ) {}
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
@@ -188,13 +301,19 @@ export class HerdrRunner implements Runner {
       }
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
 
-      let status = await untilAbort(
-        h.agentPrompt(name, `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`, [...SETTLED, "blocked"], timeout),
-        ctx.signal,
-      );
-      while (status === "blocked") {
-        ctx.setAttention?.("The stage agent is waiting for you in its pane");
-        status = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
+      const stopWatchingTools = watchPaneTools(h, pane, ctx, this.toolPollMs);
+      let status: AgentStatus | typeof ABORTED;
+      try {
+        status = await untilAbort(
+          h.agentPrompt(name, `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`, [...SETTLED, "blocked"], timeout),
+          ctx.signal,
+        );
+        while (status === "blocked") {
+          ctx.setAttention?.("The stage agent is waiting for you in its pane");
+          status = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
+        }
+      } finally {
+        await stopWatchingTools();
       }
       if (status === ABORTED) return interrupted();
       ctx.setAttention?.(null);

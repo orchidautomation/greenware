@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { PACKAGE_ROOT } from "../core/factory.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
-import { DATASET_TRIGGER_TYPES, holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
-import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinLockPath } from "./twin-faults.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
+import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
 import { invalidOption, type ParsedArgs, parseClayArgs } from "./twin-args.ts";
@@ -136,8 +136,13 @@ export interface TwinResult {
   stderr: string;
 }
 
-const WS = { id: "ws_demo", name: "Demo Workspace (twin)" };
-const ok = (v: unknown): TwinResult => ({ exitCode: 0, stdout: `${JSON.stringify({ ...(v as object), workspace: WS })}\n`, stderr: "" });
+const DEFAULT_WS = { id: "ws_demo", name: "Demo Workspace (twin)" } as const;
+interface TwinWorkspace { id: string; name: string }
+/** The workspace the current call's login resolves to; `ok` stamps it on every response. */
+let activeWorkspace: TwinWorkspace = { ...DEFAULT_WS };
+const Workspaces = z.record(z.string(), z.object({ id: z.string(), name: z.string() }));
+const workspacesPath = (root: string) => join(twinDir(root), "workspaces.json");
+const ok = (v: unknown): TwinResult => ({ exitCode: 0, stdout: `${JSON.stringify({ ...(v as object), workspace: activeWorkspace })}\n`, stderr: "" });
 const fail = (exitCode: number, code: string, message: string): TwinResult => ({ exitCode, stdout: "", stderr: `${JSON.stringify({ error: { code, message } })}\n` });
 
 /** The rows of a csv_upload trigger's linked file. They are not the gold fixture's rows (test/helpers.ts). */
@@ -156,7 +161,7 @@ const CSV_ROWS = [
 const SETTINGS_ONLY = ["scheduleConfig", "skipWhileRunsActive", "batchProcessing"];
 
 /** Triggers that hold a test dataset (clay workflows test-data --help). Scheduled and Clay table triggers do not. */
-const DATASET_TRIGGERS = DATASET_TRIGGER_TYPES;
+const DATASET_TRIGGERS = ["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"];
 
 type DatasetRow = Pick<z.infer<typeof Row>, "origin" | "label" | "inputs" | "record">;
 
@@ -189,11 +194,15 @@ function sourceRows(t: z.infer<typeof Trigger>, from: number, count: number): { 
   return { rows, hasMore: true };
 }
 
+/** A flag's value. A repeated flag keeps the last one, as commander (and Clay) does. */
 function flag(args: string[], name: string): string | undefined {
   const key = `--${name}`;
-  const i = args.findIndex((a) => a === key || a.startsWith(`${key}=`));
-  const match = args[i];
-  return match === key ? args[i + 1] : match?.slice(key.length + 1);
+  for (let i = args.length - 1; i >= 0; i--) {
+    const a = args[i]!;
+    if (a === key) return args[i + 1];
+    if (a.startsWith(`${key}=`)) return a.slice(key.length + 1);
+  }
+  return undefined;
 }
 
 function positionals(args: string[], pathLen: number): string[] {
@@ -342,18 +351,65 @@ function estimate(wf: Wf) {
 }
 
 export class ClayTwin {
-  private readonly path: string;
   private rowFailures: FaultRule["rows"];
-  constructor(private readonly root: string, private readonly options: { workspaceName?: string } = {}) {
-    this.path = join(root, ".greenware", "twin", "state.json");
+  constructor(
+    private readonly root: string,
+    private readonly options: { workspaceName?: string; configHome?: string } = {},
+  ) {}
+
+  /**
+   * The workspace this login resolves to. Clay's workspace comes from the login (`CLAY_CONFIG_HOME`), not from
+   * Greenware's pin: a registry keeps one id per home, so two clients on separate logins never share state, and
+   * a copied client folder reusing another's login is caught by clayx's whoami-vs-pin check. The first workspace
+   * for a home gets `ws_demo` (the single-workspace fixtures' id), later homes get `ws_demoN`. A direct call with
+   * no login (the twin's own tests) uses the first registered workspace.
+   */
+  private workspace(): TwinWorkspace {
+    // Key a login by its path relative to the factory, so copying a factory (or its clients/) keeps the mapping;
+    // a config home outside the factory keeps its absolute path.
+    const home = this.options.configHome ? resolve(this.options.configHome) : undefined;
+    const rel = home ? relative(resolve(this.root), home) : "";
+    const key = home ? (rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : home) : undefined;
+    const path = workspacesPath(this.root);
+    const registry = existsSync(path) ? readJson(path, Workspaces) : {};
+    if (key && registry[key]) return registry[key];
+    // A direct `ClayTwin(root)` call (the twin's own tests) registers under "default". The factory's first real
+    // login adopts that workspace, so a test that mixes the two still sees one workspace.
+    const placeholder = registry["default"];
+    if (key && placeholder && Object.keys(registry).length === 1) {
+      registry[key] = placeholder;
+      delete registry["default"];
+      writeJson(path, registry);
+      return placeholder;
+    }
+    if (!key) {
+      const first = Object.values(registry)[0];
+      if (first) return first;
+    }
+    const used = new Set(Object.values(registry).map((w) => w.id));
+    let id = "";
+    for (let n = 1; !id; n++) {
+      const candidate = n === 1 ? DEFAULT_WS.id : `${DEFAULT_WS.id}${n}`;
+      if (!used.has(candidate)) id = candidate;
+    }
+    registry[key ?? "default"] = { id, name: DEFAULT_WS.name };
+    writeJson(path, registry);
+    return registry[key ?? "default"]!;
+  }
+
+  /** One state file per workspace, so a resource created under one login never exists for another. */
+  private statePath(): string {
+    return activeWorkspace.id === DEFAULT_WS.id
+      ? join(this.root, ".greenware", "twin", "state.json")
+      : join(this.root, ".greenware", "twin", `state.${activeWorkspace.id}.json`);
   }
 
   /** A new twin state starts empty unless GW_TWIN_WORKSPACE=seeded; a saved state keeps the workspace it began with. */
   private load(): State {
-    return existsSync(this.path) ? readJson(this.path, State) : State.parse({ workspace: process.env.GW_TWIN_WORKSPACE === "seeded" ? "seeded" : "empty" });
+    return existsSync(this.statePath()) ? readJson(this.statePath(), State) : State.parse({ workspace: process.env.GW_TWIN_WORKSPACE === "seeded" ? "seeded" : "empty" });
   }
   private save(s: State) {
-    writeJson(this.path, s);
+    writeJson(this.statePath(), s);
   }
   /** Clay re-creates a node's incoming edges on every create or update: same endpoints, new edge ids. */
   private recreateEdges(s: State, n: NodeT) {
@@ -577,13 +633,25 @@ export class ClayTwin {
    * check), or GW_TWIN_WORKSPACE_NAME to play a workspace that belongs to someone else.
    */
   exec(args: string[], cwd: string, scenario = process.env.GW_SCENARIO): TwinResult | null {
+    // Help never resolves a workspace or touches state; clayx answers it from the command list.
+    if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
     // The whole call runs under the store lock, so concurrent gw processes see one call at a time.
-    const result = withTwinLock(twinLockPath(this.root), () => this.guarded(args, cwd, scenario));
+    let ws: TwinWorkspace | undefined;
+    const result = withTwinLock(twinLockPath(this.root), () => {
+      ws = this.workspace();
+      const previous = activeWorkspace;
+      activeWorkspace = ws;
+      try {
+        return this.guarded(args, cwd, scenario);
+      } finally {
+        activeWorkspace = previous;
+      }
+    });
     const name = process.env.GW_TWIN_WORKSPACE_NAME ?? this.options.workspaceName;
-    if (!result || result.exitCode !== 0 || !result.stdout || !name) return result;
+    if (!result || result.exitCode !== 0 || !result.stdout || !name || !ws) return result;
     const json = JSON.parse(result.stdout) as { workspace?: unknown };
     if (!json.workspace) return result;
-    return { ...result, stdout: `${JSON.stringify({ ...json, workspace: { ...WS, name } })}\n` };
+    return { ...result, stdout: `${JSON.stringify({ ...json, workspace: { id: ws.id, name } })}\n` };
   }
 
   /** Injected faults (twin-faults.ts) and held approval requests wrap a call. */
@@ -685,7 +753,7 @@ export class ClayTwin {
     const pos0 = parsed?.positionals ?? positionals(args, path.length);
     switch (key) {
       case "whoami":
-        return ok({ user: { id: "usr_demo", name: "Demo User", email: "demo@example.com" }, workspace: WS, onboarded: true });
+        return ok({ user: { id: "usr_demo", name: "Demo User", email: "demo@example.com" }, onboarded: true });
       case "audiences records search-count":
       case "audiences records search-ids":
       case "audiences records get":
@@ -861,7 +929,18 @@ export class ClayTwin {
           return w.publishedSnapshotId === null && w.versions === 0 ? ok({ scope: "live", data: [] }) : null;
         }
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
-        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ id: t.id, nodeId: t.nodeId, triggerType: t.triggerType, status: t.status, ...t.settings, reactionSettings: { workflowId: w.id } }))) });
+        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({
+          id: t.id,
+          nodeId: t.nodeId,
+          triggerType: t.triggerType,
+          status: t.status,
+          settings: { ...t.settings },
+          reactionSettings: { workflowId: w.id },
+          scope: "workflow",
+          hasUnpublishedChanges: false,
+          liveVersionId: w.publishedSnapshotId,
+          isSystemGenerated: false,
+        }))) });
       }
       case "workflows triggers get": {
         const trigger = Object.values(s.workflows).flatMap((w) => w.triggers).find((t) => t.id === pos[0]);

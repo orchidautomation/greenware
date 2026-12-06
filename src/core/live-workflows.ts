@@ -36,9 +36,13 @@ function nameKey(name: string | undefined): string {
 function triggerSources(triggers: unknown[]): string[] {
   const keys: string[] = [];
   for (const t of triggers as Array<Record<string, unknown> | null>) {
-    const query = (t?.dataSource as { dslQuery?: unknown } | undefined)?.dslQuery;
-    if (typeof t?.segmentId === "string") keys.push(`segment:${t.segmentId}`);
-    if (typeof t?.signalId === "string") keys.push(`signal:${t.signalId}`);
+    // `triggers list` nests these under `settings`; `triggers get` is flat. Accept both.
+    const settings = (t?.settings ?? {}) as Record<string, unknown>;
+    const query = ((settings.dataSource ?? t?.dataSource) as { dslQuery?: unknown } | undefined)?.dslQuery;
+    const segment = settings.segmentId ?? t?.segmentId;
+    const signal = settings.signalId ?? t?.signalId;
+    if (typeof segment === "string") keys.push(`segment:${segment}`);
+    if (typeof signal === "string") keys.push(`signal:${signal}`);
     if (typeof query === "string") keys.push(`search:${query.replace(/\s+/g, " ").trim().toLowerCase()}`);
   }
   return keys;

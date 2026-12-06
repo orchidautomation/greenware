@@ -25,13 +25,6 @@ export const TRIGGER_TYPES = [
  */
 export const RECORD_SAMPLE_TRIGGERS: readonly string[] = ["audience_segment", "audience_scheduled"];
 
-/**
- * The trigger types that hold a test dataset at all (`clay workflows test-data --help`): the twin replays this rule.
- * A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger takes no test rows, so no
- * declared origin on one can ever produce the real rows a passing verdict needs.
- */
-export const DATASET_TRIGGER_TYPES: readonly string[] = ["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"];
-
 /** Clay's refusal of a record row on a trigger that can't hold one. */
 export const RECORD_SAMPLE_REFUSAL = "Only audience triggers hold record test samples";
 

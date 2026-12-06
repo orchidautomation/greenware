@@ -449,6 +449,16 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           alternatives: [{ action: "reopen", command: `gw reopen ${ref} --gate ${gate} --comment "<the user's ruling>"`, needsHuman: true, reason: `when the edit can't be undone: review and approve Gate ${gate} again` }],
         };
       }
+      // A rejected Clay login needs a person to sign in once; retrying before that repeats the same block.
+      if (play.status === "blocked" && /clay_session_expired|Clay session expired/.test(msg)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `${cut(msg, 220)}. A person signs in once with \`gw client login ${play.client}\` in their own terminal; then this retry resumes the same attempt (only the checks run again, the stage agent does not)`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {
           action: "retry",

@@ -18,8 +18,6 @@ export interface StageContext {
   effort?: string;
   /** Environment the agent's `gw clay` calls need (GW_HOME, GW_PLAY, GW_STAGE). */
   env: Record<string, string>;
-  /** Extra directories the agent may read (client folder, shipped knowledge). */
-  readDirs: string[];
   /** Flag (or clear with null) that the running stage's agent needs a human in its pane. */
   setAttention?: (message: string | null) => void;
   /** Persist runner-owned layout facts (e.g. Herdr pane ids) on the play. */

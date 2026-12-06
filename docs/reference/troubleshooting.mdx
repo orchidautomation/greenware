@@ -65,6 +65,18 @@ The repo's `.gitignore` would let a Clay login into the commit. Add the ignores 
 
 The client command failed after `--branch` made its branch, and left partial changes there. Your original branch is as it was. Either fix what the error names and commit on that branch, or drop the changes and go back with the commands it printed.
 
+### "`clients/<id>/client.yaml` says `id: <other>`, but its folder is `clients/<id>`"
+
+The folder was copied, restored or templated without changing `client.yaml`'s `id`, so every path and Clay call in it would act as `<other>`: its workspace, login, standards, holdouts, waivers and ledger. `gw` refuses every command for that folder until the two agree, and `gw doctor` lists it as `client <id> identity`. Set `id: <id>` in `clients/<id>/client.yaml` (and check `clayWorkspaceId`), or move the folder back to `clients/<other>`. To start a client from a template, run `gw client add <id> --domain <company.com>` instead of copying a folder.
+
+### "Claude Code … is older than 2.1.314"
+
+The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw` refuses to run a stage on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
+
+### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
+
+Claude Code merges `permissions.additionalDirectories` from `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) and managed settings, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Remove `permissions.additionalDirectories` from the named file (or scope the directories in a Claude Code project instead), then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned
@@ -82,17 +94,29 @@ gw client status acme      # shows "workspace <id> (<name>)"
 
 The client's Clay login now resolves to a different workspace than the one pinned in `client.yaml`. Every non-read call checks this. Sign the client in again with `gw client login <id>` (each client has its own login in `clients/<id>/.clay`), or re-pin with `gw client pin <id>` if the new workspace is right.
 
+### "Clay session expired" / `clay_session_expired` (exit 78)
+
+The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal, then run `gw retry <play>`. The retry resumes the same attempt and runs only the engine's checks again, not the stage agent.
+
 ### `workspace_check_unavailable` (exit 82)
 
 Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
 
 ### A stage is `blocked` with "Clay unavailable"
 
-After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout, a workspace mismatch or an expired login, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>` (for an expired login it names `gw client login <id>` first). The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_unpinned`
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.
+
+### `workflow_scope_denied` on a trigger command
+
+Clay returns trigger ids as UUIDs (for example `79ed23f4-2816-4452-99f1-833d58bf609c`), not `trg_…` ids. Greenware does not check the shape of a trigger id: it lists the triggers of the workflows this play owns (`clay workflows triggers list --workflow-id <id>`) and accepts the id only when one of those rows returns it. The refusal means no workflow this play owns lists that trigger: use the `id` from `triggers list` for the play's `build.json` or `snapshot.json` workflow (not a `triggerType`, a node id, or another play's trigger), and read it after the trigger was created. A trigger from another play or client is always refused.
+
+### `stage_permission_denied` when changing a trigger's status
+
+Pausing or resuming a trigger is a person's decision, like publishing. Greenware classifies any `workflows triggers update` whose `--input` names `status` (inline or in a file) or that passes `--resume-paused-runs` as `gated`, so no stage and no terminal `gw clay` call can do it. Pause or resume the trigger in the Clay UI: there is no `gw action` for a trigger. A settings or graph edit (`scheduleConfig`, `batchProcessing`, an input schema) is still a Build draft edit.
 
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
@@ -172,6 +196,21 @@ The function writes to the client's system of record behind a write switch (a st
 - `golive.md: the go-live edit of … sets it to text`: the go-live flip must be the real boolean (`false → true`), not `"true"`.
 - `functions.md: "…" has a "- Write switch:" line that can't be read`: the client's `functions.md` names a switch the engine can't parse. Fix that line by hand (`- Write switch: \`Production\`=true, \`Dry Run\`=false`, in an entry with a `- Id:` line), then `gw retry`.
 
+### Plan fails: no trigger can hold a test dataset
+
+```txt
+plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
+```
+
+Plan declares each trigger in `prereqs.json` as `{"need": …, "type": …}` and the engine validates the pair against one table: an `on-membership` need is `audience_segment`, a `sweep` is `audience_scheduled`, a `timer` is `scheduled`. A pair that contradicts the table fails first, with `trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment … Use "audience_segment", or change the need`.
+
+The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run. Fix the plan one of two ways:
+
+- add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
+- make the assertions node tests of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each record's fields as the inputs.
+
+`audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+
 ### Plan fails on golden records: "can't hold record test samples"
 
 ```txt
@@ -188,10 +227,10 @@ If it still fails, the play stops in `manual`: reject the plan with one of those
 ### Plan fails: `triggers is missing`
 
 ```txt
-prereqs.json: triggers is missing; list every trigger this plan builds as {"name":"<handle>","type":"<Clay trigger type>","recordOrigin":"<search|csv|record|run|ai|manual>"}. Build and Verify read that field, never the prose
+prereqs.json: triggers is missing; list every trigger this plan builds as {"name":"<handle>","need":"<role need>","type":"<Clay trigger type>","recordOrigin":"<search|csv|record|run|ai|manual>"}. Build and Verify read that field, never the prose
 ```
 
-The plan must state its triggers as facts, not leave them in `## Primitives` prose. Each entry needs a unique lowercase `name` (a `golive.md` edit names it), Clay's `type` (for example `audience_scheduled`), and the `recordOrigin` Clay gives that trigger's test rows. Prose such as "daily schedule" is a suggestion the validator may quote back, but it never passes a plan.
+The plan must state its triggers as facts, not leave them in `## Primitives` prose. Each entry needs a unique lowercase `name` (a `golive.md` edit names it), the role `need` it serves (the `need` → `type` table in Plan's instructions), Clay's `type` (for example `audience_scheduled`), and the `recordOrigin` Clay gives that trigger's test rows. Prose such as "daily schedule" is a suggestion the validator may quote back, but it never passes a plan.
 
 ### Plan fails: no trigger can produce real test rows
 
@@ -210,6 +249,36 @@ golive.md line 3 edits a trigger of type audience_segment, but the plan declares
 ```
 
 When the plan declares more than one trigger of a type, a `golive.md` trigger edit must name the one it changes: `- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}`. Build records each name's draft trigger id in `build.json` `triggers`, and Publish resolves the edit through it. An unnamed edit is still accepted when the plan declares exactly one trigger of that type.
+
+### Verify skips a trigger that has no test dataset
+
+Verify reads the draft's test dataset (`workflows test-data list`) for each trigger before its agent runs. Clay holds no test dataset for a `scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence` or `audience_manual` trigger and refuses the whole read for one, so Greenware skips those and keeps the rows of every trigger that holds one: `audience_segment`, `audience_scheduled`, `audience_signal`, `csv_upload`, `manual`, `webhook`, `action_source_scheduled`. A workflow with a weekly `scheduled` trigger and one `audience_segment` entry point verifies normally. A design whose only trigger holds no dataset leaves Verify with no rows to test, so Plan refuses it before Build (see [Plan fails: no trigger can hold a test dataset](#plan-fails-no-trigger-can-hold-a-test-dataset)). A trigger type Greenware doesn't know is still read, so a new Clay type shows up as an error naming the trigger and its type instead of being dropped silently.
+
+### Spec or Plan fails: "isn't a capability Greenware can check"
+
+```txt
+contract.json: A4 starts with cap:telepathy, which isn't a capability Greenware can check (known: run_id, network, filesystem, table_write).
+```
+
+A contract assertion's statement starts with `cap:<id>` when it needs something only some node types can do. The known ids are `run_id`, `network`, `filesystem` and `table_write`; the message lists them. Fix the id, or drop the tag if the assertion doesn't need a capability. Plan also adds an error when the tag has no `pathNode`.
+
+### Plan fails: "needs capability … at node …"
+
+```txt
+contract.json: A4 needs capability run_id at node 9 ("Code: ledger receipt.", code), but the code node cannot provide it: no workflow node receives the Clay run id; a code node exposes only get_input and transition_to. Drop the assertion, or have a person read the run id from the CLI receipt.
+```
+
+The assertion is impossible for the node it names. No workflow node can provide `run_id`, `filesystem` or `table_write`; `cap:network` needs a tool, agent or workflow-function-call node. The message names the node kind it found, so a conditional or tool is told about itself, not about code. Change the assertion so it no longer needs that capability, or point its `pathNode` at a node type that provides it. Nothing is built, so no test credits are spent. Plan gets one retry with this error; if it still fails, reject the plan with the fix named.
+
+### Plan fails: "reads $.…, but no earlier node produces it"
+
+```txt
+plan.md: node 5 reads $.suppressed, but node 4 calls t_suppress, which publishes $.result.suppressed; use $.result.suppressed
+plan.md: node 4 reads $.result.suppressed, but the only node that produces it is node 6; a producer must come before the node that reads it
+plan.md: node 5 reads $.result.missing, but no earlier node produces it. Declare it under the producer's outputs: `outputs: $.result.missing`
+```
+
+A plan names each node's data paths after `inputs:` and `outputs:`, for example `4. Tool (clay_function): suppression_check; inputs: $.domain; outputs: $.result.suppressed`. A function call publishes every output under `$.result.` plus the published output's name; writing `$.` plus that name is the #201 defect and cannot be wired at Build. Every `$.result.` path a node reads must be declared by an earlier numbered node (or published by a function call before it); move the producer earlier, declare its `outputs:`, or correct the path. Plain paths such as a trigger's `$.domain` are not checked as node outputs.
 
 ### Plan fails on `neededBy`
 
@@ -270,6 +339,16 @@ Only Greenware 0.14.2 and older print these, so the `gw` that ran the play is ol
 
 The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to production). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
 
+### Build fails: the draft differs from the plan's graph
+
+Build compares the real draft (read back with `gw clay workflows graph get`) with the node table under `## Graph` in `plan.md`. Each message names the difference and the exact `planDeltas` entry that records it:
+
+- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. Each kept difference is shown at Gate B.
+- `contract.json A2 names pathNode "…", but the built graph has no node by that name`: the contract is frozen at Gate A, so a delta cannot waive this. Name an existing node in the draft (it must be what the assertion's rows reach), or reject to Plan so the plan and contract agree.
+- `plan.md's ## Graph has no node table (| Node | Type | Goes to |)`: the plan predates the table, or the planner left it out, so the approved graph is only a picture. Reject to Plan (`gw reject <client>/<play> --gate A --to plan --comment "add the ## Graph node table"`) and approve it again; Build cannot compare a graph it cannot read.
+
+If the plan table is right and the draft is wrong, rebuild the draft; if the plan table itself is wrong, reject to Plan rather than recording a delta for a design you did not approve.
+
 ### Publish is `blocked` on a go-live edit
 
 Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
@@ -283,6 +362,10 @@ Publish applies `golive.md` after Gate B and stops on any difference, naming the
 ### `stage_permission_denied` (exit 77)
 
 A stage tried a Clay command its class doesn't allow. (Verify can't edit the draft, `workflows update --budget-id` and `--on-node-failure` are Build's alone, and a stage can't change a Gate A audience's filter.) The error's `details` name the stage, the command's class, the classes allowed, the stages that may run it and a `hint`. If it keeps failing, `gw logs` shows the call. Play Research can read record contents; web research happens separately at [client onboarding](/guides/onboarding).
+
+### "a run export must name a workflow this play owns" (exit 77)
+
+A stage started `workflows runs export start` for a workflow that isn't this play's, or without a workflow id. Clay's export defaults to every run in the workspace, so clayx refuses both before Clay is called (`workflow_scope_denied`). Name the play's workflow id right after `start` (`workflows runs export start <workflowId> --node <nodeId>`). To read runs outside the play, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; a person exports a play's results with `gw export <client>/<play>`.
 
 ### Gate A can't verify a saved audience
 
@@ -382,6 +465,18 @@ The process that ran it was killed (a closed terminal, a timed-out Claude Code B
 
 Another live process is running that play, or deciding on it: Herdr, a detached run, a cron job, or another terminal approving, rejecting, reopening or accepting at the same moment. Don't start a second one. A decision that got this error changed nothing: check `gw show`, then repeat it if it still applies. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
 
+A lease is only live while the process it names is: one recorded before a reboot, or one whose pid now belongs to a different program, is reclaimed first, so `busy` means a process really is running the play. A forced stop signals only the process the play recorded (the `gw` that took the lease and the stage agent it started), never whatever holds that pid now.
+
+### "the factory's signing secret (.greenware/secret) is missing"
+
+Every play's `state.json`, approvals and `setup.json` are signed with the factory's secret, which git never carries. A clone without it (a teammate's checkout, your second machine) refuses to run or verify anything, and `gw doctor` fails `factory secret` with where to copy it from. Copy the original file in by a secure channel, never through git:
+
+```bash
+mkdir -p .greenware && cp /path/to/received/secret .greenware/secret && chmod 600 .greenware/secret
+```
+
+Nothing mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
+
 ### Gate A failed partway through its setup
 
 The error names what Clay already holds (for example `field companies:[GREENWARE] Fit Score (audf_…)`). Nothing was approved. Fix the cause and approve again: fields and audiences that exist under the same name are reused, and an audience whose saved filter differs from the reviewed one is refused before anything else is created. Gate A checks everything that only reads (tables, records, data types, field budget, existing audiences) before its first create, so a typo in `prereqs.json` leaves nothing behind.
@@ -449,7 +544,7 @@ A Gate B rejection named that row with `--rows`, and Verify has no fresh run on 
 
 ### A stage fails with "`<file>` was not rewritten"
 
-A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps only the outputs that feedback names. A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <reason>`. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps the outputs that feedback names (every output when the comment names no file). A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <sentence naming a file or output and why it stays>`. A bare "fix it", or a reason that names no path or output, does not count. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
 
 ### A stage stopped as `blocked`
 
@@ -457,7 +552,7 @@ Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "ki
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
-- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then `gw retry`. `gw approve` from that process refuses the same way.
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
 - **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
 
 ### "Gate A has decisions only you can make"
@@ -467,6 +562,14 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
+
+### "Gate A changed since you reviewed it"
+
+```txt
+gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+```
+
+`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. Nothing was approved. Run `gw show` again, read the new review, and approve with the new hash. Approving without `--expect` approves whatever is on disk.
 
 ### "Gate A: Build needs a to-do only you can do"
 

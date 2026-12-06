@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { closest } from "./fsutil.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS, RECORD_ORIGINS } from "./coverage.ts";
+import { TRIGGER_NEEDS } from "./trigger-plan.ts";
+import { TRIGGER_TYPES } from "../clay/triggers.ts";
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -57,10 +58,12 @@ export const StageAttempt = z.object({
   sessionId: z.string().optional(),
   /** The `advance` run that started this attempt; it matches the run lease (src/core/lease.ts). Older plays lack it. */
   runId: z.string().optional(),
-  /** The `gw` process that ran the attempt. */
-  owner: z.object({ pid: z.number().int(), host: z.string() }).optional(),
+  /** The `gw` process that ran the attempt. Its start time and boot tell it apart from whatever holds the pid now. */
+  owner: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().optional() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */
   childPid: z.number().int().optional(),
+  /** The stage agent's start time: a signal is sent only while the pid still has it. Older plays lack it. */
+  childStart: z.string().optional(),
   testDataRows: z.array(z.object({ id: z.string(), origin: z.string() })).optional(),
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
@@ -270,6 +273,19 @@ export const Contract = z.object({
 });
 export type Contract = z.infer<typeof Contract>;
 
+/**
+ * A structural difference between the graph Gate A approved and the draft Build made, with why it is there.
+ * Build writes one for each difference it means to keep; `postBuildChecks` fails the stage on an unrecorded one.
+ */
+export const PlanDelta = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("node-added"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("node-dropped"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("node-retyped"), node: z.string().trim().min(1), type: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("edge-added"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("edge-removed"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+]);
+export type PlanDelta = z.infer<typeof PlanDelta>;
+
 /** Build stage output (build.json): what was built, so later stages and humans can find it. */
 export const BuildRecord = z.object({
   workflowId: z.string().min(1),
@@ -281,6 +297,8 @@ export const BuildRecord = z.object({
   nodes: z.array(z.object({ id: z.string(), name: z.string(), nodeType: z.string() })).min(1),
   /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
   claims: z.array(z.string()).default([]),
+  /** Structural changes from the graph Gate A approved, each with why. An unrecorded difference fails Build. */
+  planDeltas: z.array(PlanDelta).default([]),
   notes: z.string().optional(),
   /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
@@ -332,6 +350,14 @@ export const SnapshotRecord = z.object({
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */
   draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+  /**
+   * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
+   * differences mean the draft is the approved graph. Gate B shows these beside the graph.
+   */
+  planGraph: z.object({
+    source: z.literal("table"),
+    differences: z.array(z.string()).default([]),
+  }).optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
   mac: z.string().optional(),
@@ -477,9 +503,10 @@ export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as co
 const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: gate_a = a person does it before approving the plan, build = before Build starts, verify = before Verify, gate_b = before approving the build, launch = after approval, before go-live (e.g. "neededBy":"launch")` });
 const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
-/** One trigger the plan builds: its plan-level handle, Clay type, and the origin of the rows its test dataset holds. */
+/** One trigger the plan builds: its plan-level handle, the role need it serves, Clay type, and its test-row origin. */
 export const PlanTrigger = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/, "use lowercase letters, digits, _ or -, starting with a letter (golive.md names the trigger by it)"),
+  need: z.enum(TRIGGER_NEEDS, { error: () => `need must be one of ${TRIGGER_NEEDS.join(", ")}: the role this trigger serves` }),
   type: z.enum(TRIGGER_TYPES, { error: () => `type must be a Clay trigger type: ${TRIGGER_TYPES.join(", ")}` }),
   recordOrigin: z.enum(RECORD_ORIGINS, { error: () => `recordOrigin must be one of ${RECORD_ORIGINS.join(", ")}: the origin Clay gives this trigger's test rows` }),
 });
@@ -489,8 +516,8 @@ export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
   existingTables: TableUses.default([]),
   /**
-   * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): the plan-level
-   * `name` a golive.md edit may use, Clay's `type`, and the `recordOrigin` of the rows its test dataset holds.
+   * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): its plan-level
+   * `name`, the role `need` it serves (ORCHID-422's table), Clay's `type`, and the `recordOrigin` of its test rows.
    */
   triggers: z.array(PlanTrigger).default([]),
   fields: z

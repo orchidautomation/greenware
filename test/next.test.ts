@@ -111,6 +111,14 @@ test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-w
   expect(nb.alternatives![0]!.command).toBe(`gw logs acme/${b.id} --json`);
 });
 
+test("an expired Clay session tells the user to sign in once, then retry the same attempt", () => {
+  const p = play("build", "blocked", 'Clay unavailable during the Build checks: clay workflows graph failed (exit 78): {"error":{"code":"clay_session_expired","message":"Clay session expired or was rejected; run `gw client login acme`"}}');
+  const n = nextStep(t!.f, p);
+  expect(n).toMatchObject({ action: "retry", command: `gw retry acme/${p.id}`, needsHuman: true });
+  expect(n.reason).toContain("gw client login acme");
+  expect(n.reason).toContain("resumes the same attempt");
+});
+
 test("a stage that failed validation after seeing its errors points at the logs and the client's files, not a bare retry", () => {
   const p = play("spec", "manual", "Spec + Contract failed validation 2 times: spec.md is bad", {
     attempts: [{ stage: "spec", attempt: 2, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:00Z", outcome: "flawed", errors: ["spec.md is bad"], runner: "headless" }],

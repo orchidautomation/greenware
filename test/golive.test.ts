@@ -127,8 +127,8 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
     for (const f of ["plan.md", "workflow.mmd"]) writeFileSync(join(dir, f), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", f), "utf8"));
     const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json"), "utf8"));
     prereqs.triggers = [
-      { name: "closed-won", type: "audience_segment", recordOrigin: "record" },
-      { name: "new-customers", type: "audience_segment", recordOrigin: "record" },
+      { name: "closed-won", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
+      { name: "new-customers", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
     ];
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify(prereqs));
     writeFileSync(join(dir, "contract.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "spec", "contract.json"), "utf8"));

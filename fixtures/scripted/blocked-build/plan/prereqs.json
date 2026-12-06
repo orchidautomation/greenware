@@ -1,6 +1,6 @@
 {
   "triggers": [
-    {"name": "closed-won", "type": "audience_scheduled", "recordOrigin": "record"}
+    {"name": "closed-won", "need": "sweep", "type": "audience_scheduled", "recordOrigin": "record"}
   ],
   "fields": [
     {"entityType":"companies","name":"[GREENWARE] Play","dataType":"text","purpose":"Latest live play id"},

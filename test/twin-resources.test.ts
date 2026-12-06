@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx, EXIT_TWIN_UNSUPPORTED } from "../src/clay/clayx.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { loadClient } from "../src/core/factory.ts";
+import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -13,7 +13,8 @@ beforeEach(() => { t = tempFactory(); });
 afterEach(() => t.cleanup());
 
 function run(...args: string[]) {
-  return new ClayTwin(t.f.root).exec(args, t.f.root);
+  const client = loadClient(t.f, "acme");
+  return new ClayTwin(t.f.root, { configHome: clayConfigHome(t.f, client) }).exec(args, t.f.root);
 }
 
 function result(...args: string[]) {
@@ -89,7 +90,7 @@ test("cleanup changes only the targeted resource, with observable readbacks and 
 });
 
 test("no-audiences leaves its recording in charge even with populated twin state", () => {
-  const twin = new ClayTwin(t.f.root);
+  const twin = new ClayTwin(t.f.root, { configHome: clayConfigHome(t.f, loadClient(t.f, "acme")) });
   result(...fields, "create", "--entity-type", "people", "--name", "Visible only with Audiences");
   for (const args of [[...fields, "list", "--entity-type", "people"], ["audiences", "list", "--entity-type", "companies"]]) {
     expect(twin.exec(args, t.f.root, "no-audiences")).toBeNull();

@@ -76,6 +76,39 @@ test("record counts follow the query and the filter: a cut that matches nothing 
   expect(c("audiences", "records", "search-count", "--query", "count from companies where nonsense_field > 1").error?.code).toBe("validation_error");
 });
 
+test("triggers list nests settings and carries the fields triggers get does not (ORCHID-415)", () => {
+  const c = twin();
+  const { wf, trigger } = draft(c, "audience_scheduled");
+  expect(c("workflows", "triggers", "update", trigger, "--input", '{"entityType":"CONTACT","scheduleConfig":{"recurrenceType":"simple","value":{"periodUnit":"weekly"}}}').code).toBe(0);
+  const row = c("workflows", "triggers", "list", "--workflow-id", wf).json.data[0];
+  expect(row).toMatchObject({
+    id: trigger, triggerType: "audience_scheduled", status: "draft",
+    settings: { entityType: "CONTACT", scheduleConfig: { recurrenceType: "simple", value: { periodUnit: "weekly" } } },
+    reactionSettings: { workflowId: wf },
+  });
+  // The settings are nested, never spread onto the row.
+  expect(row).not.toHaveProperty("scheduleConfig");
+  expect(row).not.toHaveProperty("entityType");
+  // The live row carries these; the twin used to omit them.
+  expect(typeof row.scope).toBe("string");
+  expect(typeof row.hasUnpublishedChanges).toBe("boolean");
+  expect(row.liveVersionId === null || typeof row.liveVersionId === "string").toBe(true);
+  expect(typeof row.isSystemGenerated).toBe("boolean");
+  // triggers get stays flat.
+  const flat = c("workflows", "triggers", "get", trigger).json;
+  expect(flat).toMatchObject({ scheduleConfig: { recurrenceType: "simple" }, entityType: "CONTACT" });
+  expect(flat).not.toHaveProperty("settings");
+});
+
+test("a repeated --input keeps the last one, as commander and parseClayArgs do (ORCHID-414)", () => {
+  const c = twin();
+  const { trigger } = draft(c, "audience_scheduled");
+  expect(c("workflows", "triggers", "update", trigger, "--input", '{"skipWhileRunsActive":true}', "--input", '{"batchProcessing":null}').code).toBe(0);
+  const got = c("workflows", "triggers", "get", trigger).json;
+  expect(got).toHaveProperty("batchProcessing", null);
+  expect(got).not.toHaveProperty("skipWhileRunsActive");
+});
+
 test("a settings-only trigger edit takes no snapshot; a graph edit does (16 #3)", () => {
   const c = twin();
   const { wf, trigger, triggerNode } = draft(c, "audience_scheduled");
@@ -168,9 +201,11 @@ test("nodes test needs --source-run or --inputs (16 #12)", () => {
 test("the twin names its workspace after the client, so the onboarding name check applies to it (12 #3)", async () => {
   const client = loadClient(t.f, "acme");
   const whoami = clayx(["whoami"], { factory: t.f, client, stage: "human", mode: "twin" });
-  const name = (whoami.json as { workspace: { name: string } }).workspace.name;
-  expect(name).toBe("Acme (twin)");
-  expect(workspaceMismatch(client, name)).toBeNull();
+  const workspace = (whoami.json as { workspace: { id: string; name: string } }).workspace;
+  // The workspace field is the login's, not a constant only the name changes (ORCHID-443).
+  expect(workspace.id).toBe("ws_demo");
+  expect(workspace.name).toBe("Acme (twin)");
+  expect(workspaceMismatch(client, workspace.name)).toBeNull();
 
   process.env.GW_TWIN_WORKSPACE_NAME = "Orchid Automation";
   const other = (clayx(["whoami"], { factory: t.f, client, stage: "human", mode: "twin" }).json as { workspace: { name: string } }).workspace.name;
