@@ -255,7 +255,17 @@ export function runDoctor(): Check[] {
   if (f.config.agents.mcpStages !== undefined) {
     checks.push({ name: "factory.yaml", ok: null, detail: "agents.mcpStages is retired and has no effect: play stages never load MCP", fix: "delete the agents.mcpStages key" });
   }
-  const { unverified } = listPlaysWithProblems(f);
+  const { problems, unverified } = listPlaysWithProblems(f);
+  // A play folder gw can't read is a failure, not a blank: `gw status` warns about it, and doctor must not
+  // print an all-clear over work it skipped.
+  for (const p of problems) {
+    checks.push({
+      name: `play ${refString(p.ref)}`,
+      ok: false,
+      detail: `${p.path} can't be read: ${p.message}`,
+      fix: "restore it from git, or move the play aside",
+    });
+  }
   if (unverified.length) {
     const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
     checks.push({
