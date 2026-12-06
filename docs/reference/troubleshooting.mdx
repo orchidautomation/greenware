@@ -185,6 +185,32 @@ The client has a standard with golden records (`gw client standard … --golden`
 
 If it still fails, the play stops in `manual`: reject the plan with one of those two fixes named. The check reads the trigger from the plan's `## Primitives` "Trigger" item and its `## Build steps` `triggers create` line; a plan that also has a segment trigger passes.
 
+### Spec or Plan fails: "isn't a capability Greenware can check"
+
+```txt
+contract.json: A4 starts with cap:telepathy, which isn't a capability Greenware can check (known: run_id, network, filesystem, table_write).
+```
+
+A contract assertion's statement starts with `cap:<id>` when it needs something only some node types can do. The known ids are `run_id`, `network`, `filesystem` and `table_write`; the message lists them. Fix the id, or drop the tag if the assertion doesn't need a capability. Plan also adds an error when the tag has no `pathNode`.
+
+### Plan fails: "needs capability … at node …"
+
+```txt
+contract.json: A4 needs capability run_id at node 9 ("Code: ledger receipt.", code), but code nodes expose only get_input and transition_to, and Clay does not hand the workflow run id to a node. Drop the assertion, or have a person read the run id from the CLI receipt.
+```
+
+The assertion is impossible for the node it names. A code node can provide neither `run_id`, `filesystem` nor `table_write`, and `cap:network` needs a tool or agent node. Change the assertion so it no longer needs that capability, or point its `pathNode` at a node type that provides it. Nothing is built, so no test credits are spent. Plan gets one retry with this error; if it still fails, reject the plan with the fix named.
+
+### Plan fails: "reads $.…, but no earlier node produces it"
+
+```txt
+plan.md: node 5 reads $.suppressed, but node 4 calls t_suppress, which publishes $.result.suppressed; use $.result.suppressed
+plan.md: node 4 reads $.result.suppressed, but the only node that produces it is node 6; a producer must come before the node that reads it
+plan.md: node 5 reads $.result.missing, but no earlier node produces it. Declare it under the producer's outputs: `outputs: $.result.missing`
+```
+
+A plan names each node's data paths after `inputs:` and `outputs:`, for example `4. Tool (clay_function): suppression_check; inputs: $.domain; outputs: $.result.suppressed`. A function call publishes every output under `$.result.` plus the published output's name; writing `$.` plus that name is the #201 defect and cannot be wired at Build. Every `$.result.` path a node reads must be declared by an earlier numbered node (or published by a function call before it); move the producer earlier, declare its `outputs:`, or correct the path. Plain paths such as a trigger's `$.domain` are not checked as node outputs.
+
 ### Plan fails on `neededBy`
 
 `neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).
