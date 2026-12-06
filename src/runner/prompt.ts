@@ -131,24 +131,31 @@ export function renderStagePrompt(
   const inForce = [...rulings.accepted, ...rulings.sent].filter((r) => r.text.trim());
   const feedbackDir = join(playDir(f, play), "feedback");
   const feedback = existsSync(feedbackDir) ? recentFeedback(feedbackDir) : [];
+  const entries = feedback.flatMap((name) => {
+    const text = flattenFeedback(readFileSync(join(feedbackDir, name), "utf8"));
+    return text ? [{ label: name, text }] : [];
+  });
+  // A stop reason explains a pause; `gw retry` is the person's decision to carry on, so it is context, not a ruling.
+  const stopped = entries.filter((x) => /^stop-\d+\.md$/.test(x.label));
   const sources = [
     ...inForce.map((r) => ({ label: `${r.stage} ${r.finding ?? "stop"}`, text: r.text.trim() })),
-    ...feedback.flatMap((name) => {
-      const text = flattenFeedback(readFileSync(join(feedbackDir, name), "utf8"));
-      return text ? [{ label: name, text }] : [];
-    }),
+    ...entries.filter((x) => !/^stop-\d+\.md$/.test(x.label)),
   ];
   if (sources.length) {
     const rulingLines = sources.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);
     prompt += `\n\n## Rulings in force\n\nThis person's rulings hold for this stage. Do not contradict one; if this stage cannot follow one, stop and say why instead of deciding for them.\n\n${rulingLines.join("\n")}\n`;
-    const idLines = sources.flatMap((s) => {
-      const ids = namedIds(s.text);
-      return ids.length ? [`- ${s.label}: ${ids.join(", ")}`] : [];
-    });
-    if (idLines.length) {
-      prompt += `\n\n### Ids named in these rulings\n\nThese are every id and key in the words above, read from the whole text so a shortened excerpt never hides one. Use the id a ruling names; never substitute another.\n\n${idLines.join("\n")}\n`;
-    }
-    prompt += `\nIf this stage cannot honour one of these rulings — for example, it names an id or key that is no longer in the draft or the client — do not decide for the person: write \`blocked.json\` with \`kind: "person_todo"\`, the ruling and the id in \`blockedReason\`, and what they must re-rule in \`personAction\`. The play stops as blocked and waits for \`gw retry\`.\n`;
+    prompt += `\nIf this stage cannot honour one of these rulings — for example, it names an id or key that is no longer in the draft or the client — do not decide for the person: write \`blocked.json\` with \`blocked: true\`, \`kind: "person_todo"\`, the ruling and the id in \`blockedReason\`, and what they must re-rule in \`personAction\`. The play stops as blocked and waits for \`gw retry\`.\n`;
+  }
+  if (stopped.length) {
+    const stopLines = stopped.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);
+    prompt += `\n\n## Why the play was last stopped\n\nA person stopped this play and gave this reason. It explains the pause and is not a standing ruling: \`gw retry\` is their decision to carry on, so do not refuse to work because of it. Use it to understand what changed since this stage last ran.\n\n${stopLines.join("\n")}\n`;
+  }
+  const idLines = [...sources, ...stopped].flatMap((s) => {
+    const ids = namedIds(s.text);
+    return ids.length ? [`- ${s.label}: ${ids.join(", ")}`] : [];
+  });
+  if (idLines.length) {
+    prompt += `\n\n### Ids named in this person's words\n\nThese are every id and key in the words above, read from the whole text so a shortened excerpt never hides one. Use the id a ruling names; never substitute another.\n\n${idLines.join("\n")}\n`;
   }
   if (previousErrors.length) {
     prompt += `\n\n## Your previous attempt failed validation\n\nFix every item, then stop:\n${previousErrors.map((e) => `- ${e}`).join("\n")}\n`;

@@ -151,11 +151,11 @@ test("a long ruling keeps its head and tail, and its row ids reach the prompt in
   expect(prompt).toContain("characters cut");
   expect(prompt).not.toContain(whole);
   // The ids are extracted from the whole text, so the cut middle's key and the tail's row ids both survive.
-  const ids = prompt.slice(prompt.indexOf("### Ids named in these rulings"));
+  const ids = prompt.slice(prompt.indexOf("### Ids named in this person's words"));
   expect(ids).toContain("crm.customer.flag");
   expect(ids).toContain("wfts_21");
   expect(ids).toContain("wfts_22");
-  expect(prompt).toContain("blocked.json");
+  expect(prompt).toContain("blocked: true");
   expect(prompt).toContain('kind: "person_todo"');
 });
 
@@ -172,4 +172,18 @@ test("a ruling within the per-file budget arrives whole, with no cut marker", ()
   expect(prompt).toContain(ruling);
   expect(prompt).not.toContain("characters cut");
   expect(prompt).toContain("wfts_90");
+});
+
+test("a stop reason is context for the resumed stage, not a standing ruling", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "feedback", "stop-1796526877604.md"), "# Stopped by sam, 2026-12-06T03:14:37.604Z\n\nStopped on: 2 questions waiting for you\n\nHold every Clay change until the client confirms the budget.\n");
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "build", []);
+  expect(prompt).toContain("## Why the play was last stopped");
+  expect(prompt).toContain("Hold every Clay change until the client confirms the budget.");
+  expect(prompt).toContain("not a standing ruling");
+  // It is not listed as a ruling, and with no other feedback there is no rulings block to obey.
+  expect(prompt).not.toContain("## Rulings in force");
 });
