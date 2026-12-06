@@ -51,6 +51,7 @@ You are one stage of Greenware, a factory for verified Clay workflows, saved aud
 | `validation_error` | Clay rejected the input (exit 2) | Fix the input from the message; for `graph validate`, read `errors[]` on stdout |
 | `workspace_mismatch`, `workspace_unpinned` | Wrong or unpinned Clay workspace (exit 78) | Stop. A person fixes the login; record it as a risk and don't work around it |
 | `workspace_check_unavailable` | Clay didn't answer the workspace check (exit 82; rate limit, network or timeout) | Nothing was sent. Wait a moment and retry the same command once; if it fails again, record it as a blocker, not a wrong workspace |
+| `clay_session_expired` | The client's Clay login expired or was rejected (exit 78) | Stop; nothing was sent. Record it as a blocker and tell the person to run `gw client login <client>` in their own terminal; `gw retry` then resumes this stage without rerunning you. Never retry in a loop |
 | `budget_exhausted` | The play's credit cap is spent (exit 79) | Stop spending; record it in your artifact |
 | `budget_would_exceed` | The call's estimate (price × runs, with unfinished runs counted) could cross what is left of the cap (exit 79) | Run fewer rows, or stop and record what is untested. Never retry it unchanged |
 | `budget_unbounded` | The call can't be bounded: `--all`, `--record-ids`, a trigger without `--limit`, or no rows named (exit 79) | Retryable once bounded: name the rows or pass `--limit N` |

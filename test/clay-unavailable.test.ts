@@ -38,6 +38,7 @@ test("a whoami that Clay could not answer is a retryable workspace_check_unavail
       network) ${network};;
       timeout) exit 81;;
       auth) echo '{"error":{"code":"auth_failed","message":"login expired"}}' >&2; exit 3;;
+      expired) echo '{"error":{"code":"auth_required","message":"no session"}}' >&2; exit 3;;
       other) echo '{"user":{"id":"u"},"workspace":{"id":"ws_other"}}';;
       *) echo '{"user":{"id":"u"},"workspace":{"id":"ws_demo"}}';;
     esac;;
@@ -60,15 +61,67 @@ test("a whoami that Clay could not answer is a retryable workspace_check_unavail
     expect(e.code).toBe("workspace_check_unavailable");
     expect(e.details.retryable).toBe(true);
   }
-  for (const m of ["auth", "other"]) {
+  for (const m of ["auth", "expired"]) {
     mode(m);
     const r = update();
+    const e = JSON.parse(r.stderr).error;
     expect(r.exitCode).toBe(78);
-    expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_mismatch", details: { retryable: false } });
+    expect(r.denied).toBeDefined();
+    expect(definitelyNotAccepted(r)).toBe(true);
+    expect(e.code).toBe("clay_session_expired");
+    expect(e.details.retryable).toBe(false);
+    expect(e.message).toContain("Clay session expired");
+    expect(e.message).toContain("gw client login acme");
+    expect(r.stderr).not.toContain("workspace_mismatch");
   }
+  mode("other");
+  const mismatch = update();
+  expect(mismatch.exitCode).toBe(78);
+  expect(JSON.parse(mismatch.stderr).error).toMatchObject({ code: "workspace_mismatch", details: { retryable: false } });
   mode("ok");
   expect(update().exitCode).toBe(0);
 });
+
+test("an expired login blocks Spec, and gw retry after signing in resumes the same attempt", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Save a segment of existing companies", { id: "segment-auth" });
+  const scripted = new ScriptedRunner("segment");
+  let specRuns = 0;
+  let expired = true;
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      if (ctx.stage === "spec") specRuns++;
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "spec" && expired) {
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"whoami ") echo '{"error":{"code":"auth_required","message":"login expired"}}' >&2; exit 3;;`);
+        t.f.config.clay = "live";
+      }
+      return r;
+    },
+  };
+  let play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "spec", status: "blocked" });
+  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["blocked"]);
+  expect(play.statusMessage).toContain("clay_session_expired");
+  expect(play.statusMessage).toContain("gw client login acme");
+  expect(specRuns).toBe(1);
+
+  const next = nextStep(t.f, play);
+  expect(next).toMatchObject({ action: "retry", command: "gw retry acme/segment-auth", needsHuman: true });
+  expect(next.reason).toContain("gw client login acme");
+  expect(next.reason).toContain("resumes the same attempt");
+
+  expired = false;
+  delete process.env.GW_CLAY_BIN;
+  t.f.config.clay = "twin";
+  play = resetForRetry(t.f, ref);
+  expect(play.status).toBe("ready");
+  play = await advance(t.f, ref, { runner });
+  expect(specRuns).toBe(1);
+  expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(existsSync(join(playDir(t.f, ref), "segment-count.json"))).toBe(true);
+}, 30_000);
 
 test("a failed Clay read during the segment count throws instead of scoring the contract; a bad request still scores it", () => {
   t = tempFactory();

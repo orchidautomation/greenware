@@ -27,7 +27,7 @@ import { z } from "zod";
  */
 /** Refused: the stage may not run this class, a bad argument (path, name), or not a Clay command. See error.details.retryable. */
 export const EXIT_DENIED = 77;
-/** The client's Clay login is unpinned or resolves to another workspace. */
+/** The client's Clay login is unpinned, resolves to another workspace, or was rejected (expired session). */
 export const EXIT_WORKSPACE = 78;
 /** The play's credit budget is spent. */
 export const EXIT_BUDGET = 79;
@@ -353,6 +353,12 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The `error.code` from a Clay CLI error envelope on stderr, when there is one. */
+function clayErrorCode(stderr: string): string | undefined {
+  const err = parseJson(stderr) as { error?: { code?: unknown } } | undefined;
+  return typeof err?.error?.code === "string" ? err.error.code : undefined;
 }
 
 function workspaceIdOf(json: unknown): string | undefined {
@@ -1027,6 +1033,14 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         return deny(EXIT_WORKSPACE_UNAVAILABLE, "workspace_check_unavailable", `workspace check unavailable: Clay's whoami failed with exit ${who.exitCode}, so the login for client ${o.client.id} could not be checked`, {
           retryable: true,
           hint: "Clay was busy or unreachable and nothing was sent; wait a moment and run the same command again. If it keeps failing, record it as a blocker rather than a wrong workspace",
+        });
+      }
+      const authCode = clayErrorCode(who.stderr);
+      if (who.exitCode === 3 || authCode?.startsWith("auth_")) {
+        forgetWorkspaceCheck(o.factory, key);
+        return deny(EXIT_WORKSPACE, "clay_session_expired", `Clay session expired or was rejected: client ${o.client.id}'s login is no longer valid (whoami exit ${who.exitCode}${authCode ? `, ${authCode}` : ""}); run \`gw client login ${o.client.id}\``, {
+          retryable: false,
+          hint: `a person signs the client in once with \`gw client login ${o.client.id}\` in their own terminal; \`gw retry\` then resumes the same attempt`,
         });
       }
       if (who.exitCode !== 0 || actual !== expected) {
