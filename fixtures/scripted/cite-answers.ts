@@ -29,6 +29,22 @@ export function citeAnswersInSpec(): void {
     .map((x) => `- ${x.id}, the person's answer: ${x.answer}`);
   lines.splice(end, 0, ...added, ...(next < 0 || !added.length ? [] : [""]));
   writeFileSync("spec.md", lines.join("\n"));
+  citeAnswersInContract();
+}
+
+/**
+ * Every answer the person gave is tested by a contract assertion (ORCHID-241). The recorded contracts predate the
+ * answers, so each unbound one is bound to the first assertion whose statement names it, else the first assertion.
+ */
+export function citeAnswersInContract(): void {
+  if (!existsSync("contract.json")) return;
+  const contract = JSON.parse(readFileSync("contract.json", "utf8")) as { assertions: { id: string; statement: string; answers?: string[] }[] };
+  for (const x of humanAnswers()) {
+    if (contract.assertions.some((a) => a.answers?.includes(x.id))) continue;
+    const a = contract.assertions.find((y) => x.answer && y.statement.includes(x.answer)) ?? contract.assertions[0]!;
+    a.answers = [...(a.answers ?? []), x.id];
+  }
+  writeFileSync("contract.json", JSON.stringify(contract, null, 2) + "\n");
 }
 
 /** Plan cites each answer the person gave where it applies it (ORCHID-297); the recorded plans predate the answers. */

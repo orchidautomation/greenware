@@ -15,7 +15,7 @@ import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { PLAN_DEVIATIONS } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS } from "./validate.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -126,6 +126,10 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const assumptions = at < 0 ? [] : spec.slice(at + 1, end < 0 ? undefined : end);
   const planPath = join(playDir(f, play), "plan.md");
   const plan = existsSync(planPath) ? readFileSync(planPath, "utf8").split("\n") : null;
+  const contract = readOptional(playDir(f, play), "contract.json", (raw) => Contract.parse(raw)).value;
+  const ut = spec.findIndex((l) => l.trim() === ANSWERS_NOT_TESTED);
+  const utEnd = spec.findIndex((l, i) => i > ut && /^## /.test(l));
+  const untested = ut < 0 ? [] : spec.slice(ut + 1, utEnd < 0 ? undefined : utEnd);
   const lines: ReviewLine[] = [{ text: plan ? "Your answers, and how spec.md and plan.md say they apply them:" : "Your answers, and how spec.md says it applies them:", tone: "heading" }];
   for (const q of answers) {
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
@@ -137,8 +141,22 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
       lines.push({ text: `     spec.md: ${cut(c)}${repeats ? "" : "  (doesn't repeat your answer: check it applies it)"}`, tone: repeats ? "dim" : "warn" });
     }
     if (plan) lines.push(...planAnswerLines(plan, q.id));
+    if (contract) lines.push(...contractAnswerLines(contract, untested, q.id));
   }
   return lines;
+}
+
+/**
+ * The contract.json assertions that test one answer (ORCHID-241), or the spec's reason it isn't tested. Verify
+ * gives every assertion a verdict, so an answer cited here is tested before Gate B; an untested one is the person's
+ * to accept now.
+ */
+function contractAnswerLines(contract: Contract, untested: string[], id: string): ReviewLine[] {
+  const bound = contract.assertions.filter((a) => a.answers?.includes(id));
+  if (bound.length) return bound.map((a): ReviewLine => ({ text: `     contract: ${a.id} [${a.kind}] ${cut(a.statement, 120)}`, tone: "dim" }));
+  const reason = untested.find((l) => new RegExp(`\\b${id}\\b`).test(l));
+  if (reason) return [{ text: `     contract: not tested: ${cut(reason.trim().replace(/^[-*]\s*/, ""))}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" }];
+  return [{ text: "     contract: no assertion tests it", tone: "bad" }];
 }
 
 /**
@@ -202,6 +220,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
 export interface GateBAssertion {
   id: string;
   statement: string | null;
+  /** The person's Clarify answers this assertion tests (contract.json `answers`). */
+  answers: string[];
   kind: string | null;
   status: "passed" | "failed" | "unverified";
   evidence: string;
@@ -275,7 +295,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   const play = "deliverable" in ref ? ref : null;
   const assertions: GateBAssertion[] = (verification.value?.verdicts ?? []).map((v) => {
     const a = contract.value?.assertions.find((x) => x.id === v.id);
-    return { id: v.id, statement: a?.statement ?? null, kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
+    return { id: v.id, statement: a?.statement ?? null, answers: a?.answers ?? [], kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
   });
   let coverage: GateBReport["coverage"] = null;
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
@@ -329,7 +349,7 @@ const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
 export function gateBLines(r: GateBReport): ReviewLine[] {
   const lines: ReviewLine[] = [];
   if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
-  if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : undefined }));
+  if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
@@ -346,7 +366,8 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const a of r.assertions) {
       const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
       const disposition = ruled ? " (ruled on by a person)" : "";
-      lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${disposition}`, tone: TONE[a.status] });
+      const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
+      lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${yours}${disposition}`, tone: TONE[a.status] });
       lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
     }

@@ -189,6 +189,81 @@ export function withValueAt(obj: unknown, path: string[], value: unknown): unkno
 const VOLATILE = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
 export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Array.isArray(obj) ? Object.fromEntries(Object.entries(obj).filter(([k]) => !VOLATILE.has(k))) : obj);
 
+// ---------- One-way and two-way edits (ORCHID-337) ----------
+
+/**
+ * Whether a go-live edit can be taken back. A two-way edit only changes what Clay does inside Clay (a formula, a
+ * filter, an enrichment): if it is wrong, revert it and nothing outside saw it. A one-way edit changes when the
+ * workflow runs (a trigger) or a step that reaches outside Clay (sends an email or message, writes a CRM, posts to
+ * Slack or a webhook, creates a rep task): once it runs, people and systems outside Clay have seen it. The engine
+ * labels every edit from the signed snapshot (what Build left each node as), never from the plan's prose, and a node
+ * it can't place is one-way: guessing two-way is the mistake that costs.
+ *
+ * The rule, in full (the only place it lives):
+ *   - trigger edit → one-way
+ *   - node edit → two-way only when the node is one of INSIDE_CLAY_NODE_TYPES, or a tool or agent node whose every
+ *     tool is a Clay action that INSIDE_CLAY_ACTION says stays inside Clay (a tool or agent node with no recorded
+ *     tool is one-way: its tools may live outside the node body)
+ *   - anything else → one-way: a message or rep task, a Clay action that writes, sends, posts or syncs, a table
+ *     function or workflow function (Greenware can't see what they reach), a node type it doesn't know, a node
+ *     the snapshot has no record of, and every node of a snapshot recorded before node types were (older plays)
+ */
+export type Door = "one-way" | "two-way";
+
+/** Node types that run their logic inside Clay and call nothing outside it. */
+const INSIDE_CLAY_NODE_TYPES = new Set(["code", "conditional", "merge", "delay", "map", "reduce", "repeat", "fork", "waterfall"]);
+
+/** Clay actions that stay inside Clay: Audiences reads and writes are Clay's own records. */
+const INSIDE_CLAY_ACTIONS = new Set(["lookup-audiences-record", "upsert-audiences-record", "use-ai"]);
+
+/** An action key that names a write, send or sync, or a CRM or outreach tool, reaches outside Clay unless INSIDE_CLAY_ACTIONS lists it. */
+const OUTSIDE_VERBS = /(?:^|-)(?:send|email|message|slack|post|webhook|http|request|enroll|sequence|campaign|create|update|upsert|delete|write|push|sync|task|notify|tag|assign|log|add|insert|remove|convert|subscribe|unsubscribe|import|export|upload|salesforce|hubspot|outreach|salesloft|pipedrive|attio|zoho|dynamics|marketo|pardot|intercom|zendesk|gmail|outlook|smartlead|instantly|lemlist|heyreach)(?:-|$)/;
+
+/** A Clay action stays inside Clay: listed as such, or an enrichment or search whose key names no write. */
+function insideClayAction(actionKey: string): boolean {
+  return INSIDE_CLAY_ACTIONS.has(actionKey) || (actionKey.length > 0 && !OUTSIDE_VERBS.test(actionKey));
+}
+
+/** What the snapshot records about a node for the rule: its type and the tools it calls. */
+export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; tools?: string[] } {
+  const nodeType = typeof body.nodeType === "string" ? body.nodeType : undefined;
+  const tools: string[] = [];
+  if (body.message) tools.push("message");
+  if (body.repTask) tools.push("rep_task");
+  for (const t of Array.isArray(body.tools) ? body.tools : []) {
+    const x = (t ?? {}) as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    tools.push(`${str(x.toolType)}:${str(x.actionPackageId) || str(x.tableId)}/${str(x.actionKey)}`);
+  }
+  return { ...(nodeType ? { nodeType } : {}), tools };
+}
+
+/** One tool, as nodeFacts records it, stays inside Clay. */
+function insideClayTool(tool: string): boolean {
+  const m = /^clay_action:[^/]*\/(.*)$/.exec(tool);
+  return Boolean(m && insideClayAction(m[1]!));
+}
+
+/** The door of one go-live edit, and why, against the signed snapshot's record of the draft's nodes. */
+export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] | undefined): { door: Door; why: string } {
+  const t = edit.target;
+  if (t.kind === "trigger") return { door: "one-way", why: "changes when the workflow runs" };
+  const found = Object.values(nodes ?? {}).filter((n) => n.name === t.name);
+  if (found.length !== 1) return { door: "one-way", why: found.length ? "the snapshot has more than one node by that name" : "the snapshot has no record of this node" };
+  const { nodeType, tools } = found[0]!;
+  if (!nodeType) return { door: "one-way", why: "the snapshot doesn't record the node's type" };
+  if (INSIDE_CLAY_NODE_TYPES.has(nodeType)) return { door: "two-way", why: `a ${nodeType} node stays inside Clay` };
+  if (nodeType === "tool" || nodeType === "agent") {
+    const list = tools ?? [];
+    const outside = list.filter((x) => !insideClayTool(x));
+    if (outside.length) return { door: "one-way", why: `calls ${outside.map((x) => x.replace(/^clay_action:[^/]*\//, "")).join(", ")}, which can reach outside Clay` };
+    // No recorded tool is absence of evidence, not evidence of none: a Claygent's tools may live outside its node body.
+    if (!list.length) return { door: "one-way", why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
+    return { door: "two-way", why: `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` };
+  }
+  return { door: "one-way", why: `a ${nodeType} node: Greenware can't tell what it reaches` };
+}
+
 // ---------- Reading the draft ----------
 
 export type Read = (args: string[]) => ClayCallResult;
@@ -322,7 +397,9 @@ export function goLiveBuildErrors(read: Read, workflowId: string, edits: GoLiveE
 export interface GoLiveView {
   /** golive.md can't be read as edits (an older free-form file): Gate B refuses until it is rewritten. */
   problem: string | null;
+  /** Each edit as `from → to`, one-way edits first (the engine's label, editDoor). */
   edits: string[];
+  doors: Array<{ door: Door; why: string }>;
   runMode: string;
   triggers: Array<{ id: string; type: string; audience: string | null; schedule: string | null; batch: string | null; endDate: string | null; live?: string[] }>;
 }
@@ -401,7 +478,10 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
         : "none: every run processes the whole segment";
     return { id, type, audience: segment ? `${ids.get(segment) ?? "audience"} (${segment})` : null, schedule, batch, endDate };
   });
-  return { problem, edits: edits.map(editLine), runMode, triggers };
+  const labelled = edits.map((e) => ({ line: editLine(e), ...editDoor(e, snap?.draftNodes) }));
+  // One-way edits first: those are the ones a person can't take back.
+  labelled.sort((a, b) => (a.door === b.door ? 0 : a.door === "one-way" ? -1 : 1));
+  return { problem, edits: labelled.map((x) => x.line), doors: labelled.map(({ door, why }) => ({ door, why })), runMode, triggers };
 }
 
 export function goLiveLines(v: GoLiveView): string[] {
@@ -413,7 +493,10 @@ export function goLiveLines(v: GoLiveView): string[] {
     if (t.batch) lines.push(`    Batch: ${t.batch}`);
     for (const l of t.live ?? []) lines.push(`    ${l}`);
   }
-  for (const e of v.edits) lines.push(`  Go-live edit: ${e}`);
+  v.edits.forEach((e, i) => {
+    const d = v.doors[i];
+    lines.push(d ? `  Go-live edit [${d.door}]: ${e} (${d.why})` : `  Go-live edit: ${e}`);
+  });
   return lines;
 }
 

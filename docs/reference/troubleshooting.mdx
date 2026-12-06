@@ -168,6 +168,18 @@ A question the person answered at Clarify is a binding input, and `plan.md` does
 
 The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation goes in `needs-ruling.md`, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
 
+### Spec fails: "no assertion tests Q1, which the person answered"
+
+A question the person answered at Clarify isn't tested by the contract: no assertion in `contract.json` lists `Q1` in its `answers`, and `spec.md` doesn't list `Q1` under `## Answers not tested`. Spec retries once with the error. The spec agent adds `"answers": ["Q1"]` to the assertion that tests the answer (Verify then gives it a verdict before Gate B), or, when no test run can show the answer, lists it under `## Answers not tested` with the reason, which Gate A shows you as a warning. If Spec lands in `manual`, `gw retry <client>/<play>`. Only the person's own answers bind the contract; an agent's or a default answer doesn't need an assertion.
+
+### Spec fails: "A2 answers Q99, but questions.json has no Q99" or "the person didn't answer Q3"
+
+An assertion's `answers` names a question that doesn't exist, or one the person didn't answer (still open, or settled by the agent or its default). `answers` cites only questions the person answered. Spec retries once; fix the id, or drop it from `answers`.
+
+### Spec fails: "lists Q1 without a reason" or "lists Q1 under Answers not tested, but contract.json A2 tests it"
+
+Every line under `## Answers not tested` says why no assertion can test that answer (a few words after the id), and an answer is either tested or listed, not both. Spec retries once with the error.
+
 ### `gw client functions` says "N functions (M unreadable)"
 
 The catalog lists every function from `clay functions list`, then reads each one's inputs and outputs with `clay functions get`. A function Clay wouldn't read keeps its place in `clients/<id>/functions.json` with `"error": "functions get failed (exit N)"` and no inputs or outputs, and the shortlist can say little about it. Read it yourself to see Clay's error: `gw clay --client <id> functions get t_ID` for a table function, `gw clay --client <id> functions get workflow:wf_ID` for a workflow function (Clay doesn't find a workflow function by its bare `wf_` id). gw 0.14.2 and earlier read workflow functions by their bare id, so every one showed as unreadable; upgrade. Run `gw client functions <id>` again once Clay reads it.
