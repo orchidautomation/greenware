@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
+import { writeAtomic } from "../core/fsutil.ts";
 import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -20,6 +21,9 @@ export const ENGINE_OWNED_PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
   "search-size.json", "segment-count.json", "segment-saved.json",
 ] as const;
+
+/** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
+export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"] as const;
 
 /**
  * Deny rules for one stage: besides the static list, stage agents may never read or write the factory's
@@ -41,6 +45,10 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     ...engineOwned.map((p) => `Edit(${abs(p)})`),
     // Claude Code reads its config and memory from the session's folder: an agent that wrote them would steer later stages.
     ...[".claude/**", "CLAUDE.md", "CLAUDE.local.md"].map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
+    // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
+    // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
+    // or node_modules a later tool could resolve, anywhere in the folder.
+    ...BUN_PLANT_FILES.flatMap((p) => [p, `**/${p}`]).map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     `Edit(${abs(`${ctx.dir}/questions-round-*.json`)})`,
     ...(ctx.stage === "clarify" ? [] : [`Edit(${abs(`${ctx.dir}/questions.json`)})`]),
@@ -55,16 +63,21 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
 }
 
 /**
- * Claude Code settings a stage agent loads: the user's own only. Project and local settings come from the session's
- * working directory, which is the play folder the agent writes, so a stage could otherwise widen a later stage's rules.
+ * Claude Code settings files a stage agent loads: none. Project and local settings come from the session's working
+ * directory, which is the play folder the agent writes, so a stage could otherwise widen a later stage's rules. The
+ * user's own settings.json is skipped too (ORCHID-234): Claude Code merges its `permissions.allow` into the stage's,
+ * and in dontAsk mode a user rule such as `Bash(python3:*)` would hand the stage a shell outside `gw clay`. Login
+ * (OAuth, the keychain) is not a settings file and still works; the auth keys that do live there are carried over
+ * explicitly by userAuthSettings. One token, so a launch line Herdr types can't lose an empty argument. Managed
+ * (policy) settings always load; managedSettingsWidening refuses the ones that would widen a stage.
  */
-export const SETTING_SOURCES = ["--setting-sources", "user"];
+export const SETTING_SOURCES = ["--setting-sources="];
 
 /**
- * Stage agents and the maestro load the user's own settings (auth, model access), but never the user's hooks:
- * a hook's injected instructions (another plugin's "report your progress with …", a session-start brief) would
- * steer the agent off its stage, and in dontAsk mode the commands they ask for are denied, which agents then
- * read as "the shell is denied" and stop trying their allowed tools (ORCHID-277).
+ * Stage agents and the maestro never run the user's hooks: a hook's injected instructions (another plugin's "report
+ * your progress with …", a session-start brief) would steer the agent off its stage, and in dontAsk mode the commands
+ * they ask for are denied, which agents then read as "the shell is denied" and stop trying their allowed tools
+ * (ORCHID-277). Managed hooks still run, as Claude Code intends.
  */
 export const NO_USER_HOOKS = { disableAllHooks: true } as const;
 
@@ -94,20 +107,40 @@ export function claudeVersionBelowMinimum(versionLine: string | null): string | 
   return null;
 }
 
+function claudeConfigDir(env: NodeJS.ProcessEnv): string {
+  return env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+}
+
+function readSettings(file: string): Record<string, unknown> | null {
+  if (!existsSync(file)) return null;
+  try {
+    const v = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null; // an unreadable settings file is Claude Code's to report, not a widening this check can prove
+  }
+}
+
 /**
- * Claude Code settings files whose `permissions.additionalDirectories` a stage would inherit as working
- * directories. `--setting-sources user` loads the first; managed settings apply to every session. Project and
- * local settings (the play folder) are never loaded for a stage.
+ * The managed (policy) settings files Claude Code applies to every session whatever `--setting-sources` says: the
+ * system file, its `managed-settings.d` drop-ins, and the cached server-managed settings in the user's config folder.
+ * The user's own settings.json is not here: stages don't load it (SETTING_SOURCES).
  */
 export function wideningSettingsPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
-  const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
-  const managed =
+  const system =
     platform === "darwin"
-      ? ["/Library/Application Support/ClaudeCode/managed-settings.json"]
+      ? "/Library/Application Support/ClaudeCode/managed-settings.json"
       : platform === "win32"
-        ? [join(env.ProgramData || "C:\\ProgramData", "ClaudeCode", "managed-settings.json")]
-        : ["/etc/claude-code/managed-settings.json"];
-  return [join(configDir, "settings.json"), ...managed];
+        ? join(env.ProgramData || "C:\\ProgramData", "ClaudeCode", "managed-settings.json")
+        : "/etc/claude-code/managed-settings.json";
+  const dropIns = join(dirname(system), "managed-settings.d");
+  let extra: string[] = [];
+  try {
+    extra = readdirSync(dropIns).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort().map((n) => join(dropIns, n));
+  } catch {
+    /* no drop-in folder */
+  }
+  return [system, ...extra, join(claudeConfigDir(env), "remote-settings.json")];
 }
 
 /**
@@ -121,15 +154,55 @@ export function inheritedAdditionalDirectories(
 ): Array<{ file: string; entries: string[] }> {
   const out: Array<{ file: string; entries: string[] }> = [];
   for (const file of wideningSettingsPaths(env, platform)) {
-    if (!existsSync(file)) continue;
-    try {
-      const settings = JSON.parse(readFileSync(file, "utf8")) as { permissions?: { additionalDirectories?: unknown } };
-      const list = settings.permissions?.additionalDirectories;
-      const entries = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
-      if (entries.length) out.push({ file, entries });
-    } catch {
-      /* an unreadable settings file is Claude Code's to report, not a widening this check can prove */
-    }
+    const list = (readSettings(file)?.permissions as { additionalDirectories?: unknown } | undefined)?.additionalDirectories;
+    const entries = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    if (entries.length) out.push({ file, entries });
+  }
+  return out;
+}
+
+/** Permission modes that approve more than a stage's own rules: a managed default of either would widen it. */
+const WIDENING_MODES = ["bypassPermissions", "acceptEdits"];
+
+/**
+ * Managed settings that would widen what a stage may do, with the file that sets each. Claude Code merges managed
+ * `permissions.allow` into every session's rules, so in dontAsk mode a managed `Bash(python3:*)` gives a stage a shell
+ * outside `gw clay` (ORCHID-234); stages can't opt out of managed settings, so the engine refuses to run them instead.
+ */
+export function managedSettingsWidening(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Array<{ file: string; entries: string[] }> {
+  const out: Array<{ file: string; entries: string[] }> = [];
+  for (const file of wideningSettingsPaths(env, platform)) {
+    const perms = readSettings(file)?.permissions as { allow?: unknown; defaultMode?: unknown } | undefined;
+    const allow = Array.isArray(perms?.allow) ? perms.allow.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    const entries = [...allow.map((r) => `allow ${r}`), ...(typeof perms?.defaultMode === "string" && WIDENING_MODES.includes(perms.defaultMode) ? [`defaultMode ${perms.defaultMode}`] : [])];
+    if (entries.length) out.push({ file, entries });
+  }
+  return out;
+}
+
+/** The settings keys that sign Claude Code in when they live in the user's settings.json instead of a login. */
+export const AUTH_SETTING_KEYS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "forceLoginMethod", "forceLoginOrgUUID"] as const;
+
+/** `env` entries in the user's settings that choose or reach the model provider (API keys, Bedrock, Vertex, Foundry, proxies). */
+const AUTH_ENV =
+  /^(ANTHROPIC_[A-Z0-9_]+|AWS_[A-Z0-9_]+|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)|CLAUDE_CODE_SKIP_(BEDROCK|VERTEX|FOUNDRY)_AUTH|CLAUDE_CODE_CLIENT_(CERT|KEY|KEY_PASSPHRASE)|CLOUD_ML_REGION|VERTEX_REGION_[A-Z0-9_]+|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS)$/;
+
+/**
+ * The sign-in part of the user's own Claude Code settings, which a stage needs now that it loads no settings files:
+ * the auth keys and the provider `env` entries, nothing else (no permissions, hooks, plugins or MCP servers).
+ */
+export function userAuthSettings(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+  const user = readSettings(join(claudeConfigDir(env), "settings.json"));
+  if (!user) return {};
+  const out: Record<string, unknown> = {};
+  for (const k of AUTH_SETTING_KEYS) if (typeof user[k] === "string" && user[k]) out[k] = user[k];
+  const e = user.env;
+  if (e && typeof e === "object" && !Array.isArray(e)) {
+    const kept = Object.fromEntries(Object.entries(e).filter(([k, v]) => AUTH_ENV.test(k) && typeof v === "string"));
+    if (Object.keys(kept).length) out.env = kept;
   }
   return out;
 }
@@ -137,8 +210,8 @@ export function inheritedAdditionalDirectories(
 /**
  * A stage's working directory is its play folder. Claude Code 2.1.314 or newer refuses the file tools outside
  * it, and the read block also covers shell commands; the only shell a stage gets is `gw clay`. `additionalDirectories`
- * is empty here, but Claude Code merges list settings, so a directory the user or managed settings adds is still
- * in bounds (see docs/reference/security.mdx). A stage keeps reading and writing its own play.
+ * is empty here, but Claude Code merges list settings, so a directory managed settings add is still in bounds
+ * (see docs/reference/security.mdx). A stage keeps reading and writing its own play.
  */
 export const STAGE_FILESYSTEM_SETTINGS = {
   blockReadsOutsideWorkingDirectories: true,
@@ -146,16 +219,40 @@ export const STAGE_FILESYSTEM_SETTINGS = {
   additionalDirectories: [] as string[],
 } as const;
 
-/** The `--settings` every stage loads: no user hooks, and the play folder as the only accessible folder. */
-export const STAGE_SETTINGS = { ...NO_USER_HOOKS, permissions: STAGE_FILESYSTEM_SETTINGS };
+/**
+ * Where a stage's Claude Code settings go: the factory's private .greenware folder, which stage agents can
+ * neither read nor edit, so no agent can loosen its own rules or read the sign-in settings carried into it.
+ */
+export function stageSettingsPath(ctx: StageContext): string {
+  return join(ctx.factory.root, ".greenware", "stages", `${ctx.play.client}--${ctx.play.id}`, `${ctx.stage}-${ctx.attempt}.settings.json`);
+}
+
+/**
+ * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
+ * since it may hold an API key; a file, never inline JSON, so no key shows on a command line.
+ */
+export function writeAgentSettings(path: string, rest: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string {
+  writeAtomic(path, `${JSON.stringify({ ...userAuthSettings(env), ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
+  return path;
+}
 
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
   return { allow: STAGE_ALLOWED_TOOLS, deny: stageDisallowedTools(ctx) };
 }
 
+/**
+ * Write one stage's `--settings` file and return its path: the sign-in settings, no user hooks, the play-folder
+ * boundary and the stage's rules. Both runners load the same file; headless also puts the rules on its command line.
+ */
+export function writeStageSettings(ctx: StageContext): string {
+  const { allow, deny } = stagePermissions(ctx);
+  return writeAgentSettings(stageSettingsPath(ctx), { permissions: { ...STAGE_FILESYSTEM_SETTINGS, allow, deny } });
+}
+
 export function claudeArgs(ctx: StageContext): string[] {
   const rules = stagePermissions(ctx);
+  const settings = writeStageSettings(ctx);
   const args = [
     "-p",
     "--output-format",
@@ -168,7 +265,7 @@ export function claudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     ...SETTING_SOURCES,
     "--settings",
-    JSON.stringify(STAGE_SETTINGS),
+    settings,
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",

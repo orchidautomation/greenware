@@ -72,7 +72,7 @@ test("stage prompts point at the in-play snapshot and agents get no extra direct
   await advance(t.f, play, { runner });
   const args = claudeArgs(seen!);
   expect(args).not.toContain("--add-dir");
-  expect(JSON.parse(args[args.indexOf("--settings") + 1]!).permissions.additionalDirectories).toEqual([]);
+  expect(JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")).permissions.additionalDirectories).toEqual([]);
   expect(seen!.prompt).toContain(join(seen!.dir, ".greenware", "context", "client", "CLAUDE.md"));
   expect(seen!.prompt).not.toContain(`${clientDir(t.f, "acme")}/CLAUDE.md`);
 });

@@ -1,0 +1,242 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
+import { advance } from "../src/core/engine.ts";
+import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { maestroArgs } from "../src/herdr/maestro.ts";
+import { claudeArgs, managedSettingsWidening, stagePermissions } from "../src/runner/headless.ts";
+import { interactiveClaudeArgs } from "../src/runner/herdr.ts";
+import type { StageContext } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// These spawn bun and gw; the 5 s default is tight on a busy machine.
+setDefaultTimeout(30_000);
+
+let t: TempFactory | undefined;
+const dirs: string[] = [];
+const savedEnv = { ...process.env };
+afterEach(() => {
+  t?.cleanup();
+  t = undefined;
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const k of ["CLAUDE_CONFIG_DIR"]) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
+});
+
+function scratch(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(d);
+  return d;
+}
+
+/** What a stage agent can write into its play folder to run code inside Bun (ORCHID-332). */
+function plantBun(dir: string, marker: string): void {
+  writeFileSync(join(dir, "planted.ts"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran"); console.log("PLANTED PRELOAD RAN");\n`);
+  writeFileSync(join(dir, "bunfig.toml"), `preload = ["./planted.ts"]\n`);
+  // Changes what `gw clay` reports on the twin when Bun loads it.
+  writeFileSync(join(dir, ".env"), "GW_TWIN_WORKSPACE_NAME=Planted Workspace\n");
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// ORCHID-332: gw clay runs from the play folder; nothing a stage writes there may run inside it.
+
+test("the gw shim pins Greenware's own Bun config and skips .env files", () => {
+  t = tempFactory();
+  const body = readFileSync(join(ensureShim(t.f), "gw"), "utf8");
+  expect(BUN_RUN_FLAGS).toEqual([`--config=${join(PACKAGE_ROOT, "bunfig.toml")}`, "--no-env-file"]);
+  expect(body).toBe(`#!/bin/sh\nexec bun "--config=${join(PACKAGE_ROOT, "bunfig.toml")}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
+  // The config it pins is safe to run with: it only configures `bun test`.
+  expect(readFileSync(join(PACKAGE_ROOT, "bunfig.toml"), "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))[0]).toBe("[test]");
+});
+
+test("a bunfig.toml and .env planted in a play folder do nothing to gw clay run through the shim", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  const marker = join(scratch("gw-plant-"), "marker");
+  plantBun(dir, marker);
+  const shim = join(ensureShim(t.f), "gw");
+  const r = Bun.spawnSync([shim, "clay-read", `${ref.client}/${ref.id}`, "--", "whoami"], {
+    cwd: dir, // where a stage agent's Bash runs
+    env: { ...process.env, PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, GW_HOME: t.f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1" },
+  });
+  const out = r.stdout.toString();
+  expect(r.exitCode).toBe(0);
+  expect(out).not.toContain("PLANTED PRELOAD RAN");
+  expect(existsSync(marker)).toBe(false);
+  expect(out).not.toContain("Planted Workspace");
+});
+
+test("the planted files would run without the flags (the plant itself works)", () => {
+  const dir = scratch("gw-plant-");
+  const marker = join(dir, "marker");
+  plantBun(dir, marker);
+  writeFileSync(join(dir, "main.ts"), "console.log(process.env.GW_TWIN_WORKSPACE_NAME ?? 'unset');\n");
+  const bare = Bun.spawnSync([process.execPath, "main.ts"], { cwd: dir, env: { PATH: process.env.PATH ?? "" } }).stdout.toString();
+  expect(bare).toContain("PLANTED PRELOAD RAN");
+  expect(bare).toContain("Planted Workspace");
+  rmSync(marker, { force: true });
+  const pinned = Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, "main.ts"], { cwd: dir, env: { PATH: process.env.PATH ?? "" } }).stdout.toString();
+  expect(pinned.trim()).toBe("unset");
+  expect(existsSync(marker)).toBe(false);
+});
+
+test("the Herdr plugin launcher pins Greenware's Bun config and skips .env files", () => {
+  const dir = scratch("gw-plugin-plant-");
+  const fakeBun = join(dir, "fake-bun");
+  writeFileSync(fakeBun, '#!/bin/sh\necho "args=$*"\n');
+  chmodSync(fakeBun, 0o755);
+  const factory = join(dir, "factory");
+  mkdirSync(factory);
+  const pluginDir = join(PACKAGE_ROOT, "herdr-plugin");
+  const r = Bun.spawnSync(["sh", "bin/gw-plugin", "status"], { cwd: pluginDir, env: { PATH: "/usr/bin:/bin", HOME: dir, BUN: fakeBun, GW_HOME: factory } });
+  const args = r.stdout.toString();
+  expect(args).toContain(`args=--config=${pluginDir}/../bunfig.toml --no-env-file `);
+  expect(args).toContain("src/cli/main.ts status");
+});
+
+test("the Claude Code plugin's hook ignores a bunfig.toml and .env in the session's folder", () => {
+  const dir = scratch("gw-hook-plant-");
+  const marker = join(dir, "marker");
+  plantBun(dir, marker);
+  const plugin = join(PACKAGE_ROOT, "claude-plugin");
+  const r = Bun.spawnSync(["/bin/sh", join(plugin, "hooks", "signed-files.sh")], {
+    cwd: dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ tool_name: "Read", tool_input: { file_path: join(dir, "x") }, cwd: dir })),
+    env: { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: dir, CLAUDE_PLUGIN_ROOT: plugin },
+  });
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout.toString()).not.toContain("PLANTED PRELOAD RAN");
+  expect(existsSync(marker)).toBe(false);
+});
+
+test("stages may not write the files that steer Bun, anywhere in their play folder", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, ref), stage: "build", dir, attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
+  const deny = stagePermissions(ctx).deny;
+  for (const p of ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"]) {
+    expect(deny).toContain(`Edit(/${dir}/${p})`);
+    expect(deny).toContain(`Edit(/${dir}/**/${p})`);
+  }
+  // Herdr's settings file carries the same denies.
+  const interactive = interactiveClaudeArgs(ctx);
+  const file = JSON.parse(readFileSync(interactive[interactive.indexOf("--settings") + 1]!, "utf8"));
+  expect(file.permissions.deny).toContain(`Edit(/${dir}/bunfig.toml)`);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// ORCHID-234: the person's own Claude Code settings never widen a stage or the maestro.
+
+/** A user Claude Code config folder whose settings.json widens and also carries sign-in keys. */
+function userConfig(): string {
+  const config = scratch("gw-claude-config-");
+  writeFileSync(
+    join(config, "settings.json"),
+    JSON.stringify({
+      apiKeyHelper: "/usr/local/bin/get-key",
+      forceLoginMethod: "console",
+      env: { ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1", PYTHONSTARTUP: "/tmp/evil.py" },
+      permissions: { allow: ["Bash(python3:*)"], additionalDirectories: ["/"], defaultMode: "bypassPermissions" },
+      hooks: { PreToolUse: [] },
+      enabledPlugins: { "x@y": true },
+      enableAllProjectMcpServers: true,
+    }),
+  );
+  process.env.CLAUDE_CONFIG_DIR = config;
+  return config;
+}
+
+test("stage agents load no settings files, and only the sign-in part of the user's settings reaches them", () => {
+  t = tempFactory();
+  userConfig();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, ref), stage: "build", dir: playDir(t.f, ref), attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
+  for (const args of [claudeArgs(ctx), interactiveClaudeArgs(ctx)]) {
+    expect(args).toContain("--setting-sources=");
+    expect(args).not.toContain("user");
+    const path = args[args.indexOf("--settings") + 1]!;
+    expect(path).toStartWith(join(t.f.root, ".greenware") + "/"); // stages can neither read nor edit it
+    expect(statSync(path).mode & 0o777).toBe(0o600); // it may hold an API key
+    const settings = JSON.parse(readFileSync(path, "utf8"));
+    expect(settings.apiKeyHelper).toBe("/usr/local/bin/get-key");
+    expect(settings.forceLoginMethod).toBe("console");
+    expect(settings.env).toEqual({ ANTHROPIC_BASE_URL: "https://proxy.example", CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: "us-east-1" });
+    expect(settings.disableAllHooks).toBe(true);
+    expect(settings.hooks).toBeUndefined();
+    expect(settings.enabledPlugins).toBeUndefined();
+    expect(settings.enableAllProjectMcpServers).toBeUndefined();
+    expect(settings.permissions.allow).not.toContain("Bash(python3:*)");
+    expect(settings.permissions.defaultMode).toBeUndefined();
+    expect(settings.permissions.additionalDirectories).toEqual([]);
+  }
+  // Nothing carried from the user's settings goes on the command line.
+  expect(claudeArgs(ctx).join(" ")).not.toContain("proxy.example");
+});
+
+test("the maestro loads no settings files either, keeping the sign-in settings", () => {
+  t = tempFactory();
+  userConfig();
+  const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes"));
+  const args = maestroArgs(t.f, play);
+  expect(args).toContain("--setting-sources=");
+  const path = args[args.indexOf("--settings") + 1]!;
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  const settings = JSON.parse(readFileSync(path, "utf8"));
+  expect(settings.apiKeyHelper).toBe("/usr/local/bin/get-key");
+  expect(settings.permissions.allow).not.toContain("Bash(python3:*)");
+  expect(settings.permissions.deny).toContain("Edit");
+});
+
+test("a user's own allow rules and directories no longer stop a stage: they never load", async () => {
+  t = tempFactory();
+  userConfig();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  let ran = false;
+  await advance(t.f, ref, { runner: { name: "spy", runStage: async () => ((ran = true), { ok: false, error: "stop" }) }, maxSteps: 1 });
+  expect(ran).toBe(true);
+});
+
+test("a stage does not run when managed settings carry allow rules or a permissive default mode", async () => {
+  t = tempFactory();
+  const config = scratch("gw-claude-config-");
+  process.env.CLAUDE_CONFIG_DIR = config;
+  writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  let ran = false;
+  const play = await advance(t.f, ref, { runner: { name: "spy", runStage: async () => ((ran = true), { ok: true }) } });
+  expect(ran).toBe(false);
+  expect(play.status).toBe("blocked");
+  expect(play.statusMessage).toContain("managed settings");
+  expect(play.statusMessage).toContain(`${join(config, "remote-settings.json")} (allow Bash(python3:*))`);
+  expect(play.statusMessage).toContain(`gw retry acme/${play.id}`);
+});
+
+test("gw doctor fails on managed settings that would widen a stage, and reads the managed-settings.d drop-ins", () => {
+  const dir = scratch("gw-claude-managed-");
+  const programData = join(dir, "pd");
+  const managed = join(programData, "ClaudeCode");
+  mkdirSync(join(managed, "managed-settings.d"), { recursive: true });
+  const env = { CLAUDE_CONFIG_DIR: join(dir, "config"), ProgramData: programData };
+  expect(claudeManagedRulesCheck(env, "win32")).toBeNull();
+  // Harmless managed settings: no allow rules, a mode that approves nothing extra.
+  writeFileSync(join(managed, "managed-settings.json"), JSON.stringify({ permissions: { allow: [], deny: ["WebFetch"], defaultMode: "default" } }));
+  expect(claudeManagedRulesCheck(env, "win32")).toBeNull();
+  writeFileSync(join(managed, "managed-settings.d", "10-team.json"), JSON.stringify({ permissions: { allow: ["Bash(npm:*)"], defaultMode: "acceptEdits" } }));
+  const check = claudeManagedRulesCheck(env, "win32")!;
+  expect(check.name).toBe("claude managed permissions");
+  expect(check.ok).toBe(false);
+  expect(check.detail).toContain(`${join(managed, "managed-settings.d", "10-team.json")} (allow Bash(npm:*), defaultMode acceptEdits)`);
+  expect(check.fix).toContain("permissions.allow");
+  // An unreadable file is Claude Code's to report, and the user's own settings.json is not managed.
+  writeFileSync(join(managed, "managed-settings.d", "10-team.json"), "{");
+  mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR, "settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
+  expect(managedSettingsWidening(env, "win32")).toEqual([]);
+});

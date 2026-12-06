@@ -9,6 +9,12 @@ import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./s
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+/**
+ * Flags for every Bun that runs Greenware's own code: Bun otherwise reads bunfig.toml (whose `preload` runs code
+ * first) and .env files from its working directory, which may be a play folder a stage agent wrote (ORCHID-332).
+ */
+export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "bunfig.toml")}`, "--no-env-file"] as const;
+
 export { FactoryError };
 
 export interface Factory {
@@ -254,7 +260,9 @@ export function ensureShim(f: Factory): string {
   const shim = join(bin, "gw");
   // Agents call gw through this shim: it must run the same copy of Greenware as the engine running them,
   // so it follows whichever copy runs the factory now (after an update or a move), not the first one.
-  const body = `#!/bin/sh\nexec bun "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`;
+  // gw clay runs from the play folder, which stage agents write: Bun must not read a bunfig.toml (preload scripts)
+  // or .env file from there (ORCHID-332), so the shim pins Greenware's own config and skips .env files.
+  const body = `#!/bin/sh\nexec bun ${BUN_RUN_FLAGS.map((a) => `"${a}"`).join(" ")} "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`;
   if (!existsSync(shim) || readFileSync(shim, "utf8") !== body) {
     mkdirSync(bin, { recursive: true });
     writeFileSync(shim, body);

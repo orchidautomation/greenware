@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
+import { addClient, BUN_RUN_FLAGS, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
@@ -214,7 +214,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
 
 /** Start a play exactly as `gw idea` does (Herdr tab, or this terminal). */
 function startPlay(f: Factory, client: string, idea: string): void {
-  spawnSync(process.execPath, [join(PACKAGE_ROOT, "src", "cli", "main.ts"), "idea", client, idea], { stdio: "inherit", env: { ...process.env, GW_HOME: f.root } });
+  spawnSync(process.execPath, [...BUN_RUN_FLAGS, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "idea", client, idea], { stdio: "inherit", env: { ...process.env, GW_HOME: f.root } });
 }
 
 /** The close of every run: the everyday commands (with the client filled in when there is one), then what to run next. */

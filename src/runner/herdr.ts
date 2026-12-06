@@ -4,16 +4,10 @@ import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cl
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
-import { NO_USER_HOOKS, SETTING_SOURCES, STAGE_FILESYSTEM_SETTINGS, stagePermissions } from "./headless.ts";
+import { SETTING_SOURCES, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
-/**
- * Where a stage's Claude Code settings go: the factory's private .greenware folder, which stage agents can
- * neither read nor edit, so no agent can loosen its own rules.
- */
-export function stageSettingsPath(ctx: StageContext): string {
-  return join(ctx.factory.root, ".greenware", "stages", `${ctx.play.client}--${ctx.play.id}`, `${ctx.stage}-${ctx.attempt}.settings.json`);
-}
+export { stageSettingsPath };
 
 /**
  * Interactive Claude Code flags: the same tool policy as headless, minus -p/stream-json. Herdr types this
@@ -21,9 +15,7 @@ export function stageSettingsPath(ctx: StageContext): string {
  * line at 1024 bytes, so the long rule lists go in a settings file and the line stays short.
  */
 export function interactiveClaudeArgs(ctx: StageContext): string[] {
-  const { allow, deny } = stagePermissions(ctx);
-  const settings = stageSettingsPath(ctx);
-  writeAtomic(settings, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { ...STAGE_FILESYSTEM_SETTINGS, allow, deny } }, null, 2)}\n`);
+  const settings = writeStageSettings(ctx);
   return [
     "--model",
     ctx.model,

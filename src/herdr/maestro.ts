@@ -1,4 +1,4 @@
-import { NO_USER_HOOKS } from "../runner/headless.ts";
+import { SETTING_SOURCES, writeAgentSettings } from "../runner/headless.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
@@ -77,7 +77,9 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   const settings = agentSettings(f, "maestro");
   // No user hooks: another plugin's injected instructions made the maestro chain its own commands onto gw ones,
   // which then matched no allow rule and asked the person to approve each one (ORCHID-277).
-  writeAtomic(settingsFile, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } }, null, 2)}\n`);
+  // No settings files either (ORCHID-234): the user's own allow rules would let the maestro, which reads files stage
+  // agents wrote, run commands without asking. Its sign-in settings are carried over.
+  writeAgentSettings(settingsFile, { permissions: { allow: MAESTRO_ALLOWED, deny, ask: MAESTRO_ASK } });
   return [
     "--model",
     settings.model.value,
@@ -86,6 +88,7 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
     // Explicit, so a user default of bypassPermissions can't wave a gate command through.
     "--permission-mode",
     "default",
+    ...SETTING_SOURCES,
     "--settings",
     settingsFile,
     "--strict-mcp-config",
