@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { holdoutGoldGaps, passingRowErrors, unverifiedCoverage } from "../src/core/coverage.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors, realRowTriggerErrors, triggerOriginErrors, unverifiedCoverage } from "../src/core/coverage.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -110,4 +110,35 @@ test("each pass must cite distinct trusted real rows on its own path; unsupporte
   expect(failures[2]).toContain("0 distinct");
   expect(passingRowErrors([{ ...passing, nodeId: undefined }], trusted)).toHaveLength(1);
   expect(passingRowErrors([thin], trusted, 2)).toEqual([]);
+});
+
+test("a plan's declared trigger origins decide whether a real-records assertion is satisfiable (ORCHID-431)", () => {
+  const rows = [{ id: "A1", tool: "gw clay workflows test-data run" }];
+  expect(realRowTriggerErrors([{ name: "seg", type: "audience_segment", recordOrigin: "record" }], rows, { minRows: 3 })).toEqual([]);
+  const ai = realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], rows, { minRows: 3 });
+  expect(ai).toHaveLength(1);
+  expect(ai[0]).toContain("sig (audience_signal, ai)");
+  expect(ai[0]).toContain("3 distinct rows");
+  expect(ai[0]).toContain("A1");
+  expect(realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], [{ id: "A1", tool: "gw clay workflows nodes test <wf> <n> --inputs f" }])).toEqual([]);
+  expect(realRowTriggerErrors(null, rows)[0]).toStartWith("prereqs.json: triggers is missing");
+  expect(realRowTriggerErrors([], rows)[0]).toStartWith("prereqs.json: triggers is missing");
+});
+
+test("record rows are claimed only on the triggers Clay accepts them on", () => {
+  expect(triggerOriginErrors([{ name: "seg", type: "audience_segment", recordOrigin: "record" }])).toEqual([]);
+  expect(triggerOriginErrors([{ name: "sig", type: "audience_signal", recordOrigin: "record" }])[0]).toContain('trigger "sig"');
+  expect(triggerOriginErrors([{ name: "up", type: "csv_upload", recordOrigin: "csv" }])).toEqual([]);
+  expect(isRealOrigin("ai")).toBe(false);
+  expect(isRealOrigin("record")).toBe(true);
+});
+
+test("a trigger with no test dataset cannot claim a countable origin (Pullfrog on #228)", () => {
+  const scheduled = triggerOriginErrors([{ name: "nightly", type: "scheduled", recordOrigin: "csv" }]);
+  expect(scheduled).toHaveLength(1);
+  expect(scheduled[0]).toContain('trigger "nightly" is a scheduled');
+  expect(scheduled[0]).toContain("holds no test dataset");
+  expect(triggerOriginErrors([{ name: "table", type: "clay_table", recordOrigin: "search" }])[0]).toContain("holds no test dataset");
+  // It is not countable, so a plan with only it still fails the real-row rule.
+  expect(realRowTriggerErrors([{ name: "nightly", type: "scheduled", recordOrigin: "csv" }], [{ id: "A1", tool: "gw clay workflows test-data run" }])).toHaveLength(1);
 });

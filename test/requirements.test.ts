@@ -100,7 +100,7 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
-  writeFileSync(join(dir, "prereqs.json"), "{}");
+  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
     writeFileSync(join(dir, "plan.md"), withAud(rows));
     return validateStage("plan", dir, t.f.config);
@@ -131,7 +131,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_real1", name: "Real", description: null }] } })));
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
-  writeFileSync(join(dir, "prereqs.json"), "{}");
+  writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
     writeFileSync(join(dir, "plan.md"), plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`));
     return validateStage("plan", dir, t.f.config);
@@ -144,6 +144,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   const newAudience = "| source | `audseg_real1` | existing | 40 |\n| output | [GREENWARE] x: y | new (prereqs.json) | 0 |";
   expect(check(newAudience)).toContainEqual(expect.stringContaining("needs a matching prereqs.json entry"));
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
+    triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
     audiences: [{ entityType: "companies", name: "[GREENWARE] x: y", description: "qualified records", query: "count from companies", filter: { type: "GroupOp", combinationMode: "And", items: [] } }],
   }));
   expect(check(newAudience)).toEqual([]);

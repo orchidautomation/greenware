@@ -39,18 +39,25 @@ function data(triggers: unknown[]) {
   return validateStage("plan", dir, t.f.config);
 }
 
-test("a plan that declares no triggers validates exactly as before", () => {
-  expect(audienced([])).toEqual([]);
+/** A plan trigger in the unified model: rule need, Clay type, a plan name and the test-row origin Clay gives it. */
+const ORIGIN: Record<string, string> = {
+  audience_segment: "record", audience_scheduled: "record", csv_upload: "csv", action_source_scheduled: "search",
+  audience_signal: "ai", webhook: "ai", manual: "ai", scheduled: "manual", clay_table: "manual", ad_lead_form: "manual", reps_sequence: "manual", audience_manual: "manual",
+};
+const tr = (need: string, type: string) => ({ name: `${type}-${need}`.replaceAll("_", "-"), need, type, recordOrigin: ORIGIN[type] ?? "manual" });
+
+test("a plan that declares no triggers is refused: triggers are facts now, not prose", () => {
+  expect(audienced([]).join("\n")).toContain("prereqs.json: triggers is missing");
 });
 
 test("a source audience marked on-membership produces audience_segment, and another type is refused", () => {
-  const errors = audienced([{ need: "on-membership", type: "scheduled" }]);
+  const errors = audienced([tr("on-membership", "scheduled")]);
   expect(errors.join("\n")).toContain('trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment');
   expect(errors.join("\n")).toContain("Use \"audience_segment\", or change the need");
 });
 
 test("a design whose only trigger can hold no sample is refused, naming both remedies", () => {
-  const errors = audienced([{ need: "timer", type: "scheduled" }]).join("\n");
+  const errors = audienced([tr("timer", "scheduled")]).join("\n");
   expect(errors).toContain("none of this plan's triggers (scheduled) can hold a test dataset");
   expect(errors).toContain("add a segment entry point");
   expect(errors).toContain("make the assertions node tests");
@@ -58,22 +65,22 @@ test("a design whose only trigger can hold no sample is refused, naming both rem
 });
 
 test("a signal trigger holds a dataset, so a signal-only plan is not refused", () => {
-  expect(audienced([{ need: "signal-event", type: "audience_signal" }])).toEqual([]);
+  expect(audienced([tr("signal-event", "audience_signal")])).toEqual([]);
 });
 
 test("audience_manual is refused unless a segment entry point exists", () => {
-  const alone = audienced([{ need: "manual-audience", type: "audience_manual" }]).join("\n");
+  const alone = audienced([tr("manual-audience", "audience_manual")]).join("\n");
   expect(alone).toContain("audience_manual, which holds no test dataset, and no segment entry point is declared");
   expect(alone).toContain("add an audience_segment or audience_scheduled trigger (need");
   // A webhook beside it gives Verify rows but never exercises the manual audience, so the rule still fires.
-  const besideWebhook = audienced([{ need: "manual-audience", type: "audience_manual" }, { need: "incoming-webhook", type: "webhook" }]).join("\n");
+  const besideWebhook = audienced([tr("manual-audience", "audience_manual"), tr("incoming-webhook", "webhook")]).join("\n");
   expect(besideWebhook).toContain("the manual audience itself is never exercised in a test");
   expect(besideWebhook).not.toContain("no row to run on");
-  expect(audienced([{ need: "manual-audience", type: "audience_manual" }, { need: "on-membership", type: "audience_segment" }])).toEqual([]);
+  expect(audienced([tr("manual-audience", "audience_manual"), tr("on-membership", "audience_segment")])).toEqual([]);
 });
 
 test("a no-Audiences plan whose data arrives by CSV keeps ORCHID-252's path even with a timer trigger", () => {
-  expect(data([{ need: "timer", type: "scheduled" }])).toEqual([]);
+  expect(data([tr("timer", "scheduled")])).toEqual([]);
 });
 
 test("the table covers every Clay trigger type once, and its dataset flag is the engine's one dataset list", () => {

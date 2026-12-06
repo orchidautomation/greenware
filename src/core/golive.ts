@@ -16,14 +16,16 @@ import { loadSetup } from "./setup.ts";
  *
  * Every golive.md line with an arrow is one edit, in one of two shapes (values are JSON):
  *   - node "<node name>" <path>: <from> → <to>
- *   - trigger <triggerType> <path>: <from> → <to>
+ *   - trigger <triggerType> [<"plan trigger name">] <path>: <from> → <to>
  * A node path is read inside the node as `workflows graph get --mode full` returns it; a trigger path inside
- * `workflows triggers get`. Other lines are prose and are ignored.
+ * `workflows triggers get`. The name is the plan's trigger `name` (prereqs.json), and it is required when the plan
+ * declares more than one trigger of that type (ORCHID-431); Build records the name → draft id in build.json.
+ * Other lines are prose and are ignored.
  */
 
 export const GOLIVE_FILE = "golive.md";
 
-export type GoLiveTarget = { kind: "node"; name: string } | { kind: "trigger"; triggerType: string };
+export type GoLiveTarget = { kind: "node"; name: string } | { kind: "trigger"; triggerType: string; name?: string };
 
 export interface GoLiveEdit {
   /** 1-based line in golive.md. */
@@ -47,7 +49,7 @@ const FORBIDDEN: Record<GoLiveTarget["kind"], string[]> = {
 
 const ARROW = /→|->/;
 const NODE_LINE = /^\s*(?:[-*]\s+)?node\s+"([^"]+)"\s+(\S+?)\s*:\s*(.*)$/;
-const TRIGGER_LINE = /^\s*(?:[-*]\s+)?trigger\s+([a-z][a-z0-9_]*)\s+(\S+?)\s*:\s*(.*)$/;
+const TRIGGER_LINE = /^\s*(?:[-*]\s+)?trigger\s+([a-z][a-z0-9_]*)\s+(?:"([^"]+)"\s+)?(\S+?)\s*:\s*(.*)$/;
 
 /** Split "<from> → <to>" at the first arrow outside a JSON string. */
 function splitArrow(text: string): [string, string] | null {
@@ -74,7 +76,7 @@ function json(text: string): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
-const describeTarget = (t: GoLiveTarget) => (t.kind === "node" ? `node "${t.name}"` : `trigger ${t.triggerType}`);
+const describeTarget = (t: GoLiveTarget) => (t.kind === "node" ? `node "${t.name}"` : `trigger ${t.triggerType}${t.name ? ` "${t.name}"` : ""}`);
 export const editLabel = (e: GoLiveEdit) => `${describeTarget(e.target)} ${e.path.join(".")}`;
 export const show = (v: unknown) => (v === undefined ? "(unset)" : JSON.stringify(v));
 export const editLine = (e: GoLiveEdit) => `${editLabel(e)}: ${show(e.from)} → ${show(e.to)}`;
@@ -84,7 +86,7 @@ export function parseGoLive(text: string): GoLivePlan {
   const edits: GoLiveEdit[] = [];
   const errors: string[] = [];
   const lines = text.split("\n");
-  const shape = 'write each edit as `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`';
+  const shape = 'write each edit as `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> ["<plan trigger name>"] <path>: <JSON from> → <JSON to>`, naming the trigger when the plan declares more than one of its type';
   lines.forEach((raw, i) => {
     if (!ARROW.test(raw)) return;
     const at = `golive.md line ${i + 1}`;
@@ -92,11 +94,15 @@ export function parseGoLive(text: string): GoLivePlan {
     const trigger = node ? null : TRIGGER_LINE.exec(raw);
     const m = node ?? trigger;
     if (!m) return void errors.push(`${at} has an arrow but is not an edit (${JSON.stringify(raw.trim().slice(0, 120))}); ${shape}. Every line with an arrow is read as an edit`);
-    const target: GoLiveTarget = node ? { kind: "node", name: m[1]! } : { kind: "trigger", triggerType: m[1]! };
-    const path = m[2]!.split(".");
-    if (path.some((p) => !p)) return void errors.push(`${at}: path "${m[2]}" has an empty segment`);
+    const target: GoLiveTarget = node
+      ? { kind: "node", name: m[1]! }
+      : { kind: "trigger", triggerType: m[1]!, ...(trigger?.[2] ? { name: trigger[2] } : {}) };
+    const rawPath = node ? m[2]! : trigger![3]!;
+    const rawValue = node ? m[3]! : trigger![4]!;
+    const path = rawPath.split(".");
+    if (path.some((p) => !p)) return void errors.push(`${at}: path "${rawPath}" has an empty segment`);
     if (FORBIDDEN[target.kind].includes(path[0]!)) return void errors.push(`${at}: ${path[0]} is not a go-live change (a ${target.kind} edit may not touch ${FORBIDDEN[target.kind].join(", ")})`);
-    const parts = splitArrow(m[3]!);
+    const parts = splitArrow(rawValue);
     if (!parts) return void errors.push(`${at}: ${shape}`);
     const from = json(parts[0]);
     const to = json(parts[1]);
@@ -291,15 +297,27 @@ export function readDraft(read: Read, workflowId: string): DraftView | string {
 
 export type Resolved = { edit: GoLiveEdit; kind: "node"; id: string; body: Record<string, unknown> } | { edit: GoLiveEdit; kind: "trigger"; id: string; body: Record<string, unknown> };
 
-/** Each edit's one target in the draft, or why it has none. */
-export function resolve(draft: DraftView, edits: GoLiveEdit[]): Resolved[] | string[] {
+/** Each edit's one target in the draft, or why it has none. `triggerNames` maps a plan trigger name to the draft trigger id Build recorded. */
+export function resolve(draft: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string> = new Map()): Resolved[] | string[] {
   const out: Resolved[] = [];
   const errors: string[] = [];
   for (const edit of edits) {
     const t = edit.target;
+    if (t.kind === "trigger" && t.name && !triggerNames.has(t.name)) {
+      errors.push(`golive.md line ${edit.line} names trigger ${t.triggerType} "${t.name}", but build.json records no trigger with that name; add {"name":"${t.name}","id":"<trigger id>"} to build.json "triggers"`);
+      continue;
+    }
+    const namedId = t.kind === "trigger" && t.name ? triggerNames.get(t.name) : undefined;
     const found = t.kind === "node"
       ? draft.nodes.filter((n) => n.name === t.name).map((n) => ({ id: n.id, body: n.body }))
-      : draft.triggers.filter((x) => x.triggerType === t.triggerType).map((x) => ({ id: x.id, body: x.settings }));
+      : draft.triggers.filter((x) => (namedId ? x.id === namedId : x.triggerType === t.triggerType)).map((x) => ({ id: x.id, body: x.settings }));
+    if (found.length === 1 && t.kind === "trigger") {
+      const actual = String(found[0]!.body.triggerType ?? t.triggerType);
+      if (actual !== t.triggerType) {
+        errors.push(`golive.md line ${edit.line} names ${describeTarget(t)}, but build.json ties that name to ${found[0]!.id}, a ${actual}`);
+        continue;
+      }
+    }
     if (found.length !== 1) {
       errors.push(`golive.md line ${edit.line} names ${describeTarget(t)}, and the draft has ${found.length === 0 ? "none" : `${found.length} (${found.map((x) => x.id).join(", ")})`}; an edit needs exactly one`);
       continue;
@@ -309,16 +327,57 @@ export function resolve(draft: DraftView, edits: GoLiveEdit[]): Resolved[] | str
   return errors.length ? errors : out;
 }
 
+/** build.json's plan trigger name → draft trigger id, as Build declares it. Build-time check only: Gate B and Publish resolve through {@link signedTriggerNames}. */
+export function buildTriggerNames(dir: string): Map<string, string> {
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { triggers?: unknown };
+    return new Map((Array.isArray(raw.triggers) ? raw.triggers : []).flatMap((t) => {
+      const { name, id } = (t ?? {}) as { name?: unknown; id?: unknown };
+      return typeof name === "string" && typeof id === "string" ? [[name, id] as const] : [];
+    }));
+  } catch {
+    return new Map();
+  }
+}
+
+/** The engine-signed snapshot's plan trigger name → draft trigger id. Gate B and Publish use only this map. */
+export function signedTriggerNames(snap: SnapshotRecord | null): Map<string, string> {
+  return new Map(Object.entries(snap?.planTriggers ?? {}).map(([id, name]) => [name, id]));
+}
+
+/**
+ * Build's declared plan trigger name → draft id, checked against the plan and the draft before the engine signs it
+ * into snapshot.json. Only an entry whose name is a prereqs.json trigger and whose draft trigger has that type is
+ * recorded, so an unsigned build.json cannot point a plan name at the wrong trigger after Gate A (ORCHID-431).
+ */
+export function checkedPlanTriggers(
+  declared: ReadonlyMap<string, string>,
+  plan: readonly { name: string; type: string }[],
+  draftTriggers: ReadonlyArray<{ id: string; triggerType: string }>,
+): { planTriggers: Record<string, string>; errors: string[] } {
+  const errors: string[] = [];
+  const planTriggers: Record<string, string> = {};
+  for (const [name, id] of declared) {
+    const want = plan.find((t) => t.name === name);
+    const got = draftTriggers.find((t) => t.id === id);
+    if (!want) errors.push(`build.json: trigger "${name}" is not a plan trigger; record only names from prereqs.json triggers`);
+    else if (!got) errors.push(`build.json: trigger "${name}" maps to ${id}, which is not a trigger in this draft`);
+    else if (got.triggerType !== want.type) errors.push(`build.json: trigger "${name}" maps to ${id}, a ${got.triggerType}, but the plan declares a ${want.type}`);
+    else planTriggers[id] = name;
+  }
+  return { planTriggers, errors };
+}
+
 /**
  * After Build: every go-live edit's target exists in the draft and still holds its tested value. A draft that
  * already holds the go-live value is refused: go-live edits are applied by Publish, after Gate B, never earlier.
  */
-export function goLiveBuildErrors(read: Read, workflowId: string, edits: GoLiveEdit[]): string[] {
+export function goLiveBuildErrors(read: Read, workflowId: string, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string> = new Map()): string[] {
   if (!edits.length) return [];
   const draft = readDraft(read, workflowId);
   if (typeof draft === "string") return [`go-live check: ${draft}`];
-  const resolved = resolve(draft, edits);
-  if (typeof resolved[0] === "string") return (resolved as string[]).map((e) => `${e}. Build the node and trigger names golive.md uses`);
+  const resolved = resolve(draft, edits, triggerNames);
+  if (typeof resolved[0] === "string") return (resolved as string[]).map((e) => `${e}. Build the node and trigger names golive.md uses; a named trigger is the draft trigger build.json "triggers" maps that name to`);
   const errors: string[] = [];
   for (const r of resolved as Resolved[]) {
     const { edit } = r;
@@ -368,12 +427,13 @@ export function triggerAudience(settings: Record<string, unknown>): string | nul
 }
 
 /** The tested snapshot's triggers as they will go live: golive.md's trigger edits applied to the recorded settings. */
-export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[]): Array<{ id: string; type: string; settings: Record<string, unknown> }> {
+export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string> = new Map()): Array<{ id: string; type: string; settings: Record<string, unknown> }> {
   return Object.entries(snap?.triggerSettings ?? {}).map(([id, tested]) => {
     let settings: Record<string, unknown> = tested;
     const type = String(tested.triggerType ?? "trigger");
     for (const e of edits) {
-      if (e.target.kind !== "trigger" || e.target.triggerType !== type) continue;
+      if (e.target.kind !== "trigger") continue;
+      if (e.target.name ? triggerNames.get(e.target.name) !== id : e.target.triggerType !== type) continue;
       try {
         settings = withValueAt(settings, e.path, e.to) as Record<string, unknown>;
       } catch {
@@ -392,7 +452,13 @@ export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[])
 export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null): GoLiveView {
   const plan = loadGoLive(playDir(f, ref));
   const edits = plan && !plan.errors.length ? plan.edits : [];
-  const problem = plan?.errors.length ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply` : null;
+  const names = signedTriggerNames(snap);
+  const unsigned = edits.flatMap((e) => (e.target.kind === "trigger" && e.target.name && !names.has(e.target.name) ? [`trigger ${e.target.triggerType} "${e.target.name}"`] : []));
+  const problem = plan?.errors.length
+    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply`
+    : unsigned.length
+      ? `golive.md names ${unsigned.join(", ")}, but this snapshot has no signed record of that plan trigger. Build records each plan trigger's name and draft id in the signed snapshot; editing build.json after Build does not retarget an edit. Reject Gate B to Build to rebuild it`
+      : null;
   const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || (e.target.kind === "node" && RUN_MODE.test(e.target.name)));
   const runMode = runEdits.length
     ? runEdits.map((e) => `${show(e.to)} (tested as ${show(e.from)}; ${editLabel(e)})`).join("; ")
@@ -403,7 +469,7 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
   } catch {
     // An unreadable setup.json only costs the audience's name here; the id is still shown.
   }
-  const triggers = goLiveTriggers(snap, edits).map(({ id, type, settings }) => {
+  const triggers = goLiveTriggers(snap, edits, names).map(({ id, type, settings }) => {
     const segment = triggerAudience(settings);
     const { schedule, endDate } = formatSchedule(settings.scheduleConfig);
     const batch = type !== "audience_scheduled" ? null
