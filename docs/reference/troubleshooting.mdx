@@ -94,13 +94,17 @@ gw client status acme      # shows "workspace <id> (<name>)"
 
 The client's Clay login now resolves to a different workspace than the one pinned in `client.yaml`. Every non-read call checks this. Sign the client in again with `gw client login <id>` (each client has its own login in `clients/<id>/.clay`), or re-pin with `gw client pin <id>` if the new workspace is right.
 
+### "Clay session expired" / `clay_session_expired` (exit 78)
+
+The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal, then run `gw retry <play>`. The retry resumes the same attempt and runs only the engine's checks again, not the stage agent.
+
 ### `workspace_check_unavailable` (exit 82)
 
 Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
 
 ### A stage is `blocked` with "Clay unavailable"
 
-After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout, a workspace mismatch or an expired login, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>` (for an expired login it names `gw client login <id>` first). The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_unpinned`
 

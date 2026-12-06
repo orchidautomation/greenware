@@ -14,6 +14,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^workspace_unpinned\b/, "workspace_unpinned"],
   [/workspace check failed|workspace_mismatch/, "workspace-check-failed--workspace_mismatch-exit-78"],
   [/^workspace_check_unavailable\b/, "workspace_check_unavailable-exit-82"],
+  [/clay_session_expired|Clay session expired/, "clay-session-expired--clay_session_expired-exit-78"],
   [/workspace\.json can't be used/, "workspacejson-cant-be-used-a-stage-stops-or-gw-doctor-reports-it"],
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
