@@ -11,22 +11,49 @@ import { dirname, join } from "node:path";
 
 const cache = new Map<string, Buffer>();
 
-/** Whether this factory has its signing secret yet; unlike `factorySecret`, asking never makes one. */
-export function hasFactorySecret(root: string): boolean {
-  return cache.has(root) || existsSync(join(root, ".greenware", "secret"));
-}
-
-export const MISSING_SECRET_HINT =
-  "its signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
-
-export function factorySecret(root: string): Buffer {
+/**
+ * The factory's signing key, if it has one on disk. Asking never creates one: a read of a factory cloned without its
+ * gitignored secret must report the secret missing, not quietly mint a new key that makes every existing record look
+ * forged. Only `signRecord` — a write the engine is making anyway — may create it.
+ */
+export function readFactorySecret(root: string): Buffer | null {
   const hit = cache.get(root);
   if (hit) return hit;
   const path = join(root, ".greenware", "secret");
-  if (!existsSync(path)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600 });
+  if (!existsSync(path)) return null;
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    /* not ours to tighten: reading it still works */
   }
+  const key = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
+  cache.set(root, key);
+  return key;
+}
+
+/** Whether this factory has its signing secret yet; unlike signing, asking never makes one. */
+export function hasFactorySecret(root: string): boolean {
+  return readFactorySecret(root) !== null;
+}
+
+export const MISSING_SECRET_HINT =
+  "the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
+
+/**
+ * What to say about an engine-signed record that doesn't verify. A factory with no secret at all is a different,
+ * recoverable state from a hand edit, and a caller must not report it as one.
+ */
+export function unverifiedRecordProblem(root: string, file: string): string {
+  return hasFactorySecret(root) ? `${file} failed signature verification (edited by hand?)` : `${file} can't be verified: ${MISSING_SECRET_HINT}`;
+}
+
+/** The signing key, minting it if the factory has none. Reached only from `signRecord`: a read never mints one. */
+function factorySecret(root: string): Buffer {
+  const have = readFactorySecret(root);
+  if (have) return have;
+  const path = join(root, ".greenware", "secret");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600 });
   chmodSync(path, 0o600);
   const key = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
   cache.set(root, key);
@@ -56,7 +83,9 @@ export function signRecord<T extends Record<string, unknown>>(root: string, reco
 export function verifyRecord(root: string, record: Record<string, unknown>): boolean {
   const { mac, ...body } = record;
   if (typeof mac !== "string" || mac.length !== 64) return false;
-  const expected = createHmac("sha256", factorySecret(root)).update(canonical(body)).digest();
+  const key = readFactorySecret(root);
+  if (!key) return false; // no secret: nothing can be verified, and nothing was created to pretend otherwise
+  const expected = createHmac("sha256", key).update(canonical(body)).digest();
   const got = Buffer.from(mac, "hex");
   return got.length === expected.length && timingSafeEqual(got, expected);
 }

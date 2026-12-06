@@ -7,6 +7,7 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type SetupRecord, SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type SignalPrereq } from "./schemas.ts";
+import { hasFactorySecret } from "./integrity.ts";
 import { loadPrereqs, loadSetup, recordTodoDone, SETUP_REPAIR, setupProblem } from "./setup.ts";
 
 /**
@@ -137,7 +138,7 @@ function createOne(f: Factory, ref: PlayRef, s: SignalPrereq, where: string): st
   const setup = loadSetup(f, ref);
   if (!setup) {
     const problem = setupProblem(f, ref);
-    return problem ? `${problem}, so ${s.key} can't be recorded. ${SETUP_REPAIR(where)}` : `setup.json is missing, so Gate A didn't finish. Approve Gate A again.`;
+    return problem ? `${problem}, so ${s.key} can't be recorded. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : "Copy the original .greenware/secret in (see above), then gw retry."}` : `setup.json is missing, so Gate A didn't finish. Approve Gate A again.`;
   }
   if (setup.external.find((x) => x.key === s.key)?.status === "done") return null;
   const built = signalCreateArgs(s, setup);

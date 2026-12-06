@@ -117,10 +117,12 @@ describe("a factory moved through git has no signing secret (GREE-17 #5)", () =>
     expect(status.err).toContain(".greenware/secret");
     expect(status.out).toContain(play.id);
     process.env.GW_HOME = copy.root;
-    const check = runDoctor().find((c) => c.name === "play signatures");
+    const checks = runDoctor();
+    const check = checks.find((c) => c.name === "factory secret");
     expect(check?.ok).toBe(false);
     expect(check?.detail).toContain(play.id);
-    expect(check?.fix).toContain(".greenware/secret");
+    expect(check?.fix).toContain("copy the original .greenware/secret");
+    expect(checks.some((c) => c.name === "play signatures")).toBe(false); // said once, as the missing secret
   });
 
   test("a factory with its own secret is not flagged", () => {
@@ -129,7 +131,7 @@ describe("a factory moved through git has no signing secret (GREE-17 #5)", () =>
     expect(listPlaysWithProblems(t.f).unverified).toEqual([]);
     expect(gw({ GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin" }, "status").code).toBe(0);
     process.env.GW_HOME = t.f.root;
-    expect(runDoctor().some((c) => c.name === "play signatures")).toBe(false);
+    expect(runDoctor().some((c) => c.name === "factory secret" || c.name === "play signatures")).toBe(false);
   });
 });
 

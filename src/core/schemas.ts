@@ -56,10 +56,12 @@ export const StageAttempt = z.object({
   sessionId: z.string().optional(),
   /** The `advance` run that started this attempt; it matches the run lease (src/core/lease.ts). Older plays lack it. */
   runId: z.string().optional(),
-  /** The `gw` process that ran the attempt. */
-  owner: z.object({ pid: z.number().int(), host: z.string() }).optional(),
+  /** The `gw` process that ran the attempt. Its start time and boot tell it apart from whatever holds the pid now. */
+  owner: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().optional() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */
   childPid: z.number().int().optional(),
+  /** The stage agent's start time: a signal is sent only while the pid still has it. Older plays lack it. */
+  childStart: z.string().optional(),
   testDataRows: z.array(z.object({ id: z.string(), origin: z.string() })).optional(),
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;

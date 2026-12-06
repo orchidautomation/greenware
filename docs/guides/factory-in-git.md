@@ -108,10 +108,12 @@ gw client login kestrel
 gw doctor
 ```
 
-Without the secret, `gw status` warns about every play, and `gw doctor` fails `play signatures`:
+Without the secret, `gw status` warns about every play, and `gw doctor` fails `factory secret` once:
 
 ```txt
-✗ play signatures            3 plays can't be run here (kestrel/lookalikes-01, …): can't verify it: its signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: …
+✗ factory secret             the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. 3 plays can't be run here until it is back (kestrel/lookalikes-01, …).
 ```
+
+Nothing replaces it for you: only a write the engine signs creates a secret, so no read (`gw status`, `gw show`, `gw doctor`) mints a new one that would make every existing record look edited.
 
 `gw init` on an existing factory changes nothing in it. It only remembers the folder. After that, pull before you start, commit at each milestone and push, and leave a play to one person at a time. The [Agency playbook](/guides/agency-playbook#working-as-a-team) covers the rest.

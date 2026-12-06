@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, resetForRetry, RunSupersededError, stopPlay } from "../src/core/engine.ts";
-import { breakLease, hostName } from "../src/core/lease.ts";
+import { acquireLease, bootId, breakLease, hostName, leasePath, pidAlive, procStartTime } from "../src/core/lease.ts";
 import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
@@ -336,5 +336,78 @@ describe("run ownership", () => {
     expect(play.attempts.map((a) => a.outcome)).toEqual(["flawed", "interrupted", "flawed"]);
     expect(play.status).toBe("manual"); // two flawed attempts, the interrupted one between them doesn't reset or spend the budget
     expect(prompts[2]).toContain("previous attempt failed validation");
+  });
+});
+
+describe("ORCHID-423: a rebooted host or a reused pid never wedges a play or signals a stranger", () => {
+  /** A live process on this host that has nothing to do with the play; its own group, so a group signal lands on it. */
+  function stranger(): { pid: number; stop: () => void } {
+    const p = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+    return { pid: p.pid, stop: () => p.kill() };
+  }
+
+  function runningWith(ref: { client: string; id: string }, childPid: number, childStart: string) {
+    const ts = new Date().toISOString();
+    return savePlay(t.f, {
+      ...loadPlay(t.f, ref),
+      stage: "decompose",
+      status: "running",
+      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "r-old", owner: { pid: childPid, host: hostName(), bootId: bootId(), start: childStart }, childPid, childStart }],
+    });
+  }
+
+  test("recovery reclaims a lease whose pid now names another process, and signals nothing", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const s = stranger();
+    try {
+      const ts = new Date().toISOString();
+      const tmp = acquireLease(t.f, ref, "tmp");
+      if ("busy" in tmp) throw new Error("busy");
+      tmp.release(); // creates the locks folder
+      // What a lease and attempt from before a reboot look like after the pid was reused: alive, different process.
+      writeFileSync(leasePath(t.f, ref), JSON.stringify({ pid: s.pid, host: hostName(), runId: "r-old", startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: "0" }));
+      const play = runningWith(ref, s.pid, "0");
+      expect(inspectRun(t.f, play).state).toBe("stale");
+      const recovered = recoverInterrupted(t.f, ref, "after a reboot");
+      expect(recovered.status).toBe("ready");
+      expect(recovered.attempts[0]!.outcome).toBe("interrupted");
+      expect(pidAlive(s.pid)).toBe(true);
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("recovery still kills the stage agent when the attempt names that very process", async () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const s = stranger();
+    const started = procStartTime(s.pid);
+    expect(started).not.toBeNull();
+    try {
+      runningWith(ref, s.pid, started!);
+      expect(recoverInterrupted(t.f, ref, "taken over").status).toBe("ready");
+      await until(() => !pidAlive(s.pid));
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("gw stop --force on a live run kills no pid the attempt can't identify", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", IDEA, { id: "p1" });
+    const s = stranger();
+    try {
+      // This process holds the live lease; the open attempt claims a stage agent whose recorded start doesn't match.
+      const lease = acquireLease(t.f, ref, "r-old");
+      if ("busy" in lease) throw new Error("busy");
+      runningWith(ref, s.pid, "0");
+      const stopped = stopPlay(t.f, ref, { comment: "practising a forced stop", force: true, by: "sam", killGraceMs: 200 });
+      expect(stopped.status).toBe("stopped");
+      expect(pidAlive(s.pid)).toBe(true);
+      lease.release();
+    } finally {
+      s.stop();
+    }
   });
 });

@@ -7,7 +7,7 @@ import { loadResources, pendingResource } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
@@ -80,13 +80,8 @@ function setupTextProblem(f: Factory, text: string): string | null {
     return `setup.json isn't valid JSON (edited by hand?)`;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
-  if (!verifyRecord(f.root, raw as Record<string, unknown>)) return signatureFailure("setup.json");
+  if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
   return SetupRecord.safeParse(raw).success ? null : `setup.json is signed but isn't a setup record this version of gw reads`;
-}
-
-/** The words for an engine-signed file whose signature fails: what happened, and the likely cause. */
-export function signatureFailure(file: string): string {
-  return `${file} failed signature verification (edited by hand?)`;
 }
 
 /** The longest value `gw todo done --value` takes: an id or a short name, never a document. */
@@ -120,7 +115,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   }
   const text = readFileSync(p, "utf8");
   const problem = setupTextProblem(f, text);
-  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${SETUP_REPAIR(where)}`);
+  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
   const raw = JSON.parse(text) as Record<string, unknown> & { external: Array<Record<string, unknown>> };
   const setup = SetupRecord.parse(raw);
   const entry = setup.external.find((x) => x.key === key);
