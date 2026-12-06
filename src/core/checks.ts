@@ -17,10 +17,11 @@ import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, graphDifferences, planGraph, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
-import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors } from "./coverage.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
-import { goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { loadPrereqs } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { planEstimate } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -177,11 +178,19 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
+  let planTriggers: Record<string, string> | undefined;
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
     if (typeof edits === "string") return [goLiveReplanMessage(play, edits)];
-    const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits);
+    const checked = checkedPlanTriggers(
+      buildTriggerNames(dir),
+      loadPrereqs(dir)?.triggers ?? [],
+      Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, triggerType: String(settings.triggerType ?? "") })),
+    );
+    if (checked.errors.length) return checked.errors;
+    planTriggers = checked.planTriggers;
+    const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
@@ -195,6 +204,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(members ? { functionTarget: { play: refString(play), mode: f.config.clay, workspaceId: loadClient(f, play.client).clayWorkspaceId, groupId: build.functionGroupId, nodeIds: members } } : {}),
       hash: latest.hash,
       triggerSettings: freeze.triggerSettings,
+      ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
@@ -271,7 +281,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
     const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
-    const sourceRows = new Set(dataset.data.data.filter((row) => REAL_ORIGINS.includes(row.origin)).map((row) => row.id));
+    const sourceRows = new Set(dataset.data.data.filter((row) => isRealOrigin(row.origin)).map((row) => row.id));
     for (const { rowId, runId, triggerId } of receipts) {
       if (triggerId !== trigger || !validRuns.has(runId) || !sourceRows.has(rowId) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);

@@ -1,1 +1,1 @@
-{"fields":[],"audiences":[],"records":[],"external":[]}
+{"triggers":[{"name":"closed-won-csv","need": "file-upload", "type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[],"records":[],"external":[]}

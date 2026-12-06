@@ -36,6 +36,7 @@ async function atGateA(id: string, fields: string[] = [FIELD]) {
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   writeFileSync(join(playDir(t.f, ref), "prereqs.json"), JSON.stringify({
+    triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }],
     fields: fields.map((name) => ({ entityType: "people", name, dataType: "text", purpose: "ledger" })),
     audiences: [], records: [], external: [],
   }));
