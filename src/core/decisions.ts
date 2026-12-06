@@ -97,11 +97,11 @@ export function constraintFingerprint(f: Factory, clientId: string): Array<{ key
   return constraintDecisions(f, clientId).map(({ key, value }) => ({ key, value }));
 }
 
-/** The decisions a play's context snapshot holds; a line that can't be read is reported, never skipped silently. */
+/** The decisions a play's context snapshot holds, latest per key (as `currentDecisions` does); a line that can't be read is reported, never skipped silently. */
 export function constraintDecisionsIn(dir: string): { decisions: Decision[]; problem: string | null } {
   const p = join(dir, ".greenware", "context", "client", "decisions.jsonl");
   if (!existsSync(p)) return { decisions: [], problem: null };
-  const decisions: Decision[] = [];
+  const latest = new Map<string, Decision>();
   const lines = readFileSync(p, "utf8").split("\n");
   for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
@@ -111,9 +111,10 @@ export function constraintDecisionsIn(dir: string): { decisions: Decision[]; pro
     } catch {
       return { decisions: [], problem: `decisions.jsonl line ${i + 1} isn't JSON` };
     }
-    if (typeof d.key === "string" && isConstraintKey(d.key) && typeof d.value === "string") decisions.push(d);
+    if (typeof d.key === "string" && isConstraintKey(d.key) && typeof d.value === "string") latest.set(d.key, d);
   }
-  return { decisions, problem: null };
+  // A re-decided constraint replaces the earlier value, exactly as currentDecisions does for the live log.
+  return { decisions: [...latest.values()].sort((a, b) => a.key.localeCompare(b.key)), problem: null };
 }
 
 export function decide(f: Factory, clientId: string, d: { key: string; value: string; note?: string; by?: string; play?: string }): Decision {

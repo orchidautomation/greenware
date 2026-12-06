@@ -71,7 +71,17 @@ test("a checked decision's writeSwitch rule keeps the plan in dry run and needs 
   expect(errors).not.toContain("needs an assertion");
 });
 
-test("a constraint decision whose value can't be read is reported, never skipped", () => {
+test("only the latest value of a re-decided constraint binds the plan", () => {
+  // The log is append-only: ICP-A stays in it, but ICP-B is the decision in force for every stage.
+  const dir = folder([
+    { key: "constraint.persona", value: persona("ICP-A") },
+    { key: "constraint.persona", value: persona("ICP-B") },
+  ]);
+  writeFileSync(join(dir, "plan.md"), plan("Tool (clay_function): t_persona, with `Persona: ICP-B`."));
+  expect(checkDecisionConstraints(dir)).toEqual([]);
+});
+
+test("a checked decision whose value can't be read is reported, never skipped", () => {
   const dir = folder([{ key: "constraint.broken", value: "not json" }]);
   writeFileSync(join(dir, "plan.md"), plan("Tool: t_persona."));
   expect(checkDecisionConstraints(dir).join("\n")).toContain("decision `constraint.broken` can't be checked");
