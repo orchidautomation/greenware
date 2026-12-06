@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { nextFor } from "../src/cli/decide.ts";
 import { nextStep, renderNext } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
@@ -119,6 +120,17 @@ test("a stage that failed validation after seeing its errors points at the logs 
   expect(n.reason).toContain("spec.md is bad");
   expect(n.reason).toContain("gw logs");
   expect(n.alternatives![0]!.command).toBe(`gw logs acme/${p.id} --json`);
+});
+
+test("nextFor shows a retry's validation error and its alternatives, not just the command", () => {
+  const p = play("spec", "manual", "Spec + Contract failed validation 2 times: spec.md is bad", {
+    attempts: [{ stage: "spec", attempt: 2, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:00Z", outcome: "flawed", errors: ["spec.md is bad"], runner: "headless" }],
+  });
+  const line = nextFor(p, nextStep(t!.f, p), 80);
+  expect(line.replace(/\s+/g, " ")).toContain("spec.md is bad");
+  expect(line).toContain(`→ gw retry acme/${p.id}`);
+  expect(line).toContain(`or gw logs acme/${p.id} --json`);
+  for (const l of line.split("\n")) expect(l.length).toBeLessThanOrEqual(80);
 });
 
 test("Verify or Audit stopped on needs-a-human findings: sending them back to Build is an alternative", () => {
