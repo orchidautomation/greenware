@@ -10,7 +10,7 @@ import { SegmentContract } from "../src/core/schemas.ts";
 import { checkSegmentCount, saveSegment, validateSegmentContract } from "../src/core/segments.ts";
 import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 const oldScenario = process.env.GW_SCENARIO;
@@ -52,7 +52,7 @@ function records(n: number, ids = "101,102,103") {
 
 function creates() {
   const log = join(clientDir(t.f, ref.client), "ledger.jsonl");
-  return readFileSync(log, "utf8").split("\n").filter((line) => line.includes('"args":["audiences","create"')).length;
+  return readFileSync(log, "utf8").split("\n").filter((line) => callRecord(line) && line.includes('"args":["audiences","create"')).length;
 }
 
 test("the counted filter and entity are sent unchanged to create; retry reads back the same audience", () => {
@@ -76,7 +76,7 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   expect(saveSegment(t.f, ref)).toBe("audseg_new");
   expect(saveSegment(t.f, ref)).toBe("audseg_new");
   expect(creates()).toBe(1);
-  const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   const counted = ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--entity-type").args;
   expect(ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--query").args[4]).toBe(contract.query);
   expect(JSON.parse(counted[6])).toEqual({

@@ -65,3 +65,16 @@ export function wsFacts(over: Record<string, unknown> = {}): Record<string, unkn
     ...over,
   };
 }
+
+/**
+ * A ledger line that records a call's answer, not the write-ahead `started` line clayx appends before a call that
+ * can change Clay (ORCHID-239). Tests that count calls by their arguments count these.
+ */
+export function callRecord(line: string): boolean {
+  if (!line.trim()) return false;
+  try {
+    return (JSON.parse(line) as { phase?: unknown }).phase !== "started";
+  } catch {
+    return false;
+  }
+}

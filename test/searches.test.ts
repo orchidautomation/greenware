@@ -10,7 +10,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 let t: TempFactory;
@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 const runner = () => new ScriptedRunner("search");
-const ledger = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number });
+const ledger = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number });
 const pages = () => ledger().filter((e) => e.args.slice(0, 3).join(" ") === "searches query-mode run");
 
 async function toGate() {

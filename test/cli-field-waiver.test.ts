@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { loadApproval } from "../src/core/gates.ts";
 import { loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { loadSetup } from "../src/core/setup.ts";
-import { tempFactory } from "./helpers.ts";
+import { tempFactory, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -29,7 +29,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     writeFileSync(path, JSON.stringify({ ...prereqs, fields: [...prereqs.fields, ...extra], fieldBudgetRequest: "Six additional visible routing keys" }));
     const approve = (...args: string[]) => gw("approve", "small", "--gate", "A", ...args);
     const ledger = join(f.root, "clients", "acme", "ledger.jsonl");
-    const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => line.includes('"gate_a"') && line.includes('"create"')).length;
+    const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => callRecord(line) && line.includes('"gate_a"') && line.includes('"create"')).length;
     const noGold = approve("--waive-field-budget", "0");
     expect(noGold.err).toContain("--waive-gold");
     expect(loadSetup(f, ref)).toBeNull();

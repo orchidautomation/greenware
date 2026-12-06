@@ -23,7 +23,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -49,7 +49,7 @@ async function atGate(id: string): Promise<PlayRef> {
 function ledger(): Array<{ command: string; stage: string; exitCode: number; denied: unknown }> {
   const p = join(clientDir(t.f, "acme"), "ledger.jsonl");
   if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).map((e) => ({ command: (e.args as string[]).filter((a) => /^[a-z][a-z-]*$/.test(a)).slice(0, 2).join(" "), stage: e.stage, exitCode: e.exitCode, denied: e.denied }));
+  return readFileSync(p, "utf8").trim().split("\n").filter(Boolean).filter(callRecord).map((l) => JSON.parse(l)).map((e) => ({ command: (e.args as string[]).filter((a) => /^[a-z][a-z-]*$/.test(a)).slice(0, 2).join(" "), stage: e.stage, exitCode: e.exitCode, denied: e.denied }));
 }
 const sent = (command: string) => ledger().filter((e) => e.command === command && !e.denied);
 

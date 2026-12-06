@@ -106,6 +106,30 @@ Clay didn't answer the `whoami` that precedes every non-read call (a rate limit,
 
 After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout, a workspace mismatch or an expired login, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>` (for an expired login it names `gw client login <id>` first). The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
+### `workspace_shared` (exit 78), or "is already pinned to client …"
+
+Two clients in the factory pin the same Clay workspace, so a play for either could build in the other's workspace with its login. One workspace belongs to one client, so every Clay call for both is refused, reads included, and `gw doctor` reports it on both. The usual cause is a client folder copied to start a new client: it keeps the old `clayWorkspaceId` and the old login in `.clay/`. Fix the copy, not the original:
+
+```bash
+rm -rf clients/<copy>/.clay
+# delete the clayWorkspaceId line from clients/<copy>/client.yaml, then:
+gw client login <copy>   # signs it in to its own workspace and pins it
+```
+
+If the copy is the right owner, fix the other client's `client.yaml` instead. `gw client login`, `gw client pin` and `gw client add --workspace-id` refuse a workspace another client already pins with the same message, and change nothing.
+
+### "Clay call started and never answered" (`gw show`, `gw doctor`)
+
+A Clay call that can change Clay or spend credits writes a `started` line to the client's ledger before it runs. This call has that line and no answer: `gw` was killed, crashed or hit its time limit mid-call (a stage timeout, a closed terminal, a reboot). Clay may have done the work and spent the credits. `gw show <play>` prints it, for example:
+
+```text
+1 Clay call started and never answered, so Clay may have done the work and spent credits:
+2026-12-06T13:53:07.930Z human: clay workflows test-data add wf_twin1 --rows=[test rows]. Check it
+in Clay before running it again.
+```
+
+Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, so `gw doctor` keeps a note (`·`, not a failure) for the client.
+
 ### `workspace_unpinned`
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.

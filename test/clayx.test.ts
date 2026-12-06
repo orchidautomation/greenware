@@ -24,7 +24,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -129,7 +129,7 @@ describe("clayx", () => {
     const r = clayx(["workflows", "create", "--name", "x"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "plan", play, mode: "twin" });
     expect(r.exitCode).toBe(EXIT_DENIED);
     expect(r.stderr).toContain("stage_permission_denied");
-    const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l));
     expect(ledger.at(-1)).toMatchObject({ stage: "plan", class: "build", exitCode: EXIT_DENIED });
     expect(readEvents(t.f, play).some((e) => e.type === "clay.call")).toBe(true);
   });
@@ -505,7 +505,7 @@ describe("help is inert", () => {
     expect(loadResources(t.f, loadClient(t.f, "acme"))).toEqual([]);
     expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
     // Logged as reads, never as builds.
-    const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l));
     expect(ledger.filter((e) => e.args.includes("create")).every((e) => e.class === "read" && e.exitCode === 0)).toBe(true);
   });
 

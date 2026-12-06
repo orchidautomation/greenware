@@ -14,7 +14,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -43,7 +43,7 @@ const readPrereqs = (ref: PlayRef) => JSON.parse(readFileSync(prereqsPath(ref), 
 const writePrereqs = (ref: PlayRef, v: unknown) => writeFileSync(prereqsPath(ref), JSON.stringify(v));
 const ledger = () => {
   const p = join(clientDir(t.f, "acme"), "ledger.jsonl");
-  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { args?: string[] }) : [];
+  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter(Boolean).filter(callRecord).map((l) => JSON.parse(l) as { args?: string[] }) : [];
 };
 const creates = () => ledger().filter((l) => l.args?.includes("create"));
 
@@ -96,7 +96,7 @@ console.log(JSON.stringify({ workspace: { id: "ws_demo" }, ...result }));
   t.f.config.clay = "live";
   return () => {
     const p = join(t.f.root, "calls.jsonl");
-    return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]) : [];
+    return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as string[]) : [];
   };
 }
 

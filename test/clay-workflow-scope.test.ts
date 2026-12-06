@@ -10,7 +10,7 @@ import { acquireLease, newRunId } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { runPersonAction } from "../src/core/actions.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -287,7 +287,7 @@ test("a person can approve only their draft's pending test-data operation and th
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_delete", confirmed: false }).stderr).toContain("not test-data run");
   expect(manageTestData(t.f, play, { operation: "delete", approvalId: "aar_delete", confirmed: false }).stderr).toContain("person_confirmation_required");
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_own", confirmed: false }).exitCode).toBe(0);
-  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   expect(ledger.find((entry) => entry.args?.[1] === "approve" && entry.args?.[2] === "aar_own")?.testRuns)
     .toEqual([{ rowId: "wfts_1", runId: "wfr_human" }]);
   expect(loadPlay(t.f, play).spend.actualCredits).toBe(5);

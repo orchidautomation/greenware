@@ -16,7 +16,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -76,7 +76,7 @@ const limitOf = (ref: PlayRef, wf: string) => nodeNamed(ref, wf, "Find similar c
 const triggerOf = (ref: PlayRef, snap: { triggerSettings?: Record<string, unknown> }) => read(ref, ["workflows", "triggers", "get", Object.keys(snap.triggerSettings!)[0]!]);
 const publishedId = (ref: PlayRef, wf: string) => read(ref, ["workflows", "get", wf]).publishedSnapshotId as string | null;
 const goLiveCalls = () =>
-  readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number })
+  readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number })
     .filter((e) => e.stage === "publish" && (e.args.join(" ").startsWith("workflows nodes update") || e.args.join(" ").startsWith("workflows triggers update")));
 
 describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {

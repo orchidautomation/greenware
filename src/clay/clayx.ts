@@ -1,11 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { userInfo } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { hostname, userInfo } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
+import { ledgerPath } from "../core/ledger.ts";
+import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
@@ -428,14 +430,53 @@ function falseSuccess(path: string[], json: unknown): string | null {
   return null;
 }
 
-function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown): void {
-  const path = r.classified.path.join(" ");
-  const testDataAdd = path === "workflows test-data add";
-  const loggedArgs = testDataAdd ? args.map((arg, i) =>
+/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and test rows are redacted. */
+function auditedArgs(o: ClayCallOptions, args: string[], classified: Classified): string[] {
+  if (o.personConfirmed) return classified.path;
+  if (classified.path.join(" ") !== "workflows test-data add") return args;
+  return args.map((arg, i) =>
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
-      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg) : args;
+      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg);
+}
+
+/** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
+function inert(classified: Classified): boolean {
+  return classified.help || classified.cls === "read";
+}
+
+/** Margin past clayx's own time limit after which a started call can no longer be running. */
+const START_GRACE_MS = 60_000;
+
+/**
+ * Write-ahead (ORCHID-239): before a call that can change Clay or spend credits reaches the CLI, the ledger gets a
+ * `started` line, so a `gw` killed, crashed or timed out mid-call still leaves a record. The call's own line
+ * carries the same callId; readers (src/core/ledger.ts) report a started line without one as interrupted.
+ */
+function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData): string {
+  const callId = randomUUID();
+  const ts = Date.now();
+  const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
+  appendJsonl(ledgerPath(o.factory, o.client.id), {
+    phase: "started",
+    callId,
+    ts: new Date(ts).toISOString(),
+    play: o.play ? refString(o.play) : null,
+    stage: o.stage,
+    mode: o.mode,
+    args: auditedArgs(o, args, classified),
+    ...(human ? { actor: human.actor, operation: human.operation } : {}),
+    class: classified.cls,
+    pid: process.pid,
+    host: hostname(),
+    deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
+  });
+  return callId;
+}
+
+function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown, callId?: string): void {
+  const testDataAdd = r.classified.path.join(" ") === "workflows test-data add";
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
-  const auditArgs = o.personConfirmed ? r.classified.path : loggedArgs;
+  const auditArgs = auditedArgs(o, args, r.classified);
   const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
   const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
   const response = r.json as { data?: unknown[] } | undefined;
@@ -464,6 +505,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   }).safeParse(parseJson(r.stderr)) : undefined;
   const entry = {
     ts: nowIso(),
+    ...(callId ? { callId } : {}),
     play: o.play ? refString(o.play) : null,
     stage: o.stage,
     mode: o.mode,
@@ -477,7 +519,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest?.success ? { heldTestId: heldTest.data.error.details.actionApprovalRequestId } : {}),
   };
-  appendJsonl(join(clientDir(o.factory, o.client.id), "ledger.jsonl"), entry);
+  appendJsonl(ledgerPath(o.factory, o.client.id), entry);
   if (o.play) {
     appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
@@ -1072,6 +1114,16 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
 
   // One client = one Clay login = one workspace. Non-read commands require a pinned workspace.
   const expected = o.client.clayWorkspaceId;
+  // ...and one workspace = one client (ORCHID-243): a client.yaml copied or hand-edited onto a workspace another
+  // client pins would run plays in that client's workspace, with its login. Every call is refused, reads included.
+  const sharers = expected && !classified.help ? otherClientsPinning(o.factory, expected, o.client.id) : [];
+  if (expected && sharers.length) {
+    return deny(EXIT_WORKSPACE, "workspace_shared", sharedWorkspaceMessage(o.client.id, expected, sharers), {
+      retryable: false,
+      clients: sharers,
+      hint: `stop and record it as a blocker; a person gives ${o.client.id} its own workspace (\`gw doctor\` names both clients)`,
+    });
+  }
   if (!expected && classified.cls !== "read") {
     return deny(EXIT_WORKSPACE, "workspace_unpinned", `client ${o.client.id} has no clayWorkspaceId pinned; set it in client.yaml before any non-read Clay command`, {
       retryable: false,
@@ -1534,7 +1586,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 }
 
 /** Every check that runs on the CLI's answer, then the ledger. */
-function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData, receiptJson?: unknown): ClayCallResult {
+function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData, receiptJson?: unknown, callId?: string): ClayCallResult {
   const json = parseJson(raw.stdout);
   let result: ClayCallResult = classified.cls === "sizing" ? sizingResult(args, classified, raw, json) : { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
@@ -1556,7 +1608,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
   else if (result.exitCode === 0 && !classified.help) markRetiredByCommand(o, args, classified);
-  record(o, args, result, human, receiptJson);
+  record(o, args, result, human, receiptJson, callId);
   return result;
 }
 
@@ -1651,6 +1703,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
     const play = loadPlay(o.factory, o.play);
     savePlay(o.factory, { ...play, spend: { ...play.spend, buildTestCredits: play.spend.buildTestCredits + 1 } });
   }
+  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human);
   const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : exec(p.runArgs, o);
   let approvalReceipt: unknown;
   if (raw.exitCode === 0 && p.classified.path.join(" ") === "approvals approve" && (o.stage === "verify" || human?.operation === "run")) {
@@ -1660,7 +1713,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
       if (readback.exitCode === 0) approvalReceipt = parseJson(readback.stdout);
     }
   }
-  const result = complete(args, o, p.classified, p.expected, raw, human, approvalReceipt);
+  const result = complete(args, o, p.classified, p.expected, raw, human, approvalReceipt, callId);
   type Receipt = { runId?: string; workflowRun?: { id?: string }; data?: Array<{ run?: { id?: string } }>; runs?: Array<{ workflowRunId?: string }> };
   const json = result.json as (Receipt & { result?: Receipt }) | undefined;
   const receipt = json?.result ?? json;

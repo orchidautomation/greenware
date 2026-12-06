@@ -9,7 +9,7 @@ import { loadFactory } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { loadPlay, parseRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, tempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -203,7 +203,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   expect(gw("test-data", playRef, "delete", "--rows", row).err).toContain("person_confirmation_required");
   expect(JSON.parse(gw("test-data", playRef, "delete", "--rows", row, "--confirm").out).deletedCount).toBe(1);
   const raw = readFileSync(join(root, "clients/acme/ledger.jsonl"), "utf8");
-  const ledger = raw.trim().split("\n").map((line) => JSON.parse(line));
+  const ledger = raw.trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   for (const operation of ["add", "delete", "run"]) {
     expect(ledger).toContainEqual(expect.objectContaining({ stage: "human", actor: userInfo().username, play: playRef, operation, exitCode: 0 }));
   }

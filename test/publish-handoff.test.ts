@@ -9,7 +9,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { nextStep } from "../src/core/next.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 /** S7: Publish records only what Clay confirms, retries after a crash never publish twice, and every route ends with a handoff. */
 
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 const runner = new ScriptedRunner("lookalikes");
 const calls = (...keys: string[]) => {
-  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number });
+  const ledger = readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { stage: string; args: string[]; exitCode: number });
   return ledger.filter((e) => e.stage === "publish" && keys.includes(e.args.slice(0, 2).join(" ")));
 };
 

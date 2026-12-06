@@ -7,7 +7,7 @@ import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -33,7 +33,7 @@ async function atGateB(kind: "function" | "routine", failure: { exitCode: number
     return realExec.call(this, args, cwd, scenario);
   };
   const journal = join(t.f.root, ".greenware", "function-publish", "acme", `${kind}-01.json`);
-  const submissions = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n")
+  const submissions = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord)
     .map((l) => JSON.parse(l) as { args: string[]; exitCode: number }).filter((e) => e.args.includes("publish-as-function")).map((e) => e.exitCode);
   return { ref, runner, journal, submissions };
 }

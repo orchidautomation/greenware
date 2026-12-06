@@ -10,7 +10,7 @@ import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -136,7 +136,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   expect(built.nodes.map((n) => n.name)).toEqual(expect.arrayContaining(["[GREENWARE] suppress: customers", "[GREENWARE] result"]));
   expect(readFileSync(join(dir, "deliverables", "README.md"), "utf8")).toContain("gw export");
   // No Audiences call was made by any stage after the refresh (the plan can't run them).
-  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; play?: string | null });
+  const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { args?: string[]; play?: string | null });
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay
   expect(ledger.filter((e) => e.play && e.args?.[0] === "audiences")).toEqual([]);
   expect(loadPlay(t.f, ref).status).toBe("done");
