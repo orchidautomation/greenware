@@ -596,7 +596,7 @@ Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "ki
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
-- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. A play tab's driver in Herdr normally restarts itself on the new code between stages ([Herdr](/guides/herdr#when-you-update-greenware)); you see this when it couldn't (a tab opened by an older release, or a restart that failed: `gw logs <client>/<play>` then shows a note `{"reload":"failed",…}` with the error), or from a shell that stayed open. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
 - **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
 
 ### "Gate A has decisions only you can make"

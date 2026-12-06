@@ -239,6 +239,26 @@ Close Claude Code sessions first, since a running session can write the file bac
 
 Each stage reads a snapshot of its context from `.greenware/context/` inside its play folder, so stages never ask for extra folder access. The snapshot never includes holdouts or Clay logins.
 
+## When you update Greenware
+
+Each play tab's board pane runs the play's driver (`gw watch <client>/<play> --drive`), a process that stays up for the life of the tab. After `gw update`, a driver picks up the new code on its own: between stages, once the new copy has stayed the same for about 10 seconds and no update is still running, it restarts itself in the same pane on the new code. The play, its tab and its maestro carry on, and the stage that runs next runs on the new release. A driver never restarts in the middle of a stage, and `gw update` refuses while any play is running anyway.
+
+The play's Activity shows the change, and `gw logs` keeps it as a note:
+
+```text
+Activity
+  13:28 Picked up the updated Greenware (0.16.0 → 0.17.0)
+```
+
+```bash
+gw logs acme/lookalikes-01 --json -n 1
+{"ts":"2026-12-06T13:28:42.631Z","stage":null,"type":"note","data":{"reload":"0.16.0 → 0.17.0","from":"0.16.0","to":"0.17.0"}}
+```
+
+A git checkout of `main` shows its commit too (`0.16.0 @ dd9756d → 0.16.0 @ d8c3abf`), so a pull that keeps the version number is picked up the same way. Edits you haven't committed in a development checkout are not: restart the pane for those.
+
+A driver started on Greenware 0.16.0 or earlier doesn't have this check: restart its board pane once after updating to the release that adds it. See [Troubleshooting](/reference/troubleshooting#a-stage-stopped-as-blocked) if a driver can't restart itself.
+
 ## Commands
 
 ```bash

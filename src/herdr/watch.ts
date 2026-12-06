@@ -3,7 +3,9 @@ import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.
 import { humanNext, statusCell } from "../cli/views.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
-import type { Factory } from "../core/factory.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
@@ -17,6 +19,8 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
+import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
+import { hostName } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -107,6 +111,9 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     }
     case "gate.decided":
       return `Gate ${String(d.gate ?? "?")} ${String(d.decision ?? "decided")}`;
+    case "note":
+      // The driver picked up an update (ORCHID-289); every other note is bookkeeping.
+      return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
     case "clay.call": {
       const args = Array.isArray(d.args) ? (d.args as unknown[]).map(String).slice(0, 3).join(" ") : "";
       return args ? `Clay: ${args}` : null;
@@ -287,6 +294,43 @@ export interface WatchOptions {
   maxTicks?: number;
   render?: (screen: string) => void;
   resume?: string[];
+  /**
+   * How the driver hands over to updated code. Default: re-exec this process in place (same pid, same pane, same
+   * command line) with process.execve. Tests pass a stub; after it returns, runWatch returns.
+   */
+  reload?: () => void;
+  /** How long a changed install must stay unchanged before the driver reloads it (default 10 s). */
+  settleMs?: number;
+}
+
+/** How long a changed install must stay unchanged before a driver reloads it: a checkout's pull lands before its bun install. */
+export const RELOAD_SETTLE_MS = 10_000;
+
+/**
+ * The argv a reloading driver execs: Bun, its own flags, then the same script and arguments. Bun keeps its flags in
+ * execArgv, not argv, so they are passed on explicitly; the driver runs in the play folder, which stage agents
+ * write, so the reloaded Bun never reads a bunfig.toml (its preload runs code) or .env from there (ORCHID-332). The
+ * new copy's own empty runtime config is pinned when it ships one.
+ */
+export function reloadArgv(argv: readonly string[], execArgv: readonly string[], root: string = PACKAGE_ROOT): string[] {
+  const config = join(root, "src", "runtime.bunfig.toml");
+  const kept: string[] = [];
+  const given: string[] = [];
+  for (let i = 0; i < execArgv.length; i++) {
+    const a = execArgv[i]!;
+    if (a === "--no-env-file") continue;
+    if (/^(?:--config|-c)=/.test(a)) given.push(a);
+    else if (a === "--config" || a === "-c") given.push(`--config=${execArgv[++i] ?? ""}`);
+    else kept.push(a);
+  }
+  const pinned = existsSync(config) ? [`--config=${config}`] : given;
+  return [argv[0] ?? process.execPath, ...kept, ...pinned, "--no-env-file", ...argv.slice(1)];
+}
+
+/** Replace this process with a fresh one running the same command (`gw watch <ref> --drive`) on the code installed now. */
+function execSelf(): void {
+  if (typeof process.execve !== "function") throw new Error("this Bun has no process.execve");
+  process.execve(process.execPath, reloadArgv(process.argv, process.execArgv), process.env);
 }
 
 /**
@@ -344,6 +388,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       pendingMaestro = { key, text, retried: false };
     }
   };
+  let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
@@ -367,7 +412,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
-    if (mayAdvance && driving && play.status === "ready" && !advancing) {
+    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed) {
       advancing = advance(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
@@ -378,10 +423,40 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         });
     }
   };
+  // `gw update` replaces the code under a long-running driver (ORCHID-289). Between stages, once the new copy has
+  // settled, the driver re-execs itself in place so the play's next stage runs on the new code. Never mid-stage.
+  const loaded = LOADED_CODE;
+  let seen: { stamp: CodeStamp; since: number } | null = null;
+    const reloadIfUpdated = (): boolean => {
+    if (!loaded || reloadFailed || advancing || pendingMaestro) return false;
+    const now = codeStamp();
+    if (!now || sameStamp(now, loaded) || updateInProgress()) {
+      seen = null;
+      return false;
+    }
+    if (!seen || !sameStamp(seen.stamp, now)) seen = { stamp: now, since: Date.now() };
+    if (Date.now() - seen.since < (o.settleMs ?? RELOAD_SETTLE_MS)) return false;
+    // A run this process still holds (advance() releasing its lease) waits for the next tick.
+    const lease = inspectRun(f, loadPlay(f, ref)).lease;
+    if (lease && lease.pid === process.pid && lease.host === hostName()) return false;
+    const change = `${stampLabel(loaded)} → ${stampLabel(now)}`;
+    if (driving) appendEvent(f, ref, "note", { reload: change, from: loaded.version, to: now.version });
+    try {
+      (o.reload ?? execSelf)();
+      return true;
+    } catch (e) {
+      // Stop starting stages: the engine's version check catches a changed version, but not a pull that keeps it,
+      // so this driver keeps watching on the old code and the person restarts the pane (the note says why).
+      reloadFailed = true;
+      if (driving) appendEvent(f, ref, "note", { reload: "failed", change, error: (e as Error).message.slice(0, 300) });
+      return false;
+    }
+  };
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
     await tick(n > 0 || !wantMaestro, n);
+    if (n > 0 && reloadIfUpdated()) return;
     if (n === 0 && wantMaestro) {
       try {
         maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);

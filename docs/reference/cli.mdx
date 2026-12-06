@@ -106,7 +106,7 @@ gw update [vX.Y.Z]
 gw update --check [--json]
 ```
 
-Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
+Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. A play tab's driver in Herdr restarts itself on the new code between stages, and waits while an update is still running ([Herdr](/guides/herdr#when-you-update-greenware)). `--check` only asks whether a newer release is out and installs nothing. See [Updating](/install#updating).
 
 ### gw version
 
