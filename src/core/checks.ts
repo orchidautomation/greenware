@@ -142,7 +142,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   let planDiff: { source: "table" | "workflow.mmd"; differences: string[] } | undefined;
   if (play.deliverable === "workflow") {
     const plan = planGraph(dir);
-    if (!plan) return ["plan.md has no ## Graph node table and workflow.mmd is missing: Build cannot show that the draft is the graph Gate A approved"];
+    if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
     const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
     const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
     if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];

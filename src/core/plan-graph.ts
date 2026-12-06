@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseMermaid } from "./briefs.ts";
 import type { PlanDelta } from "./schemas.ts";
 
 /**
@@ -30,8 +29,8 @@ export interface StructuralGraph {
 }
 
 export interface PlanGraph {
-  /** Where the planned graph came from: `plan.md`'s node table, or the Gate A-approved `workflow.mmd`. */
-  source: "table" | "workflow.mmd";
+  /** The graph Gate A approved, from `plan.md`'s node table: the only machine-readable plan graph. */
+  source: "table";
   graph: StructuralGraph;
 }
 
@@ -102,23 +101,12 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   return nodes.length ? { nodes, edges } : null;
 }
 
-/** The graph Gate A approved: the plan's node table when it has one, else the plan's `workflow.mmd`. */
+/** The graph Gate A approved: `plan.md`'s `## Graph` node table. `workflow.mmd` alone is a picture, not a contract. */
 export function planGraph(dir: string): PlanGraph | null {
   const planFile = join(dir, "plan.md");
-  const plan = existsSync(planFile) ? readFileSync(planFile, "utf8") : "";
-  const table = parsePlanNodeTable(plan);
-  if (table) return { source: "table", graph: table };
-  const mmd = join(dir, "workflow.mmd");
-  if (!existsSync(mmd)) return null;
-  const g = parseMermaid(readFileSync(mmd, "utf8"));
-  const label = (id: string) => g.nodes.get(id) ?? id;
-  return {
-    source: "workflow.mmd",
-    graph: {
-      nodes: [...g.nodes.keys()].map((id) => ({ name: label(id), type: null })),
-      edges: g.edges.map((e) => ({ from: label(e.from), to: label(e.to) })),
-    },
-  };
+  if (!existsSync(planFile)) return null;
+  const table = parsePlanNodeTable(readFileSync(planFile, "utf8"));
+  return table ? { source: "table", graph: table } : null;
 }
 
 /** The type words a plan table and Clay's `nodeType` both map onto. Unknown words are never compared. */

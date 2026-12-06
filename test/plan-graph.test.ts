@@ -37,15 +37,12 @@ Linear with a rejection branch; see workflow.mmd.
   ]);
 });
 
-test("a plan without the table falls back to the Gate A-approved workflow.mmd", () => {
+test("a plan without the node table has no machine-readable graph; workflow.mmd is only the picture", () => {
   const dir = mkdtempSync(join(tmpdir(), "gw-plan-graph-"));
   try {
     writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Graph\n\nSee workflow.mmd.\n");
     writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n  A[Find companies] --> B[Check suppression]\n");
-    const g = planGraph(dir)!;
-    expect(g.source).toBe("workflow.mmd");
-    expect(g.graph.nodes.map((n) => n.name).sort()).toEqual(["Check suppression", "Find companies"]);
-    expect(g.graph.edges).toEqual([{ from: "Find companies", to: "Check suppression" }]);
+    expect(planGraph(dir)).toBeNull();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
