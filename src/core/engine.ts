@@ -972,16 +972,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       play = finishAttempt(f, ref, run, key, "blocked", [why]);
       return setStatus(f, play, "blocked", why);
     }
-    // Stages load no settings files, but managed settings always apply, and their allow rules would auto-approve
-    // tools (a shell outside gw clay) in the stage's dontAsk mode (ORCHID-234).
-    const managed = managedSettingsWidening();
-    if (managed.length) {
-      const where = managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
-      const why = `${def.title} did not run: Claude Code's managed settings would let stage agents use tools outside their rules (${where}), so a stage could run commands that skip gw clay. Ask whoever manages Claude Code on this machine to remove those permissions.allow rules or that defaultMode, then gw retry ${refString(play)}.`;
-      play = finishAttempt(f, ref, run, key, "blocked", [why]);
-      return setStatus(f, play, "blocked", why);
-    }
     if (f.config.runner !== "scripted") {
+      // Stages load no settings files, but managed settings always apply, and their allow rules would auto-approve
+      // tools (a shell outside gw clay) in the stage's dontAsk mode (ORCHID-234). The scripted runner starts no
+      // Claude Code, so it skips this like the version check.
+      const managed = managedSettingsWidening();
+      if (managed.length) {
+        const where = managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+        const why = `${def.title} did not run: Claude Code's managed settings would let stage agents use tools outside their rules (${where}), so a stage could run commands that skip gw clay. Ask whoever manages Claude Code on this machine to remove those permissions.allow rules or that defaultMode, then gw retry ${refString(play)}.`;
+        play = finishAttempt(f, ref, run, key, "blocked", [why]);
+        return setStatus(f, play, "blocked", why);
+      }
       // Older Claude Code ignores both working-directory blocks instead of refusing them, so it must not run a stage.
       const bin = f.config.runner === "herdr" ? "claude" : (process.env.GW_CLAUDE_BIN ?? "claude");
       const old = claudeVersionBelowMinimum(claudeVersionLine(bin));

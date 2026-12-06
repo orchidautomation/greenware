@@ -377,7 +377,8 @@ export function writeTabBarScript(pluginDir: string, o: { bun: string; main: str
       "# Greenware's tab-bar counter (written by gw herdr setup): what needs you, or nothing.",
       'root=$(cat "$(dirname "$0")/factory-root" 2>/dev/null) || exit 0',
       '[ -d "$root" ] && cd "$root" 2>/dev/null || exit 0',
-      `GW_HOME="$root" NO_COLOR=1 exec ${q(o.bun)} ${q(o.main)} inbox --line 2>/dev/null`,
+      // Greenware's own empty Bun config and no .env files, like every Bun that runs Greenware (ORCHID-332).
+      `GW_HOME="$root" NO_COLOR=1 exec ${q(o.bun)} ${q(`--config=${join(dirname(dirname(o.main)), "runtime.bunfig.toml")}`)} --no-env-file ${q(o.main)} inbox --line 2>/dev/null`,
       "",
     ].join("\n"),
   );

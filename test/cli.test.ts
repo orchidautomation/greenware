@@ -470,7 +470,7 @@ test("gw update: reinstalls a release, moves a clean checkout to origin/main, re
   const onMain = updatePlan(root);
   const refresh = [
     { argv: ["bun", "install", "--frozen-lockfile"], cwd: root, label: expect.stringContaining("dependencies") },
-    { argv: [process.execPath, join(root, "src/cli/clay-maintenance.ts")], cwd: root, label: expect.stringContaining("Clay") },
+    { argv: [process.execPath, `--config=${join(root, "src", "runtime.bunfig.toml")}`, "--no-env-file", join(root, "src/cli/clay-maintenance.ts")], cwd: root, label: expect.stringContaining("Clay") },
   ];
   expect(onMain.ok && onMain.steps).toEqual([{ argv: ["git", "-C", root, "pull", "--ff-only"], label: `pull main in ${root}` }, ...refresh]);
   sh("checkout", "-q", "--detach");

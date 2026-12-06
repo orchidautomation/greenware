@@ -227,6 +227,13 @@ test("a stage does not run when managed settings carry allow rules or a permissi
   const config = scratch("gw-claude-config-");
   process.env.CLAUDE_CONFIG_DIR = config;
   writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
+  // The scripted runner starts no Claude Code, so managed settings can't widen it: it runs.
+  const scripted = createPlay(t.f, "acme", "lookalikes scripted");
+  let ranScripted = false;
+  await advance(t.f, scripted, { runner: { name: "spy", runStage: async () => ((ranScripted = true), { ok: false, error: "spy" }) } });
+  expect(ranScripted).toBe(true);
+  // A runner that starts Claude Code is refused before any agent runs.
+  t.f.config.runner = "headless";
   const ref = createPlay(t.f, "acme", "lookalikes");
   let ran = false;
   const play = await advance(t.f, ref, { runner: { name: "spy", runStage: async () => ((ran = true), { ok: true }) } });
