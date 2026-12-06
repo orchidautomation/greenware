@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
 import { checkStandardConstraints, primitiveNodes } from "./standard-constraints.ts";
+import { checkDecisionConstraints } from "./decision-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
@@ -666,6 +667,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
+      // Client decisions with the same machine-checked shapes (ORCHID-430).
+      errors.push(...checkDecisionConstraints(dir));
       // Golden records Verify can only load on a segment trigger (GitHub #161).
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkGoldenTrigger(dir, readFileSync(join(dir, "plan.md"), "utf8")));
       checkGoLive(dir, errors);

@@ -132,6 +132,17 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
+
+```txt
+$ gw show acme/lookalikes-01
+gate A hash 4bdb7d13…
+approve with: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+
+$ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+```
+
 If the plan needs something only a person can do (enable Find leads, create a signal, create a Clay table), `gw show` lists it under what approving creates. Everything due before Build is under one heading, and later to-dos are listed after it:
 
 ```txt

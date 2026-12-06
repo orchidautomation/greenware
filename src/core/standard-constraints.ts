@@ -95,7 +95,14 @@ export function describeRequired(c: RequiresInput): string {
   return c.regex ? `a value matching /^(?:${c.matches})$/` : `exactly "${c.matches.trim()}"`;
 }
 
-const label = (s: Standard) => `standard \`${s.key}\` (v${s.version})`;
+/** Who a machine-checkable constraint belongs to, for messages. A decision carries no version. */
+export interface ConstraintOwner {
+  key: string;
+  version?: number;
+  kind?: "standard" | "decision";
+}
+
+const label = (s: ConstraintOwner) => (s.kind === "decision" ? `decision \`${s.key}\`` : `standard \`${s.key}\` (v${s.version})`);
 
 /** A `## Function reuse` row that names the function and doesn't say it's unused. */
 function reuseRowUses(planText: string, id: string, names: Map<string, string>): boolean {
@@ -116,7 +123,7 @@ function callersOf(fn: string, planText: string, nodes: PlanNode[], names: Map<s
   return callers;
 }
 
-function checkRequiresInput(s: Standard, c: RequiresInput, planText: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): boolean {
+export function checkRequiresInput(s: ConstraintOwner, c: RequiresInput, planText: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): boolean {
   const callers = callersOf(c.function, planText, nodes, names, `with \`${c.input}: …\`, so ${label(s)} can be checked`, errors);
   if (!callers.length) return false;
   const line = c.regex ? `${c.input}: <${describeRequired(c)}>` : `${c.input}: ${c.matches.trim()}`;
@@ -172,7 +179,7 @@ function bypass(g: Graph, blocked: Set<string>, targets: Set<string>): string[] 
   return null;
 }
 
-function checkPrecedes(s: Standard, c: Precedes, nodes: PlanNode[], g: Graph | null, names: Map<string, string>, errors: string[]): string[] | null {
+export function checkPrecedes(s: ConstraintOwner, c: Precedes, nodes: PlanNode[], g: Graph | null, names: Map<string, string>, errors: string[]): string[] | null {
   const thenNodes = g ? graphNodesFor(g, c.then, names) : [];
   const mentions = (term: string) => nodes.filter((x) => namesFunction(x.text, term, names) || x.text.toLowerCase().includes(term.toLowerCase()));
   if (!thenNodes.length) {
@@ -261,7 +268,7 @@ const BOOLEAN = /^(true|false)$/;
  * every node that calls it; the contract has a deterministic `switch:<id>` assertion for Verify's dry run; and a
  * golive.md edit of a switch input sets a real boolean. Returns whether the plan calls the function.
  */
-function checkWriteSwitch(w: DeclaredSwitch, dir: string, planText: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): boolean {
+export function checkWriteSwitch(w: DeclaredSwitch, dir: string, planText: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): boolean {
   const dry = switchLine(w, false);
   const callers = callersOf(w.function, planText, nodes, names, `passing ${dry}, so ${w.label} can be checked`, errors);
   if (!callers.length) return false;
