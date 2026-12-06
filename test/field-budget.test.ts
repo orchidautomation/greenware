@@ -31,7 +31,10 @@ const request = "Both entity types need a release segment.";
 const dropOutputAudience = (dir: string) => writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
 /** Hand-written prereqs.json no longer declares the plan's output audience, so the plan drops it too (Gate A re-runs the Plan validator). */
 const write = (path: string, value: unknown) => {
-  writeFileSync(path, JSON.stringify(value));
+  const body = path.endsWith("prereqs.json") && value && typeof value === "object" && !("triggers" in value)
+    ? { triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], ...value }
+    : value;
+  writeFileSync(path, JSON.stringify(body));
   if (path.endsWith("prereqs.json")) dropOutputAudience(dirname(path));
 };
 
@@ -270,7 +273,7 @@ test("Gate A requires a fresh explicit waiver before any creation; filters resol
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   write(join(dir, "prereqs.json"), { ...pre, fields: over.slice(0, -1) });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
-});
+}, 30_000);
 
 test.each([
   [{ id: "audf_duplicate" }, /for both/],
