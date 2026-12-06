@@ -965,6 +965,20 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
+  // A run export can carry every run in the workspace, and the login places no limit on it. A stage may export
+  // only its own play's workflow; without a workflow id Clay exports all runs, so that form is refused too.
+  // People (including `gw export`) keep the unrestricted read; `runs list` and `runs get` stay plain reads.
+  if (!classified.help && command === "workflows runs export start" && o.stage !== "human") {
+    const target = args[classified.path.length];
+    if (!target || !/^wf_[A-Za-z0-9_-]+$/.test(target) || !workflowScope(o.factory, o.client, o.play).ids.has(target)) {
+      return deny(EXIT_DENIED, "workflow_scope_denied",
+        "a run export must name a workflow this play owns; without a workflow id Clay exports every run in the workspace", {
+        retryable: true,
+        hint: "name the play's workflow id right after start (`workflows runs export start <workflowId> --node <nodeId>`); to read runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; a person writes a play's results CSV with `gw export <client>/<play>`",
+      });
+    }
+  }
+
   const needsScope = !classified.help && (classified.cls === "build" || classified.cls === "testdata" || classified.cls === "spend") && !engineSearch;
   const creates = command === "workflows create";
   const sandbox = command === "workflows code test";

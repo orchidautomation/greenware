@@ -821,3 +821,5 @@ A play that writes its results elsewhere (an audience, a CRM), like the sample `
 ```txt
 gw: acme/lookalikes-01's workflow has no "[GREENWARE] result" node to export; it writes its results elsewhere (see deliverables/README.md).
 ```
+
+A stage agent can't run the same export for another play: `workflows runs export start` must name the workflow its own play owns (and with no workflow ID Clay exports every run in the workspace, so that form is refused). To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; to export a play's results as a person, run `gw export <client>/<play>`.
