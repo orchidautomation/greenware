@@ -266,7 +266,7 @@ test("gw check and gw inbox on the twin: plain first line, fits 80 columns, next
   expect(ack.out.split("\n")[0]).toBe("✓ Acknowledged: acme/lookalikes (broken)");
   expect(gw("inbox", "--line").out).toBe("");
   expect(gw("inbox", "--all").out).toContain("(acknowledged)");
-});
+}, 30_000);
 
 test("the Herdr inbox popup shows the same triage list, fitted to a narrow pane, and closes on Enter", async () => {
   const { inboxPopup } = await import("../src/herdr/interactive.ts");

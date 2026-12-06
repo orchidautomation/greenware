@@ -682,6 +682,8 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 
 `GW_STAGE` must match the engine's context for an active stage. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
 
+Toggling a trigger's status is a person's decision, like publishing. `workflows triggers update` is classified `gated` when its `--input` names `status` (inline or in a file) or the call passes `--resume-paused-runs`, so neither a stage nor a terminal `gw clay` call can pause or resume a client's automation. The refusal points to the Clay UI, since there is no `gw action` for a trigger. Settings and graph edits (`scheduleConfig`, `batchProcessing`, an input schema) stay Build's.
+
 ### gw clay-read
 
 ```bash

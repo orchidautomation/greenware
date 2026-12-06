@@ -305,7 +305,10 @@ function callDir(o: ClayCallOptions): string {
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
-    const simulated = new ClayTwin(o.factory.root, { workspaceName: `${o.client.name} (twin)` }).exec(args, callDir(o), scenario);
+    const simulated = new ClayTwin(o.factory.root, {
+      workspaceName: `${o.client.name} (twin)`,
+      configHome: clayConfigHome(o.factory, o.client),
+    }).exec(args, callDir(o), scenario);
     if (simulated) return simulated;
     const path = classify(args).path;
     const key = path.join("_") || "help";
@@ -494,6 +497,33 @@ function realOrSelf(p: string): string {
 function isInside(root: string, p: string): boolean {
   const rel = relative(root, p);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Whether a `workflows triggers update` would change a trigger's status: `--resume-paused-runs`, or any
+ * `--input` naming `status`. Every occurrence is inspected (commander applies the last repeated option, so
+ * looking only at the first would let a second `--input` smuggle one past). Inline JSON is read as-is; a file
+ * resolves in the call folder (the play folder for a stage). Stdin (`-`) can't be read before Clay, so it fails
+ * closed.
+ */
+function triggerUpdateChangesStatus(args: string[], cwd: string): boolean {
+  if (args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="))) return true;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const raw = a === "--input" ? args[i + 1] : a.startsWith("--input=") ? a.slice(8) : undefined;
+    if (raw === undefined) continue;
+    const t = raw.trim();
+    if (!t) continue;
+    if (t === "-") return true;
+    let body: unknown;
+    try {
+      body = JSON.parse(/^[{[]/.test(t) ? t : readFileSync(isAbsolute(t) ? t : resolve(cwd, t), "utf8"));
+    } catch {
+      continue;
+    }
+    if (body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "status")) return true;
+  }
+  return false;
 }
 
 /** Meter every finished run of a workflow (before spend commands), so an agent that never polls is still charged. */
@@ -866,6 +896,11 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
+  // A trigger update that names `status` (inline or in a file under the call folder) is a person's decision,
+  // not a draft edit: reclassify so no stage, and no terminal `gw clay`, can pause or resume automation.
+  const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
+  if (triggerStatus) classified = { ...classified, cls: "gated", reason: "changes a trigger's status: a person decides when a client's automation pauses or resumes" };
+
   if (o.engineSignalCreate) {
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
@@ -887,7 +922,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       `stage ${o.stage} may run ${allowed.join("/") || "no"} Clay commands; \`clay ${classified.path.join(" ")}\` is ${classified.cls} (${classified.reason})`,
       {
         retryable: false,
-        hint: o.stage === "human" && command === "workflows nodes delete" && o.play
+        hint: triggerStatus
+          ? "a person pauses or resumes a trigger in the Clay UI; there is no gw action for it, and a stage never changes a client's automation"
+          : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
             ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls)}`
@@ -984,7 +1021,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       }
       workflowId = target;
     }
-    if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
+    if (triggerTarget && (!target || !scope?.ids.size)) {
       return scopeDenied("this command must target a trigger of a workflow owned by this play");
     }
   }
@@ -1502,7 +1539,9 @@ function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], h
   if (!snap) return "snapshot.json is missing or was not written by the engine";
   const input = (i: number) => args[i] === "--input" && typeof args[i + 1] === "string";
   if (command === "workflows nodes update" && args.length === 7 && args[3] === snap.workflowId && /^[A-Za-z0-9_-]+$/.test(args[4] ?? "") && input(5)) return null;
-  if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) return null;
+  if (command === "workflows triggers update" && args.length === 6 && Object.hasOwn(snap.triggerSettings ?? {}, args[3] ?? "") && input(4)) {
+    return triggerUpdateChangesStatus(args, callDir(o)) ? "a go-live edit never changes a trigger's status; a person pauses or resumes it in the Clay UI" : null;
+  }
   return "a go-live edit is one `workflows nodes update <approved workflow> <node> --input <json>` or `workflows triggers update <its trigger> --input <json>`";
 }
 
