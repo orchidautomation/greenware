@@ -7,7 +7,7 @@ import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { decideGate, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -82,7 +82,7 @@ Run and watch
       every call goes to the client's ledger. Exit 1 when one couldn't be read
   gw show <client>/<play> [--json]
       one play in full, with its next step
-      (state, artifacts, questions, gate, the run, the last errors)
+      (state, artifacts, questions, gate, the gate hash to pass to --expect, the run, the last errors)
   gw questions <client>/<play> [--json]
       what a play needs you to answer
   gw questions <client>/<play> --asking <Qn>
@@ -131,7 +131,7 @@ Decide
         --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
-        [--no-run | --detach] [--json]
+        [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
@@ -140,6 +140,8 @@ Decide
       --max-fanout <N> (workflow A): the most items one input fans out to;
       prices a fan-out graph's Verify test runs at floor × N against the credit
       ceiling
+      --expect <hash>: approve only the review gw show printed; refuses, naming
+      both hashes and the changed files, if the artifacts moved since
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
         [--json]
@@ -233,6 +235,8 @@ Clients
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
       record a client decision
       (latest per key wins; agents read decisions.md)
+      constraint.<slug> '<json>': machine-checked at Plan and Gate A, with
+      requiresInput, precedes or writeSwitch (the shapes a standard uses)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
       --branch (here and on research, functions, refresh, standard,
@@ -505,6 +509,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
+    const hash = recordGatePreview(f, ref, "A");
+    if (hash) {
+      say(dim(`gate A hash ${hash}`));
+      say(dim(`approve with: gw approve ${refString(ref)} --gate A --expect ${hash}`));
+    }
     for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  ")).join("\n")}`);
@@ -523,6 +532,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
+    const hash = recordGatePreview(f, ref, "B");
+    if (hash) {
+      say(dim(`gate B hash ${hash}`));
+      say(dim(`approve with: gw approve ${refString(ref)} --gate B --expect ${hash}`));
+    }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   }
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
@@ -1236,6 +1250,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
           ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
+          expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
         });
       } catch (e) {
         return refused(f, io, ref, e);

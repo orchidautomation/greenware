@@ -442,6 +442,14 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
 
+### "Gate A changed since you reviewed it"
+
+```txt
+gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+```
+
+`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. Nothing was approved. Run `gw show` again, read the new review, and approve with the new hash. Approving without `--expect` approves whatever is on disk.
+
 ### "Gate A: Build needs a to-do only you can do"
 
 ```txt

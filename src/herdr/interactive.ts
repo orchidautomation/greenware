@@ -7,7 +7,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
-import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, hasPendingRulings, missingGold, pendingRulings } from "../core/gates.ts";
+import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, hasPendingRulings, missingGold, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -214,6 +214,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // meanwhile (rejected and replanned from the maestro or the CLI), a keypress would decide a review they
       // never saw, so a decision is taken only against the artifacts shown here.
       const shown = reviewedHash(f, play, gate);
+      // Record the digests behind the hash too, so a refused --expect can name the files that changed.
+      recordGatePreview(f, play, gate);
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
       const decide = (d: Parameters<typeof decideGate>[2]) => {
         if (shown === null || reviewedHash(f, play, gate) !== shown) {
@@ -221,7 +223,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           return;
         }
         try {
-          decideGate(f, play, d);
+          decideGate(f, play, { ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           say(`Nothing decided: ${e.message}`, red);
@@ -238,6 +240,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
       console.log("");
       header(`Gate ${gate} · ${refString(play)}`, play.idea);
+      if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
       if (play.deliverable !== "workflow") {
