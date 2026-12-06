@@ -105,11 +105,14 @@ test("gw help all and gw help <command> fit 80 columns", () => {
 test("a usage error is one line, then next: with where the command's usage is; --json keeps the message", () => {
   const missing = gw("blueprint");
   expect(missing.code).toBe(2);
-  expect(missing.err).toBe("gw: Missing blueprint subcommand.\nnext: gw help blueprint\n");
+  const docs = "docs: https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag";
+  expect(missing.err).toBe(`gw: Missing blueprint subcommand.\nnext: gw help blueprint\n${docs}\n`);
   const flag = gw("approve", "acme/p", "--commnet", "x");
-  expect(flag.err).toBe("gw: unknown flag --commnet for gw approve (did you mean --comment?)\nnext: gw help approve\n");
-  expect(gw("init", "/nonexistent-factory/x", "--runner", "bogus").err).toBe('gw: --runner must be one of headless, herdr, scripted; got "bogus"\nnext: gw help init\n');
+  expect(flag.err).toBe(`gw: unknown flag --commnet for gw approve (did you mean --comment?)\nnext: gw help approve\n${docs}\n`);
+  expect(gw("init", "/nonexistent-factory/x", "--runner", "bogus").err).toBe(`gw: --runner must be one of headless, herdr, scripted; got "bogus"\nnext: gw help init\n${docs}\n`);
   expect(gw("stauts").err.split("\n")[1]).toBe("next: gw --help");
+  expect(gw("stauts").err.split("\n")[2]).toBe(docs);
   const json = gw("blueprint", "--json");
   expect(JSON.parse(json.out).error.message).toContain("Missing blueprint subcommand. Usage:\n  gw blueprint show");
+  expect(JSON.parse(json.out).error.docs).toBe("https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag");
 });

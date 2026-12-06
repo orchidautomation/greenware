@@ -71,10 +71,81 @@ test("a hand-edited CLAUDE.md is never overwritten: the result goes to CLAUDE.pr
   writeFileSync(path, "# Acme\n\nHand-written: never route to SDRs.\n");
   const r = await onboardClient(t.f, "acme", { domain: "acme.example" });
   expect(r.installed).toBe("CLAUDE.proposed.md");
+  expect(r.contextReason).toBe("edited");
   expect(readFileSync(path, "utf8")).toBe("# Acme\n\nHand-written: never route to SDRs.\n");
   expect(existsSync(join(clientDir(t.f, "acme"), "CLAUDE.proposed.md"))).toBe(true);
   // The agent sees the human version so it can build on it.
   expect(readFileSync(join(r.workDir, "context", "current-CLAUDE.md"), "utf8")).toContain("never route to SDRs");
+});
+
+test("a second research run reports the newer proposal, not a hand edit that never happened (ORCHID-434)", async () => {
+  t = tempFactory();
+  const first = await onboardClient(t.f, "acme", { domain: "acme.example" });
+  expect(first.installed).toBe("CLAUDE.md");
+  const lines: string[] = [];
+  const { researchClient } = await import("../src/cli/client-setup.ts");
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: (l) => lines.push(l), progress: () => {} });
+  const out = lines.join("\n");
+  expect(out).toContain("a newer research proposal is waiting");
+  expect(out).not.toContain("edited by hand");
+  expect(out).toContain("gw client research acme --accept-proposal");
+  expect(out).toContain("gw client research acme --discard-proposal");
+  expect(existsSync(join(clientDir(t.f, "acme"), "CLAUDE.proposed.md"))).toBe(true);
+});
+
+test("after accepting a proposal, the next research run still sees a proposal, not a hand edit", async () => {
+  t = tempFactory();
+  const { researchClient, resolveProposal } = await import("../src/cli/client-setup.ts");
+  await onboardClient(t.f, "acme", { domain: "acme.example" });
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: () => {}, progress: () => {} });
+  expect(resolveProposal(t.f, "acme", "context", "accept")).toContain("accepted");
+  const lines: string[] = [];
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: (l) => lines.push(l), progress: () => {} });
+  const out = lines.join("\n");
+  expect(out).toContain("a newer research proposal is waiting");
+  expect(out).not.toContain("edited by hand");
+});
+
+test("accept refuses when CLAUDE.md changed after the proposal was written", async () => {
+  t = tempFactory();
+  const { researchClient, resolveProposal } = await import("../src/cli/client-setup.ts");
+  await onboardClient(t.f, "acme", { domain: "acme.example" });
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: () => {}, progress: () => {} });
+  const path = join(clientDir(t.f, "acme"), "CLAUDE.md");
+  writeFileSync(path, "# Acme\n\nEdited after the proposal.\n");
+  expect(() => resolveProposal(t.f, "acme", "context", "accept")).toThrow("CLAUDE.md changed since this proposal was written");
+  expect(readFileSync(path, "utf8")).toContain("Edited after the proposal.");
+  expect(resolveProposal(t.f, "acme", "context", "discard")).toContain("discarded");
+  expect(readFileSync(path, "utf8")).toContain("Edited after the proposal.");
+  // A fresh run proposes from the edited file, so the next accept is safe.
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: () => {}, progress: () => {} });
+  expect(resolveProposal(t.f, "acme", "context", "accept")).toContain("accepted");
+});
+
+test("accept refuses when functions.md changed after the shortlist proposal was written", async () => {
+  t = tempFactory();
+  const { resolveProposal } = await import("../src/cli/client-setup.ts");
+  const { sha256 } = await import("../src/core/fsutil.ts");
+  const dir = clientDir(t.f, "acme");
+  writeFileSync(join(dir, "functions.md"), "# functions\n");
+  writeFileSync(join(dir, "functions.proposed.md"), "# proposed functions\n");
+  mkdirSync(join(dir, "research"), { recursive: true });
+  writeFileSync(join(dir, "research", "functions-last-run.json"), JSON.stringify({ proposalBaseHash: sha256(["# functions\n"]) }));
+  writeFileSync(join(dir, "functions.md"), "# functions\n\nEdited after the proposal.\n");
+  expect(() => resolveProposal(t.f, "acme", "functions", "accept")).toThrow("functions.md changed since this proposal was written");
+  expect(readFileSync(join(dir, "functions.md"), "utf8")).toContain("Edited after the proposal.");
+  expect(resolveProposal(t.f, "acme", "functions", "discard")).toContain("discarded");
+  expect(readFileSync(join(dir, "functions.md"), "utf8")).toContain("Edited after the proposal.");
+});
+
+test("a real hand edit after research still says the edit was kept", async () => {
+  t = tempFactory();
+  await onboardClient(t.f, "acme", { domain: "acme.example" });
+  writeFileSync(join(clientDir(t.f, "acme"), "CLAUDE.md"), "# Acme\n\nHand-written: never route to SDRs.\n");
+  const lines: string[] = [];
+  const { researchClient } = await import("../src/cli/client-setup.ts");
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: (l) => lines.push(l), progress: () => {} });
+  expect(lines.join("\n")).toContain("CLAUDE.md was edited by hand and kept");
 });
 
 test("invalid research output fails after one retry and installs nothing", async () => {
