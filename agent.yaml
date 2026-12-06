@@ -56,6 +56,8 @@ risk:
     - scripts/ci/**
     - .github/**
     - .entire/**
+review:
+  pullfrog: required
 # Agents may merge their own Routine and Elevated PRs once orchid-pr's merge gate passes on
 # the exact head (RELAY-187: Elevated two-way doors). One-way doors, risk.critical paths,
 # releases and publishing stay Brandon's.
