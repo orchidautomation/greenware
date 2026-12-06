@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
+import { sha256 } from "../core/fsutil.ts";
 import { ProposedStandards } from "../core/standards.ts";
-import { loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
+import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
 import { dim, fields, green, yellow } from "./format.ts";
@@ -205,6 +206,12 @@ export function resolveProposal(f: Factory, id: string, kind: "context" | "funct
   const path = join(dir, proposed);
   if (!existsSync(path)) throw new FactoryError(`No ${proposed} to ${action}: run \`${command}\` first.`);
   if (action === "accept") {
+    // A proposal was written from CLAUDE.md as it was then. Refuse if it changed since, so an explicit
+    // accept never silently drops a later hand edit.
+    const base = kind === "context" ? contextProposalBase(f, id) : null;
+    if (base && sha256([readFileSync(join(dir, target), "utf8")]) !== base) {
+      throw new FactoryError(`CLAUDE.md changed since this proposal was written (edited by hand?). Rerun \`gw client research ${id}\` to propose from the current file, or \`gw client research ${id} --discard-proposal\` to keep it.`);
+    }
     cpSync(path, join(dir, target));
     rmSync(path);
     if (kind === "context") recordContextBaseline(f, id);

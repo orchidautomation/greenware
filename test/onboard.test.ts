@@ -106,6 +106,22 @@ test("after accepting a proposal, the next research run still sees a proposal, n
   expect(out).not.toContain("edited by hand");
 });
 
+test("accept refuses when CLAUDE.md changed after the proposal was written", async () => {
+  t = tempFactory();
+  const { researchClient, resolveProposal } = await import("../src/cli/client-setup.ts");
+  await onboardClient(t.f, "acme", { domain: "acme.example" });
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: () => {}, progress: () => {} });
+  const path = join(clientDir(t.f, "acme"), "CLAUDE.md");
+  writeFileSync(path, "# Acme\n\nEdited after the proposal.\n");
+  expect(() => resolveProposal(t.f, "acme", "context", "accept")).toThrow("CLAUDE.md changed since this proposal was written");
+  expect(readFileSync(path, "utf8")).toContain("Edited after the proposal.");
+  expect(resolveProposal(t.f, "acme", "context", "discard")).toContain("discarded");
+  expect(readFileSync(path, "utf8")).toContain("Edited after the proposal.");
+  // A fresh run proposes from the edited file, so the next accept is safe.
+  await researchClient(t.f, "acme", { domain: "acme.example", skipFunctions: true, log: () => {}, progress: () => {} });
+  expect(resolveProposal(t.f, "acme", "context", "accept")).toContain("accepted");
+});
+
 test("a real hand edit after research still says the edit was kept", async () => {
   t = tempFactory();
   await onboardClient(t.f, "acme", { domain: "acme.example" });

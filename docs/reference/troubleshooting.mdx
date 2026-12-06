@@ -581,7 +581,7 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 ### "a newer research proposal is waiting"
 
-Running `gw client research` again never overwrites a `CLAUDE.md` that is already written: it writes `CLAUDE.proposed.md`. This is not a hand edit. Accept the proposal with `gw client research <client> --accept-proposal` (it replaces `CLAUDE.md`), discard it with `gw client research <client> --discard-proposal`, or rerun research for a fresh one. A real edit to `CLAUDE.md` is still kept and reported as one. `gw client functions <client> --accept-proposal` and `--discard-proposal` do the same for `functions.proposed.md`.
+Running `gw client research` again never overwrites a `CLAUDE.md` that is already written: it writes `CLAUDE.proposed.md`. This is not a hand edit. Accept the proposal with `gw client research <client> --accept-proposal` (it replaces `CLAUDE.md`), discard it with `gw client research <client> --discard-proposal`, or rerun research for a fresh one. A real edit to `CLAUDE.md` is still kept and reported as one; if you edit `CLAUDE.md` after the proposal was written, accept refuses rather than dropping the edit, so rerun research or discard the proposal. `gw client functions <client> --accept-proposal` and `--discard-proposal` do the same for `functions.proposed.md`.
 
 ### "is not waiting at Gate A"
 

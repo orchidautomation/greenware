@@ -100,6 +100,8 @@ interface LastRun {
   installed?: string;
   /** Hash of the last machine-written CLAUDE.md, so a later run can tell it from a person's edit. */
   contextHash?: string | null;
+  /** Hash of CLAUDE.md when the waiting proposal was written, so accept can refuse if it changed since. */
+  proposalBaseHash?: string | null;
 }
 
 function readLastRun(path: string): LastRun {
@@ -344,7 +346,12 @@ export function isTemplateContext(f: Factory, client: ClientConfig): boolean {
 export function recordContextBaseline(f: Factory, clientId: string): void {
   const dir = clientDir(f, clientId);
   const path = join(dir, "research", "last-run.json");
-  writeJson(path, { ...readLastRun(path), contextHash: sha256([readFileSync(join(dir, "CLAUDE.md"), "utf8")]) });
+  writeJson(path, { ...readLastRun(path), contextHash: sha256([readFileSync(join(dir, "CLAUDE.md"), "utf8")]), proposalBaseHash: null });
+}
+
+/** The hash of CLAUDE.md when the waiting proposal was written; null when no proposal is waiting or it predates this record. */
+export function contextProposalBase(f: Factory, clientId: string): string | null {
+  return readLastRun(join(clientDir(f, clientId), "research", "last-run.json")).proposalBaseHash ?? null;
 }
 
 /** Tools for the research agent: files plus the web, no shell (so no Clay, no filesystem escapes). */
@@ -530,6 +537,15 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   const profiles = await collectAudienceProfiles(f, client, join(cdir, "research"));
   facts.push(...profiles);
   for (const x of profiles) log("  " + (x.ok ? "✓ " : "✗ ") + x.source + ": " + x.detail);
-  writeJson(join(cdir, "research", "last-run.json"), { at: nowIso(), domain, workDir, installed, contextHash: contextBaseline, facts, costUsd: costUsd || null });
+  writeJson(join(cdir, "research", "last-run.json"), {
+    at: nowIso(),
+    domain,
+    workDir,
+    installed,
+    contextHash: contextBaseline,
+    proposalBaseHash: installed === "CLAUDE.proposed.md" ? contextHash : null,
+    facts,
+    costUsd: costUsd || null,
+  });
   return { workDir, installed, contextReason, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
 }
