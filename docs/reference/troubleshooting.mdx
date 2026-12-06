@@ -88,7 +88,7 @@ Clay didn't answer the `whoami` that precedes every non-read call (a rate limit,
 
 ### A stage is `blocked` with "Clay unavailable"
 
-After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw next` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout or a workspace mismatch, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>`. The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_unpinned`
 
@@ -405,7 +405,7 @@ Every build loop is spent and Build could still fix the failures. `gw accept` is
 
 ### A play is in `manual` elsewhere
 
-A stage produced an invalid artifact twice, even though the second attempt was shown the first one's errors. `gw show` and `gw next` now say so, and `gw logs <play>` lists every attempt's errors. A bare `gw retry` repeats the same run, so read the errors first: when the cause is in the client's files or settings (standards, decisions, a stale `workspace.json`: `gw client refresh <client>`), fix that, then `gw retry <play>`.
+A stage produced an invalid artifact twice, even though the second attempt was shown the first one's errors. `gw show` now says so, and `gw logs <play>` lists every attempt's errors. A bare `gw retry` repeats the same run, so read the errors first: when the cause is in the client's files or settings (standards, decisions, a stale `workspace.json`: `gw client refresh <client>`), fix that, then `gw retry <play>`.
 
 ### "attempt 2 failed with the same errors as attempt 1"
 
@@ -587,6 +587,10 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 `gw client standards <client> --accept` has no proposal to adopt. On a live factory, run `gw client research <client>` first. On the scripted twin, research proposes no standards, so this appears even after research: twin plays don't need standards, so skip the step, or set one with `gw client standard`.
 
+### "a newer research proposal is waiting"
+
+Running `gw client research` again never overwrites a `CLAUDE.md` that is already written: it writes `CLAUDE.proposed.md`. This is not a hand edit. Accept the proposal with `gw client research <client> --accept-proposal` (it replaces `CLAUDE.md`), discard it with `gw client research <client> --discard-proposal`, or rerun research for a fresh one. A real edit to `CLAUDE.md` is still kept and reported as one; if you edit `CLAUDE.md` after the proposal was written, accept refuses rather than dropping the edit, so rerun research or discard the proposal. `gw client functions <client> --accept-proposal` and `--discard-proposal` do the same for `functions.proposed.md`, and accept refuses there too if `functions.md` changed since the proposal was written.
+
 ### "is not waiting at Gate A"
 
 `gw approve` and `gw reject` apply only to a play at that gate. To change a gate already passed, use `gw reopen` on a blocked or manual play.
@@ -597,7 +601,7 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 ### Publish failed: "the draft changed after Gate B"
 
-Someone (or something) edited the workflow in Clay after you approved, and Publish refuses anything but the exact snapshot you approved. The same applies to what a snapshot can't show: a trigger's settings (schedule, batching, data source) and the filters of the audiences Gate A saved are re-read from Clay at Gate B and at Publish, and the error names the one that moved ("trigger trg_… changed after Build: batchProcessing …", "the filter of … no longer matches the cut Gate A approved"). `gw next` suggests the reopen below; `gw retry` would repeat the same failure. The play is `blocked` at Publish. Reopen Gate B so it goes back through Build, Verify and Audit to a fresh Gate B:
+Someone (or something) edited the workflow in Clay after you approved, and Publish refuses anything but the exact snapshot you approved. The same applies to what a snapshot can't show: a trigger's settings (schedule, batching, data source) and the filters of the audiences Gate A saved are re-read from Clay at Gate B and at Publish, and the error names the one that moved ("trigger trg_… changed after Build: batchProcessing …", "the filter of … no longer matches the cut Gate A approved"). `gw show` suggests the reopen below; `gw retry` would repeat the same failure. The play is `blocked` at Publish. Reopen Gate B so it goes back through Build, Verify and Audit to a fresh Gate B:
 
 ```bash
 gw reopen acme/lookalikes-01 --gate B --comment "The draft was edited in Clay after approval; re-verify it"
@@ -609,7 +613,7 @@ A workflow play's Publish never trusts Clay's answer to `workflows publish`: it 
 
 ### Publish says "may have been accepted by Clay"
 
-A function, routine or one-off search publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice or spend more of the search quota. `gw next` names the way out: check Clay for the function, the routine or the search, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt and no search handle.
+A function, routine or one-off search publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice or spend more of the search quota. `gw show` names the way out: check Clay for the function, the routine or the search, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt and no search handle.
 
 ```bash
 gw reopen acme/function-01 --gate B --comment "Checked Clay: the group is still a group"

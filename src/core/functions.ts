@@ -56,6 +56,16 @@ export interface FunctionCatalog {
 
 export { bareId, functionRef, isWorkflowFunction } from "./function-contracts.ts";
 
+/** The hash of functions.md when the waiting shortlist proposal was written; null when none waits or it predates this record. */
+export function functionsProposalBase(f: Factory, clientId: string): string | null {
+  try {
+    const stamp = JSON.parse(readFileSync(join(clientDir(f, clientId), "research", "functions-last-run.json"), "utf8")) as { proposalBaseHash?: string | null };
+    return stamp.proposalBaseHash ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function catalogPath(f: Factory, clientId: string): string {
   return join(clientDir(f, clientId), "functions.json");
 }
@@ -292,7 +302,7 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
   // Nothing changed since the installed shortlist (same functions, same contracts): keep it, skip the agent.
   const catalogSha = sha256([JSON.stringify(catalog.functions)]);
   const stampPath = join(cdir, "research", "functions-last-run.json");
-  const stamp = existsSync(stampPath) ? (JSON.parse(readFileSync(stampPath, "utf8")) as { sha?: string; catalogSha?: string }) : {};
+  const stamp = existsSync(stampPath) ? (JSON.parse(readFileSync(stampPath, "utf8")) as { sha?: string; catalogSha?: string; proposalBaseHash?: string | null }) : {};
   const current = join(cdir, "functions.md");
   const untouched = existsSync(current) && sha256([readFileSync(current, "utf8")]) === stamp.sha;
   if (!opts.force && untouched && stamp.catalogSha === catalogSha) {
@@ -352,6 +362,19 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
   const text = readFileSync(join(workDir, "functions.md"), "utf8");
   writeAtomic(join(cdir, installed), text);
   mkdirSync(join(cdir, "research"), { recursive: true });
-  if (!edited) writeJson(stampPath, { at: nowIso(), sha: sha256([text]), catalogSha, workDir, functions: catalog.functions.length, costUsd: costUsd || null });
+  if (edited) {
+    // Keep the last machine-installed sha for the "unchanged" check, and record the file this proposal
+    // was built from so accept can refuse if it changed since.
+    writeJson(stampPath, {
+      ...stamp,
+      at: nowIso(),
+      proposalBaseHash: existsSync(current) ? sha256([readFileSync(current, "utf8")]) : null,
+      workDir,
+      functions: catalog.functions.length,
+      costUsd: costUsd || null,
+    });
+  } else {
+    writeJson(stampPath, { at: nowIso(), sha: sha256([text]), catalogSha, workDir, functions: catalog.functions.length, costUsd: costUsd || null, proposalBaseHash: null });
+  }
   return { workDir, installed, path: join(cdir, installed), functions: catalog.functions.length, costUsd: costUsd || undefined };
 }

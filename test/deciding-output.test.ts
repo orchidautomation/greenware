@@ -29,19 +29,22 @@ function gw(...args: string[]) {
   return { code: r.exitCode, out, lines: out ? out.split("\n") : [], err: r.stderr.toString().trim() };
 }
 
-/** OUTPUT-STYLE.md's checks: the first line, no line over 80 columns, and the `next:` line last. */
-function styled(r: ReturnType<typeof gw>, first: string | RegExp, next: string) {
+/** OUTPUT-STYLE.md's checks: the first line, no line over 80 columns, and a `next:` block with the command. */
+function styled(r: ReturnType<typeof gw>, first: string | RegExp, command: string) {
   if (typeof first === "string") expect(r.lines[0]).toBe(first);
   else expect(r.lines[0]).toMatch(first);
   for (const l of r.lines) expect(visibleLength(l)).toBeLessThanOrEqual(80);
-  expect(r.lines.at(-1)).toBe(next);
+  expect(r.lines.some((l) => l.startsWith("next:"))).toBe(true);
+  expect(r.out).toContain(command);
 }
 
-/** A refusal: exit 1, one `gw:` line on stderr, `next:` on stdout. */
-function refusal(r: ReturnType<typeof gw>, err: string, next: string) {
+/** A refusal: exit 1, one `gw:` line on stderr, the docs line, and the next command on stdout. */
+function refusal(r: ReturnType<typeof gw>, err: string, command: string) {
   expect(r.code).toBe(1);
-  expect(r.err.split("\n")).toEqual([err]);
-  expect(r.lines).toEqual([next]);
+  expect(r.err.split("\n")[0]).toBe(err);
+  expect(r.err).toContain("docs: https://docs.greenware.sh/reference/troubleshooting");
+  expect(r.lines[0]).toStartWith("next:");
+  expect(r.out).toContain(command);
 }
 
 beforeAll(() => {
@@ -58,29 +61,29 @@ afterAll(() => root && rmSync(root, { recursive: true, force: true }));
 test("a play from Clarify to done through the deciding commands, each one styled", () => {
   const one = gw("answer", "acme/la-01", "Q1", "-");
   expect(one.code).toBe(0);
-  styled(one, "✓ Answered Q1 for acme/la-01 (its default)", "next: gw questions acme/la-01");
-  expect(one.lines[1]).toBe("Still open: Q2.");
-  expect(one.lines[2]).toStartWith("acme/la-01 is waiting on you in Clarify: ");
+  styled(one, "✓ Answered Q1 for acme/la-01 (its default)", "gw questions acme/la-01");
+  expect(one.lines).toContain("Still open: Q2.");
+  expect(one.lines.some((l) => l.startsWith("acme/la-01 is waiting on you in Clarify: "))).toBe(true);
 
-  refusal(gw("answer", "acme/la-01", "Q9", "x"), "gw: No question Q9", "next: gw questions acme/la-01");
-  refusal(gw("approve", "acme/la-01", "--gate", "A"), "gw: acme/la-01 is not waiting at Gate A: it's waiting on answers in Clarify.", "next: gw questions acme/la-01");
+  refusal(gw("answer", "acme/la-01", "Q9", "x"), "gw: No question Q9", "gw questions acme/la-01");
+  refusal(gw("approve", "acme/la-01", "--gate", "A"), "gw: acme/la-01 is not waiting at Gate A: it's waiting on answers in Clarify.", "gw questions acme/la-01");
 
-  const atGate = "next: gw approve acme/la-01 --gate A   # or reject: see gw show";
   const all = gw("answer", "acme/la-01", "--defaults");
-  styled(all, "✓ Took the defaults for Q2 on acme/la-01", atGate);
+  styled(all, "✓ Took the defaults for Q2 on acme/la-01", "gw approve acme/la-01 --gate A");
   expect(all.lines).toContain("All questions answered.");
   expect(all.lines).toContain("acme/la-01 is at Gate A: review spec, contract and plan, then approve or reject");
+  expect(all.out).toContain("or gw reject acme/la-01 --gate A");
 
-  styled(gw("reject", "acme/la-01", "--gate", "A", "--comment", "drop the EU rows from the seed list"), "✓ Rejected Gate A for acme/la-01: back to Plan with your comment", atGate);
-  refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", atGate);
+  styled(gw("reject", "acme/la-01", "--gate", "A", "--comment", "drop the EU rows from the seed list"), "✓ Rejected Gate A for acme/la-01: back to Plan with your comment", "gw approve acme/la-01 --gate A");
+  refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw approve acme/la-01 --gate A");
 
-  const atGateB = "next: gw approve acme/la-01 --gate B   # or reject: see gw show";
   const a = gw("approve", "acme/la-01", "--gate", "A");
-  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, atGateB);
+  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, "gw approve acme/la-01 --gate B");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);
+  expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 
-  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", atGateB);
-  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), "gw: acme/la-01 is at Gate B; reopen is for blocked or manual plays (at a gate, reject).", atGateB);
+  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B");
+  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), "gw: acme/la-01 is at Gate B; reopen is for blocked or manual plays (at a gate, reject).", "gw approve acme/la-01 --gate B");
 
   const b = gw("approve", "acme/la-01", "--gate", "B");
   expect(b.code).toBe(0);
@@ -94,12 +97,12 @@ test("stop and retry say what they did and how to undo it", () => {
   expect(gw("idea", "acme", "route inbound demo requests to the right AE", "--id", "rt-01").code).toBe(0);
   const stop = gw("stop", "acme/rt-01", "--comment", "waiting on the AE territory list");
   expect(stop.code).toBe(0);
-  styled(stop, "✓ Stopped acme/rt-01 at Clarify. Nothing runs it until you retry.", "next: gw retry acme/rt-01");
+  styled(stop, "✓ Stopped acme/rt-01 at Clarify. Nothing runs it until you retry.", "gw retry acme/rt-01");
   expect(stop.lines[1]).toBe("acme/rt-01 is stopped at Clarify: waiting on the AE territory list");
 
   const retry = gw("retry", "acme/rt-01");
   expect(retry.code).toBe(0);
-  styled(retry, "✓ Resumed acme/rt-01", "next: gw questions acme/rt-01");
+  styled(retry, "✓ Resumed acme/rt-01", "gw questions acme/rt-01");
 
   // --json is the script contract: no ✓ line, no next: text, just the one object.
   const json = gw("stop", "acme/rt-01", "--comment", "the territory list is still missing", "--json");
