@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { appendEvent, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, playDir, playSlug, readEvents, resolveRef, setStatus } from "../src/core/play.ts";
@@ -228,6 +228,18 @@ test("a corrupt client.yaml is a FactoryError naming the file", () => {
   expect(() => loadClient(t.f, "acme")).toThrow(/clients\/acme\/client\.yaml is not valid YAML/);
   writeFileSync(join(t.f.root, "clients", "acme", "client.yaml"), "schema: nope\n");
   expect(() => loadClient(t.f, "acme")).toThrow(/client\.yaml doesn't match its schema/);
+});
+
+test("a client folder copied from another refuses every command until its client.yaml names its folder", () => {
+  t = tempFactory();
+  cpSync(join(t.f.root, "clients", "acme"), join(t.f.root, "clients", "acme-copy"), { recursive: true });
+  const mismatch = /clients\/acme-copy\/client\.yaml says id: acme, but its folder is clients\/acme-copy/;
+  expect(() => loadClient(t.f, "acme-copy")).toThrow(FactoryError);
+  expect(() => loadClient(t.f, "acme-copy")).toThrow(mismatch);
+  expect(() => createPlay(t.f, "acme-copy", "lookalikes")).toThrow(mismatch);
+  expect(existsSync(join(t.f.root, "plays", "acme-copy"))).toBe(false);
+  // The client it was copied from still works.
+  expect(loadClient(t.f, "acme")).toMatchObject({ id: "acme", clayWorkspaceId: "ws_demo" });
 });
 
 test("events.jsonl: a line cut short by a killed process is skipped, not fatal", () => {

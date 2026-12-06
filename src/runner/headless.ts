@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -44,7 +47,9 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one).
     ...(ctx.stage === "verify" ? [] : [`Read(${abs(`${root}/plays/**/.greenware/context/client/gold/**`)})`]),
-    `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
+    // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
+    // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
+    `Edit(${abs(`${ctx.dir}/.greenware/context/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];
 }
@@ -62,6 +67,87 @@ export const SETTING_SOURCES = ["--setting-sources", "user"];
  * read as "the shell is denied" and stop trying their allowed tools (ORCHID-277).
  */
 export const NO_USER_HOOKS = { disableAllHooks: true } as const;
+
+/** The oldest Claude Code that understands both working-directory blocks; older versions ignore them silently. */
+export const MIN_CLAUDE_CODE_VERSION = "2.1.314";
+
+/** The first line of `claude --version`, or null when the binary is missing or fails. */
+export function claudeVersionLine(bin: string): string | null {
+  try {
+    const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 3_000 });
+    return r.status === 0 ? ((r.stdout || r.stderr).trim().split("\n")[0] ?? null) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The version a `claude --version` line names when it is a Claude Code line older than the minimum; null when
+ * it is new enough, unreadable, or not a Claude Code line (GW_CLAUDE_BIN may point at a wrapper).
+ */
+export function claudeVersionBelowMinimum(versionLine: string | null): string | null {
+  const m = versionLine?.match(/(\d+)\.(\d+)\.(\d+)\s*\(Claude Code\)/);
+  if (!m) return null;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const min = MIN_CLAUDE_CODE_VERSION.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return v[i]! < min[i]! ? v.join(".") : null;
+  return null;
+}
+
+/**
+ * Claude Code settings files whose `permissions.additionalDirectories` a stage would inherit as working
+ * directories. `--setting-sources user` loads the first; managed settings apply to every session. Project and
+ * local settings (the play folder) are never loaded for a stage.
+ */
+export function wideningSettingsPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
+  const managed =
+    platform === "darwin"
+      ? ["/Library/Application Support/ClaudeCode/managed-settings.json"]
+      : platform === "win32"
+        ? [join(env.ProgramData || "C:\\ProgramData", "ClaudeCode", "managed-settings.json")]
+        : ["/etc/claude-code/managed-settings.json"];
+  return [join(configDir, "settings.json"), ...managed];
+}
+
+/**
+ * Every `permissions.additionalDirectories` entry a stage agent would inherit, with the file that sets it.
+ * Claude Code merges list keys across settings sources, so `additionalDirectories: []` in a stage's own
+ * settings cannot clear these; the play folder is only the whole boundary when this is empty.
+ */
+export function inheritedAdditionalDirectories(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Array<{ file: string; entries: string[] }> {
+  const out: Array<{ file: string; entries: string[] }> = [];
+  for (const file of wideningSettingsPaths(env, platform)) {
+    if (!existsSync(file)) continue;
+    try {
+      const settings = JSON.parse(readFileSync(file, "utf8")) as { permissions?: { additionalDirectories?: unknown } };
+      const list = settings.permissions?.additionalDirectories;
+      const entries = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+      if (entries.length) out.push({ file, entries });
+    } catch {
+      /* an unreadable settings file is Claude Code's to report, not a widening this check can prove */
+    }
+  }
+  return out;
+}
+
+/**
+ * A stage's working directory is its play folder. Claude Code 2.1.314 or newer refuses the file tools outside
+ * it, and the read block also covers shell commands; the only shell a stage gets is `gw clay`. `additionalDirectories`
+ * is empty here, but Claude Code merges list settings, so a directory the user or managed settings adds is still
+ * in bounds (see docs/reference/security.mdx). A stage keeps reading and writing its own play.
+ */
+export const STAGE_FILESYSTEM_SETTINGS = {
+  blockReadsOutsideWorkingDirectories: true,
+  blockWritesOutsideWorkingDirectories: true,
+  additionalDirectories: [] as string[],
+} as const;
+
+/** The `--settings` every stage loads: no user hooks, and the play folder as the only accessible folder. */
+export const STAGE_SETTINGS = { ...NO_USER_HOOKS, permissions: STAGE_FILESYSTEM_SETTINGS };
 
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
@@ -82,7 +168,7 @@ export function claudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     ...SETTING_SOURCES,
     "--settings",
-    JSON.stringify(NO_USER_HOOKS),
+    JSON.stringify(STAGE_SETTINGS),
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",
@@ -91,7 +177,6 @@ export function claudeArgs(ctx: StageContext): string[] {
     "--disallowedTools",
     rules.deny.join(","),
   ];
-  for (const d of ctx.readDirs) args.push("--add-dir", d);
   return args;
 }
 

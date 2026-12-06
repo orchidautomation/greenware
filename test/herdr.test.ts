@@ -107,7 +107,7 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     const other = createPlay(t.f, "acme", "route inbound demo requests");
     const never = fake({ inputFailedStarts: 99 });
     const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 3_000 })).runStage({
-      factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: 1, previousErrors: [], prompt: "x", model: "sonnet", env: {}, readDirs: [],
+      factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: 1, previousErrors: [], prompt: "x", model: "sonnet", env: {},
     });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("couldn't type the stage's launch command");

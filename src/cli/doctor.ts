@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
-import { clayConfigHome, clientDir, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
@@ -12,6 +12,7 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -59,6 +60,34 @@ export function toolCheckout(dir: string, live: boolean): Check {
     ok: live ? false : null,
     detail: `${where} · ${problem}`,
     fix: "run live plays from an installed release (curl -fsSL greenware.sh | sh), or a clean checkout of main separate from development (git worktree add --detach ~/.greenware/live origin/main)",
+  };
+}
+
+/** `claude --version` → a check that stage agents get the play-folder boundary; null when fine or unreadable. */
+export function claudeVersionCheck(versionLine: string | null): Check | null {
+  const found = claudeVersionBelowMinimum(versionLine);
+  if (!found) return null;
+  return {
+    name: "claude (Claude Code) version",
+    ok: false,
+    detail: `Claude Code ${found} is older than ${MIN_CLAUDE_CODE_VERSION}: older versions ignore the settings that keep a stage agent inside its play folder`,
+    fix: "update Claude Code (run `claude update`), then gw doctor again",
+  };
+}
+
+/**
+ * Claude Code merges `permissions.additionalDirectories` from the user's and managed settings, so a stage's own
+ * empty list cannot keep it inside its play folder. A failure: the stage runner refuses to run until it is fixed.
+ */
+export function claudeBoundaryCheck(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Check | null {
+  const widened = inheritedAdditionalDirectories(env, platform);
+  if (!widened.length) return null;
+  const where = widened.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+  return {
+    name: "claude settings boundary",
+    ok: false,
+    detail: `stage agents would get working directories outside their play folder from ${where}, and gw refuses to run a stage until they are gone`,
+    fix: "remove permissions.additionalDirectories from those Claude Code settings (or scope it to a project), then gw doctor again",
   };
 }
 
@@ -209,6 +238,18 @@ export function fixRetiredMcpStages(root: string): string | null {
   return backup;
 }
 
+/** A client folder whose client.yaml names another id: every command refuses it, so doctor reports the one-line fix. */
+export function clientIdentityCheck(f: Factory, id: string): Check | null {
+  const wrong = clientIdMismatch(f, id);
+  if (!wrong) return null;
+  return {
+    name: `client ${id} identity`,
+    ok: false,
+    detail: `clients/${id}/client.yaml says id: ${wrong}, but its folder is clients/${id}: its Clay workspace, login, standards, holdouts and ledger would all be ${wrong}'s`,
+    fix: `set id: ${id} in clients/${id}/client.yaml, or move the folder to clients/${wrong}`,
+  };
+}
+
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
 export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
@@ -240,6 +281,10 @@ export function runDoctor(): Check[] {
   checks.push({ name: "bun", ok: true, detail: Bun.version });
   const claude = version(process.env.GW_CLAUDE_BIN ?? "claude");
   checks.push({ name: "claude (Claude Code)", ok: Boolean(claude), detail: claude ?? "not found", fix: "Install Claude Code and sign in: https://code.claude.com" });
+  const oldClaude = claudeVersionCheck(claude);
+  if (oldClaude) checks.push(oldClaude);
+  const widenedClaude = claudeBoundaryCheck();
+  if (widenedClaude) checks.push(widenedClaude);
   const bin = clayBin();
   const clay = clayVersion(bin);
   const clayCheck: Check = {
@@ -306,6 +351,11 @@ export function runDoctor(): Check[] {
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
   for (const id of clients) {
+    const identity = clientIdentityCheck(f, id);
+    if (identity) {
+      checks.push(identity);
+      continue; // loadClient refuses it, so its login can't be checked either
+    }
     const c = loadClient(f, id);
     const home = clayConfigHome(f, c);
     const facts = workspaceFactsCheck(f, id);
