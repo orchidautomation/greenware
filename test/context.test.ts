@@ -115,6 +115,27 @@ test("research, plan, build and audit prompts resolve only non-executable offici
   expect(existsSync(snapshots)).toBe(false);
 });
 
+test("plan, build and verify prompts carry Research's requirements digest, blocked first", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({
+    decisions: [{ id: "D1", title: "Who counts" }],
+    requirements: [
+      { key: "crm.opp.type", decisions: ["D1"], need: "Which opportunity type", status: "verified", answer: "New Business", source: "workspace", evidence: "fields" },
+      { key: "consent.email", decisions: ["D1"], need: "Consent basis", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "Ask legal" },
+    ],
+  }));
+  const play = loadPlay(t.f, ref);
+  for (const stage of ["plan", "build", "verify"] as const) {
+    const prompt = renderStagePrompt(t.f, play, stage, []);
+    expect(prompt).toContain("consent.email · blocked · Ask legal");
+    expect(prompt).toContain("crm.opp.type · verified · New Business");
+    expect(prompt.indexOf("consent.email")).toBeLessThan(prompt.indexOf("crm.opp.type"));
+  }
+  expect(renderStagePrompt(t.f, play, "spec", [])).not.toContain("consent.email");
+});
+
 test("a stage prompt carries the person's rulings and gate feedback in force", () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "lookalikes");

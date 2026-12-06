@@ -216,7 +216,9 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
       if (ctx.stage === "build") buildRuns++;
       const r = await scripted.runStage(ctx);
       if (ctx.stage === "build" && flaky) {
-        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows snapshots") ${network};;`);
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+        "workflows graph") if [[ "$3" == get ]]; then echo '{"summary":{"triggers":[{"id":"trg","nodeId":"trg_node","triggerType":"audience_scheduled"}],"edges":[]},"nodes":[{"id":"n1","name":"Find similar companies","nodeType":"tool","incomingEdges":[{"sourceNode":"trg_node"}]},{"id":"n2","name":"Suppression check","nodeType":"tool","incomingEdges":[{"sourceNode":"n1"}]},{"id":"n3","name":"Hard ICP filters + fit >= 70","nodeType":"conditional"},{"id":"n4","name":"Find buyers by persona (max 3)","nodeType":"tool"},{"id":"n5","name":"Live ledger? skipped:below_fit","nodeType":"conditional"},{"id":"n6","name":"Write to Audiences: skipped:below_fit","nodeType":"tool"},{"id":"n7","name":"Run output: skipped:below_fit","nodeType":"code"},{"id":"n8","name":"Live ledger? held:pending_ae_review","nodeType":"conditional"},{"id":"n9","name":"Write to Audiences: held:pending_ae_review","nodeType":"tool"},{"id":"n10","name":"Run output: held:pending_ae_review","nodeType":"code"}]}'; else echo '{"valid":true}'; fi;;
+        "workflows snapshots") ${network};;`);
         t.f.config.clay = "live";
       }
       return r;

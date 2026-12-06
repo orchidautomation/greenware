@@ -7,6 +7,7 @@ import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
+import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
 import { currentRulings } from "../core/rulings.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
@@ -119,6 +120,7 @@ export function renderStagePrompt(
     maxNewFields: String(f.config.maxNewFieldsPerPlay),
     headings: headingsBlock(),
     clayClasses: def.clay.join(", ") || "none",
+    requirements: requirementsDigest(loadRequirements(playDir(f, play))),
   };
   let prompt = `${renderTemplate(common, vars)}\n\n${renderTemplate(body, vars)}`;
   if (stage === "clarify") {

@@ -179,23 +179,27 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Graph": {
       const built = read(dir, "workflow.built.mmd");
       const planned = read(dir, "workflow.mmd");
-      const src = built ?? planned;
-      if (!src) return [{ text: "No graph yet. Plan draws one; Build replaces it with the real draft.", tone: "dim" }];
-      const g = graphFit(src, width);
-      const title: DetailLine = { text: built ? "Built draft (from clay workflows diagram)" : "Planned graph", tone: "heading" };
-      if (g.mode === "drawn") return [title, ...g.lines.map((text) => ({ text, nowrap: true }))];
-      return [
-        title,
-        { text: "Shown as an outline: the drawing doesn't fit this pane. Each step, then where it goes.", tone: "dim" },
-        { text: "" },
-        ...g.lines.flatMap((l, i): DetailLine[] => {
-          const [mark, ...rest] = l.text.split(" ");
-          if (l.node) return [...(i > 0 ? [{ text: "" }] : []), { text: rest.join(" "), bullet: mark }];
-          if (l.text === "(end)") return [{ text: "(end)", tone: "dim", indent: 2 }];
-          const arrow = l.text.indexOf("→ ");
-          return [{ text: arrow > 0 ? `${l.text.slice(0, arrow)}→ ${l.text.slice(arrow + 2)}` : l.text.replace(/^→ /, ""), tone: "dim", indent: 2, bullet: arrow > 0 ? "↳" : "→" }];
-        }),
-      ];
+      if (!built && !planned) return [{ text: "No graph yet. Plan draws one; Build replaces it with the real draft.", tone: "dim" }];
+      const panel = (title: string, src: string): DetailLine[] => {
+        const g = graphFit(src, width);
+        const heading: DetailLine = { text: title, tone: "heading" };
+        if (g.mode === "drawn") return [heading, ...g.lines.map((text) => ({ text, nowrap: true }))];
+        return [
+          heading,
+          { text: "Shown as an outline: the drawing doesn't fit this pane. Each step, then where it goes.", tone: "dim" },
+          { text: "" },
+          ...g.lines.flatMap((l, i): DetailLine[] => {
+            const [mark, ...rest] = l.text.split(" ");
+            if (l.node) return [...(i > 0 ? [{ text: "" }] : []), { text: rest.join(" "), bullet: mark }];
+            if (l.text === "(end)") return [{ text: "(end)", tone: "dim", indent: 2 }];
+            const arrow = l.text.indexOf("→ ");
+            return [{ text: arrow > 0 ? `${l.text.slice(0, arrow)}→ ${l.text.slice(arrow + 2)}` : l.text.replace(/^→ /, ""), tone: "dim", indent: 2, bullet: arrow > 0 ? "↳" : "→" }];
+          }),
+        ];
+      };
+      // Both graphs stay visible: the one Gate A approved and what Build actually made (ORCHID-425).
+      if (built && planned) return [...panel("Built draft (from clay workflows diagram)", built), { text: "" }, ...panel("Planned graph (approved at Gate A)", planned)];
+      return panel(built ? "Built draft (from clay workflows diagram)" : "Planned graph", (built ?? planned)!);
     }
     case "Contract": {
       if (play.deliverable === "segment") {

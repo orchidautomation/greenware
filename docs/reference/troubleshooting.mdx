@@ -271,6 +271,16 @@ Only Greenware 0.14.2 and older print these, so the `gw` that ran the play is ol
 
 The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to production). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
 
+### Build fails: the draft differs from the plan's graph
+
+Build compares the real draft (read back with `gw clay workflows graph get`) with the node table under `## Graph` in `plan.md`. Each message names the difference and the exact `planDeltas` entry that records it:
+
+- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. Each kept difference is shown at Gate B.
+- `contract.json A2 names pathNode "…", but the built graph has no node by that name`: the contract is frozen at Gate A, so a delta cannot waive this. Name an existing node in the draft (it must be what the assertion's rows reach), or reject to Plan so the plan and contract agree.
+- `plan.md's ## Graph has no node table (| Node | Type | Goes to |)`: the plan predates the table, or the planner left it out, so the approved graph is only a picture. Reject to Plan (`gw reject <client>/<play> --gate A --to plan --comment "add the ## Graph node table"`) and approve it again; Build cannot compare a graph it cannot read.
+
+If the plan table is right and the draft is wrong, rebuild the draft; if the plan table itself is wrong, reject to Plan rather than recording a delta for a design you did not approve.
+
 ### Publish is `blocked` on a go-live edit
 
 Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
