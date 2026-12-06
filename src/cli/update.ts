@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { markUpdating } from "../core/engine-version.ts";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
 import { liveRuns } from "../core/lease.ts";
 import { dim, green, nextLine } from "./format.ts";
@@ -106,16 +107,23 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
     return 1;
   }
   console.log(`Updating Greenware: ${plan.how}`);
-  for (const s of plan.steps) {
-    const r = spawnSync(s.argv[0]!, s.argv.slice(1), { cwd: s.cwd, stdio: "inherit" });
-    if (r.status !== 0) {
-      console.error(`gw update: couldn't ${s.label} (exit ${r.status ?? r.signal ?? r.error?.message})`);
-      return 1;
+  // Herdr play drivers wait while this runs, so none reloads half-updated code (ORCHID-289).
+  const done = markUpdating();
+  try {
+    for (const s of plan.steps) {
+      const r = spawnSync(s.argv[0]!, s.argv.slice(1), { cwd: s.cwd, stdio: "inherit" });
+      if (r.status !== 0) {
+        console.error(`gw update: couldn't ${s.label} (exit ${r.status ?? r.signal ?? r.error?.message})`);
+        return 1;
+      }
     }
+  } finally {
+    done();
   }
   console.log(`${green("✓")} Updated Greenware (${plan.how})`);
   console.log(dim("  Stopped plays and plays at a gate use it from their next command;"));
-  console.log(dim("  the release notes say what changes for plays in flight."));
+  console.log(dim("  each play tab in Herdr reloads it on its own before its next stage."));
+  console.log(dim("  The release notes say what changes for plays in flight."));
   console.log(nextLine("gw version", "shows the new one"));
   return 0;
 }
