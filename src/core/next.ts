@@ -21,8 +21,9 @@ import { SIGNAL_STOP } from "./engine-signals.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
- * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>`, and
- * `--json` output carries it as is. `needsHuman: true` means only a person can take the step (answers, a
+ * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>` when that
+ * fits, and wraps a long reason with the command and each alternative on its own line; `--json` output carries
+ * it as is. `needsHuman: true` means only a person can take the step (answers, a
  * gate decision, a ruling): an agent asks the user and passes their words on, it never decides for them.
  * `review` lists play-relative files the person should read first. Read-only: nothing here writes.
  */
