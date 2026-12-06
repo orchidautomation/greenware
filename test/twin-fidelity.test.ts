@@ -192,9 +192,11 @@ test("nodes test needs --source-run or --inputs (16 #12)", () => {
 test("the twin names its workspace after the client, so the onboarding name check applies to it (12 #3)", async () => {
   const client = loadClient(t.f, "acme");
   const whoami = clayx(["whoami"], { factory: t.f, client, stage: "human", mode: "twin" });
-  const name = (whoami.json as { workspace: { name: string } }).workspace.name;
-  expect(name).toBe("Acme (twin)");
-  expect(workspaceMismatch(client, name)).toBeNull();
+  const workspace = (whoami.json as { workspace: { id: string; name: string } }).workspace;
+  // The workspace field is the login's, not a constant only the name changes (ORCHID-443).
+  expect(workspace.id).toBe("ws_demo");
+  expect(workspace.name).toBe("Acme (twin)");
+  expect(workspaceMismatch(client, workspace.name)).toBeNull();
 
   process.env.GW_TWIN_WORKSPACE_NAME = "Orchid Automation";
   const other = (clayx(["whoami"], { factory: t.f, client, stage: "human", mode: "twin" }).json as { workspace: { name: string } }).workspace.name;
