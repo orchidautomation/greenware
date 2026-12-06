@@ -448,6 +448,9 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
     nd_msg: { name: "Tell the AE", hash: "h5", nodeType: "tool", tools: ["message"] },
     nd_fn: { name: "Call function", hash: "h6", nodeType: "tool", tools: ["clay_function:t_123/"] },
     nd_ai: { name: "Classify", hash: "h7", nodeType: "tool", tools: ["clay_action:pkg_clay/use-ai"] },
+    nd_agent: { name: "Research agent", hash: "h8", nodeType: "agent", tools: [] },
+    nd_add: { name: "Add contact", hash: "h9", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/add-contact"] },
+    nd_hs: { name: "HubSpot lookup", hash: "h10", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/hubspot-company"] },
   };
   test.each([
     ["a trigger edit", 'trigger audience_scheduled scheduleConfig: null → {"a":1}', "one-way", "changes when the workflow runs"],
@@ -459,6 +462,9 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
     ["a message node", 'node "Tell the AE" message: "a" → "b"', "one-way", "calls message, which can reach outside Clay"],
     ["a table function call", 'node "Call function" x: 1 → 2', "one-way", "calls clay_function:t_123/, which can reach outside Clay"],
     ["a Use AI node", 'node "Classify" x: 1 → 2', "two-way", "calls use-ai, inside Clay"],
+    ["an agent with no recorded tools", 'node "Research agent" x: 1 → 2', "one-way", "an agent with no recorded tool: Greenware can't tell what it reaches"],
+    ["a write whose verb is add", 'node "Add contact" x: 1 → 2', "one-way", "calls add-contact, which can reach outside Clay"],
+    ["an action naming a CRM", 'node "HubSpot lookup" x: 1 → 2', "one-way", "calls hubspot-company, which can reach outside Clay"],
   ])("%s", (_name, line, door, why) => {
     expect(editDoor(edit(line), nodes)).toEqual({ door: door as "one-way" | "two-way", why });
   });

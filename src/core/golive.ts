@@ -196,7 +196,8 @@ export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Arra
  * The rule, in full (the only place it lives):
  *   - trigger edit → one-way
  *   - node edit → two-way only when the node is one of INSIDE_CLAY_NODE_TYPES, or a tool or agent node whose every
- *     tool is a Clay action that INSIDE_CLAY_ACTION says stays inside Clay (or an agent with no tools)
+ *     tool is a Clay action that INSIDE_CLAY_ACTION says stays inside Clay (a tool or agent node with no recorded
+ *     tool is one-way: its tools may live outside the node body)
  *   - anything else → one-way: a message or rep task, a Clay action that writes, sends, posts or syncs, a table
  *     function or workflow function (Greenware can't see what they reach), a node type it doesn't know, a node
  *     the snapshot has no record of, and every node of a snapshot recorded before node types were (older plays)
@@ -209,8 +210,8 @@ const INSIDE_CLAY_NODE_TYPES = new Set(["code", "conditional", "merge", "delay",
 /** Clay actions that stay inside Clay: Audiences reads and writes are Clay's own records. */
 const INSIDE_CLAY_ACTIONS = new Set(["lookup-audiences-record", "upsert-audiences-record", "use-ai"]);
 
-/** An action key that names a write, send or sync reaches outside Clay unless INSIDE_CLAY_ACTIONS lists it. */
-const OUTSIDE_VERBS = /(?:^|-)(?:send|email|message|slack|post|webhook|http|request|enroll|sequence|campaign|create|update|upsert|delete|write|push|sync|task|notify|tag|assign|log)(?:-|$)/;
+/** An action key that names a write, send or sync, or a CRM or outreach tool, reaches outside Clay unless INSIDE_CLAY_ACTIONS lists it. */
+const OUTSIDE_VERBS = /(?:^|-)(?:send|email|message|slack|post|webhook|http|request|enroll|sequence|campaign|create|update|upsert|delete|write|push|sync|task|notify|tag|assign|log|add|insert|remove|convert|subscribe|unsubscribe|import|export|upload|salesforce|hubspot|outreach|salesloft|pipedrive|attio|zoho|dynamics|marketo|pardot|intercom|zendesk|gmail|outlook|smartlead|instantly|lemlist|heyreach)(?:-|$)/;
 
 /** A Clay action stays inside Clay: listed as such, or an enrichment or search whose key names no write. */
 function insideClayAction(actionKey: string): boolean {
@@ -250,8 +251,9 @@ export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] |
     const list = tools ?? [];
     const outside = list.filter((x) => !insideClayTool(x));
     if (outside.length) return { door: "one-way", why: `calls ${outside.map((x) => x.replace(/^clay_action:[^/]*\//, "")).join(", ")}, which can reach outside Clay` };
-    if (nodeType === "tool" && !list.length) return { door: "one-way", why: "a tool node with no recorded tool" };
-    return { door: "two-way", why: list.length ? `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` : "an agent with no tools" };
+    // No recorded tool is absence of evidence, not evidence of none: a Claygent's tools may live outside its node body.
+    if (!list.length) return { door: "one-way", why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
+    return { door: "two-way", why: `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` };
   }
   return { door: "one-way", why: `a ${nodeType} node: Greenware can't tell what it reaches` };
 }
