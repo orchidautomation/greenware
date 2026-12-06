@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
+import { functionsProposalBase } from "../core/functions.ts";
+import { sha256 } from "../core/fsutil.ts";
 import { ProposedStandards } from "../core/standards.ts";
-import { loginWorkspaces, onboardClient, pinWorkspace, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
+import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayBin, clayVersion } from "./claycli.ts";
-import { fields, green, yellow } from "./format.ts";
+import { dim, fields, green, yellow } from "./format.ts";
 
 /** A path relative to where the person is, when it's under there; else the full path. */
 const shown = (path: string) => (relative(process.cwd(), path).startsWith("..") ? path : relative(process.cwd(), path));
@@ -156,7 +158,12 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
     ["  evidence", shown(r.workDir)],
   ]);
   for (const l of files.split("\n")) log(l);
-  if (r.installed !== "CLAUDE.md") log(`  ${yellow("!")} CLAUDE.md was edited by hand and kept; merge CLAUDE.proposed.md into it.`);
+  if (r.installed !== "CLAUDE.md") {
+    const why = r.contextReason === "edited" ? "CLAUDE.md was edited by hand and kept" : "a newer research proposal is waiting";
+    log(`  ${yellow("!")} ${why}: ${shown(join(dir, "CLAUDE.proposed.md"))}`);
+    log(dim(`    accept it: gw client research ${id} --accept-proposal`));
+    log(dim(`    discard it: gw client research ${id} --discard-proposal`));
+  }
   if (note) log(`  ${yellow("!")} ${note}`);
   const { holdoutsOffer } = await import("../core/readiness.ts");
   for (const l of holdoutsOffer(f, id)) log(`  ${l}`);
@@ -181,9 +188,38 @@ export async function runShortlist(f: Factory, clientId: string, model?: string,
   });
   log(`Function shortlist${r.costUsd ? ` ($${r.costUsd.toFixed(2)})` : ""}: ${shown(r.path)}`);
   if (r.installed === "functions.proposed.md") {
-    log(`  ${yellow("!")} functions.md was edited by hand and kept; merge functions.proposed.md into it.`);
+    log(`  ${yellow("!")} a newer function shortlist proposal is waiting: ${shown(join(clientDir(f, clientId), "functions.proposed.md"))}`);
+    log(dim(`    accept it: gw client functions ${clientId} --accept-proposal`));
+    log(dim(`    discard it: gw client functions ${clientId} --discard-proposal`));
   }
   log(`  ${r.functions} functions placed. Plans read it and must say which they reuse.`);
+}
+
+/**
+ * Accept a newer onboarding proposal as the client's file, or discard it. Accepting replaces the current file
+ * with the proposal (which the agent wrote from it as context), so the person never has to merge by hand.
+ */
+export function resolveProposal(f: Factory, id: string, kind: "context" | "functions", action: "accept" | "discard"): string {
+  const dir = clientDir(f, id);
+  const [target, proposed, command] = kind === "context"
+    ? ["CLAUDE.md", "CLAUDE.proposed.md", `gw client research ${id}`]
+    : ["functions.md", "functions.proposed.md", `gw client functions ${id}`];
+  const path = join(dir, proposed);
+  if (!existsSync(path)) throw new FactoryError(`No ${proposed} to ${action}: run \`${command}\` first.`);
+  if (action === "accept") {
+    // A proposal was written from the current file as it was then. Refuse if it changed since, so an
+    // explicit accept never silently drops a later hand edit.
+    const base = kind === "context" ? contextProposalBase(f, id) : functionsProposalBase(f, id);
+    if (base && sha256([readFileSync(join(dir, target), "utf8")]) !== base) {
+      throw new FactoryError(`${target} changed since this proposal was written (edited by hand?). Rerun \`${command}\` to propose from the current file, or \`${command} --discard-proposal\` to keep it.`);
+    }
+    cpSync(path, join(dir, target));
+    rmSync(path);
+    if (kind === "context") recordContextBaseline(f, id);
+    return `accepted ${proposed} as ${target}`;
+  }
+  rmSync(path);
+  return `discarded ${proposed}; ${target} is unchanged`;
 }
 
 /** The standards onboarding proposed and a person hasn't accepted yet, as "key: rule" lines. */

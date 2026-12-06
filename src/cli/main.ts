@@ -27,9 +27,10 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
+import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
-import { clientLogin, researchClient, runShortlist } from "./client-setup.ts";
+import { clientLogin, researchClient, resolveProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
@@ -195,10 +196,13 @@ Clients
         [--workspace-id <id>] [--clay-config-home <path>]
       add a client to the factory
   gw client research <id> [--domain <company.com>] [--model <m>]
-        [--skip-functions] [--branch]
+        [--skip-functions] [--accept-proposal | --discard-proposal]
+        [--branch]
       onboard: research the company and its workspace
-      (read-only), then write CLAUDE.md (or CLAUDE.proposed.md) and
-      research/brief.md
+      (read-only), then write CLAUDE.md (or CLAUDE.proposed.md when
+      CLAUDE.md is already written); research/brief.md too.
+      --accept-proposal replaces CLAUDE.md with the waiting proposal,
+      --discard-proposal drops it without rerunning research
   gw client login <id> [--workspace <id>] [--yes]
       sign the client in to Clay and pin its workspace
       (--workspace picks one of several signed in; at a terminal, --yes pins one
@@ -206,9 +210,12 @@ Clients
       without a terminal)
   gw client pin <id>
       pin the workspace the client's Clay login uses
-  gw client functions <id> [--model <m>] [--force] [--branch]
+  gw client functions <id> [--model <m>] [--force]
+        [--accept-proposal | --discard-proposal] [--branch]
       shortlist the workspace's Clay functions
-      which to reuse for which job, which to avoid (clients/<id>/functions.md)
+      which to reuse for which job, which to avoid (clients/<id>/functions.md);
+      --accept-proposal replaces functions.md with the waiting proposal,
+      --discard-proposal drops it
   gw client callers <id> <function-id> [--json]
       the published plays that call a function
       (what re-publishing it would change; no Clay call)
@@ -337,11 +344,12 @@ Maintenance
       (or a clean checkout to origin/main; alias: gw upgrade)
   gw update --check [--json]
       is a newer release out? (installs nothing; same as gw version --check)
-  gw upgrade [vX.Y.Z]
+  gw upgrade [vX.Y.Z] [--check] [--json]
       same as gw update
-  gw version [--check] [--json]
+  gw version [--check] [--json] [--hook]
       this gw's version and which copy it is
-      --check also asks GitHub for the newest release
+      --check also asks GitHub for the newest release;
+      --hook is the Claude Code status line's quiet check
   gw --version|-V
       just the version number
   gw help [<command>|all]
@@ -872,6 +880,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           const c = classify(e);
           console.error(`gw: ${refString(x)}: ${c.message}`);
+          if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
           results.push({ command: "run", ref: refString(x), ok: false, error: { code: c.code, message: c.message, ...c.details } });
           code = worse(code, c.exit);
         }
@@ -1076,9 +1085,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const { plays, problems, unverified } = listPlaysWithProblems(f, client);
       // An unreadable play folder is named, not hidden; the rest of the board still prints.
-      for (const x of problems) console.error(`gw: warning: skipped ${refString(x.ref)}: ${x.message}`);
+      for (const x of problems) {
+        console.error(`gw: warning: skipped ${refString(x.ref)}: ${x.message}`);
+        if (!io.json) console.error(`docs: ${docsFor(x.message)}`);
+      }
       // A play the engine would refuse to run is not healthy, even though its state file reads fine.
-      for (const x of unverified) console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
+      for (const x of unverified) {
+        console.error(`gw: warning: ${refString(x.ref)} can't be run here: ${x.message}`);
+        if (!io.json) console.error(`docs: ${docsFor(x.message)}`);
+      }
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
       else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
       else if (plays.length) console.log(renderStatus(f, plays));
@@ -1517,11 +1532,25 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       f.root,
       { client: cid, ...change, command: `gw client ${sub} ${cid}` },
       () => clientCommand(f, p, need, io, true),
-      (message) => console.error(`gw: ${message}`),
+      (message) => {
+        console.error(`gw: ${message}`);
+        if (!io.json) console.error(`docs: ${docsFor(message)}`);
+      },
     );
     console.log("");
     for (const line of branchOutcomeLines(outcome)) console.log(line);
     return result;
+  }
+  if (sub === "research" || sub === "functions") {
+    const accept = p.bool("accept-proposal");
+    const discard = p.bool("discard-proposal");
+    if (accept && discard) throw new UsageError(`pass --accept-proposal or --discard-proposal, not both (gw client ${sub} ${cid})`);
+    if (accept || discard) {
+      const line = resolveProposal(f, cid, sub === "research" ? "context" : "functions", accept ? "accept" : "discard");
+      console.log(`${green("✓")} ${line}.`);
+      console.log(nextCommand(`gw client status ${cid}`));
+      return 0;
+    }
   }
   if (sub === "pin") {
     const { client, workspace } = pinWorkspace(f, cid);
@@ -1563,6 +1592,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
           state: i.state,
           detail: i.detail,
           next: i.next ? { command: i.next, needsHuman: i.needsHuman ?? true, reason: i.detail } : null,
+          alternatives: i.alternatives ?? [],
         })),
         next,
         workspaceRules: workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid),
@@ -1583,6 +1613,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
         // The command under each unfinished step, once: several steps often share one (gw client research).
         if (i.next && i.state !== "done" && !shown.has(i.next)) for (const [k, l] of wrapCommand(forPerson(i.next), termWidth() - 5, "  ").entries()) console.log(dim(`${k ? "     " : "   → "}${l}`));
         if (i.next) shown.add(i.next);
+        for (const alt of i.alternatives ?? []) {
+          if (shown.has(alt)) continue;
+          for (const [k, l] of wrapCommand(forPerson(alt), termWidth() - 5, "  ").entries()) console.log(dim(`${k ? "     " : "   or "}${l}`));
+          shown.add(alt);
+        }
       });
     }
     console.log("");
@@ -1786,7 +1821,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       }
     }
     if (!ok) {
-      console.error(process.stdin.isTTY ? "Not saved." : `gw: Not saved: a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression ${cid} ${p.positional[1]} --csv ${p.str("csv")}`);
+      const why = `a person confirms each suppression list. Ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client suppression ${cid} ${p.positional[1]} --csv ${p.str("csv")}`;
+      console.error(process.stdin.isTTY ? "Not saved." : `gw: Not saved: ${why}`);
+      console.error(`docs: ${docsFor(`Not saved: ${why}`)}`);
       return 1;
     }
     const saved = saveSuppressionList(f, cid, list);
@@ -1860,12 +1897,17 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
 /** One line on stderr (and with --json the same error as JSON on stdout); returns the exit code. */
 function reportError(e: unknown, io: Io): number {
   const c = classify(e);
+  const docs = docsFor(c.message, c.code);
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
-    console.error([`gw: ${line}`, ...rest].join("\n"));
-  } else console.error(`gw: ${c.message}`);
+    console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));
+  } else {
+    console.error(`gw: ${c.message}`);
+    // --json keeps stderr's one `gw:` line and carries the same URL in the object instead.
+    if (!io.json) console.error(`docs: ${docs}`);
+  }
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
-  if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details } });
+  if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details, docs } });
   return c.exit;
 }
 
