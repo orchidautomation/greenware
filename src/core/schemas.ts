@@ -269,6 +269,19 @@ export const Contract = z.object({
 });
 export type Contract = z.infer<typeof Contract>;
 
+/**
+ * A structural difference between the graph Gate A approved and the draft Build made, with why it is there.
+ * Build writes one for each difference it means to keep; `postBuildChecks` fails the stage on an unrecorded one.
+ */
+export const PlanDelta = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("node-added"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("node-dropped"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("node-retyped"), node: z.string().trim().min(1), type: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("edge-added"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("edge-removed"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+]);
+export type PlanDelta = z.infer<typeof PlanDelta>;
+
 /** Build stage output (build.json): what was built, so later stages and humans can find it. */
 export const BuildRecord = z.object({
   workflowId: z.string().min(1),
@@ -278,6 +291,8 @@ export const BuildRecord = z.object({
   nodes: z.array(z.object({ id: z.string(), name: z.string(), nodeType: z.string() })).min(1),
   /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
   claims: z.array(z.string()).default([]),
+  /** Structural changes from the graph Gate A approved, each with why. An unrecorded difference fails Build. */
+  planDeltas: z.array(PlanDelta).default([]),
   notes: z.string().optional(),
   /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
@@ -324,6 +339,14 @@ export const SnapshotRecord = z.object({
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */
   draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+  /**
+   * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
+   * differences mean the draft is the approved graph. Gate B shows these beside the graph.
+   */
+  planGraph: z.object({
+    source: z.enum(["table", "workflow.mmd"]),
+    differences: z.array(z.string()).default([]),
+  }).optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
   mac: z.string().optional(),

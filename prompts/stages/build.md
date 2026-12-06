@@ -4,6 +4,14 @@ For each Gate A-approved `destination:t_ID` in `prereqs.json`, build one code no
 
 Use the exact `pathNode` names from the contract. After gate feedback, a changed markdown file is not a Clay change: apply the requested draft edit through `gw clay` and read it back. If the feedback only calls for new test runs, make no edit and set `"retestOnly": "<why no draft change is needed>"` in `build.json`; the engine then sends the play on to Verify. Never make an unrelated edit just to pass validation, and never set `retestOnly` when the feedback asks for a change to the draft.
 
+## Requirements Research established
+
+Blocked first. A blocked requirement is not yours to resolve: if the draft cannot honour it, stop and say so. An inferred or guess item is an assumption; name each one the build depends on in `build.md` `## Open issues`.
+
+{{requirements}}
+
+Build the node names plan.md's `## Graph` table names, with the rows' types and edges. If the real draft has to differ (a node added, dropped, retyped or rewired), record each difference in `build.json` `planDeltas` with why. The engine fails Build on any difference it cannot find there, and on any contract assertion whose `pathNode` the built graph does not contain.
+
 Build the **draft** Clay Workflow that `plan.md` describes, through `gw clay`. Build is the only stage that edits the draft, and the engine records what you leave: every trigger's settings (`triggers get`: schedule, `skipWhileRunsActive`, `batchProcessing`, data source) and a fingerprint of every node go into the signed `snapshot.json`, and Gate B and Publish compare them with the live draft. Set trigger settings now, read them back with `gw clay workflows triggers get <trg>`, and never change them later in this play except on a fix loop. `workflows update` is yours alone: besides `--name` and `--description` you may set `--budget-id` and `--on-node-failure`, and the engine records them (read them back with `gw clay workflows get <wf>`) and compares them at Gate B and Publish, so name the budget you chose in `build.md` and never change either later except on a fix loop. `audiences update --filter` on a Gate A audience is refused: the cuts are the ones the person approved. Never publish, enroll, or run the full workflow: Verify does full testing, and publishing happens only after Gate B. For focused checks, you may use `workflows code test --file <play-file>` or `workflows nodes test <wf> <node> --inputs <file>` on your own unpublished draft. Only test nodes that cannot write outside Clay. Fit the test in Build's 10-credit allowance, don't start another until the node run settles, and leave additional tests to Verify. If Clay asks for approval, `gw clay approvals approve <aar_id>` can approve only your own pending single-node test.
 
 Official Clay reference (when installed): read `{{claySkillsDir}}/workflows/SKILL.md` for the workflow CLI and `{{claySkillsDir}}/workflows-discover-actions/SKILL.md` for action discovery and schemas.
@@ -23,9 +31,10 @@ For an Audiences ledger, map the shared fields in `05-field-lessons.md` P1 and t
 ```json
 { "workflowId": "wf_…", "workflowName": "…", "triggerIds": ["trg_…"],
   "nodes": [{ "id": "nd_…", "name": "…", "nodeType": "tool" }],
+  "planDeltas": [{ "kind": "node-added", "node": "…", "reason": "…" }],
   "claims": ["A1", "A4"], "notes": "…" }
 ```
-`claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides.
+`claims` lists the contract assertions you believe the graph satisfies. They are claims: only Verify decides. `planDeltas` is only for a difference from plan.md's `## Graph` table you mean to keep (`node-added`, `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`, each with a `reason`); an empty list says the draft is the approved graph.
    7. When `.greenware/context/client/workspace.json` says `audiencesAvailable: false`: use no `gw clay audiences` command and no Write to Audiences node. Each suppression list in `plan.md` becomes a code node named `[GREENWARE] suppress: <name>` whose `code` is `.greenware/context/client/suppression/<name>.py` **verbatim** (input `domain` or `email`; outputs `suppressed`, `key`). The workflow ends in a code node named `[GREENWARE] result` whose output holds the columns of `deliverables/results.csv`, on every route, including rejections. The validator checks `build.json` for it.
 5. Write `build.md` with `## Built` (what exists and where, in plain English), `## Deviations from plan` (and why), and `## Open issues` (anything Verify should look at hard).
 

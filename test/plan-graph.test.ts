@@ -1,0 +1,120 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { builtGraph, describeDifference, graphDifferences, parsePlanNodeTable, planGraph, uncoveredDifferences } from "../src/core/plan-graph.ts";
+import { PlanDelta } from "../src/core/schemas.ts";
+
+const delta = (d: unknown) => PlanDelta.parse(d);
+
+test("the plan's ## Graph table becomes nodes with types and edges", () => {
+  const plan = `# Plan
+
+## Graph
+
+| Node | Type | Goes to |
+|---|---|---|
+| audience_scheduled | trigger | Find companies |
+| Find companies | tool | Check suppression |
+| Check suppression | tool | Reject |
+| Reject | code | — |
+
+Linear with a rejection branch; see workflow.mmd.
+
+## Gates
+`;
+  const graph = parsePlanNodeTable(plan)!;
+  expect(graph.nodes).toEqual([
+    { name: "audience_scheduled", type: "trigger" },
+    { name: "Find companies", type: "tool" },
+    { name: "Check suppression", type: "tool" },
+    { name: "Reject", type: "code" },
+  ]);
+  expect(graph.edges).toEqual([
+    { from: "audience_scheduled", to: "Find companies" },
+    { from: "Find companies", to: "Check suppression" },
+    { from: "Check suppression", to: "Reject" },
+  ]);
+});
+
+test("a plan without the table falls back to the Gate A-approved workflow.mmd", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gw-plan-graph-"));
+  try {
+    writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Graph\n\nSee workflow.mmd.\n");
+    writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n  A[Find companies] --> B[Check suppression]\n");
+    const g = planGraph(dir)!;
+    expect(g.source).toBe("workflow.mmd");
+    expect(g.graph.nodes.map((n) => n.name).sort()).toEqual(["Check suppression", "Find companies"]);
+    expect(g.graph.edges).toEqual([{ from: "Find companies", to: "Check suppression" }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the built graph is read from graph get with triggers and both edge views", () => {
+  const graph = builtGraph({
+    summary: {
+      triggers: [{ id: "trg_1", nodeId: "trg_node", triggerType: "audience_scheduled" }],
+      edges: [{ sourceNodeId: "nd_a", targetNodeId: "nd_b" }],
+    },
+    nodes: [
+      { id: "nd_a", name: "Find companies", nodeType: "tool", incomingEdges: [{ sourceNode: "trg_node" }] },
+      { id: "nd_b", name: "Check suppression", nodeType: "code", incomingEdges: [{ sourceNode: "nd_a" }] },
+    ],
+  })!;
+  expect(graph.nodes).toContainEqual({ name: "audience_scheduled", type: "trigger" });
+  expect(graph.nodes).toContainEqual({ name: "Find companies", type: "tool" });
+  expect(graph.edges).toContainEqual({ from: "Find companies", to: "Check suppression" });
+});
+
+test("an added node, a dropped node and a rewired edge are each a difference a planDelta can record", () => {
+  const planned = {
+    nodes: [
+      { name: "A", type: "tool" },
+      { name: "B", type: "code" },
+      { name: "C", type: "code" },
+    ],
+    edges: [
+      { from: "A", to: "B" },
+      { from: "B", to: "C" },
+    ],
+  };
+  const built = {
+    nodes: [
+      { name: "A", type: "tool" },
+      { name: "B", type: "code" },
+      { name: "C", type: "code" },
+      { name: "D", type: "tool" },
+    ],
+    edges: [
+      { from: "A", to: "B" },
+      { from: "A", to: "C" },
+    ],
+  };
+  const differences = graphDifferences(planned, built);
+  expect(differences.map(describeDifference).sort()).toEqual([
+    'the built graph has node "D", which the plan\'s graph does not plan',
+    'the draft wires "A" → "C", which the plan\'s graph does not',
+    'the plan\'s graph wires "B" → "C", which the draft does not',
+  ]);
+  // Nothing recorded: every difference fails.
+  expect(uncoveredDifferences(differences, []).length).toBe(3);
+  // A recorded delta with a reason clears exactly its difference.
+  const deltas = [
+    delta({ kind: "node-added", node: "D", reason: "run output every route needs" }),
+    delta({ kind: "edge-added", from: "A", to: "C", reason: "C is the rejection target" }),
+    delta({ kind: "edge-removed", from: "B", to: "C", reason: "B no longer routes to C" }),
+  ];
+  expect(uncoveredDifferences(differences, deltas)).toEqual([]);
+  expect(uncoveredDifferences(differences, deltas.slice(0, 2)).map(describeDifference)).toEqual([
+    'the plan\'s graph wires "B" → "C", which the draft does not',
+  ]);
+});
+
+test("a node whose type changed is a difference", () => {
+  const planned = { nodes: [{ name: "Check", type: "tool" }], edges: [] };
+  const built = { nodes: [{ name: "Check", type: "code" }], edges: [] };
+  expect(graphDifferences(planned, built)).toEqual([
+    { kind: "node-retyped", node: "Check", plannedType: "tool", builtType: "code", key: "check" },
+  ]);
+});

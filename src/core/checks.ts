@@ -13,6 +13,7 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
+import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, graphDifferences, planGraph, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
@@ -136,6 +137,36 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   });
   if (errors.length) return errors;
 
+  // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
+  // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
+  let planDiff: { source: "table" | "workflow.mmd"; differences: string[] } | undefined;
+  if (play.deliverable === "workflow") {
+    const plan = planGraph(dir);
+    if (!plan) return ["plan.md has no ## Graph node table and workflow.mmd is missing: Build cannot show that the draft is the graph Gate A approved"];
+    const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
+    if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
+    const differences = graphDifferences(plan.graph, built);
+    const unrecordedGraph = uncoveredDifferences(differences, build.planDeltas);
+    if (unrecordedGraph.length) return unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`);
+    const contractFile = join(dir, "contract.json");
+    if (existsSync(contractFile)) {
+      let contract: Contract | null = null;
+      try {
+        contract = Contract.parse(JSON.parse(readFileSync(contractFile, "utf8")));
+      } catch {
+        contract = null;
+      }
+      if (!contract) return ["contract.json is unreadable, so Build cannot check that each assertion's pathNode exists in the built graph"];
+      const normName = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+      const nodeNames = new Set(built.nodes.map((n) => normName(n.name)));
+      const missing = contract.assertions.filter((a) => a.pathNode && !nodeNames.has(normName(a.pathNode)));
+      if (missing.length) return missing.map((a) => `contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name; build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
+    }
+    const reasons = deltaReasons(differences, build.planDeltas);
+    planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
+  }
+
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
   if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
@@ -179,6 +210,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerSettings: freeze.triggerSettings,
       workflowSettings: freeze.workflowSettings,
       draftNodes: freeze.draftNodes,
+      ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),

@@ -232,6 +232,8 @@ export interface GateBReport {
   problems: string[];
   /** Workflows: what goes live, from golive.md and the signed snapshot (Publish applies the edits after approval). */
   goLive?: GoLiveView;
+  /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
+  planGraph?: { source: "table" | "workflow.mmd"; differences: string[] };
 }
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
@@ -268,7 +270,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   if (verification.problem) problems.push(verification.problem);
   if (contract.problem) problems.push(contract.problem);
   if (audit.problem && "deliverable" in ref && ref.deliverable === "workflow") problems.push(audit.problem);
-  const publishes = snapshotOf(f, ref)?.snapshotId ?? null;
+  const snap = snapshotOf(f, ref);
+  const publishes = snap?.snapshotId ?? null;
   const play = "deliverable" in ref ? ref : null;
   const assertions: GateBAssertion[] = (verification.value?.verdicts ?? []).map((v) => {
     const a = contract.value?.assertions.find((x) => x.id === v.id);
@@ -284,7 +287,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     }
   }
   const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
-  const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snapshotOf(f, play)) : undefined;
+  const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snap) : undefined;
   // The audience each trigger will run on, as the engine read it from Clay when the play reached Gate B (live-audience.ts).
   const recorded = goLive ? recordedAudiences(dir) : null;
   const audiences = recorded?.at === "gate_b" ? recorded : null;
@@ -316,6 +319,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
+    ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
   };
 }
 
@@ -355,5 +359,15 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
   for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
   if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });
+  if (r.planGraph) {
+    const from = r.planGraph.source === "table" ? "plan.md's node table" : "workflow.mmd";
+    const n = r.planGraph.differences.length;
+    lines.push({
+      text: n ? `Plan vs built graph (${from}): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : `Plan vs built graph (${from}): the draft builds the approved graph`,
+      tone: "heading",
+    });
+    for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
+    if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
+  }
   return lines;
 }

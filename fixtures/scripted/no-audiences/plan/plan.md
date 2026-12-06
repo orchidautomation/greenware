@@ -28,6 +28,19 @@
 10. Code: [GREENWARE] result: domain, status, fit, buyers, reviewing AE (the run export's columns).
 
 ## Graph
+
+| Node | Type | Goes to |
+|---|---|---|
+| csv_upload | trigger | Find similar companies |
+| Find similar companies | tool | [GREENWARE] suppress: customers |
+| [GREENWARE] suppress: customers | code | Hard ICP filters |
+| Hard ICP filters | conditional | Code: fit score, [GREENWARE] result |
+| Code: fit score | code | Fit >= 70 |
+| Fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] result |
+| Find buyers by persona (max 3) | tool | Code: review card |
+| Code: review card | code | [GREENWARE] result |
+| [GREENWARE] result | code | — |
+
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 
 ## Gates

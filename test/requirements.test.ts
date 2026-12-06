@@ -6,7 +6,7 @@ import { clientDir } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { currentAnswers, renderRequirementsMermaid, validateRequirements } from "../src/core/requirements.ts";
+import { currentAnswers, renderRequirementsMermaid, requirementsDigest, validateRequirements } from "../src/core/requirements.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -35,6 +35,25 @@ test("requirements.json: every decision covered, verified cites evidence, guesse
   expect(errs).toContain("requirements.json: persona.default is guess without a recommendation");
   expect(errs).toContain("requirements.json: key crm.customer.flag appears twice; merge the decisions it serves");
   expect(renderRequirementsMermaid(base())).toContain("flowchart LR");
+});
+
+test("the stage digest lists blocked requirements first and caps its size with a count", () => {
+  const file = {
+    decisions: [{ id: "D1", title: "Who counts" }],
+    requirements: [
+      { key: "crm.opp.type", decisions: ["D1"], need: "Which opportunity type", status: "verified" as const, answer: "New Business", source: "workspace" as const, evidence: "fields", recommendation: "", questions: [], conflict: "" },
+      { key: "consent.email", decisions: ["D1"], need: "Consent basis", status: "blocked" as const, answer: "", source: "none" as const, evidence: "", recommendation: "Ask legal for the lawful basis", questions: [], conflict: "" },
+      { key: "audience.source.play", decisions: ["D1"], need: "Seed audience", status: "inferred" as const, answer: "The closed-won 45d cut", source: "research" as const, evidence: "audiences list", recommendation: "", questions: [], conflict: "" },
+    ],
+  };
+  const digest = requirementsDigest(file);
+  expect(digest).toContain("consent.email · blocked · Ask legal for the lawful basis");
+  expect(digest.indexOf("consent.email")).toBeLessThan(digest.indexOf("crm.opp.type"));
+  expect(digest.indexOf("audience.source.play")).toBeLessThan(digest.indexOf("crm.opp.type"));
+  const capped = requirementsDigest(file, 60);
+  expect(capped).toContain("more in requirements.json");
+  expect(capped.split("\n").length).toBeLessThan(digest.split("\n").length + 1);
+  expect(requirementsDigest(null)).toContain("requirements.json is missing");
 });
 
 const withBlocked: Runner = {
