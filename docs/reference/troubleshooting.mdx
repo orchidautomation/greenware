@@ -94,6 +94,10 @@ After an agent finishes, the engine reads Clay itself to check the output: the s
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.
 
+### `workflow_scope_denied` on a trigger command
+
+Clay returns trigger ids as UUIDs (for example `79ed23f4-2816-4452-99f1-833d58bf609c`), not `trg_…` ids. Greenware does not check the shape of a trigger id: it lists the triggers of the workflows this play owns (`clay workflows triggers list --workflow-id <id>`) and accepts the id only when one of those rows returns it. The refusal means no workflow this play owns lists that trigger: use the `id` from `triggers list` for the play's `build.json` or `snapshot.json` workflow (not a `triggerType`, a node id, or another play's trigger), and read it after the trigger was created. A trigger from another play or client is always refused.
+
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
 The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw client refresh` and `gw client research` record `audiencesAvailable: false` and exit 0, and plays use a run export, factory suppression lists and CSV holdouts instead. See [Workspaces without Audiences](/guides/no-audiences). If the error persists, the failure isn't `plan_upgrade_required` (an auth or network error, or a mix): sign in again and retry.

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
@@ -59,6 +60,34 @@ test("trigger-only commands resolve the actual Clay trigger and cannot touch ano
   expect(clayx(["workflows", "triggers", "delete", trg], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "nodes", "delete", wf, "nd_1"], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "snapshots", "restore", wf, "wfs_1"], o).stderr).toContain("person_confirmation_required");
+});
+
+/** Replace a trigger's id in the twin state with what live Clay returns (a UUID), so the scope check has one to find. */
+function renameTwinTrigger(workflow: string, from: string, to: string): void {
+  const path = join(t.f.root, ".greenware", "twin", "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8")) as { workflows: Record<string, { triggers: Array<{ id: string }> }> };
+  state.workflows[workflow]!.triggers.find((x) => x.id === from)!.id = to;
+  writeFileSync(path, JSON.stringify(state));
+}
+
+test("a live UUID trigger id is accepted when this play's workflow lists it", () => {
+  const { o, wf } = setup();
+  const trg = (clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"csv_upload"}'], o).json as { resourceId: string }).resourceId;
+  const uuid = randomUUID();
+  renameTwinTrigger(wf, trg, uuid);
+  const r = clayx(["workflows", "triggers", "update", uuid, "--input", '{"skipWhileRunsActive":true}'], o);
+  expect(r.exitCode).toBe(0);
+  expect(r.json).toMatchObject({ resourceId: uuid, operation: "updated" });
+});
+
+test("a well-formed but foreign UUID trigger id still fails closed", () => {
+  const { o, other, foreign } = setup();
+  const alien = (clayx(["workflows", "triggers", "create", foreign, "--input", '{"triggerType":"csv_upload"}'], { ...o, play: other }).json as { resourceId: string }).resourceId;
+  const uuid = randomUUID();
+  renameTwinTrigger(foreign, alien, uuid);
+  const r = clayx(["workflows", "triggers", "update", uuid, "--input", '{"skipWhileRunsActive":true}'], o);
+  expect(r.exitCode).toBe(EXIT_DENIED);
+  expect(r.stderr).toContain("workflow_scope_denied");
 });
 
 test("Verify refuses synthetic test rows while Build can still add them", () => {

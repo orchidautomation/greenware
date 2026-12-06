@@ -984,7 +984,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       }
       workflowId = target;
     }
-    if (triggerTarget && (!target || !/^trg_[A-Za-z0-9_-]+$/.test(target) || !scope?.ids.size)) {
+    if (triggerTarget && (!target || !scope?.ids.size)) {
       return scopeDenied("this command must target a trigger of a workflow owned by this play");
     }
   }
