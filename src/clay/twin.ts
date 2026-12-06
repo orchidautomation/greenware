@@ -861,7 +861,18 @@ export class ClayTwin {
           return w.publishedSnapshotId === null && w.versions === 0 ? ok({ scope: "live", data: [] }) : null;
         }
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
-        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({ id: t.id, nodeId: t.nodeId, triggerType: t.triggerType, status: t.status, ...t.settings, reactionSettings: { workflowId: w.id } }))) });
+        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({
+          id: t.id,
+          nodeId: t.nodeId,
+          triggerType: t.triggerType,
+          status: t.status,
+          settings: { ...t.settings },
+          reactionSettings: { workflowId: w.id },
+          scope: "workflow",
+          hasUnpublishedChanges: false,
+          liveVersionId: w.publishedSnapshotId,
+          isSystemGenerated: false,
+        }))) });
       }
       case "workflows triggers get": {
         const trigger = Object.values(s.workflows).flatMap((w) => w.triggers).find((t) => t.id === pos[0]);

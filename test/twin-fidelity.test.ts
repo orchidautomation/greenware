@@ -76,6 +76,30 @@ test("record counts follow the query and the filter: a cut that matches nothing 
   expect(c("audiences", "records", "search-count", "--query", "count from companies where nonsense_field > 1").error?.code).toBe("validation_error");
 });
 
+test("triggers list nests settings and carries the fields triggers get does not (ORCHID-415)", () => {
+  const c = twin();
+  const { wf, trigger } = draft(c, "audience_scheduled");
+  expect(c("workflows", "triggers", "update", trigger, "--input", '{"entityType":"CONTACT","scheduleConfig":{"recurrenceType":"simple","value":{"periodUnit":"weekly"}}}').code).toBe(0);
+  const row = c("workflows", "triggers", "list", "--workflow-id", wf).json.data[0];
+  expect(row).toMatchObject({
+    id: trigger, triggerType: "audience_scheduled", status: "draft",
+    settings: { entityType: "CONTACT", scheduleConfig: { recurrenceType: "simple", value: { periodUnit: "weekly" } } },
+    reactionSettings: { workflowId: wf },
+  });
+  // The settings are nested, never spread onto the row.
+  expect(row).not.toHaveProperty("scheduleConfig");
+  expect(row).not.toHaveProperty("entityType");
+  // The live row carries these; the twin used to omit them.
+  expect(typeof row.scope).toBe("string");
+  expect(typeof row.hasUnpublishedChanges).toBe("boolean");
+  expect(row.liveVersionId === null || typeof row.liveVersionId === "string").toBe(true);
+  expect(typeof row.isSystemGenerated).toBe("boolean");
+  // triggers get stays flat.
+  const flat = c("workflows", "triggers", "get", trigger).json;
+  expect(flat).toMatchObject({ scheduleConfig: { recurrenceType: "simple" }, entityType: "CONTACT" });
+  expect(flat).not.toHaveProperty("settings");
+});
+
 test("a settings-only trigger edit takes no snapshot; a graph edit does (16 #3)", () => {
   const c = twin();
   const { wf, trigger, triggerNode } = draft(c, "audience_scheduled");

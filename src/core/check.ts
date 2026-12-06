@@ -98,7 +98,7 @@ interface Run {
   status: string;
   createdAt?: string;
 }
-type Trigger = { id: string; triggerType?: string; status?: string; scheduleConfig?: unknown };
+type Trigger = { id: string; triggerType?: string; status?: string; scheduleConfig?: unknown; settings?: { scheduleConfig?: unknown } };
 
 /** A schedule's period in hours, or null when the trigger doesn't run on a clock. */
 export function schedulePeriodHours(config: unknown): number | null {
@@ -211,7 +211,7 @@ export function checkPlay(f: Factory, play: PlayState, pub: Published, now: Date
   const spend = spendItem(f, read, play, pub, runs, now);
   if (spend) items.push({ ...base, key: `spend:${ref}`, kind: "spend", ...spend, next: `${clay} workflows analysis runs ${wf}` });
 
-  const periods = triggers.filter((t) => t.status !== "paused").map((t) => schedulePeriodHours(t.scheduleConfig)).filter((h): h is number => h !== null);
+  const periods = triggers.filter((t) => t.status !== "paused").map((t) => schedulePeriodHours(t.settings?.scheduleConfig ?? t.scheduleConfig)).filter((h): h is number => h !== null);
   if (periods.length) {
     const period = Math.min(...periods);
     const last = runs[0]?.createdAt ?? null;
