@@ -7,7 +7,7 @@ import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
-import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, refString, savePlay, setStatus } from "../src/core/play.ts";
 import { Herdr, HerdrError, herdrBin } from "../src/herdr/cli.ts";
 import { herdrCommand, SESSION_FILE } from "../src/herdr/commands.ts";
 import { ensurePlayTab } from "../src/herdr/layout.ts";
@@ -335,6 +335,18 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(maestroMessage(t.f, { ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
     expect(maestroMessage(t.f, { ...p, status: "running" }, 0)).toBeNull();
     expect(maestroMessage(t.f, { ...p, status: "ready" }, 0)).toBeNull();
+  });
+
+  test("a stop that spent no attempt is announced for the stage it stopped in", () => {
+    t = tempFactory();
+    const p = createPlay(t.f, "acme", "lookalikes");
+    const spec = { stage: "spec" as const, attempt: 1, startedAt: "2026-11-28T00:00:00Z", endedAt: "2026-11-28T00:01:00Z", outcome: "success" as const, errors: [], runner: "herdr" as const };
+    // Ready at Plan after Spec passed, then a stop before Plan runs (a stale engine): attempts still name Spec.
+    savePlay(t.f, { ...p, stage: "plan", status: "ready", attempts: [spec] });
+    setStatus(t.f, loadPlay(t.f, p), "blocked", "This process runs gw 0.16.0, but 0.16.1 is installed");
+    const text = maestroMessage(t.f, loadPlay(t.f, p), 0)!.text;
+    expect(text).toContain("Plan stopped (blocked)");
+    expect(text).not.toContain("Spec + Contract stopped");
   });
 
   test("a driving viewer starts the maestro on the left before any stage, then tells it once when questions arrive", async () => {

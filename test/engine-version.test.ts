@@ -40,16 +40,19 @@ test("a process left behind by gw update stops before spending an attempt", asyn
   expect(play.statusMessage).toContain("restart this pane");
   expect(play.statusMessage).toContain(VERSION);
   expect(play.statusMessage).toContain("9.9.9");
+  expect(play.statusMessage).toContain("then gw retry");
   expect(loadPlay(t.f, ref).attempts).toHaveLength(0);
 });
 
-test("a stale process refuses a gate decision", () => {
+test("a stale process refuses a gate decision, naming the same decision as the recovery", () => {
   t = tempFactory();
   const f = t.f;
   const ref = createPlay(f, "acme", "lookalikes");
   savePlay(f, { ...loadPlay(f, ref), stage: "gate_a", status: "gate" });
   setInstalledEngineVersionForTest("9.9.9");
-  expect(() => decideGate(f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" })).toThrow(/restart this pane/);
+  // A gated play refuses gw retry, so the message names the decision the person was making, not a retry.
+  expect(() => decideGate(f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" })).toThrow(/restart this pane.*run the same gw approve/);
+  expect(() => decideGate(f, ref, { gate: "A", decision: "rejected", comment: "Change the plan" })).toThrow(/restart this pane.*run the same gw reject/);
 });
 
 test("a live factory with the wrong Clay CLI version stops before the stage runs", async () => {

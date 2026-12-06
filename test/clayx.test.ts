@@ -110,6 +110,12 @@ describe("clayx", () => {
       .toEqual([{ rowId: "wfts_legacy", runId: "wfr_legacy" }]);
     expect(extractTestRuns({ data: [{ row: { id: "wfts_1" }, run: { id: "wfr_1" } }] }))
       .toEqual([{ rowId: "wfts_1", runId: "wfr_1" }]);
+    // A workflow-level receipt carries a run and no row: metering must still count it.
+    expect(extractTestRuns({ runs: [{ workflowRunId: "wfr_rowless" }] }))
+      .toEqual([{ rowId: null, runId: "wfr_rowless" }]);
+    // Each run is counted once, whatever shape repeats it.
+    expect(extractTestRuns({ runs: [{ rowId: "wfts_2", workflowRunId: "wfr_2" }, { workflowRunId: "wfr_2" }] }))
+      .toEqual([{ rowId: "wfts_2", runId: "wfr_2" }]);
   });
 
   test("AC4: the Plan stage may not create a workflow (denied, logged in the ledger)", () => {

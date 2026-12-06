@@ -364,8 +364,11 @@ function workspaceIdOf(json: unknown): string | undefined {
   return undefined;
 }
 
-/** Normalize the two Clay test-run receipt shapes used by workflow and function plays. */
-export function extractTestRuns(json: unknown): { rowId: string; runId: string }[] {
+/**
+ * Normalize the two Clay test-run receipt shapes used by workflow and function plays. A run with no row is still a
+ * run (metering counts it), so `rowId` is null rather than dropping it.
+ */
+export function extractTestRuns(json: unknown): { rowId: string | null; runId: string }[] {
   if (!json || typeof json !== "object") return [];
   const value = json as {
     data?: unknown;
@@ -384,15 +387,15 @@ export function extractTestRuns(json: unknown): { rowId: string; runId: string }
     resultBody && typeof resultBody === "object" ? (resultBody as { runs?: unknown }).runs : undefined,
     nested && typeof nested === "object" ? (nested as { data?: unknown; runs?: unknown }).data ?? (nested as { runs?: unknown }).runs : undefined,
     value.body && typeof value.body === "object" ? (value.body as { runs?: unknown }).runs : undefined];
-  const out: { rowId: string; runId: string }[] = [];
+  const out: { rowId: string | null; runId: string }[] = [];
   for (const candidate of candidates) {
     if (!Array.isArray(candidate)) continue;
     for (const item of candidate) {
       if (!item || typeof item !== "object") continue;
       const row = item as { row?: { id?: unknown }; run?: { id?: unknown }; rowId?: unknown; workflowRunId?: unknown };
-      const rowId = typeof row.rowId === "string" ? row.rowId : row.row?.id;
+      const rowId = typeof row.rowId === "string" ? row.rowId : typeof row.row?.id === "string" ? row.row.id : null;
       const runId = typeof row.workflowRunId === "string" ? row.workflowRunId : row.run?.id;
-      if (typeof rowId === "string" && typeof runId === "string" && !out.some((r) => r.rowId === rowId && r.runId === runId)) out.push({ rowId, runId });
+      if (typeof runId === "string" && !out.some((r) => r.runId === runId)) out.push({ rowId, runId });
     }
   }
   return out;
@@ -427,8 +430,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const target = o.personConfirmed ? actionTarget(r.classified.path, args)?.id : undefined;
   const created = o.personConfirmed && r.exitCode === 0 ? (r.json as { id?: unknown } | undefined)?.id : undefined;
   const response = r.json as { data?: unknown[] } | undefined;
-  const approvalRuns = extractTestRuns(receiptJson);
-  const receiptRuns = approvalRuns.length ? approvalRuns : extractTestRuns(r.json);
+  // The ledger's testRuns are row evidence: a run with no row (a workflow-level receipt) is counted by metering but
+  // cannot be attributed to a row here.
+  const rowRuns = (runs: { rowId: string | null; runId: string }[]) =>
+    runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
+  const approvalRuns = rowRuns(extractTestRuns(receiptJson));
+  const receiptRuns = approvalRuns.length ? approvalRuns : rowRuns(extractTestRuns(r.json));
   const confirmation = o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),

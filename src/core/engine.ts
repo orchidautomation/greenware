@@ -134,14 +134,22 @@ function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[]
   }).map(([name]) => name);
 }
 
-/** A stage may leave a stamped output as-is only with a non-empty, file-specific reason. */
+/** A stage may leave a stamped output as-is only with a reason that names a file fact and says why in words. */
+const UNCHANGED_REASON_MIN = 40;
+/** A path or output name: a token with an artifact extension, so prose like "e.g." is not taken for a file. */
+const FILE_FACT = /[\w./-]+\.(?:md|json|jsonl|mmd|csv|txt|ya?ml|log|html)\b/i;
+
+function unchangedReasonIsSpecific(reason: string): boolean {
+  return reason.length >= UNCHANGED_REASON_MIN && FILE_FACT.test(reason);
+}
+
 function unchangedReasons(dir: string): Set<string> {
   const path = join(dir, "unchanged.md");
   if (!existsSync(path)) return new Set();
   const reasons = new Set<string>();
   for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     const match = /^\s*-\s+([^:]+):\s*(.*?)\s*$/.exec(line);
-    if (match?.[2]) reasons.add(match[1]!.trim());
+    if (match?.[2] && unchangedReasonIsSpecific(match[2])) reasons.add(match[1]!.trim());
   }
   return reasons;
 }
@@ -161,7 +169,12 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
     if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
     text += `\n${readFileSync(path, "utf8")}`;
   }
-  return new Set(outputs.filter((name) => text.includes(name)));
+  const named = new Set(outputs.filter((name) => text.includes(name)));
+  if (named.size) return named;
+  // A comment that names no file at all ("fix the plan") is still a person asking for a change: stamp every output
+  // rather than none, so an unchanged stage cannot pass and return to the gate unaddressed. A comment that names
+  // another file (golive.md, say) leaves this stage's outputs alone.
+  return FILE_FACT.test(text) ? new Set() : new Set(outputs);
 }
 
 /** Only a blocked.json written during this attempt is a stage stop report. */
@@ -1068,7 +1081,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   let errors: string[];
   try {
-    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`));
+    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);

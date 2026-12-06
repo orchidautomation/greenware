@@ -109,12 +109,16 @@ test("gw show notes unreferenced build and evidence files without failing the pl
   mkdirSync(join(dir, "build"), { recursive: true });
   mkdirSync(join(dir, "evidence"), { recursive: true });
   writeFileSync(join(dir, "build", "n10-exits-customer.json"), "{}\n");
+  writeFileSync(join(dir, "build", "n11-referenced.json"), "{}\n");
   writeFileSync(join(dir, "evidence", "orphan.txt"), "unused\n");
+  // A play artifact that names the file: it is working evidence, so the note must leave it out.
+  writeFileSync(join(dir, "build-index.md"), "Build evidence: build/n11-referenced.json\n");
   const shown = gw("show", ref);
   expect(shown.code).toBe(0);
   expect(shown.out).toContain("note: unreferenced files in build/ or evidence/");
   expect(shown.out).toContain("build/n10-exits-customer.json");
   expect(shown.out).toContain("evidence/orphan.txt");
+  expect(shown.out).not.toContain("n11-referenced.json");
   expect(shown.out).not.toContain("error: unreferenced");
 });
 

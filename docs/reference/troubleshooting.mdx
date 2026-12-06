@@ -423,7 +423,7 @@ A Gate B rejection named that row with `--rows`, and Verify has no fresh run on 
 
 ### A stage fails with "`<file>` was not rewritten"
 
-A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps only the outputs that feedback names. A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <reason>`. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps the outputs that feedback names (every output when the comment names no file). A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <sentence naming a file or output and why it stays>`. A bare "fix it", or a reason that names no path or output, does not count. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
 
 ### A stage stopped as `blocked`
 
@@ -431,7 +431,7 @@ Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "ki
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
-- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then `gw retry`. `gw approve` from that process refuses the same way.
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then repeat what you ran: `gw retry` when the play isn't at a gate, or the same `gw approve`/`gw reject` when it is. Every decision from that process refuses the same way.
 - **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
 
 ### "Gate A has decisions only you can make"
