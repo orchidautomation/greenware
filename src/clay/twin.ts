@@ -70,7 +70,9 @@ const State = z.object({
   searches: z.record(z.string(), z.object({ sourceType: z.enum(["people", "companies"]), returned: z.number() })).default({}),
   searchResultsUsed: z.number().default(0),
   clock: z.number().default(0),
-  lifecycles: Lifecycles.default(emptyLifecycles()),
+  // A function, not a value: zod shallow-clones a default object, so one shared value would share its nested maps
+  // across every fresh state in the process (a signal made under one factory would appear in the next).
+  lifecycles: Lifecycles.default(emptyLifecycles),
 });
 
 /** Net-new records the twin's Clay Search returns, in a fixed order. */

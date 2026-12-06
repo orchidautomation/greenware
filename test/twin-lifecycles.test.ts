@@ -35,6 +35,14 @@ describe("signals", () => {
     expect(clay(["signals", "pause", "td_twin"]).err?.code).toBe("twin_unsupported");
   });
 
+  test("a signal made in one factory never appears in another factory's fresh twin in the same process", () => {
+    t = tempFactory();
+    expect(clay(["signals", "create", "--type", "JobChange", "--input", signalInput("ALL")]).code).toBe(0);
+    t.cleanup();
+    t = tempFactory();
+    expect(clay(["signals", "list"]).out!.data.map((s: { id: string }) => s.id)).toEqual(["td_twin"]);
+  });
+
   test("--activate creates it Active", () => {
     t = tempFactory();
     const made = clay(["signals", "create", "--type", "JobChange", "--input", signalInput(segment()), "--activate"]);
