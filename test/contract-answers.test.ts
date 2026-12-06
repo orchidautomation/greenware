@@ -69,7 +69,7 @@ describe("a person's Clarify answers bind the contract (ORCHID-241)", () => {
     const contract = JSON.parse(readFileSync(join(playDir(t.f, ref), "contract.json"), "utf8")) as ContractFile;
     expect(contract.assertions.find((a) => a.id === "A1")?.answers).toEqual(["Q1"]);
     const text = gateA(ref).map((l) => l.text).join("\n");
-    expect(text).toContain("Your answers, and how spec.md and plan.md say they apply them, and the contract assertions that test them:");
+    expect(text).toContain("Your answers, and how spec.md and plan.md say they apply them:");
     expect(text).toContain(`  Q1 you: ${ANSWER}\n`);
     expect(text).toContain("     contract: A1 [deterministic] Suppression runs before any paid enrichment node");
   }, 120_000);

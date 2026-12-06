@@ -130,7 +130,7 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const ut = spec.findIndex((l) => l.trim() === ANSWERS_NOT_TESTED);
   const utEnd = spec.findIndex((l, i) => i > ut && /^## /.test(l));
   const untested = ut < 0 ? [] : spec.slice(ut + 1, utEnd < 0 ? undefined : utEnd);
-  const lines: ReviewLine[] = [{ text: `Your answers, and how ${plan ? "spec.md and plan.md say they apply them" : "spec.md says it applies them"}${contract ? ", and the contract assertions that test them" : ""}:`, tone: "heading" }];
+  const lines: ReviewLine[] = [{ text: plan ? "Your answers, and how spec.md and plan.md say they apply them:" : "Your answers, and how spec.md says it applies them:", tone: "heading" }];
   for (const q of answers) {
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
     const said = q.answer!.trim();
