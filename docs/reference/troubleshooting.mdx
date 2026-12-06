@@ -201,6 +201,8 @@ prereqs.json: none of the declared triggers can produce real test rows (job-chan
 
 A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
 
+Build records each plan trigger's name and draft id in `build.json`, and the engine checks the type and signs that mapping into `snapshot.json`. Gate B and Publish resolve a named `golive.md` edit only through the signed snapshot: an edit whose name has no signed record stops Gate B, and editing `build.json` after Build does not retarget it.
+
 ### Plan fails: a go-live edit doesn't name one of two triggers
 
 ```txt

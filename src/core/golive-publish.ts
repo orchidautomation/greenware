@@ -7,8 +7,8 @@ import { type Factory, loadClient } from "./factory.ts";
 import { readJson, writeJson } from "./fsutil.ts";
 import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
-import { type DraftView, buildTriggerNames, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, stable, valueAt, withValueAt } from "./golive.ts";
-import { playDir } from "./play.ts";
+import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, signedTriggerNames, stable, valueAt, withValueAt } from "./golive.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 /**
  * Publish's half of the go-live edits (src/core/golive.ts holds the format and the Gate B view): after Gate B,
@@ -89,7 +89,7 @@ function readBack(read: Read, workflowId: string, edits: GoLiveEdit[], triggerNa
 export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[], fresh: () => string | null): GoLivePrepared | string {
   const { read, write } = engineCall(f, play);
   const wf = snap.workflowId;
-  const triggerNames = buildTriggerNames(playDir(f, play));
+  const triggerNames = signedTriggerNames(snap);
   const reopen = `gw reopen ${play.client}/${play.id} --gate B`;
   let journal = goLiveJournal(f, play, review);
   if (!journal) {
@@ -223,5 +223,5 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
 
 /** After `workflows publish`: every go-live edit, read back from Clay once more. */
 export function readBackPublished(f: Factory, play: PlayState, workflowId: string, edits: GoLiveEdit[]): { applied: AppliedEdit[]; errors: string[] } | string {
-  return readBack(engineCall(f, play).read, workflowId, edits, buildTriggerNames(playDir(f, play)));
+  return readBack(engineCall(f, play).read, workflowId, edits, signedTriggerNames(snapshotOf(f, play)));
 }

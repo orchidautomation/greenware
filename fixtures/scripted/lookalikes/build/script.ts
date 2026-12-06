@@ -96,6 +96,7 @@ writeFileSync(
       workflowId: wf,
       workflowName: "Closed-won lookalikes",
       triggerIds: [trig.resourceId],
+      triggers: [{ name: "closed-won", id: trig.resourceId }],
       nodes: [
         { id: sim, name: "Find similar companies", nodeType: "tool" },
         { id: sup, name: "Suppression check", nodeType: "tool" },

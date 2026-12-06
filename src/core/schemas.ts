@@ -323,6 +323,11 @@ export const SnapshotRecord = z.object({
    * edit, so the snapshot id can't show one: Gate B and Publish compare these to the live triggers instead.
    */
   triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /**
+   * Each trigger id → the plan trigger `name` (prereqs.json) Build tied it to, signed here so a named golive.md edit
+   * resolves through this record, never an unsigned build.json (ORCHID-431).
+   */
+  planTriggers: z.record(z.string(), z.string()).optional(),
   /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft. */

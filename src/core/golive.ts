@@ -252,7 +252,7 @@ export function resolve(draft: DraftView, edits: GoLiveEdit[], triggerNames: Rea
   return errors.length ? errors : out;
 }
 
-/** build.json's plan trigger name → draft trigger id, the map a named golive.md edit resolves through (ORCHID-431). */
+/** build.json's plan trigger name → draft trigger id, as Build declares it. Build-time check only: Gate B and Publish resolve through {@link signedTriggerNames}. */
 export function buildTriggerNames(dir: string): Map<string, string> {
   try {
     const raw = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { triggers?: unknown };
@@ -263,6 +263,34 @@ export function buildTriggerNames(dir: string): Map<string, string> {
   } catch {
     return new Map();
   }
+}
+
+/** The engine-signed snapshot's plan trigger name → draft trigger id. Gate B and Publish use only this map. */
+export function signedTriggerNames(snap: SnapshotRecord | null): Map<string, string> {
+  return new Map(Object.entries(snap?.planTriggers ?? {}).map(([id, name]) => [name, id]));
+}
+
+/**
+ * Build's declared plan trigger name → draft id, checked against the plan and the draft before the engine signs it
+ * into snapshot.json. Only an entry whose name is a prereqs.json trigger and whose draft trigger has that type is
+ * recorded, so an unsigned build.json cannot point a plan name at the wrong trigger after Gate A (ORCHID-431).
+ */
+export function checkedPlanTriggers(
+  declared: ReadonlyMap<string, string>,
+  plan: readonly { name: string; type: string }[],
+  draftTriggers: ReadonlyArray<{ id: string; triggerType: string }>,
+): { planTriggers: Record<string, string>; errors: string[] } {
+  const errors: string[] = [];
+  const planTriggers: Record<string, string> = {};
+  for (const [name, id] of declared) {
+    const want = plan.find((t) => t.name === name);
+    const got = draftTriggers.find((t) => t.id === id);
+    if (!want) errors.push(`build.json: trigger "${name}" is not a plan trigger; record only names from prereqs.json triggers`);
+    else if (!got) errors.push(`build.json: trigger "${name}" maps to ${id}, which is not a trigger in this draft`);
+    else if (got.triggerType !== want.type) errors.push(`build.json: trigger "${name}" maps to ${id}, a ${got.triggerType}, but the plan declares a ${want.type}`);
+    else planTriggers[id] = name;
+  }
+  return { planTriggers, errors };
 }
 
 /**
@@ -347,7 +375,13 @@ export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[],
 export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null): GoLiveView {
   const plan = loadGoLive(playDir(f, ref));
   const edits = plan && !plan.errors.length ? plan.edits : [];
-  const problem = plan?.errors.length ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply` : null;
+  const names = signedTriggerNames(snap);
+  const unsigned = edits.flatMap((e) => (e.target.kind === "trigger" && e.target.name && !names.has(e.target.name) ? [`trigger ${e.target.triggerType} "${e.target.name}"`] : []));
+  const problem = plan?.errors.length
+    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply`
+    : unsigned.length
+      ? `golive.md names ${unsigned.join(", ")}, but this snapshot has no signed record of that plan trigger. Build records each plan trigger's name and draft id in the signed snapshot; editing build.json after Build does not retarget an edit. Reject Gate B to Build to rebuild it`
+      : null;
   const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || (e.target.kind === "node" && RUN_MODE.test(e.target.name)));
   const runMode = runEdits.length
     ? runEdits.map((e) => `${show(e.to)} (tested as ${show(e.from)}; ${editLabel(e)})`).join("; ")
@@ -358,7 +392,7 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
   } catch {
     // An unreadable setup.json only costs the audience's name here; the id is still shown.
   }
-  const triggers = goLiveTriggers(snap, edits, buildTriggerNames(playDir(f, ref))).map(({ id, type, settings }) => {
+  const triggers = goLiveTriggers(snap, edits, names).map(({ id, type, settings }) => {
     const segment = triggerAudience(settings);
     const { schedule, endDate } = formatSchedule(settings.scheduleConfig);
     const batch = type !== "audience_scheduled" ? null
