@@ -19,7 +19,7 @@ import {
 import { agentSettings } from "./agents.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
-import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
+import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { ProposedStandards } from "./standards.ts";
 import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
@@ -82,13 +82,32 @@ export interface OnboardOptions {
   log?: (line: string) => void;
 }
 
+/** Why onboarding wrote CLAUDE.md or a proposal instead: a blank template, an earlier proposal/research, or a person's edit. */
+export type ContextReason = "template" | "proposal" | "edited";
+
 export interface OnboardResult {
   workDir: string;
   installed: "CLAUDE.md" | "CLAUDE.proposed.md";
+  /** `template`: installed CLAUDE.md; `proposal`: the last research's own context (or a waiting proposal) is newer; `edited`: a person wrote CLAUDE.md. */
+  contextReason: ContextReason;
   briefPath: string;
   facts: FactSource[];
   workspacePinned: string | null;
   costUsd?: number;
+}
+
+interface LastRun {
+  installed?: string;
+  /** Hash of the last machine-written CLAUDE.md, so a later run can tell it from a person's edit. */
+  contextHash?: string | null;
+}
+
+function readLastRun(path: string): LastRun {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as LastRun;
+  } catch {
+    return {};
+  }
 }
 
 function clay(f: Factory, client: ClientConfig, args: string[]) {
@@ -321,6 +340,13 @@ export function isTemplateContext(f: Factory, client: ClientConfig): boolean {
   return text.trim() === "" || text === CLIENT_CLAUDE_MD(client.name);
 }
 
+/** Remember the new machine-written CLAUDE.md after a person accepts a proposal, so the next run can tell it from a hand edit. */
+export function recordContextBaseline(f: Factory, clientId: string): void {
+  const dir = clientDir(f, clientId);
+  const path = join(dir, "research", "last-run.json");
+  writeJson(path, { ...readLastRun(path), contextHash: sha256([readFileSync(join(dir, "CLAUDE.md"), "utf8")]) });
+}
+
 /** Tools for the research agent: files plus the web, no shell (so no Clay, no filesystem escapes). */
 export const RESEARCH_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"];
 
@@ -437,7 +463,12 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   cpSync(KNOWLEDGE_DIR, join(contextDir, "knowledge"), { recursive: true });
   const blueprints = snapshotBlueprints(f.root, join(contextDir, "blueprints"));
   const template = isTemplateContext(f, client);
-  if (!template) cpSync(join(clientDir(f, clientId), "CLAUDE.md"), join(contextDir, "current-CLAUDE.md"));
+  const prior = readLastRun(join(clientDir(f, clientId), "research", "last-run.json"));
+  const priorContext = join(clientDir(f, clientId), "CLAUDE.md");
+  const contextHash = existsSync(priorContext) ? sha256([readFileSync(priorContext, "utf8")]) : null;
+  // A blank template, the last research's own context (no proposal, or one already waiting), or a person's edit.
+  const contextReason: ContextReason = template ? "template" : prior.contextHash && prior.contextHash === contextHash ? "proposal" : "edited";
+  if (!template) cpSync(priorContext, join(contextDir, "current-CLAUDE.md"));
 
   const basePrompt = renderTemplate(readFileSync(ONBOARD_PROMPT, "utf8"), {
     client: clientId,
@@ -480,6 +511,9 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   const cdir = clientDir(f, clientId);
   const installed = template ? "CLAUDE.md" : "CLAUDE.proposed.md";
   cpSync(join(workDir, "CLAUDE.md"), join(cdir, installed));
+  // Keep the baseline of the last machine-written CLAUDE.md; a proposal does not replace it, so a later hand
+  // edit is still visible. A template install is the new baseline.
+  const contextBaseline = template ? sha256([readFileSync(join(cdir, "CLAUDE.md"), "utf8")]) : prior.contextHash ?? null;
   // Proposed standards (optional output): a person adopts them with `gw client standards <id> --accept`.
   const proposed = join(workDir, "standards.json");
   if (existsSync(proposed)) {
@@ -496,6 +530,6 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   const profiles = await collectAudienceProfiles(f, client, join(cdir, "research"));
   facts.push(...profiles);
   for (const x of profiles) log("  " + (x.ok ? "✓ " : "✗ ") + x.source + ": " + x.detail);
-  writeJson(join(cdir, "research", "last-run.json"), { at: nowIso(), domain, workDir, installed, facts, costUsd: costUsd || null });
-  return { workDir, installed, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
+  writeJson(join(cdir, "research", "last-run.json"), { at: nowIso(), domain, workDir, installed, contextHash: contextBaseline, facts, costUsd: costUsd || null });
+  return { workDir, installed, contextReason, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
 }
