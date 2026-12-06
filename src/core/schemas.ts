@@ -344,7 +344,7 @@ export const SnapshotRecord = z.object({
    * differences mean the draft is the approved graph. Gate B shows these beside the graph.
    */
   planGraph: z.object({
-    source: z.enum(["table", "workflow.mmd"]),
+    source: z.literal("table"),
     differences: z.array(z.string()).default([]),
   }).optional(),
   takenAt: z.string(),

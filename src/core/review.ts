@@ -233,7 +233,7 @@ export interface GateBReport {
   /** Workflows: what goes live, from golive.md and the signed snapshot (Publish applies the edits after approval). */
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
-  planGraph?: { source: "table" | "workflow.mmd"; differences: string[] };
+  planGraph?: { source: "table"; differences: string[] };
 }
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
@@ -360,10 +360,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
   if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });
   if (r.planGraph) {
-    const from = r.planGraph.source === "table" ? "plan.md's node table" : "workflow.mmd";
     const n = r.planGraph.differences.length;
     lines.push({
-      text: n ? `Plan vs built graph (${from}): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : `Plan vs built graph (${from}): the draft builds the approved graph`,
+      text: n ? `Plan vs built graph (plan.md's node table): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : "Plan vs built graph (plan.md's node table): the draft builds the approved graph",
       tone: "heading",
     });
     for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });

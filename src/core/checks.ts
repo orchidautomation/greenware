@@ -139,7 +139,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
 
   // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
-  let planDiff: { source: "table" | "workflow.mmd"; differences: string[] } | undefined;
+  let planDiff: { source: "table"; differences: string[] } | undefined;
   if (play.deliverable === "workflow") {
     const plan = planGraph(dir);
     if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
