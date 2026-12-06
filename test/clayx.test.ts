@@ -95,6 +95,8 @@ describe("classify (fails closed)", () => {
     ["ad-syncs pause sync_1", "gated"],
     ["workflows triggers update trg_1 --input {\"status\":\"live\"}", "gated"],
     ["workflows triggers update trg_1 --input {\"skipWhileRunsActive\":true}", "build"],
+    ["workflows triggers update trg_1 --input {\"skipWhileRunsActive\":true} --input {\"status\":\"live\"}", "gated"],
+    ["workflows triggers update trg_1 --input {\"status\":\"live\"} --input {\"skipWhileRunsActive\":true}", "gated"],
     ["workflows triggers update trg_1 --input {\"batchProcessing\":null} --resume-paused-runs", "gated"],
     ["workflows triggers csv upload trg_1 --file leads.csv", "build"],
     ["workflows triggers csv remove trg_1", "build"],

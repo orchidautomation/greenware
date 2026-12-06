@@ -100,6 +100,15 @@ test("triggers list nests settings and carries the fields triggers get does not 
   expect(flat).not.toHaveProperty("settings");
 });
 
+test("a repeated --input keeps the last one, as commander and parseClayArgs do (ORCHID-414)", () => {
+  const c = twin();
+  const { trigger } = draft(c, "audience_scheduled");
+  expect(c("workflows", "triggers", "update", trigger, "--input", '{"skipWhileRunsActive":true}', "--input", '{"batchProcessing":null}').code).toBe(0);
+  const got = c("workflows", "triggers", "get", trigger).json;
+  expect(got).toHaveProperty("batchProcessing", null);
+  expect(got).not.toHaveProperty("skipWhileRunsActive");
+});
+
 test("a settings-only trigger edit takes no snapshot; a graph edit does (16 #3)", () => {
   const c = twin();
   const { wf, trigger, triggerNode } = draft(c, "audience_scheduled");

@@ -500,24 +500,30 @@ function isInside(root: string, p: string): boolean {
 }
 
 /**
- * Whether a `workflows triggers update` would change a trigger's status: `--resume-paused-runs`, or an
- * `--input` naming `status`. Inline JSON is read as-is; a file resolves in the call folder (the play folder
- * for a stage). Stdin (`-`) can't be read before Clay, so it fails closed.
+ * Whether a `workflows triggers update` would change a trigger's status: `--resume-paused-runs`, or any
+ * `--input` naming `status`. Every occurrence is inspected (commander applies the last repeated option, so
+ * looking only at the first would let a second `--input` smuggle one past). Inline JSON is read as-is; a file
+ * resolves in the call folder (the play folder for a stage). Stdin (`-`) can't be read before Clay, so it fails
+ * closed.
  */
 function triggerUpdateChangesStatus(args: string[], cwd: string): boolean {
   if (args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="))) return true;
-  const at = args.findIndex((a) => a === "--input" || a.startsWith("--input="));
-  if (at < 0) return false;
-  const raw = (args[at]!.startsWith("--input=") ? args[at]!.slice(8) : args[at + 1] ?? "").trim();
-  if (!raw) return false;
-  if (raw === "-") return true;
-  let body: unknown;
-  try {
-    body = JSON.parse(/^[{[]/.test(raw) ? raw : readFileSync(isAbsolute(raw) ? raw : resolve(cwd, raw), "utf8"));
-  } catch {
-    return false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const raw = a === "--input" ? args[i + 1] : a.startsWith("--input=") ? a.slice(8) : undefined;
+    if (raw === undefined) continue;
+    const t = raw.trim();
+    if (!t) continue;
+    if (t === "-") return true;
+    let body: unknown;
+    try {
+      body = JSON.parse(/^[{[]/.test(t) ? t : readFileSync(isAbsolute(t) ? t : resolve(cwd, t), "utf8"));
+    } catch {
+      continue;
+    }
+    if (body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "status")) return true;
   }
-  return !!body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "status");
+  return false;
 }
 
 /** Meter every finished run of a workflow (before spend commands), so an agent that never polls is still charged. */

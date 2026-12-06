@@ -186,18 +186,23 @@ function startsWith(path: string[], prefix: string[]): boolean {
   return prefix.every((p, i) => path[i] === p);
 }
 
-/** A command's inline `--input` JSON body, when it was passed inline; a file path or `-` is resolved later by clayx. */
-function inlineInput(args: string[]): Record<string, unknown> | undefined {
-  const at = args.findIndex((a) => a === "--input" || a.startsWith("--input="));
-  if (at < 0) return undefined;
-  const raw = (args[at]!.startsWith("--input=") ? args[at]!.slice(8) : args[at + 1] ?? "").trim();
-  if (!raw.startsWith("{")) return undefined;
-  try {
-    const body = JSON.parse(raw) as unknown;
-    return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
-  } catch {
-    return undefined;
+/** Every inline `--input` JSON body a command was given; a file path or `-` is resolved later by clayx. */
+function inlineInputs(args: string[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const raw = a === "--input" ? args[i + 1] : a.startsWith("--input=") ? a.slice(8) : undefined;
+    if (raw === undefined) continue;
+    const t = raw.trim();
+    if (!t.startsWith("{")) continue;
+    try {
+      const body = JSON.parse(t) as unknown;
+      if (body && typeof body === "object" && !Array.isArray(body)) out.push(body as Record<string, unknown>);
+    } catch {
+      // The twin/Clay reports the parse error; a broken duplicate cannot carry a status we could miss.
+    }
   }
+  return out;
 }
 
 /**
@@ -325,10 +330,11 @@ export function classify(args: string[]): Classified {
     if (other) return { cls: "gated", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
   }
   // Pausing or resuming a client's automation is a person's decision, like publishing: a draft edit must not
-  // turn it back on. clayx resolves a file --input too, so a status change cannot hide in a file.
+  // turn it back on. Every `--input` is inspected (not just the first): commander applies the last repeated
+  // option, so a status in any occurrence is a status change. clayx resolves a file `--input` the same way.
   if (path.join(" ") === "workflows triggers update") {
     const resumes = args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="));
-    const status = inlineInput(args) && Object.hasOwn(inlineInput(args)!, "status");
+    const status = inlineInputs(args).some((body) => Object.hasOwn(body, "status"));
     if (resumes || status) {
       return { cls: "gated", path, reason: `clay workflows triggers update ${resumes ? "resumes a paused trigger and its runs" : "changes a trigger's status"}: a person decides when a client's automation pauses or resumes` };
     }

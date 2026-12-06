@@ -104,6 +104,9 @@ test("no stage or terminal call can pause or resume a trigger through a status c
   denied(update('{"status":"live"}'), o);
   denied(update('{"status":"paused"}'), o);
   denied(update('{"status":"live"}', ["--resume-paused-runs"]), o);
+  // Commander applies the last repeated option; every --input is inspected so a second one cannot hide a status.
+  denied(update('{"skipWhileRunsActive":true}', ["--input", '{"status":"live"}']), o);
+  denied(update('{"status":"live"}', ["--input", '{"skipWhileRunsActive":true}']), o);
   writeFileSync(join(playDir(t.f, play), "trigger.json"), JSON.stringify({ status: "live" }));
   denied(update("trigger.json"), o);
   denied(update('{"status":"live"}'), { ...o, stage: "human" });

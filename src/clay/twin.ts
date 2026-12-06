@@ -194,11 +194,15 @@ function sourceRows(t: z.infer<typeof Trigger>, from: number, count: number): { 
   return { rows, hasMore: true };
 }
 
+/** A flag's value. A repeated flag keeps the last one, as commander (and Clay) does. */
 function flag(args: string[], name: string): string | undefined {
   const key = `--${name}`;
-  const i = args.findIndex((a) => a === key || a.startsWith(`${key}=`));
-  const match = args[i];
-  return match === key ? args[i + 1] : match?.slice(key.length + 1);
+  for (let i = args.length - 1; i >= 0; i--) {
+    const a = args[i]!;
+    if (a === key) return args[i + 1];
+    if (a.startsWith(`${key}=`)) return a.slice(key.length + 1);
+  }
+  return undefined;
 }
 
 function positionals(args: string[], pathLen: number): string[] {
