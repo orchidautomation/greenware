@@ -185,7 +185,7 @@ The refusal above is the next check: every declared trigger type holds no test d
 - add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
 - make the assertions node tests of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each record's fields as the inputs.
 
-`audience_manual` alone is refused for the same reason; add a segment entry point beside it. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+`audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
 
 ### Plan fails on golden records: "can't hold record test samples"
 

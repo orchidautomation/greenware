@@ -20,14 +20,27 @@ function readClay(f: Factory, play: PlayState, args: string[], what = "verificat
   return r.json;
 }
 
+/**
+ * A trigger's type when `graph get` doesn't name it. The twin names it (`summary.triggers[].triggerType`), but the
+ * live `graph get` shape is only confirmed for `id`; `triggers get` returns the trigger's own fields, `triggerType`
+ * among them. If that lookup fails, the caller falls back to reading the dataset (the pre-ORCHID-410 behaviour), so
+ * an unresolved type never silently drops rows.
+ */
+export function readTriggerType(f: Factory, play: PlayState, trigger: string): string | undefined {
+  const r = clayx(["workflows", "triggers", "get", trigger], { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+  const type = r.exitCode === 0 ? (r.json as { triggerType?: unknown } | undefined)?.triggerType : undefined;
+  return typeof type === "string" ? type : undefined;
+}
+
 export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
   const snap = snapshotOf(f, play);
   if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
   const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
   const rows = new Map<string, string>();
-  for (const { id: trigger, triggerType } of graph.summary.triggers) {
+  for (const { id: trigger, triggerType: named } of graph.summary.triggers) {
     if (!trigger) throw new FactoryError("Missing trigger id while recording the test dataset");
+    const triggerType = named ?? readTriggerType(f, play, trigger);
     // Clay holds no test dataset for a scheduled trigger, a Clay table, a lead form, a Reps sequence or a manual
     // audience, and refuses the whole read for one: skip those and keep reading the triggers that hold samples
     // (ORCHID-410). A type the engine doesn't know is still read, never silently dropped.

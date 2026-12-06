@@ -95,7 +95,7 @@ const quote = (values: readonly string[]) => values.map((v) => `"${v}"`).join(",
  * Plan-side trigger rules (ORCHID-422):
  * - a declared `need` must produce the `type` the table gives it;
  * - a plan whose declared triggers all lack a test dataset is refused, naming both remedies;
- * - `audience_manual` is refused unless a segment entry point exists;
+ * - `audience_manual` is refused unless a segment entry point exists (other dataset triggers bring their own rows);
  * - a no-Audiences plan whose data arrives by CSV or webhook keeps ORCHID-252's accepted path: not refused here.
  */
 export function triggerPlanErrors(
@@ -117,7 +117,8 @@ export function triggerPlanErrors(
   if (types.includes("audience_manual") && !segmentEntry) {
     errors.push(
       `prereqs.json: trigger ${types.indexOf("audience_manual") + 1} is audience_manual, which holds no test dataset, and no segment entry point is declared. ` +
-        `Add an audience_segment or audience_scheduled trigger (need "on-membership" or "sweep"), or Verify has no row to run on`,
+        `A webhook, manual or CSV trigger brings its own records, so the manual audience itself is never exercised in a test; ` +
+        `add an audience_segment or audience_scheduled trigger (need "on-membership" or "sweep") on that audience`,
     );
   }
   if (!triggers.length || types.some(holdsTestDataset)) return errors;

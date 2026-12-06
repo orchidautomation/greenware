@@ -64,7 +64,11 @@ test("a signal trigger holds a dataset, so a signal-only plan is not refused", (
 test("audience_manual is refused unless a segment entry point exists", () => {
   const alone = audienced([{ need: "manual-audience", type: "audience_manual" }]).join("\n");
   expect(alone).toContain("audience_manual, which holds no test dataset, and no segment entry point is declared");
-  expect(alone).toContain("Add an audience_segment or audience_scheduled trigger");
+  expect(alone).toContain("add an audience_segment or audience_scheduled trigger (need");
+  // A webhook beside it gives Verify rows but never exercises the manual audience, so the rule still fires.
+  const besideWebhook = audienced([{ need: "manual-audience", type: "audience_manual" }, { need: "incoming-webhook", type: "webhook" }]).join("\n");
+  expect(besideWebhook).toContain("the manual audience itself is never exercised in a test");
+  expect(besideWebhook).not.toContain("no row to run on");
   expect(audienced([{ need: "manual-audience", type: "audience_manual" }, { need: "on-membership", type: "audience_segment" }])).toEqual([]);
 });
 

@@ -5,8 +5,9 @@ import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
-import { verifyRows } from "../src/core/verify-evidence.ts";
+import { readTriggerType, verifyRows } from "../src/core/verify-evidence.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-410: Verify reads test rows only from the triggers Clay gives a test dataset, and skips the rest. */
@@ -60,6 +61,15 @@ test("every trigger type Clay refuses is skipped, and a type the graph doesn't n
   // Not silently dropped: the read still asks, and says which trigger and type it couldn't read.
   const unknown = draft("mystery_trigger");
   expect(() => verifyRows(unknown.f, loadPlay(unknown.f, unknown.ref))).toThrow(/Cannot read the test dataset of trigger trg_\w+ \(mystery_trigger\)/);
+});
+
+test("a graph that doesn't name the type falls back to triggers get (ORCHID-410)", () => {
+  const { f, ref } = draft("scheduled");
+  const play = loadPlay(f, ref);
+  const o = { factory: f, client: loadClient(f, "acme"), play, mode: "twin" as const, stage: "verify" as const };
+  const wf = snapshotOf(f, play)!.workflowId;
+  const trigger = (clayx(["workflows", "graph", "get", wf], o).json as { summary: { triggers: Array<{ id: string }> } }).summary.triggers[0]!.id;
+  expect(readTriggerType(f, play, trigger)).toBe("scheduled");
 });
 
 test("the dataset list is exactly the seven trigger types Clay names", () => {
