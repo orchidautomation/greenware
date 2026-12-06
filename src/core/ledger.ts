@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { clientDir, type Factory } from "./factory.ts";
+import { hostName, pidAlive, sameProcess } from "./lease.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl), written only by clayx. Two kinds of line:
@@ -40,6 +40,9 @@ export interface LedgerStart {
   class: string;
   pid: number;
   host: string;
+  /** The boot and process start time of the `gw` that made the call, so a reused pid is never taken for it. */
+  bootId?: string;
+  start?: string | null;
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
 }
@@ -49,25 +52,17 @@ export interface Ledger {
   calls: LedgerCall[];
   /** Started calls with no answer whose process is gone or whose time is up: Clay may have spent credits. */
   interrupted: LedgerStart[];
-  /** Started calls still running in a live `gw` process on this machine. */
+  /** Started calls still running: the very `gw` process that made them is alive here, or another machine's call before its deadline. */
   inFlight: LedgerStart[];
 }
 
 export const ledgerPath = (f: Factory, clientId: string): string => join(clientDir(f, clientId), "ledger.jsonl");
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 /**
  * Reads the ledger. A line cut short by a killed process is skipped (appendJsonl starts the next record on a fresh
- * line). A started line whose process still runs on this machine, before its deadline, is in flight; any other
- * started line without a call record is interrupted. `now` is for tests.
+ * line). A started line without a call record is in flight until its deadline when the very process that wrote it
+ * still runs here (same boot and start time, so a recycled pid doesn't count), or when another machine sharing the
+ * factory wrote it (its process can't be seen from here); otherwise it is interrupted. `now` is for tests.
  */
 export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
   const path = ledgerPath(f, clientId);
@@ -93,10 +88,11 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   }
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];
-  const host = hostname();
+  const host = hostName();
   for (const [id, s] of started) {
     if (answered.has(id)) continue;
-    const running = s.host === host && typeof s.pid === "number" && alive(s.pid) && Date.parse(s.deadline) > now;
+    const live = s.host !== host || (typeof s.pid === "number" && (s.start !== undefined ? sameProcess(s) : pidAlive(s.pid)));
+    const running = live && Date.parse(s.deadline) > now;
     (running ? inFlight : interrupted).push(s);
   }
   return { calls, interrupted, inFlight };

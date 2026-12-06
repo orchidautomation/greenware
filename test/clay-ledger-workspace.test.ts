@@ -1,6 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { interruptedCallsCheck, sharedWorkspaceCheck } from "../src/cli/doctor.ts";
 import { interruptedClayCalls, interruptedWarning, showJson } from "../src/cli/views.ts";
@@ -8,6 +7,7 @@ import { clayx, EXIT_WORKSPACE } from "../src/clay/clayx.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { addClient, clayConfigHome, clientDir, loadClient } from "../src/core/factory.ts";
 import { readLedger } from "../src/core/ledger.ts";
+import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -43,7 +43,7 @@ test("a Clay call killed mid-call leaves a started line that every reader report
 
   const started = lines().filter((e) => e.phase === "started");
   expect(started).toHaveLength(1);
-  expect(started[0]).toMatchObject({ play: "acme/p1", stage: "build", mode: "twin", class: "build", args: ["workflows", "create", "--name", "Killed mid-call"], host: hostname() });
+  expect(started[0]).toMatchObject({ play: "acme/p1", stage: "build", mode: "twin", class: "build", args: ["workflows", "create", "--name", "Killed mid-call"], host: hostName() });
   expect(lines().filter((e) => e.phase !== "started")).toEqual([]); // no answer was ever written
 
   const ledger = readLedger(t.f, "acme");
@@ -106,15 +106,22 @@ test("a ledger written before write-ahead still reads: no callId is a finished c
 
 test("a started line is in flight while its process runs and before its deadline; interrupted when the process is gone or time is up", () => {
   t = tempFactory();
-  const start = (callId: string, pid: number, deadline: string) =>
-    appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "started", callId, ts: "2026-12-06T00:00:00.000Z", play: "acme/p1", stage: "verify", mode: "twin", args: ["workflows", "test-data", "run"], class: "spend", pid, host: hostname(), deadline })}\n`);
+  const me = { host: hostName(), bootId: bootId(), start: procStartTime(process.pid) };
+  const start = (callId: string, pid: number, deadline: string, who: Record<string, unknown> = me) =>
+    appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "started", callId, ts: "2026-12-06T00:00:00.000Z", play: "acme/p1", stage: "verify", mode: "twin", args: ["workflows", "test-data", "run"], class: "spend", pid, ...who, deadline })}\n`);
   const future = new Date(Date.now() + 600_000).toISOString();
+  const past = "2026-12-06T00:01:00.000Z";
   start("live", process.pid, future);
   start("dead", deadPid(), future);
-  start("late", process.pid, "2026-12-06T00:01:00.000Z");
+  start("late", process.pid, past);
+  // A killed gw whose pid now belongs to another live process (here, this one): not the same process.
+  start("recycled", process.pid, future, { ...me, start: "another-process" });
+  // Another machine sharing the factory: its process can't be seen from here, so its deadline decides.
+  start("elsewhere", 4242, future, { host: "other-host", bootId: "b", start: "1" });
+  start("elsewhere-late", 4242, past, { host: "other-host", bootId: "b", start: "1" });
   const ledger = readLedger(t.f, "acme");
-  expect(ledger.inFlight.map((s) => s.callId)).toEqual(["live"]);
-  expect(ledger.interrupted.map((s) => s.callId)).toEqual(["dead", "late"]);
+  expect(ledger.inFlight.map((s) => s.callId)).toEqual(["live", "elsewhere"]);
+  expect(ledger.interrupted.map((s) => s.callId)).toEqual(["dead", "late", "recycled", "elsewhere-late"]);
 });
 
 // ORCHID-243: one Clay workspace belongs to one client.

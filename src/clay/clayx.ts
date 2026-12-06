@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { hostname, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
@@ -11,7 +11,7 @@ import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-o
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, newRunId } from "../core/lease.ts";
+import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
@@ -467,7 +467,9 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(human ? { actor: human.actor, operation: human.operation } : {}),
     class: classified.cls,
     pid: process.pid,
-    host: hostname(),
+    host: hostName(),
+    bootId: bootId(),
+    start: procStartTime(process.pid),
     deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
   });
   return callId;
