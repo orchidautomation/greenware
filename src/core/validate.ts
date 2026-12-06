@@ -11,6 +11,7 @@ import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
+import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
 import { signalPriceErrors } from "./credits.ts";
@@ -624,6 +625,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         break;
       }
       if (kind === "routine") checkJson(dir, "routine.json", RoutineContract, errors);
+      errors.push(...checkContractCapabilityTags(dir));
       const c = checkJson(dir, "contract.json", Contract, errors);
       if (c) {
         const ids = c.assertions.map((a) => a.id);
@@ -645,6 +647,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
       if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
       checkFunctionReuse(dir, errors);
+      errors.push(...checkContractAgainstPlan(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
