@@ -32,6 +32,8 @@ The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits
 - `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all a client needs.
 - `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`).
 
+Start each client with `gw client add`, not by copying another client's folder: `client.yaml`'s `id` must equal the folder name, and a folder whose id differs is refused by every command (`gw doctor` lists it).
+
 ## 2. Sign in to Clay and pin the workspace
 
 ```bash
@@ -211,7 +213,12 @@ gw client decisions acme
 outreach.sequencer	instantly	(AEs already use it)	you 2026-11-28
 ```
 
-The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`.
+The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`. A decision keyed `constraint.<slug>` is machine-checked: its value is a JSON object with `requiresInput`, `precedes` or `writeSwitch` (the shapes a standard takes), Plan refuses a plan that breaks it, and Gate A refuses if it changed after the plan was written. Every other decision is context that `decisions.md` marks as such, not a rule the engine enforces.
+
+```bash
+gw client decide acme constraint.persona-input \
+  '{"requiresInput":[{"function":"t_persona","input":"Persona","matches":"ICP-A"}]}'
+```
 
 ### Precedent
 

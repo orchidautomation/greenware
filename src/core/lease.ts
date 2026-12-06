@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 import { FactoryError, nowIso, writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
@@ -31,6 +32,10 @@ export interface LeaseInfo {
   runId: string;
   startedAt: string;
   heartbeatAt: string;
+  /** The boot this lease was taken in. A lease from an earlier boot is dead whatever pid exists now. Absent on older files. */
+  bootId?: string;
+  /** The owner process's start time, so a reused pid is never mistaken for the run. Absent on older files. */
+  pidStart?: string | null;
 }
 
 export interface Lease {
@@ -87,6 +92,86 @@ export function pidAlive(pid: number): boolean {
     if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
   return procState(pid) !== "Z";
+}
+
+let boot: string | null = null;
+
+/**
+ * This host boot's identity. A lease or attempt recorded in an earlier boot is dead, whatever pid it names now:
+ * after a reboot a pid can belong to a completely unrelated process. Stable across processes on this boot.
+ */
+export function bootId(): string {
+  if (boot !== null) return boot;
+  try {
+    const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    if (id) return (boot = id);
+  } catch {
+    /* not Linux */
+  }
+  // Elsewhere: the boot instant from uptime, floored to the second so each process on this boot agrees.
+  boot = `boot-${Math.floor((Date.now() - uptime() * 1000) / 1000)}`;
+  return boot;
+}
+
+/** A record with no boot id that predates this boot, with slack for uptime's one-second granularity. */
+function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) && at < now - uptime() * 1000 - 10_000;
+}
+
+/**
+ * A process's start time, stable for the process's whole life and never equal for a later process that reuses the
+ * pid: Linux's `starttime` ticks since boot, else `ps`'s start stamp. Null where neither is readable, which makes
+ * the process unidentifiable, so nothing recorded with it is ever signalled.
+ */
+export function procStartTime(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    // rest: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice num_threads itrealvalue starttime
+    return rest[19] ?? null;
+  } catch {
+    /* no /proc: try ps */
+  }
+  try {
+    const r = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout: 5_000 });
+    return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A recorded process: who it claims to be, and how to tell it from whatever holds its pid now. */
+export interface ProcessRef {
+  pid: number;
+  host: string;
+  /** The boot it ran in; absent on records written before this was kept. */
+  bootId?: string;
+  /** Its start time; a reused pid never matches it. */
+  start?: string | null;
+}
+
+/**
+ * Whether a recorded process is still the very process recorded: on this host, in this boot, with the same start
+ * time. A record without a start time can't be identified, so it is never treated as that process.
+ */
+export function sameProcess(rec: ProcessRef | undefined): boolean {
+  if (!rec || !Number.isInteger(rec.pid) || rec.pid <= 0) return false;
+  if (rec.host !== hostName()) return false;
+  if (rec.bootId && rec.bootId !== bootId()) return false;
+  if (!rec.start) return false;
+  return pidAlive(rec.pid) && procStartTime(rec.pid) === rec.start;
+}
+
+/**
+ * The stage agent's process group, while the open attempt still names the process it started. Null when the record
+ * can't be identified (an older attempt, another boot, a reused pid), so recovery never signals a stranger.
+ */
+export function attemptChild(attempt: StageAttempt | undefined): number | null {
+  if (!attempt?.childPid || !attempt.childStart || !attempt.owner) return null;
+  const rec: ProcessRef = { pid: attempt.childPid, host: attempt.owner.host, bootId: attempt.owner.bootId, start: attempt.childStart };
+  return sameProcess(rec) ? attempt.childPid : null;
 }
 
 /** Whether any live (non-zombie) process is left in process group `pgid`. */
@@ -163,7 +248,15 @@ function readLeaseFile(path: string): LeaseInfo | null {
   try {
     const v = JSON.parse(text) as Partial<LeaseInfo>;
     if (typeof v.pid === "number" && typeof v.host === "string" && typeof v.runId === "string" && typeof v.heartbeatAt === "string") {
-      return { pid: v.pid, host: v.host, runId: v.runId, startedAt: v.startedAt ?? v.heartbeatAt, heartbeatAt: v.heartbeatAt };
+      return {
+        pid: v.pid,
+        host: v.host,
+        runId: v.runId,
+        startedAt: v.startedAt ?? v.heartbeatAt,
+        heartbeatAt: v.heartbeatAt,
+        ...(typeof v.bootId === "string" ? { bootId: v.bootId } : {}),
+        ...(typeof v.pidStart === "string" ? { pidStart: v.pidStart } : {}),
+      };
     }
   } catch {
     /* hand-edited or truncated: aged by its mtime below */
@@ -179,9 +272,14 @@ function readLeaseFile(path: string): LeaseInfo | null {
 
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
 export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
-  // On this host the pid is the truth: a live owner keeps its run even if a long synchronous step
-  // (e.g. Publish) delayed its heartbeat. The heartbeat only decides for another host's lease.
-  if (lease.host === hostName()) return pidAlive(lease.pid) ? null : `pid ${lease.pid} on ${lease.host} is gone`;
+  // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
+  // boot, or one whose pid now belongs to another process, protects nothing.
+  if (lease.host === hostName()) {
+    if (lease.bootId ? lease.bootId !== bootId() : recordedBeforeBoot(lease.startedAt, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
+    if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
+    if (lease.pidStart && procStartTime(lease.pid) !== lease.pidStart) return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
+    return null;
+  }
   const beat = Date.parse(lease.heartbeatAt);
   if (!Number.isFinite(beat) || now - beat > STALE_MS) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
@@ -226,7 +324,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   const path = leasePath(f, ref);
   mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
   const ts = nowIso();
-  const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts };
+  const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
   const body = `${JSON.stringify(info)}\n`;
   if (createExclusive(path, body)) return makeLease(ref, path, info, opts);
   const cur = readLeaseFile(path);
@@ -325,10 +423,10 @@ export interface RunInspection {
 }
 
 /**
- * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the
- * lease's process is gone (same host), or (another host) its heartbeat is older than STALE_MS, or it belongs to a
- * different run than the open attempt. A fresh lease on another host is always live: this never guesses
- * about a process it can't see.
+ * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the lease's
+ * process is gone, belongs to an earlier boot, or has had its pid reused (same host), or (another host) its
+ * heartbeat is older than STALE_MS, or it belongs to a different run than the open attempt. A fresh lease on another
+ * host is always live: this never guesses about a process it can't see.
  */
 export function inspectRun(f: Factory, play: PlayState): RunInspection {
   const lease = readLease(f, play) ?? undefined;

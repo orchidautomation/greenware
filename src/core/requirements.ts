@@ -214,6 +214,37 @@ export function requirementsSummary(file: RequirementsFile): string {
   return `${n("verified")} verified · ${n("inferred")} inferred · ${n("guess")} guesses · ${n("blocked")} blocked`;
 }
 
+/** Certainty order for the stage digest: what can stop the work first, then the assumptions, then what holds. */
+const DIGEST_ORDER: Requirement["status"][] = ["blocked", "guess", "inferred", "verified"];
+
+/** About 40 lines of answers: enough for the stages to honour every requirement without pasting the file. */
+export const REQUIREMENTS_DIGEST_MAX = 1200;
+
+/**
+ * A bounded digest of Research's requirements for the stages that must honour them (ORCHID-428): one line per
+ * requirement as `key · status · answer`, blocked first, then guesses, inferences and verified facts. The answer
+ * is the requirement's own answer (or, when it has none, the recommendation or the need). Past `max` characters
+ * the rest is a count: the stages know what they did not see.
+ */
+export function requirementsDigest(file: RequirementsFile | null, max = REQUIREMENTS_DIGEST_MAX): string {
+  if (!file) return "(requirements.json is missing: no structured requirements reached this stage)";
+  const rank = (r: Requirement) => DIGEST_ORDER.indexOf(r.status);
+  const rows = [...file.requirements].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
+  const lines: string[] = [];
+  let used = 0;
+  for (const r of rows) {
+    const answer = (r.answer.trim() || r.recommendation.trim() || r.need.trim()).replace(/\s+/g, " ");
+    const detail = answer.length > 140 ? `${answer.slice(0, 137)}…` : answer;
+    const line = `- ${r.key} · ${r.status} · ${detail}`;
+    if (used + line.length + 1 > max) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  const hidden = rows.length - lines.length;
+  if (hidden > 0) lines.push(`- (${hidden} more in requirements.json; read it for the rest)`);
+  return lines.join("\n");
+}
+
 /** Write requirements.mmd next to requirements.json (after Research validates). */
 export function renderRequirementsFiles(dir: string): void {
   const file = loadRequirements(dir);

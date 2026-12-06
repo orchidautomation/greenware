@@ -4,11 +4,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
 import { checkStandardConstraints, primitiveNodes } from "./standard-constraints.ts";
+import { checkDecisionConstraints } from "./decision-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
+import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
 import { lastRound } from "./questions.ts";
+import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
 import { signalPriceErrors } from "./credits.ts";
@@ -280,6 +283,16 @@ export function planDescribesData(dir: string): boolean {
   const kinds = rows.map((r) => dataOrigin(audienceCells(r)[2] ?? ""));
   // A `table: t_ID` source is valid on either plan, so it never decides the vocabulary on its own.
   return kinds.every((k) => k !== null) && kinds.some((k) => k !== "table");
+}
+
+/** The origin kinds (csv, webhook, schedule, …) of a data plan's source rows; empty when it isn't a data plan. */
+function planDataSourceOrigins(dir: string): string[] {
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan) || !planDescribesData(dir)) return [];
+  return audienceRows(section(readFileSync(plan, "utf8"), "## Audiences"))
+    .filter((r) => (audienceCells(r)[0] ?? "").toLowerCase() === "source")
+    .map((r) => dataOrigin(audienceCells(r)[2] ?? ""))
+    .filter((k): k is (typeof NO_AUDIENCE_ORIGINS)[number] => k !== null);
 }
 
 /**
@@ -612,6 +625,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         break;
       }
       if (kind === "routine") checkJson(dir, "routine.json", RoutineContract, errors);
+      errors.push(...checkContractCapabilityTags(dir));
       const c = checkJson(dir, "contract.json", Contract, errors);
       if (c) {
         const ids = c.assertions.map((a) => a.id);
@@ -633,6 +647,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
       if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
       checkFunctionReuse(dir, errors);
+      errors.push(...checkContractAgainstPlan(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
@@ -648,9 +663,15 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         }
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
+      // The trigger each role need produces, and a design whose only trigger can hold no test sample (ORCHID-422).
+      if (prereqs && existsSync(join(dir, "plan.md"))) {
+        errors.push(...triggerPlanErrors(prereqs.triggers, { dataPlan: planDescribesData(dir), sourceOrigins: planDataSourceOrigins(dir) }));
+      }
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkStandards(dir, readFileSync(join(dir, "plan.md"), "utf8"), "plan.md"));
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
+      // Client decisions with the same machine-checked shapes (ORCHID-430).
+      errors.push(...checkDecisionConstraints(dir));
       // Golden records Verify can only load on a segment trigger (GitHub #161).
       if (existsSync(join(dir, "plan.md"))) errors.push(...checkGoldenTrigger(dir, readFileSync(join(dir, "plan.md"), "utf8")));
       checkGoLive(dir, errors);

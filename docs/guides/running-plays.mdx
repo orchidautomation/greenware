@@ -132,6 +132,17 @@ acme/lookalikes-01  Gate A · gate · Gate A: review spec, contract and plan, th
 next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-01 --gate A
 ```
 
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
+
+```txt
+$ gw show acme/lookalikes-01
+gate A hash 4bdb7d13…
+approve with: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+
+$ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+```
+
 If the plan needs something only a person can do (enable Find leads, create a signal, create a Clay table), `gw show` lists it under what approving creates. Everything due before Build is under one heading, and later to-dos are listed after it:
 
 ```txt
@@ -176,6 +187,10 @@ Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no
 
 Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. The stopped attempt stays in the signed `state.json` beside the retry, so `gw show` lists both and the play's stored attempts keep matching its total count. The stop message also carries what the engine itself saw: a failed runner's exit code, or a prerequisite the signed `setup.json` still does not record done. A stage that writes both `blocked.json` and a valid artifact is refused instead: it failed validation and retries with that error, because a stop is for a stage that cannot finish, never a way around the validator. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
+### The trigger the plan picked
+
+Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, and the engine validates the pair against one table: `on-membership` is `audience_segment`, `sweep` is `audience_scheduled`, `timer` is `scheduled`, and so on. A plan whose only trigger holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) never reaches Gate A: Verify would have no rows to test, so Plan is refused with its two fixes, a segment entry point or node tests. A plan without Audiences whose data arrives by CSV or webhook is exempt. Build then reads one existing trigger of the chosen type in your workspace and copies its shape before creating the play's trigger. [Troubleshooting](/reference/troubleshooting#plan-fails-no-trigger-can-hold-a-test-dataset) has the exact message.
+
 ### A signal the plan creates for you
 
 When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:
@@ -206,6 +221,8 @@ signals (prereqs.json, approved at Gate A)
 The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
 
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+
+Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
 Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd`, `prereqs.json`, `requirements.json` and `golive.md` if there is one. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the cost per run (one workflow run for one input record; the batch volume is in the monthly figure) next to the hard credit ceiling, and the fields, audiences and records approving creates in the workspace. If the plan fans out (repeat, map or fork), its figure is "at least" a per-item floor; tell Greenware the most items one input fans out to with `gw approve … --max-fanout <N>`, or Verify's test runs on that graph are refused. If the play creates a Clay signal (a News, JobPost or intent watch), its charges are billed per result or per record checked, apart from any run, and Clay shows no signal price until the signal exists, so the plan can't state one and the review says so on its own line instead of quoting a second figure:
 
@@ -279,7 +296,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 
 ## Build, Verify, Audit
 
-- **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, and records the exact snapshot under review (`snapshot.json`).
+- **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
@@ -294,7 +311,7 @@ acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at sna
 next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/lookalikes-01 --gate B
 ```
 
-`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the draft's cost as data, action and total credits ("at least" for a fan-out graph), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
+`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the draft's cost as data, action and total credits ("at least" for a fan-out graph), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
 
 ```bash
 gw approve acme/lookalikes-01 --gate B
@@ -500,6 +517,8 @@ gw board --client acme             # one client's board
 2026-12-01 00:39:49           clay.call       {"args":["workflows","list"],"class":"read","exitCode":0}
 2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
 ```
+
+Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way.
 
 ### Long runs: run in the background and wait
 
@@ -823,3 +842,5 @@ A play that writes its results elsewhere (an audience, a CRM), like the sample `
 ```txt
 gw: acme/lookalikes-01's workflow has no "[GREENWARE] result" node to export; it writes its results elsewhere (see deliverables/README.md).
 ```
+
+A stage agent can't run the same export for another play: `workflows runs export start` must name the workflow its own play owns (and with no workflow ID Clay exports every run in the workspace, so that form is refused). To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`; to export a play's results as a person, run `gw export <client>/<play>`.

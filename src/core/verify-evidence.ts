@@ -7,28 +7,47 @@ import { readJson, sha256 } from "./fsutil.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
 import { Contract, type PlayState, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, passingRowErrors, REAL_ORIGINS } from "./coverage.ts";
+import { lacksTestDataset } from "./trigger-plan.ts";
 
 export function reportHash(f: Factory, ref: PlayRef): string {
   return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
 }
 
-function readClay(f: Factory, play: PlayState, args: string[]) {
+function readClay(f: Factory, play: PlayState, args: string[], what = "verification evidence") {
   const r = clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
   if (r.exitCode !== 0) throwIfClayUnavailable(r);
-  if (r.exitCode !== 0) throw new FactoryError(`Cannot read verification evidence: gw clay ${args.join(" ")} (exit ${r.exitCode})`);
+  if (r.exitCode !== 0) throw new FactoryError(`Cannot read ${what}: gw clay ${args.join(" ")} (exit ${r.exitCode})`);
   return r.json;
+}
+
+/**
+ * A trigger's type when `graph get` doesn't name it. The twin names it (`summary.triggers[].triggerType`), but the
+ * live `graph get` shape is only confirmed for `id`; `triggers get` returns the trigger's own fields, `triggerType`
+ * among them. If that lookup fails, the caller falls back to reading the dataset (the pre-ORCHID-410 behaviour), so
+ * an unresolved type never silently drops rows.
+ */
+export function readTriggerType(f: Factory, play: PlayState, trigger: string): string | undefined {
+  const r = clayx(["workflows", "triggers", "get", trigger], { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+  const type = r.exitCode === 0 ? (r.json as { triggerType?: unknown } | undefined)?.triggerType : undefined;
+  return typeof type === "string" ? type : undefined;
 }
 
 export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
   const snap = snapshotOf(f, play);
   if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
-  const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string }[] } } | undefined;
+  const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
   const rows = new Map<string, string>();
-  for (const { id: trigger } of graph.summary.triggers) {
+  for (const { id: trigger, triggerType: named } of graph.summary.triggers) {
     if (!trigger) throw new FactoryError("Missing trigger id while recording the test dataset");
-    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger]) as { data?: { id: string; origin: string }[] } | undefined;
-    if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read the test dataset for ${trigger}`);
+    const triggerType = named ?? readTriggerType(f, play, trigger);
+    // Clay holds no test dataset for a scheduled trigger, a Clay table, a lead form, a Reps sequence or a manual
+    // audience, and refuses the whole read for one: skip those and keep reading the triggers that hold samples
+    // (ORCHID-410). A type the engine doesn't know is still read, never silently dropped.
+    if (triggerType && lacksTestDataset(triggerType)) continue;
+    const what = `the test dataset of trigger ${trigger} (${triggerType ?? "type unknown"})`;
+    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger], what) as { data?: { id: string; origin: string }[] } | undefined;
+    if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read ${what}`);
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
       rows.set(r.id, r.origin);

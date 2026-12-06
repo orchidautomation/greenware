@@ -1,0 +1,159 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { validateStage } from "../src/core/validate.ts";
+import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+// ORCHID-438 / GitHub #201: an assertion that needs a capability its node type cannot provide, and a
+// cross-node output path no test would have exercised, fail at Spec/Plan instead of after spend.
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const clientDir = (dir: string) => join(dir, ".greenware", "context", "client");
+const lookalikePlan = () => readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
+const lookalikeContract = () => JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "spec", "contract.json"), "utf8")) as {
+  assertions: Array<Record<string, string>>;
+};
+const CATALOG = { functions: [{ id: "t_suppress", name: "suppression_check", kind: "table_function", inputs: ["domain"], outputs: ["suppressed"] }] };
+
+/** A play folder at Plan: the lookalikes plan and prereqs, with the given plan text, contract and catalog. */
+function planPlay(opts: { plan?: string; contract?: unknown; catalog?: unknown } = {}) {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(clientDir(dir), { recursive: true });
+  writeFileSync(join(dir, "plan.md"), opts.plan ?? lookalikePlan());
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
+  writeFileSync(join(dir, "contract.json"), JSON.stringify(opts.contract ?? lookalikeContract()));
+  if (opts.catalog) writeFileSync(join(clientDir(dir), "functions.json"), JSON.stringify(opts.catalog));
+  return { dir, errors: () => validateStage("plan", dir, t.f.config) };
+}
+
+/** The fixture contract with one assertion replaced. */
+function contractWith(id: string, patch: Record<string, string>) {
+  const contract = lookalikeContract();
+  const assertion = contract.assertions.find((a) => a.id === id);
+  if (!assertion) throw new Error(`no ${id}`);
+  Object.assign(assertion, patch);
+  return contract;
+}
+
+test("a contract assertion needing the Clay run id fails at Plan when its pathNode is a code node", () => {
+  const plan = lookalikePlan().replace("9. Code: review card.", "9. Code: ledger receipt.");
+  const { errors } = planPlay({
+    plan,
+    contract: contractWith("A4", { pathNode: "ledger receipt", statement: "cap:run_id: the ledger receipt records the Clay run id" }),
+  });
+  const message = errors().join("\n");
+  expect(message).toContain("contract.json: A4 needs capability run_id at node 9");
+  expect(message).toContain('("Code: ledger receipt.", code)');
+  expect(message).toContain("the code node cannot provide it");
+  expect(message).toContain("no workflow node receives the Clay run id");
+  expect(message).toContain("A code node exposes only get_input and transition_to");
+  expect(message).toContain("read the run id from the CLI receipt");
+});
+
+test("the same capability is allowed at a node type that provides it, and a code node cannot reach the network", () => {
+  const tool = planPlay({
+    contract: contractWith("A4", { pathNode: "find contacts", statement: "cap:network: the contact lookup reaches the provider over the network" }),
+  });
+  expect(tool.errors()).toEqual([]);
+
+  t?.cleanup();
+  const plan = lookalikePlan().replace("9. Code: review card.", "9. Code: fetch provider page.");
+  const code = planPlay({
+    plan,
+    contract: contractWith("A4", { pathNode: "fetch provider page", statement: "cap:network: the code node fetches the provider page" }),
+  });
+  const message = code.errors().join("\n");
+  expect(message).toContain("contract.json: A4 needs capability network at node 9");
+  expect(message).toContain("the code node cannot provide it");
+  expect(message).toContain("only a tool, agent or workflow-function-call node can make a network request");
+  expect(message).toContain("Point pathNode at a tool, agent or workflow-function-call node");
+});
+
+test("the capability explanation names the actual node kind, so a conditional is not told about code", () => {
+  const conditional = planPlay({
+    contract: contractWith("A4", { pathNode: "hard ICP filters", statement: "cap:network: the conditional fetches the provider" }),
+  });
+  const message = conditional.errors().join("\n");
+  expect(message).toContain('("Conditional (rules): hard ICP filters. Default route');
+  expect(message).toContain(", conditional)");
+  expect(message).toContain("the conditional node cannot provide it");
+  expect(message).toContain("only a tool, agent or workflow-function-call node can make a network request");
+  expect(message).not.toContain("code node");
+
+  t?.cleanup();
+  const tool = planPlay({
+    contract: contractWith("A4", { pathNode: "find contacts", statement: "cap:run_id: the tool node records the run id" }),
+  });
+  const toolMessage = tool.errors().join("\n");
+  expect(toolMessage).toContain('("Tool (clay_action): find contacts');
+  expect(toolMessage).toContain(", tool)");
+  expect(toolMessage).toContain("the tool node cannot provide it");
+  expect(toolMessage).toContain("no workflow node receives the Clay run id");
+  expect(toolMessage).not.toContain("code node");
+});
+
+test("an unknown capability tag is a Spec error that lists the known ids", () => {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "spec.md"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "spec", "spec.md")));
+  writeFileSync(join(dir, "contract.json"), JSON.stringify(contractWith("A4", { statement: "cap:telepathy: the node reads the operator's mind" })));
+  const message = validateStage("spec", dir, t.f.config).join("\n");
+  expect(message).toContain("contract.json: A4 starts with cap:telepathy, which isn't a capability Greenware can check");
+  expect(message).toContain("known: run_id, network, filesystem, table_write");
+});
+
+test("a function call that declares its published output under the wrong path fails, naming the node", () => {
+  const plan = lookalikePlan().replace("4. Tool (clay_function): suppression_check. [verified]", "4. Tool (clay_function): suppression_check; outputs: `$.suppressed`. [verified]");
+  const { errors } = planPlay({ plan, catalog: CATALOG });
+  const message = errors().join("\n");
+  expect(message).toContain("plan.md: node 4 calls t_suppress, whose published outputs are $.result.suppressed");
+  expect(message).toContain("it declares $.suppressed");
+  expect(message).toContain("publishes its outputs under $.result");
+});
+
+test("a downstream node that reads a function's output as $.<name> fails, naming the reader and the producer", () => {
+  const plan = lookalikePlan().replace("5. Conditional (rules): hard ICP filters.", "5. Conditional (rules): drop when `$.suppressed` is true.");
+  const { errors } = planPlay({ plan, catalog: CATALOG });
+  const message = errors().join("\n");
+  expect(message).toContain("plan.md: node 5 reads $.suppressed");
+  expect(message).toContain("node 4 calls t_suppress, which publishes $.result.suppressed; use $.result.suppressed");
+});
+
+test("the correct $.result path passes, and a plain trigger field is not mistaken for a node output", () => {
+  const plan = lookalikePlan()
+    .replace("4. Tool (clay_function): suppression_check. [verified]", "4. Tool (clay_function): suppression_check; inputs: `$.domain`. [verified]")
+    .replace("5. Conditional (rules): hard ICP filters.", "5. Conditional (rules): drop when `$.result.suppressed` is true.");
+  const { errors } = planPlay({ plan, catalog: CATALOG });
+  expect(errors()).toEqual([]);
+});
+
+test("an output produced only by a later node fails: the producer must come before the reader", () => {
+  const plan = lookalikePlan()
+    .replace("4. Tool (clay_function): suppression_check. [verified]", "4. Conditional (rules): drop when inputs: `$.result.suppressed` is true.")
+    .replace("5. Conditional (rules): hard ICP filters.", "5. Code: placeholder.")
+    .replace("6. Code: fit score (formula over firmographics).", "6. Tool (clay_function): suppression_check. [verified]");
+  const { errors } = planPlay({ plan, catalog: CATALOG });
+  const message = errors().join("\n");
+  expect(message).toContain("plan.md: node 4 reads $.result.suppressed");
+  expect(message).toContain("the only node that produces it is node 6");
+  expect(message).toContain("a producer must come before the node that reads it");
+});
+
+test("a $.result path no earlier node produces fails and says where to declare it", () => {
+  const plan = lookalikePlan().replace("5. Conditional (rules): hard ICP filters.", "5. Conditional (rules): drop when `$.result.missing` is true.");
+  const { errors } = planPlay({ plan });
+  const message = errors().join("\n");
+  expect(message).toContain("plan.md: node 5 reads $.result.missing, but no earlier node produces it");
+  expect(message).toContain("`outputs: $.result.missing`");
+});
+
+test("a plan and contract with no capability tags and no paths are unchanged", () => {
+  const { errors } = planPlay({ catalog: CATALOG });
+  expect(errors()).toEqual([]);
+});

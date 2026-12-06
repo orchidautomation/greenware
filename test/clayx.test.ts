@@ -93,6 +93,11 @@ describe("classify (fails closed)", () => {
     ["app-accounts resources aa_1", "read"],
     ["ad-syncs get-by-source --source-id audseg_1 --entity-type people", "read"],
     ["ad-syncs pause sync_1", "gated"],
+    ["workflows triggers update trg_1 --input {\"status\":\"live\"}", "gated"],
+    ["workflows triggers update trg_1 --input {\"skipWhileRunsActive\":true}", "build"],
+    ["workflows triggers update trg_1 --input {\"skipWhileRunsActive\":true} --input {\"status\":\"live\"}", "gated"],
+    ["workflows triggers update trg_1 --input {\"status\":\"live\"} --input {\"skipWhileRunsActive\":true}", "gated"],
+    ["workflows triggers update trg_1 --input {\"batchProcessing\":null} --resume-paused-runs", "gated"],
     ["workflows triggers csv upload trg_1 --file leads.csv", "build"],
     ["workflows triggers csv remove trg_1", "build"],
     ["workflows triggers csv run trg_1", "spend"],
@@ -110,6 +115,12 @@ describe("clayx", () => {
       .toEqual([{ rowId: "wfts_legacy", runId: "wfr_legacy" }]);
     expect(extractTestRuns({ data: [{ row: { id: "wfts_1" }, run: { id: "wfr_1" } }] }))
       .toEqual([{ rowId: "wfts_1", runId: "wfr_1" }]);
+    // A workflow-level receipt carries a run and no row: metering must still count it.
+    expect(extractTestRuns({ runs: [{ workflowRunId: "wfr_rowless" }] }))
+      .toEqual([{ rowId: null, runId: "wfr_rowless" }]);
+    // Each run is counted once, whatever shape repeats it.
+    expect(extractTestRuns({ runs: [{ rowId: "wfts_2", workflowRunId: "wfr_2" }, { workflowRunId: "wfr_2" }] }))
+      .toEqual([{ rowId: "wfts_2", runId: "wfr_2" }]);
   });
 
   test("AC4: the Plan stage may not create a workflow (denied, logged in the ledger)", () => {

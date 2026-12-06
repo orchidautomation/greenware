@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
@@ -45,6 +46,28 @@ test("workflow writes and spend use the actual positional workflow id, not flags
   expect(clayx(["workflows", "get", foreign], o).json).toMatchObject({ name: "Test workflow" });
 });
 
+test("a stage may start a run export only for its own play's workflow", () => {
+  const { o, wf, foreign } = setup();
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows runs")
+    case "$3 $4" in
+      "export start") echo '{"exportId":"rex_1"}';;
+      *) echo '{"data":[]}';;
+    esac;;
+  `);
+  const live = { ...o, mode: "live" as const };
+  const args = (id: string) => ["workflows", "runs", "export", "start", id, "--node", "nd_1", "--status", "completed", "--output", "results.csv"];
+  expect(clayx(args(wf), live).exitCode).toBe(0);
+  expect(clayx(args(wf), { ...live, stage: "verify" as const }).exitCode).toBe(0);
+  const denied = clayx(args(foreign), live);
+  expect(denied.exitCode).toBe(EXIT_DENIED);
+  expect(denied.stderr).toContain("workflow_scope_denied");
+  expect(JSON.parse(denied.stderr).error.details.hint).toContain("workflows runs list");
+  // Without a workflow id Clay exports every run in the workspace.
+  expect(clayx(["workflows", "runs", "export", "start", "--output", "results.csv"], live).stderr).toContain("workflow_scope_denied");
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain(`export start ${foreign}`);
+});
+
 test("trigger-only commands resolve the actual Clay trigger and cannot touch another play's trigger", () => {
   const { o, other, wf, foreign } = setup();
   const create = (workflow: string, opts: typeof o) => (clayx(
@@ -59,6 +82,58 @@ test("trigger-only commands resolve the actual Clay trigger and cannot touch ano
   expect(clayx(["workflows", "triggers", "delete", trg], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "nodes", "delete", wf, "nd_1"], o).stderr).toContain("person_confirmation_required");
   expect(clayx(["workflows", "snapshots", "restore", wf, "wfs_1"], o).stderr).toContain("person_confirmation_required");
+});
+
+/** Replace a trigger's id in the twin state with what live Clay returns (a UUID), so the scope check has one to find. */
+function renameTwinTrigger(workflow: string, from: string, to: string): void {
+  const path = join(t.f.root, ".greenware", "twin", "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8")) as { workflows: Record<string, { triggers: Array<{ id: string }> }> };
+  state.workflows[workflow]!.triggers.find((x) => x.id === from)!.id = to;
+  writeFileSync(path, JSON.stringify(state));
+}
+
+test("a live UUID trigger id is accepted when this play's workflow lists it", () => {
+  const { o, wf } = setup();
+  const trg = (clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"csv_upload"}'], o).json as { resourceId: string }).resourceId;
+  const uuid = randomUUID();
+  renameTwinTrigger(wf, trg, uuid);
+  const r = clayx(["workflows", "triggers", "update", uuid, "--input", '{"skipWhileRunsActive":true}'], o);
+  expect(r.exitCode).toBe(0);
+  expect(r.json).toMatchObject({ resourceId: uuid, operation: "updated" });
+});
+
+test("a well-formed but foreign UUID trigger id still fails closed", () => {
+  const { o, other, foreign } = setup();
+  const alien = (clayx(["workflows", "triggers", "create", foreign, "--input", '{"triggerType":"csv_upload"}'], { ...o, play: other }).json as { resourceId: string }).resourceId;
+  const uuid = randomUUID();
+  renameTwinTrigger(foreign, alien, uuid);
+  const r = clayx(["workflows", "triggers", "update", uuid, "--input", '{"skipWhileRunsActive":true}'], o);
+  expect(r.exitCode).toBe(EXIT_DENIED);
+  expect(r.stderr).toContain("workflow_scope_denied");
+});
+
+test("no stage or terminal call can pause or resume a trigger through a status change", () => {
+  const { o, play, wf } = setup();
+  const trg = (clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"csv_upload"}'], o).json as { resourceId: string }).resourceId;
+  const denied = (args: string[], opts: Parameters<typeof clayx>[1]) => {
+    const r = clayx(args, opts);
+    expect(r.exitCode).toBe(EXIT_DENIED);
+    expect(r.stderr).toContain("stage_permission_denied");
+    expect(r.stderr).toContain("Clay UI");
+    return r;
+  };
+  const update = (input: string, extra: string[] = []) => ["workflows", "triggers", "update", trg, "--input", input, ...extra];
+  denied(update('{"status":"live"}'), o);
+  denied(update('{"status":"paused"}'), o);
+  denied(update('{"status":"live"}', ["--resume-paused-runs"]), o);
+  // Commander applies the last repeated option; every --input is inspected so a second one cannot hide a status.
+  denied(update('{"skipWhileRunsActive":true}', ["--input", '{"status":"live"}']), o);
+  denied(update('{"status":"live"}', ["--input", '{"skipWhileRunsActive":true}']), o);
+  writeFileSync(join(playDir(t.f, play), "trigger.json"), JSON.stringify({ status: "live" }));
+  denied(update("trigger.json"), o);
+  denied(update('{"status":"live"}'), { ...o, stage: "human" });
+  // A settings or graph edit is still a Build draft edit.
+  expect(clayx(update('{"skipWhileRunsActive":true}'), o).exitCode).toBe(0);
 });
 
 test("Verify refuses synthetic test rows while Build can still add them", () => {

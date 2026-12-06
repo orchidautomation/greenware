@@ -6,7 +6,7 @@ import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
-import { isGateApproved, pendingRulings } from "../core/gates.ts";
+import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { creditEstimate, planEstimate } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
@@ -120,12 +120,13 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; approved: boolean; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
+      hash: recordGatePreview(f, play, gate),
       creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),

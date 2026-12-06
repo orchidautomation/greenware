@@ -35,8 +35,17 @@ export function updateBranch({ number, repository, run = execFileSync as unknown
   try {
     run("gh", ["pr", "update-branch", String(number), "--repo", repository], { encoding: "utf8" });
   } catch (error) {
-    // A conflict, missing permission or closed race: report it, do not retry.
-    return { updated: false, reason: `GitHub refused the update: ${(error as Error).message}` };
+    // gh before 2.46 has no `pr update-branch` subcommand; the REST endpoint does the same thing, and
+    // the status this fixes names this script, so a host on an older gh must still be able to run it.
+    if (!/unknown command "update-branch"/i.test((error as Error).message)) {
+      // A conflict, missing permission or closed race: report it, do not retry.
+      return { updated: false, reason: `GitHub refused the update: ${(error as Error).message}` };
+    }
+    try {
+      run("gh", ["api", "-X", "PUT", `repos/${repository}/pulls/${number}/update-branch`], { encoding: "utf8" });
+    } catch (second) {
+      return { updated: false, reason: `GitHub refused the update: ${(second as Error).message}` };
+    }
   }
   return { updated: true, reason: decision.reason };
 }

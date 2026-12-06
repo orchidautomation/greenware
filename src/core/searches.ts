@@ -5,7 +5,7 @@ import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clay
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
@@ -91,7 +91,11 @@ export function checkSearchSize(f: Factory, ref: PlayRef, stage: "gate_a" | "pub
   const path = join(dir, "search-size.json");
   if (!existsSync(path)) throw new FactoryError("No signed search-size.json; run Spec again.");
   const size = readJson(path, SearchSize, "Run Spec again to size this search.");
-  if (!verifyRecord(f.root, size) || Object.entries(binding).some(([k, v]) => size[k as keyof typeof binding] !== v)) {
+  if (!verifyRecord(f.root, size)) {
+    if (!hasFactorySecret(f.root)) throw new FactoryError(`${unverifiedRecordProblem(f.root, "search-size.json")}. Copy the original .greenware/secret in, then run Spec again.`);
+    throw new FactoryError("The signed search size does not match this play, workspace, spec or contract. Run Spec again.");
+  }
+  if (Object.entries(binding).some(([k, v]) => size[k as keyof typeof binding] !== v)) {
     throw new FactoryError("The signed search size does not match this play, workspace, spec or contract. Run Spec again.");
   }
   return size;

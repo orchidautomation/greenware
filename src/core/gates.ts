@@ -5,10 +5,10 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { canonical, hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
-import { type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
+import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
@@ -17,7 +17,7 @@ import { requireSubstance } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem, signatureFailure } from "./setup.ts";
+import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -47,9 +47,17 @@ function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
   return gate === "B" ? "build" : kind === "workflow" ? "plan" : "spec";
 }
 
-export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): string {
+export interface GateFingerprint {
+  /** The approval hash: every bound artifact plus the Clay mode, workspace, standards and checked decisions. */
+  hash: string;
+  /** Each bound artifact's own digest (or "missing" for a required one a rejection hashes), so a mismatch can name what changed. */
+  files: Record<string, string>;
+}
+
+export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): GateFingerprint {
   const dir = playDir(f, ref);
   const { deliverable } = loadPlay(f, ref);
+  const files: Record<string, string> = {};
   const parts = gateArtifacts(deliverable, gate).flatMap((entry) => {
     // A trailing "?" marks an optional artifact: hashed when present, so adding it later voids the approval.
     const optional = entry.endsWith("?");
@@ -57,17 +65,92 @@ export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = 
     const p = join(dir, file);
     if (!existsSync(p)) {
       if (optional) return [];
-      if (rejecting && deliverable !== "workflow") return ["missing: " + file];
+      if (rejecting && deliverable !== "workflow") {
+        files[file] = "missing";
+        return ["missing: " + file];
+      }
       throw new FactoryError(`Cannot hash gate ${gate}: ${file} is missing`);
     }
     const text = readFileSync(p, "utf8");
     // The contract's definitions are what Gate A approves; verdicts written later by the engine are not.
-    if (file === "contract.json") return [`${file}\n${contractDefinitions(text)}`];
-    return [`${file}\n${text}`];
+    const part = file === "contract.json" ? `${file}\n${contractDefinitions(text)}` : `${file}\n${text}`;
+    files[file] = sha256([part]);
+    return [part];
   });
-  // An approval is bound to the Clay mode, the pinned workspace and the client's standards it was made under.
-  parts.unshift(refString(ref), deliverable, gate, f.config.clay, loadClient(f, ref.client).clayWorkspaceId ?? "", canonical(loadStandards(f, ref.client)));
-  return sha256(parts);
+  // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
+  // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.
+  parts.unshift(
+    refString(ref),
+    deliverable,
+    gate,
+    f.config.clay,
+    loadClient(f, ref.client).clayWorkspaceId ?? "",
+    canonical(loadStandards(f, ref.client)),
+    canonical(constraintFingerprint(f, ref.client)),
+  );
+  return { hash: sha256(parts), files };
+}
+
+export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): string {
+  return gateFingerprint(f, ref, gate, rejecting).hash;
+}
+
+/**
+ * What a reviewer was shown: the gate hash and each artifact's digest, kept in the play's gitignored scratch so
+ * `gw approve --expect` can name the files that changed. Nothing here decides anything; the hash is the authority,
+ * and this record only explains a mismatch. Only the last few previews are kept.
+ */
+interface GatePreview {
+  hash: string;
+  files: Record<string, string>;
+  at: string;
+}
+
+const PREVIEW_KEEP = 8;
+
+function previewPath(f: Factory, ref: PlayRef, gate: "A" | "B"): string {
+  return join(playDir(f, ref), ".greenware", "gate-preview", `${gate}.json`);
+}
+
+function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
+  const p = previewPath(f, ref, gate);
+  if (!existsSync(p)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(p, "utf8")) as { previews?: unknown };
+    if (!Array.isArray(raw.previews)) return [];
+    return raw.previews.filter((x): x is GatePreview => {
+      const o = x as Record<string, unknown> | null;
+      return !!o && typeof o.hash === "string" && typeof o.at === "string" && !!o.files && typeof o.files === "object" && !Array.isArray(o.files);
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Record the gate as it stands for the surface that shows it, and return the hash it printed (null when it can't be taken). */
+export function recordGatePreview(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
+  try {
+    const fp = gateFingerprint(f, ref, gate);
+    const kept = previews(f, ref, gate).filter((x) => x.hash !== fp.hash);
+    writeJson(previewPath(f, ref, gate), { previews: [{ hash: fp.hash, files: fp.files, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
+    return fp.hash;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What changed since the reviewer saw `expected`: the current hash, the bound files whose digest differs (or that
+ * appeared/vanished), and whether a preview of that hash is on disk. No preview means the files can't be named.
+ */
+export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean } {
+  const now = gateFingerprint(f, ref, gate);
+  const preview = previews(f, ref, gate).find((x) => x.hash === expected);
+  const files: string[] = [];
+  if (preview) {
+    for (const name of new Set([...Object.keys(preview.files), ...Object.keys(now.files)])) if (preview.files[name] !== now.files[name]) files.push(name);
+  }
+  return { current: now.hash, files, previewFound: Boolean(preview) };
 }
 
 /** The approved meaning of a contract: assertion definitions without verdict fields. */
@@ -126,7 +209,9 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     raw = null;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !verifyRecord(f.root, raw as Record<string, unknown>)) {
-    return `${signatureFailure(file)}, so the engine ignores it and Gate ${gate} no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again`;
+    return `${unverifiedRecordProblem(f.root, file)}, so the engine ignores it and Gate ${gate} no longer counts. ${
+      hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+    }`;
   }
   const workflowA = gate === "A" && loadPlay(f, ref).deliverable === "workflow";
   // snapshot.json is engine-signed and one of Gate B's artifacts: a hand edit there is a broken signature too.
@@ -136,11 +221,15 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
       snap = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
     } catch {}
     if (!snap || typeof snap !== "object" || Array.isArray(snap) || !verifyRecord(f.root, snap as Record<string, unknown>)) {
-      return `${signatureFailure("snapshot.json")}, so the engine ignores it and Gate B no longer counts. Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`;
+      return `${unverifiedRecordProblem(f.root, "snapshot.json")}, so the engine ignores it and Gate B no longer counts. ${
+        hasFactorySecret(f.root)
+          ? `Undo the edit (restore what was changed), then gw retry ${where}; or reopen Gate B (gw reopen ${where} --gate B) so Build records it again`
+          : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
+      }`;
     }
   }
   const setup = workflowA ? setupProblem(f, ref) : null;
-  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${SETUP_REPAIR(where)}`;
+  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
   const a = Approval.safeParse(raw);
   if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again`;
   if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it`;
@@ -193,6 +282,8 @@ export interface GateDecision {
   maxFanout?: number;
   /** Gate A workflow approval only: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). */
   ackTodos?: string[];
+  /** The gate hash the reviewer was shown (`gw show`, the Herdr popup): refuse if the artifacts moved since. */
+  expectedArtifactHash?: string;
 }
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
@@ -333,7 +424,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholderComment(d.comment, "--comment");
   const skew = engineSkew();
-  if (skew) throw new FactoryError(staleEngineMessage(skew));
+  // A gate decision is the recovery, not `gw retry`: retry refuses a play waiting at a gate.
+  if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
   const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;
@@ -347,6 +439,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.approveReplan && (d.gate !== "A" || d.decision !== "rejected")) {
     throw new FactoryError("--approve on a decision applies to a Gate A rejection only: your ruling approves the replan. Gate B always needs your explicit approval.");
+  }
+  if (d.expectedArtifactHash !== undefined && !/^[0-9a-f]{64}$/.test(d.expectedArtifactHash)) {
+    throw new FactoryError(`--expect wants the 64-character gate hash gw show printed (lowercase hex); ${JSON.stringify(d.expectedArtifactHash)} isn't one.`);
+  }
+  if (d.expectedArtifactHash !== undefined && d.decision !== "approved") {
+    throw new FactoryError("--expect applies only to approving a gate: it names the hash gw show printed, so the approval covers what you read.");
   }
   const evidenceOptions = d.waiveGold !== undefined || d.acceptUnverified !== undefined || d.acceptFailed !== undefined;
   if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
@@ -431,6 +529,18 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw new FactoryError("--allow-table applies only when approving a workflow at Gate A.");
   }
   const artifactHash = gateHash(f, ref, d.gate, d.decision === "rejected");
+  // A decision is bound to the bytes the reviewer read: before anything is written or created, refuse if they moved.
+  if (d.expectedArtifactHash !== undefined && d.expectedArtifactHash !== artifactHash) {
+    const { current, files, previewFound } = gateChangesSince(f, ref, d.gate, d.expectedArtifactHash);
+    const what = files.length
+      ? `Changed: ${files.join(", ")}.`
+      : previewFound
+        ? "No bound file changed: the client's standards or checked decisions changed."
+        : "No preview of that hash is recorded, so the changed files can't be named.";
+    throw new FactoryError(
+      `Gate ${d.gate} changed since you reviewed it: expected ${d.expectedArtifactHash}, now ${current}. ${what} Review it again with gw show ${refString(ref)}, then approve with the hash it prints.`,
+    );
+  }
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
@@ -440,6 +550,16 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const dir = playDir(f, ref);
     const workflow = state.deliverable === "workflow";
     if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError(`Client standards changed. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
+    // Machine-checked decisions are the client's rules too: the plan was validated against the snapshot, so a
+    // live decision that differs means this approval would cover a plan written under other rules.
+    const decisionsSeen = constraintDecisionsIn(dir);
+    if (decisionsSeen.problem) throw new FactoryError(`Client decisions can't be checked: ${decisionsSeen.problem}. Reject Gate A and revise the ${workflow ? "plan" : "spec"} so the context is written again.`);
+    const live = new Map(constraintFingerprint(f, ref.client).map((x) => [x.key, x.value]));
+    const seen = new Map(decisionsSeen.decisions.map((x) => [x.key, x.value]));
+    const changedDecisions = [...new Set([...live.keys(), ...seen.keys()])].filter((k) => live.get(k) !== seen.get(k)).sort();
+    if (changedDecisions.length) {
+      throw new FactoryError(`Client decisions changed since the ${workflow ? "plan" : "spec"} was written: ${changedDecisions.map((k) => `\`${k}\``).join(", ")}. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
+    }
     const errors = (workflow ? (["spec", "plan"] as const) : (["spec"] as const)).flatMap((stage) => validateStage(stage, dir, f.config, refString(ref), state.deliverable, true));
     if (errors.length) throw new FactoryError(`Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "));
   }

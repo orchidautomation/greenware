@@ -131,7 +131,7 @@ Used when `runner: herdr`. See [Herdr](/guides/herdr).
 
 ## client.yaml
 
-Each client has `clients/<id>/client.yaml`, written by `gw client add` and `gw client login`:
+Each client has `clients/<id>/client.yaml`, written by `gw client add` and `gw client login`. Its `id` must equal the folder name: a folder copied from another client keeps the original's id, and every command refuses it (`gw doctor` lists the folder) rather than acting in the original client's Clay workspace.
 
 ```yaml
 schema: greenware.client/v1

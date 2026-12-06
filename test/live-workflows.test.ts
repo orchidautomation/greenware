@@ -116,14 +116,17 @@ test("siblings are found by name (ignoring case and a version tag) or by a share
     published("wf_v1", "closed-won  Lookalikes v1"),
     published("wf_seg", "Weekly AE routing"),
     published("wf_hook", "Inbound webhook"),
+    published("wf_flat", "Flat source"),
     published("wf_draft", "Closed-won lookalikes", null),
     published("wf_other", "Something else"),
   ].join(",");
+  // `triggers list` nests settings; `triggers get` (and older fixtures) is flat. Both must yield the source.
   const triggers: Record<string, string> = {
-    wf_new: '{"triggerType":"audience_scheduled","segmentId":"audseg_9"},{"triggerType":"webhook"}',
-    wf_seg: '{"triggerType":"audience_segment","segmentId":"audseg_9"}',
+    wf_new: '{"triggerType":"audience_scheduled","settings":{"segmentId":"audseg_9"}},{"triggerType":"webhook"}',
+    wf_seg: '{"triggerType":"audience_segment","settings":{"segmentId":"audseg_9"}}',
     wf_hook: '{"triggerType":"webhook"}',
-    wf_other: '{"triggerType":"audience_segment","segmentId":"audseg_2"}',
+    wf_flat: '{"triggerType":"audience_segment","segmentId":"audseg_9"}',
+    wf_other: '{"triggerType":"audience_segment","settings":{"segmentId":"audseg_2"}}',
     wf_v1: "",
   };
   process.env.GW_CLAY_BIN = fakeClayBin(
@@ -135,6 +138,7 @@ test("siblings are found by name (ignoring case and a version tag) or by a share
   expect(liveSiblings(t.f, ref, "wf_new")).toEqual([
     { id: "wf_v1", name: "closed-won  Lookalikes v1", reasons: ["name"] },
     { id: "wf_seg", name: "Weekly AE routing", reasons: ["trigger"] },
+    { id: "wf_flat", name: "Flat source", reasons: ["trigger"] },
   ]);
 });
 

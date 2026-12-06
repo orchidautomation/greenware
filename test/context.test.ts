@@ -33,6 +33,20 @@ test("the stage context snapshot has client files and knowledge but never holdou
   expect(existsSync(join(d.blueprints, "lookalikes", "blueprint.md"))).toBe(true);
 });
 
+test("a stage cannot edit the standards snapshot it is validated against", () => {
+  t = tempFactory();
+  writeFileSync(join(clientDir(t.f, "acme"), "standards.json"), JSON.stringify({ schema: "greenware.standards/v1", standards: [] }));
+  const play = createPlay(t.f, "acme", "lookalikes");
+  const dirs = prepareStageContext(t.f, play);
+  const snapshot = join(dirs.client, "standards.json");
+  expect(existsSync(snapshot)).toBe(true); // the stage reads its own copy...
+  const ctx: StageContext = { factory: t.f, play, stage: "plan", dir: playDir(t.f, play), attempt: 1, model: "t", env: {}, previousErrors: [], prompt: "" };
+  const args = claudeArgs(ctx);
+  const deny = args[args.indexOf("--disallowedTools") + 1]!;
+  expect(deny).toContain(`Edit(/${join(dirs.root, "**")})`); // ...but only the engine writes it
+  expect(deny).not.toContain(`Read(/${snapshot})`);
+});
+
 test("onboarding proposals a person hasn't accepted stay out of the stage context snapshot", () => {
   t = tempFactory();
   const c = clientDir(t.f, "acme");
@@ -56,7 +70,9 @@ test("stage prompts point at the in-play snapshot and agents get no extra direct
   let seen: StageContext | undefined;
   const runner: Runner = { name: "spy", runStage: async (ctx) => ((seen = ctx), { ok: false, error: "stop" }) };
   await advance(t.f, play, { runner });
-  expect(seen!.readDirs).toEqual([]);
+  const args = claudeArgs(seen!);
+  expect(args).not.toContain("--add-dir");
+  expect(JSON.parse(args[args.indexOf("--settings") + 1]!).permissions.additionalDirectories).toEqual([]);
   expect(seen!.prompt).toContain(join(seen!.dir, ".greenware", "context", "client", "CLAUDE.md"));
   expect(seen!.prompt).not.toContain(`${clientDir(t.f, "acme")}/CLAUDE.md`);
 });
@@ -103,9 +119,9 @@ test("research, plan, build and audit prompts resolve only non-executable offici
   expect(existsSync(join(snapshots, "outside.md"))).toBe(false);
   const ctx: StageContext = {
     factory: t.f, play, stage: "research", dir: join(dirs.root, "../.."), attempt: 1, model: "test",
-    env: {}, previousErrors: [], prompt: "", readDirs: [], onEvent: () => {},
+    env: {}, previousErrors: [], prompt: "", onEvent: () => {},
   };
-  const rule = `Edit(/${dirs.knowledge}/clay-official/**)`;
+  const rule = `Edit(/${dirs.root}/**)`;
   expect(claudeArgs(ctx)).toContain("--disable-slash-commands");
   expect(claudeArgs(ctx)).not.toContain("--add-dir");
   expect(claudeArgs(ctx).find((value) => value.includes(rule))).toBeDefined();
@@ -113,6 +129,27 @@ test("research, plan, build and audit prompts resolve only non-executable offici
   expect(JSON.parse(readFileSync(stageSettingsPath(ctx), "utf8")).permissions.deny).toContain(rule);
   prepareStageContext(t.f, play, { officialSkills: join(t.f.root, "not-installed") });
   expect(existsSync(snapshots)).toBe(false);
+});
+
+test("plan, build and verify prompts carry Research's requirements digest, blocked first", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({
+    decisions: [{ id: "D1", title: "Who counts" }],
+    requirements: [
+      { key: "crm.opp.type", decisions: ["D1"], need: "Which opportunity type", status: "verified", answer: "New Business", source: "workspace", evidence: "fields" },
+      { key: "consent.email", decisions: ["D1"], need: "Consent basis", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "Ask legal" },
+    ],
+  }));
+  const play = loadPlay(t.f, ref);
+  for (const stage of ["plan", "build", "verify"] as const) {
+    const prompt = renderStagePrompt(t.f, play, stage, []);
+    expect(prompt).toContain("consent.email · blocked · Ask legal");
+    expect(prompt).toContain("crm.opp.type · verified · New Business");
+    expect(prompt.indexOf("consent.email")).toBeLessThan(prompt.indexOf("crm.opp.type"));
+  }
+  expect(renderStagePrompt(t.f, play, "spec", [])).not.toContain("consent.email");
 });
 
 test("a stage prompt carries the person's rulings and gate feedback in force", () => {

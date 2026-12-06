@@ -139,7 +139,28 @@ export function clientDir(f: Factory, id: string): string {
 export function loadClient(f: Factory, id: string): ClientConfig {
   const path = join(clientDir(f, id), "client.yaml");
   if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
-  return readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
+  const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
+  // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
+  // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.
+  if (client.id !== id) {
+    throw new FactoryError(
+      `clients/${id}/client.yaml says id: ${client.id}, but its folder is clients/${id}. Set id: ${id} in that file: the Clay workspace, login, standards, holdouts and ledger follow the id, so this folder would act as ${client.id}.`,
+    );
+  }
+  return client;
+}
+
+/**
+ * The id a client folder's client.yaml names when it differs from the folder, for `gw doctor` to report a
+ * mismatch `loadClient` refuses. Null when they agree or the file can't be read (that has its own failure).
+ */
+export function clientIdMismatch(f: Factory, folder: string): string | null {
+  try {
+    const config = parseYaml(readFileSync(join(clientDir(f, folder), "client.yaml"), "utf8")) as { id?: unknown };
+    return typeof config?.id === "string" && config.id !== folder ? config.id : null;
+  } catch {
+    return null;
+  }
 }
 
 export function listClients(f: Factory): string[] {

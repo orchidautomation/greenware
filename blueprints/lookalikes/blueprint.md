@@ -8,7 +8,7 @@
 
 ## Trigger and source
 - Default: a weekly `audience_scheduled` trigger over a segment "closed-won in the last N days" (N = 45 by default), with batch processing on. This needs CRM opportunities in Audiences with close date and owner.
-- Other sources: a `manual` trigger fed by a CSV of closed-won accounts, or `scheduled` plus a CRM query action. Verify what the workspace supports (`gw clay workflows triggers --help`, Audiences segments).
+- Other sources: a `manual` trigger fed by a CSV of closed-won accounts, or `action_source_scheduled` (a scheduled Find leads search). A plain `scheduled` trigger holds no test dataset, so keep a segment, `manual`, `csv_upload` or `webhook` entry point beside it. Verify what the workspace supports (`gw clay workflows triggers --help`, Audiences segments).
 - No-Audiences path: source `csv: closed-won export (last N days)` or `webhook: payload.seeds` from the CRM; suppression `list: suppression/customers` and `list: suppression/open-opps` (or `webhook: payload.suppress` when the CRM sends them with the seeds); output `export: deliverables/results.csv` holding each candidate's review card and decision. The AE approval then happens outside Clay (task, Slack, or the reviewed export), so the approval re-entry trigger is a second CSV or webhook of approved domains.
 
 ## Node graph (reference)

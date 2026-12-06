@@ -109,7 +109,6 @@ describe("a play tab's layout (ORCHID-282)", () => {
       prompt: "x",
       model: "sonnet",
       env: {},
-      readDirs: [],
       updateHerdr: (patch: object) => {
         const cur = loadPlay(t.f, play);
         savePlay(t.f, { ...cur, herdr: { ...cur.herdr, ...patch } });
