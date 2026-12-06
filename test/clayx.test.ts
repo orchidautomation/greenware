@@ -743,7 +743,7 @@ describe("resolveClayTarget", () => {
 
   test("several clients and none named is client_ambiguous; --client beats GW_CLIENT; unknown ids are refused", () => {
     t = tempFactory();
-    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo2" });
     const e = err(() => resolveClayTarget(t.f, {}));
     expect(e.code).toBe("client_ambiguous");
     expect(e.details.clients).toEqual(["acme", "beta"]);
@@ -757,7 +757,7 @@ describe("resolveClayTarget", () => {
 
   test("GW_PLAY decides the client: a different client is a mismatch; a bad or missing play is refused", () => {
     t = tempFactory();
-    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo2" });
     const play = createPlay(t.f, "acme", "lookalikes");
     expect(resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}` }).client.id).toBe("acme");
     expect(err(() => resolveClayTarget(t.f, { GW_PLAY: `acme/${play.id}`, GW_CLIENT: "beta" })).code).toBe("client_mismatch");
@@ -778,7 +778,7 @@ describe("resolveClayTarget", () => {
 
   test("errors render as the clayx {error:{code,message,details}} line: 77 for stage problems, 2 for client choice", () => {
     t = tempFactory();
-    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo2" });
     const amb = renderClayTargetError(err(() => resolveClayTarget(t.f, {})));
     expect(amb.exitCode).toBe(2);
     expect(JSON.parse(amb.stderr)).toMatchObject({ error: { code: "client_ambiguous", details: { retryable: true, clients: ["acme", "beta"] } } });

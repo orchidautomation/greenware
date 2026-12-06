@@ -106,7 +106,7 @@ describe("keys act on where you are", () => {
   /** acme/p1 and acme/p2 and globex/g1, each advanced to its first stop, acme/p1 in Herdr tab w1:t2 of workspace w1. */
   async function plays(o: { gateA?: boolean } = {}) {
     t = tempFactory({ gold: o.gateA });
-    addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_demo2" });
     const refs = [createPlay(t.f, "acme", "lookalikes", { id: "p1" }), createPlay(t.f, "acme", "lookalikes", { id: "p2" }), createPlay(t.f, "globex", "lookalikes", { id: "g1" })];
     for (const r of refs) {
       const runner = new ScriptedRunner("lookalikes");

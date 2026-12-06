@@ -77,7 +77,7 @@ test("editing a factory blueprint changes the hash recorded on new plays only", 
 
 test("twin plays for two clients on one blueprint both show in gw blueprint show, with outcomes, stopping stages and plan deviations", async () => {
   t = tempFactory();
-  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_demo" });
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_demo2" });
 
   // acme: all the way through Gate B and publish.
   const done = createPlay(t.f, "acme", IDEA, { id: "lookalikes-01" });

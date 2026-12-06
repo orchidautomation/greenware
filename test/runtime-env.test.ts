@@ -51,7 +51,7 @@ function scratchDir(): string {
 describe("an exported GW_CLIENT can't leak into a stage (GREE-17 #6)", () => {
   test("the stage environment names the play's own client, so gw clay resolves it whatever the shell exported", () => {
     t = tempFactory();
-    addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo2" });
     const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes"));
     const env = { GW_CLIENT: "beta", ...stageEnv(t.f, play) };
     expect(env.GW_CLIENT).toBe("acme");
@@ -60,7 +60,7 @@ describe("an exported GW_CLIENT can't leak into a stage (GREE-17 #6)", () => {
 
   test("a headless agent started from a shell with GW_CLIENT=beta sees the play's client", async () => {
     t = tempFactory();
-    addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo" });
+    addClient(t.f, { id: "beta", clayWorkspaceId: "ws_demo2" });
     process.env.GW_CLIENT = "beta";
     const bin = join(t.f.root, "fake-claude");
     writeFileSync(bin, "#!/usr/bin/env bash\ncat > /dev/null\necho \"$GW_CLIENT\" > \"" + t.f.root + "/seen-client.txt\"\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\n");
