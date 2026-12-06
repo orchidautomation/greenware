@@ -16,7 +16,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
+import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -47,7 +47,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
-import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
+import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
@@ -177,6 +177,41 @@ function currentBlockedReport(dir: string, startedAt: string): { report?: Return
   const parsed = BlockedReport.safeParse(raw);
   if (!parsed.success) return { error: `blocked.json is invalid: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "blocked.json"}: ${issue.message}`).join("; ")}` };
   return { report: parsed.data };
+}
+
+/** The stop message: the agent's report plus the facts the engine itself observed (a failure's exit code, a prerequisite). */
+function blockedStopMessage(def: { title: string }, play: PlayState, report: BlockedReport, observed: string[]): string {
+  const action = report.personAction ?? `gw retry ${refString(play)} to run ${def.title} again`;
+  const facts = observed.length ? ` · engine observed: ${observed.join("; ")}` : "";
+  return `${def.title} blocked (${report.kind}): ${report.blockedReason}${report.prereq ? ` · prerequisite: ${report.prereq}` : ""}${facts} · do this: ${action}`;
+}
+
+/**
+ * Why a blocked.json stop cannot stand: the engine can see that the named prerequisite isn't one (prereqs.json
+ * doesn't list it, or the signed setup.json records it done), or that the stage's own artifacts are valid, so there
+ * was nothing to be blocked on. Null when the stop is legitimate.
+ */
+function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: BlockedReport, artifactErrors: string[]): string | null {
+  if (report.prereq) {
+    const todos = personTodos(f, ref);
+    const todo = todos.find((x) => x.key === report.prereq);
+    if (!todo) {
+      return `blocked.json names prereq "${report.prereq}", but prereqs.json external lists no such to-do (${todos.map((x) => x.key).join(", ") || "it lists none"}): name one of those, or leave prereq out and say in blockedReason and personAction what a person must do`;
+    }
+    if (todo.done) {
+      return `blocked.json says ${stageDef(play.stage).title} is blocked on ${report.prereq}, but the engine's signed setup.json records it done: a prerequisite recorded done cannot block the stage, so finish it instead`;
+    }
+  }
+  if (!artifactErrors.length) {
+    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so remove blocked.json and finish the stage`;
+  }
+  return null;
+}
+
+/** The engine's own state for a prerequisite a legitimate blocked.json names, for the stop message. */
+function prerequisiteObservation(f: Factory, ref: PlayRef, key: string): string | null {
+  const todo = personTodos(f, ref).find((x) => x.key === key);
+  return todo && !todo.done ? `setup.json does not record ${key} done` : null;
 }
 
 function parsedQuestions(text: string | null): QuestionsFile | null {
@@ -994,27 +1029,46 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
+  // Read before the runner's own failure so a stop records both the agent's report and the engine's exit code.
+  const blockedReport = currentBlockedReport(ctx.dir, attemptStartedAt);
   if (!result.ok) {
-    play = finishAttempt(f, ref, run, key, "blocked", [result.error ?? "runner failed"], result.sessionId);
-    return setStatus(f, play, "blocked", `${def.title}: ${result.error ?? "runner failed"}`);
+    const observed = [result.error ?? "runner failed"];
+    if (blockedReport.report) {
+      const message = blockedStopMessage(def, play, blockedReport.report, observed);
+      play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
+      return setStatus(f, play, "blocked", message);
+    }
+    play = finishAttempt(f, ref, run, key, "blocked", observed, result.sessionId);
+    return setStatus(f, play, "blocked", `${def.title}: ${observed[0]}`);
   }
 
   // A Build that stopped on a person's to-do is a stop for the person, not a failed validation: no retry.
   const blockedStop = blockedBuildStop(f, play, recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso());
   if (blockedStop && "message" in blockedStop) return stopBlockedBuild(f, ref, run, key, blockedStop, result.sessionId);
 
-  const blockedReport = currentBlockedReport(ctx.dir, attemptStartedAt);
+  let forcedErrors: string[] | undefined;
   if (blockedReport.report) {
     const report = blockedReport.report;
-    const action = report.personAction ?? `gw retry ${refString(play)} to run ${def.title} again`;
-    const message = `${def.title} blocked (${report.kind}): ${report.blockedReason}${report.prereq ? ` · prerequisite: ${report.prereq}` : ""} · do this: ${action}`;
-    const stopped = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
-    return setStatus(f, stopped, "blocked", message);
+    // The engine checks the stop itself: a stage that also produced valid artifacts had nothing to be blocked on, and a
+    // named prerequisite must exist in prereqs.json and still be unfinished in the signed setup.json.
+    const artifactErrors = [
+      ...answerErrors,
+      ...unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run`),
+      ...validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable),
+    ];
+    const refusal = blockedStopRefusal(f, ref, play, report, artifactErrors);
+    if (refusal) forcedErrors = [refusal];
+    else {
+      const observed = report.prereq ? [prerequisiteObservation(f, ref, report.prereq)] : [];
+      const message = blockedStopMessage(def, play, report, observed.filter((x): x is string => !!x));
+      const stopped = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
+      return setStatus(f, stopped, "blocked", message);
+    }
   }
 
   let errors: string[];
   try {
-    errors = blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`);
+    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
@@ -1040,7 +1094,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!(e instanceof ClayUnavailableError)) throw e;
     const message = `Clay unavailable during the ${def.title} checks: ${e.message}`;
     play = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
-    const kept = play.attempts.filter((a) => a.stage !== play.stage || a.outcome === "success").length;
+    const kept = keptOnRetry(play, play.stage).length;
     writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept }));
     return setStatus(f, play, "blocked", message);
   }
@@ -1084,6 +1138,15 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { 
   }
 }
 
+/**
+ * The attempts a retry keeps: every attempt of another stage, every success, and every blocked stop. A blocked attempt
+ * is a fact about the play, not a failed validation to discard, so it stays in the signed record and the stored
+ * attempts keep agreeing with `attemptSeq`.
+ */
+function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
+  return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
+}
+
 function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
@@ -1112,7 +1175,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    const moved = savePlay(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: play.attempts.filter((a) => a.stage !== "verify" || a.outcome === "success"), buildLoops: 0 });
+    const moved = savePlay(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 });
     return setStatus(f, moved, "ready", "Retrying Verify: Build had nothing to change");
   }
   if (from) {
@@ -1130,7 +1193,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
   const freshRounds = from === "decompose" || from === "clarify";
   if (freshRounds) clearRounds(playDir(f, play));
-  const kept = play.attempts.filter((a) => a.stage !== stage || a.outcome === "success");
+  const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
   // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
