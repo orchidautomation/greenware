@@ -4,7 +4,7 @@ import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cl
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
-import { NO_USER_HOOKS, SETTING_SOURCES, stagePermissions } from "./headless.ts";
+import { NO_USER_HOOKS, SETTING_SOURCES, STAGE_FILESYSTEM_SETTINGS, stagePermissions } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
 /**
@@ -23,7 +23,7 @@ export function stageSettingsPath(ctx: StageContext): string {
 export function interactiveClaudeArgs(ctx: StageContext): string[] {
   const { allow, deny } = stagePermissions(ctx);
   const settings = stageSettingsPath(ctx);
-  writeAtomic(settings, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { allow, deny, additionalDirectories: ctx.readDirs } }, null, 2)}\n`);
+  writeAtomic(settings, `${JSON.stringify({ ...NO_USER_HOOKS, permissions: { ...STAGE_FILESYSTEM_SETTINGS, allow, deny } }, null, 2)}\n`);
   return [
     "--model",
     ctx.model,

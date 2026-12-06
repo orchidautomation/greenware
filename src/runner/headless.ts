@@ -44,7 +44,9 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
     // play's copy (a Verify of another play of the same client may be running next to this one).
     ...(ctx.stage === "verify" ? [] : [`Read(${abs(`${root}/plays/**/.greenware/context/client/gold/**`)})`]),
-    `Edit(${abs(`${ctx.dir}/.greenware/context/knowledge/clay-official/**`)})`,
+    // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
+    // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
+    `Edit(${abs(`${ctx.dir}/.greenware/context/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
   ];
 }
@@ -62,6 +64,20 @@ export const SETTING_SOURCES = ["--setting-sources", "user"];
  * read as "the shell is denied" and stop trying their allowed tools (ORCHID-277).
  */
 export const NO_USER_HOOKS = { disableAllHooks: true } as const;
+
+/**
+ * A stage's working directory is its play folder, and these blocks make that the boundary: Claude Code refuses
+ * Reads, Writes and Edits outside it, and shell commands that name an outside path, with no directory granted
+ * back. A stage keeps reading and writing its own play, including its context snapshot.
+ */
+export const STAGE_FILESYSTEM_SETTINGS = {
+  blockReadsOutsideWorkingDirectories: true,
+  blockWritesOutsideWorkingDirectories: true,
+  additionalDirectories: [] as string[],
+} as const;
+
+/** The `--settings` every stage loads: no user hooks, and the play folder as the only accessible folder. */
+export const STAGE_SETTINGS = { ...NO_USER_HOOKS, permissions: STAGE_FILESYSTEM_SETTINGS };
 
 /** One stage's permission rules: what its agent may use without asking, and what it may never touch. */
 export function stagePermissions(ctx: StageContext): { allow: string[]; deny: string[] } {
@@ -82,7 +98,7 @@ export function claudeArgs(ctx: StageContext): string[] {
     "dontAsk",
     ...SETTING_SOURCES,
     "--settings",
-    JSON.stringify(NO_USER_HOOKS),
+    JSON.stringify(STAGE_SETTINGS),
     // No skills or slash commands: the user's skills are noise to a stage agent, and it can't run them anyway.
     "--disable-slash-commands",
     "--strict-mcp-config",
@@ -91,7 +107,6 @@ export function claudeArgs(ctx: StageContext): string[] {
     "--disallowedTools",
     rules.deny.join(","),
   ];
-  for (const d of ctx.readDirs) args.push("--add-dir", d);
   return args;
 }
 

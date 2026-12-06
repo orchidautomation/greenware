@@ -1,11 +1,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
 import { spawnDriver, until } from "./run-helpers.ts";
-import { claudeArgs, HeadlessRunner } from "../src/runner/headless.ts";
+import { claudeArgs, HeadlessRunner, stagePermissions } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { FactoryConfig, STAGES } from "../src/core/schemas.ts";
@@ -84,7 +84,7 @@ test("neither play runner enables web or MCP, even with a legacy MCP stage confi
   expect(config.agents.mcpAllow).toEqual(["mcp__exa"]);
   for (const stage of ["research", "plan", "build", "verify"] as const) {
     const play = loadPlay(t.f, createPlay(t.f, "acme", "lookalikes", { id: stage }));
-    const ctx: StageContext = { factory: { ...t.f, config }, play, stage, attempt: 1, model: "sonnet", readDirs: [], dir: join(t.f.root, "p"), prompt: "", env: {}, previousErrors: [] };
+    const ctx: StageContext = { factory: { ...t.f, config }, play, stage, attempt: 1, model: "sonnet", dir: join(t.f.root, "p"), prompt: "", env: {}, previousErrors: [] };
     const args = claudeArgs(ctx);
     const interactive = interactiveClaudeArgs(ctx);
     for (const launch of [args, interactive]) {
@@ -135,7 +135,6 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
       attempt: 2,
       model: "opus",
       effort: "high",
-      readDirs: [join(deep, "clients", "acme-holdings")],
       dir: join(deep, "plays", "acme-holdings", "2026-11-28-lookalikes-off-closed-won-routed-to-aes"),
     } as unknown as StageContext;
     const args = interactiveClaudeArgs(ctx);
@@ -145,19 +144,65 @@ test("Herdr stage launch lines stay short and carry the same rules as headless, 
     const headless = claudeArgs(ctx);
     const settings = args[args.indexOf("--settings") + 1]!;
     expect(settings).toStartWith(join(deep, ".greenware") + "/"); // Read and Edit denied to every stage
-    const perms = (JSON.parse(readFileSync(settings, "utf8")) as { permissions: { allow: string[]; deny: string[]; additionalDirectories: string[] } }).permissions;
+    const perms = (JSON.parse(readFileSync(settings, "utf8")) as { permissions: { allow: string[]; deny: string[]; additionalDirectories: string[]; blockReadsOutsideWorkingDirectories?: boolean; blockWritesOutsideWorkingDirectories?: boolean } }).permissions;
     expect(perms.allow.join(",")).toBe(headless[headless.indexOf("--allowedTools") + 1]!);
     expect(perms.deny.join(",")).toBe(headless[headless.indexOf("--disallowedTools") + 1]!);
     expect(perms.deny).toContain(`Read(/${deep}/.greenware/**)`);
     expect(perms.deny).toContain(`Edit(/${ctx.dir}/.clay-recheck.json)`); // the engine's marker that skips an agent
-    expect(perms.additionalDirectories).toEqual(ctx.readDirs);
+    expect(perms.additionalDirectories).toEqual([]);
     expect(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "dontAsk"]);
     // The user's hooks never reach a stage agent (ORCHID-277): headless says so on the line, Herdr in the file.
     expect(JSON.parse(readFileSync(settings, "utf8")).disableAllHooks).toBe(true);
-    expect(JSON.parse(headless[headless.indexOf("--settings") + 1]!)).toEqual({ disableAllHooks: true });
+    // Claude Code's working-directory blocks: the play folder is the whole boundary, with nothing granted back.
+    expect(perms).toMatchObject({ blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] });
+    expect(JSON.parse(headless[headless.indexOf("--settings") + 1]!)).toEqual({
+      disableAllHooks: true,
+      permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] },
+    });
     // The old flags put the same rules on the line: well over a shell's 1024-byte limit.
     expect(Buffer.byteLength(typedLaunchLine("claude", headless))).toBeGreaterThan(1024);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// The play folder is the boundary, not a convention: Claude Code 2.1.334 refuses every path outside it and
+// nothing is granted back, so another play's context and feedback are unreachable in both runners.
+
+test("a stage reads and writes only its own play folder: cross-play paths are outside it, and its own snapshot is read-only", () => {
+  t = tempFactory();
+  const a = createPlay(t.f, "acme", "lookalikes", { id: "a1" });
+  const b = createPlay(t.f, "acme", "lookalikes", { id: "b1" });
+  const dirA = join(t.f.root, "plays", "acme", "a1");
+  const dirB = join(t.f.root, "plays", "acme", "b1");
+  const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, a), stage: "plan", dir: dirA, attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
+  const args = claudeArgs(ctx);
+  const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);
+  expect(args).not.toContain("--add-dir");
+  expect(settings.permissions).toEqual({ blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [] });
+
+  // Every cross-play path, and the factory's own client folders, lie outside the stage's working directory.
+  const outside = [
+    join(dirB, ".greenware", "context", "client", "CLAUDE.md"),
+    join(dirB, "feedback", "gate-A-rulings-1.md"),
+    join(dirB, "plan.md"),
+    join(dirB, "contract.json"),
+    join(t.f.root, "clients", "acme", "client.yaml"),
+  ];
+  for (const p of outside) expect(relative(dirA, p).startsWith("..")).toBe(true);
+
+  // The context snapshot this stage is validated against is inside its folder, so it gets its own Edit deny.
+  const deny = stagePermissions(ctx).deny;
+  expect(deny).toContain(`Edit(/${join(dirA, ".greenware", "context", "**")})`);
+  // Existing denies for what the engine owns are still there.
+  expect(deny).toEqual(expect.arrayContaining([`Read(/${t.f.root}/clients/**)`, `Edit(/${t.f.root}/.greenware/**)`, `Edit(/${join(dirA, "feedback", "**")})`, `Edit(/${join(dirA, "state.json")})`]));
+  // A normal Read of the stage's own snapshot is not denied.
+  expect(deny.some((r) => r.startsWith("Read(") && r.includes(join(dirA, ".greenware", "context")))).toBe(false);
+
+  // Herdr writes the same permissions to its settings file.
+  const interactive = interactiveClaudeArgs(ctx);
+  const file = JSON.parse(readFileSync(interactive[interactive.indexOf("--settings") + 1]!, "utf8"));
+  expect(file.permissions).toMatchObject(settings.permissions);
+  expect(file.permissions.deny.join(",")).toBe(deny.join(","));
 });
 
 // ---------------------------------------------------------------------------------------------------------

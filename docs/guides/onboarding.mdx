@@ -32,6 +32,8 @@ The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits
 - `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all a client needs.
 - `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`).
 
+Start each client with `gw client add`, not by copying another client's folder: `client.yaml`'s `id` must equal the folder name, and a folder whose id differs is refused by every command (`gw doctor` lists it).
+
 ## 2. Sign in to Clay and pin the workspace
 
 ```bash

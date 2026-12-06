@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
-import { clayConfigHome, clientDir, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
@@ -208,6 +208,18 @@ export function fixRetiredMcpStages(root: string): string | null {
   return backup;
 }
 
+/** A client folder whose client.yaml names another id: every command refuses it, so doctor reports the one-line fix. */
+export function clientIdentityCheck(f: Factory, id: string): Check | null {
+  const wrong = clientIdMismatch(f, id);
+  if (!wrong) return null;
+  return {
+    name: `client ${id} identity`,
+    ok: false,
+    detail: `clients/${id}/client.yaml says id: ${wrong}, but its folder is clients/${id}: its Clay workspace, login, standards, holdouts and ledger would all be ${wrong}'s`,
+    fix: `set id: ${id} in clients/${id}/client.yaml, or move the folder to clients/${wrong}`,
+  };
+}
+
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
 export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
@@ -274,6 +286,11 @@ export function runDoctor(): Check[] {
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
   for (const id of clients) {
+    const identity = clientIdentityCheck(f, id);
+    if (identity) {
+      checks.push(identity);
+      continue; // loadClient refuses it, so its login can't be checked either
+    }
     const c = loadClient(f, id);
     const home = clayConfigHome(f, c);
     const facts = workspaceFactsCheck(f, id);

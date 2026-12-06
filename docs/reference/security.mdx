@@ -16,6 +16,8 @@ Agents propose; the engine and you decide. Four layers enforce that, and none of
 
 Every stage agent runs Claude Code with `--permission-mode dontAsk`: a tool not on its allow list is denied, never asked about.
 
+**The play folder is the boundary.** A stage runs with its play folder as its working directory, and every stage loads `permissions.blockReadsOutsideWorkingDirectories` and `permissions.blockWritesOutsideWorkingDirectories` with `additionalDirectories: []`. Claude Code then refuses a `Read`, `Write` or `Edit` of any path outside that folder — another play's context, plan, contract or `feedback/`, the factory's `clients/` and `.greenware/` — and a shell command that names one. Nothing is granted back: stages get no extra directories.
+
 **Allowed:** `Read`, `Write`, `Edit`, `Glob`, `Grep`, and `Bash(gw clay …)`. That last one is the only way to reach Clay.
 
 **Always denied:** raw `clay`, `curl`, `gw action`, `gw retire`, `gw todo` (a person's word that their to-do is done), `WebFetch`, `WebSearch`, and slash commands and skills (`--disable-slash-commands`).
@@ -24,17 +26,18 @@ Every stage agent runs Claude Code with `--permission-mode dontAsk`: a tool not 
 
 | Path | Why |
 | --- | --- |
+| Any path outside the play folder | The working-directory blocks above refuse it; stages used to be able to read another client's context or edit another play's `feedback/`, which later stages obey as the person's rulings |
 | `clients/**` | Clay logins, holdouts, ledgers, suppression lists. Stages get a filtered copy of the client context in `.greenware/context/` inside their play folder, never holdouts or logins |
 | `.greenware/**` (factory root) | The engine's signing secret, the per-stage settings files that hold these rules, the `gw` shim |
 | `factory.yaml` | So no agent can raise its own budget or widen its own tools |
 
-**Engine-owned play files** a stage can read but not edit: `state.json`, `approvals/**`, `snapshot.json`, `setup.json`, `events.jsonl`, `published.json`, `.clay-recheck.json`, the signed size and count evidence (`search-size.json`, `segment-count.json`, `segment-saved.json`) and `feedback/**` (your words: gate comments, rulings and acceptances that later stages obey).
+**Engine-owned play files** a stage can read but not edit: `state.json`, `approvals/**`, `snapshot.json`, `setup.json`, `events.jsonl`, `published.json`, `.clay-recheck.json`, the signed size and count evidence (`search-size.json`, `segment-count.json`, `segment-saved.json`) and `feedback/**` (your words: gate comments, rulings and acceptances that later stages obey). The play's `.greenware/context/**` snapshot — the `standards.json`, workspace facts and decisions a stage is validated against — is engine-written too: `Edit` of it is denied, so a stage cannot loosen the standard it is checked against.
 
 The same files are guarded in your own Claude Code sessions: the `greenware` plugin's PreToolUse hook denies `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and shell writes to them, and to `clients/*/ledger.jsonl` and `.greenware/secret`, and names the `gw` command to use instead (`gw todo done` for a person's to-do). See [the Claude Code guide](/guides/claude-code#engine-files-are-off-limits). The engine is the last line: a signed file whose signature fails is ignored, and the play stops naming it (`setup.json failed signature verification (edited by hand?)`).
 
 Stages may also not point a Clay command at a file outside their play folder (`--input`, `--file` and similar upload a path to Clay): clayx refuses it as `path_outside_play`.
 
-Under Herdr the same rules go in a settings file under `.greenware/stages/`, which stages are denied, so no agent can loosen its own rules.
+Under Herdr the same rules — both working-directory blocks and `additionalDirectories: []` included — go in a settings file under `.greenware/stages/`, which stages are denied, so no agent can loosen its own rules.
 
 ## clayx: Clay permissions per stage
 

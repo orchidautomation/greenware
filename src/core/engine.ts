@@ -918,8 +918,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     model: settings.model.value,
     effort: settings.effort.value,
     env: stageEnv(f, play),
-    // Everything readable is inside the play folder (.greenware/context), so no extra directories.
-    readDirs: [],
     onEvent: (type, data) => {
       appendEvent(f, ref, type, data, play.stage);
       opts.onEvent?.(type, data);
