@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, wr
 import { join } from "node:path";
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
-import { inheritedAdditionalDirectories } from "../runner/headless.ts";
+import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, MIN_CLAUDE_CODE_VERSION } from "../runner/headless.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { snapshotVersion } from "./blueprints.ts";
@@ -914,6 +914,16 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       const why = `${def.title} did not run: Claude Code's settings give stage agents working directories outside their play folder (${where}), so one play could read or write another's files. Remove permissions.additionalDirectories from ${widened.length === 1 ? "that file" : "those files"}, then gw retry ${refString(play)}.`;
       play = finishAttempt(f, ref, run, key, "blocked", [why]);
       return setStatus(f, play, "blocked", why);
+    }
+    if (f.config.runner !== "scripted") {
+      // Older Claude Code ignores both working-directory blocks instead of refusing them, so it must not run a stage.
+      const bin = f.config.runner === "herdr" ? "claude" : (process.env.GW_CLAUDE_BIN ?? "claude");
+      const old = claudeVersionBelowMinimum(claudeVersionLine(bin));
+      if (old) {
+        const why = `${def.title} did not run: Claude Code ${old} is older than ${MIN_CLAUDE_CODE_VERSION}, and older versions ignore the settings that keep a stage agent inside its play folder. Update Claude Code (run \`claude update\`), then gw retry ${refString(play)}.`;
+        play = finishAttempt(f, ref, run, key, "blocked", [why]);
+        return setStatus(f, play, "blocked", why);
+      }
     }
   }
   await ensureWorkspaceFacts(f, play.client);

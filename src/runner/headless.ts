@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +70,29 @@ export const NO_USER_HOOKS = { disableAllHooks: true } as const;
 
 /** The oldest Claude Code that understands both working-directory blocks; older versions ignore them silently. */
 export const MIN_CLAUDE_CODE_VERSION = "2.1.314";
+
+/** The first line of `claude --version`, or null when the binary is missing or fails. */
+export function claudeVersionLine(bin: string): string | null {
+  try {
+    const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 3_000 });
+    return r.status === 0 ? ((r.stdout || r.stderr).trim().split("\n")[0] ?? null) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The version a `claude --version` line names when it is a Claude Code line older than the minimum; null when
+ * it is new enough, unreadable, or not a Claude Code line (GW_CLAUDE_BIN may point at a wrapper).
+ */
+export function claudeVersionBelowMinimum(versionLine: string | null): string | null {
+  const m = versionLine?.match(/(\d+)\.(\d+)\.(\d+)\s*\(Claude Code\)/);
+  if (!m) return null;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const min = MIN_CLAUDE_CODE_VERSION.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return v[i]! < min[i]! ? v.join(".") : null;
+  return null;
+}
 
 /**
  * Claude Code settings files whose `permissions.additionalDirectories` a stage would inherit as working

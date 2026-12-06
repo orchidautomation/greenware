@@ -229,6 +229,29 @@ test("a stage does not run when Claude Code's settings would give it working dir
   }
 });
 
+test("a stage does not run on a Claude Code older than the play-folder blocks", async () => {
+  t = tempFactory();
+  t.f.config.runner = "headless";
+  const bin = join(t.f.root, "old-claude");
+  writeFileSync(bin, "#!/usr/bin/env bash\necho '2.1.300 (Claude Code)'\n");
+  chmodSync(bin, 0o755);
+  const previous = process.env.GW_CLAUDE_BIN;
+  process.env.GW_CLAUDE_BIN = bin;
+  try {
+    const ref = createPlay(t.f, "acme", "lookalikes");
+    let ran = false;
+    const runner = { name: "spy", runStage: async () => ((ran = true), { ok: true }) };
+    const play = await advance(t.f, ref, { runner });
+    expect(ran).toBe(false);
+    expect(play.status).toBe("blocked");
+    expect(play.statusMessage).toContain("older than 2.1.314");
+    expect(play.statusMessage).toContain("claude update");
+  } finally {
+    if (previous === undefined) delete process.env.GW_CLAUDE_BIN;
+    else process.env.GW_CLAUDE_BIN = previous;
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------
 // The agent runs in its own process group: stopping a run kills it and everything it started.
 

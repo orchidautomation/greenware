@@ -71,7 +71,7 @@ The folder was copied, restored or templated without changing `client.yaml`'s `i
 
 ### "Claude Code … is older than 2.1.314"
 
-The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw doctor` fails `claude (Claude Code) version` and names the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
+The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw` refuses to run a stage on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
 
 ### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
 

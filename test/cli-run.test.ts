@@ -49,7 +49,11 @@ function json(out: string): any {
 function sleepyClaude(): { bin: string; pids: () => number[] } {
   const bin = join(root, "fake-claude");
   const pidFile = join(root, "fake-pids");
-  writeFileSync(bin, `#!/usr/bin/env bash\necho $$ >> "${pidFile}"\nexec sleep 60\n`);
+  writeFileSync(bin, `#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "2.1.334 (Claude Code)"; exit 0; fi
+echo $$ >> "${pidFile}"
+exec sleep 60
+`);
   chmodSync(bin, 0o755);
   const pids = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").filter(Boolean).map(Number) : []);
   cleanups.push(() => {

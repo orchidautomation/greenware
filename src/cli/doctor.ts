@@ -11,11 +11,10 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
-import { MIN_CLAUDE_CODE_VERSION, inheritedAdditionalDirectories } from "../runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
-import { compareVersions } from "./update-check.ts";
 
 export interface Check {
   name: string;
@@ -65,9 +64,8 @@ export function toolCheckout(dir: string, live: boolean): Check {
 
 /** `claude --version` → a check that stage agents get the play-folder boundary; null when fine or unreadable. */
 export function claudeVersionCheck(versionLine: string | null): Check | null {
-  // Only a line that says it is Claude Code: GW_CLAUDE_BIN may point at a wrapper (or a test's stand-in).
-  const found = versionLine?.match(/(\d+\.\d+\.\d+)\s*\(Claude Code\)/)?.[1];
-  if (!found || compareVersions(found, MIN_CLAUDE_CODE_VERSION) >= 0) return null;
+  const found = claudeVersionBelowMinimum(versionLine);
+  if (!found) return null;
   return {
     name: "claude (Claude Code) version",
     ok: false,

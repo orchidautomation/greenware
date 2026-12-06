@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeBoundaryCheck, claudeVersionCheck } from "../src/cli/doctor.ts";
-import { MIN_CLAUDE_CODE_VERSION } from "../src/runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum } from "../src/runner/headless.ts";
 
 test("gw doctor requires the Claude Code version that has both working-directory blocks", () => {
   expect(MIN_CLAUDE_CODE_VERSION).toBe("2.1.314"); // older versions ignore the settings instead of refusing
@@ -13,6 +13,9 @@ test("gw doctor requires the Claude Code version that has both working-directory
   expect(claudeVersionCheck(null)).toBeNull();
   expect(claudeVersionCheck("no version here")).toBeNull();
   expect(claudeVersionCheck("1.20.0")).toBeNull(); // GW_CLAUDE_BIN may be a wrapper, not Claude Code
+  expect(claudeVersionBelowMinimum("2.1.313 (Claude Code)")).toBe("2.1.313");
+  expect(claudeVersionBelowMinimum("2.1.314 (Claude Code)")).toBeNull();
+  expect(claudeVersionBelowMinimum("2.1.313")).toBeNull(); // not a Claude Code line
   const old = claudeVersionCheck("2.1.313 (Claude Code)");
   expect(old?.name).toBe("claude (Claude Code) version");
   expect(old?.ok).toBe(false);
