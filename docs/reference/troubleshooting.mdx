@@ -172,6 +172,21 @@ The function writes to the client's system of record behind a write switch (a st
 - `golive.md: the go-live edit of … sets it to text`: the go-live flip must be the real boolean (`false → true`), not `"true"`.
 - `functions.md: "…" has a "- Write switch:" line that can't be read`: the client's `functions.md` names a switch the engine can't parse. Fix that line by hand (`- Write switch: \`Production\`=true, \`Dry Run\`=false`, in an entry with a `- Id:` line), then `gw retry`.
 
+### Plan fails: no trigger can hold a test dataset
+
+```txt
+plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
+```
+
+Plan declares each trigger in `prereqs.json` as `{"need": …, "type": …}` and the engine validates the pair against one table: an `on-membership` need is `audience_segment`, a `sweep` is `audience_scheduled`, a `timer` is `scheduled`. A pair that contradicts the table fails first, with `trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment … Use "audience_segment", or change the need`.
+
+The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run. Fix the plan one of two ways:
+
+- add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
+- make the assertions node tests of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each record's fields as the inputs.
+
+`audience_manual` alone is refused for the same reason; add a segment entry point beside it. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+
 ### Plan fails on golden records: "can't hold record test samples"
 
 ```txt

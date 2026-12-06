@@ -1,0 +1,85 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { validateStage } from "../src/core/validate.ts";
+import { lacksTestDataset, holdsTestDataset, TEST_DATASET_TRIGGERS, TRIGGER_BY_NEED, TRIGGER_NEEDS } from "../src/core/trigger-plan.ts";
+import { TRIGGER_TYPES } from "../src/clay/triggers.ts";
+import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+
+/** ORCHID-422: the trigger follows from the role need through a validated table, and every plan needs a trigger
+ * that can hold a test sample (ORCHID-252's CSV/webhook data plan excepted). */
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+/** The lookalikes fixture plan (an Audiences plan) with the triggers a plan declares in prereqs.json. */
+function audienced(triggers: unknown[]) {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8"));
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, triggers }));
+  return validateStage("plan", dir, t.f.config);
+}
+
+/** The no-audiences fixture plan (a data plan: a CSV source) on a workspace without Audiences. */
+function data(triggers: unknown[]) {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  const client = join(dir, ".greenware", "context", "client");
+  mkdirSync(client, { recursive: true });
+  writeFileSync(join(client, "workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(SCRIPTED_DIR, "no-audiences", "plan", "plan.md"), "utf8"));
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "no-audiences", "plan", "prereqs.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, triggers }));
+  return validateStage("plan", dir, t.f.config);
+}
+
+test("a plan that declares no triggers validates exactly as before", () => {
+  expect(audienced([])).toEqual([]);
+});
+
+test("a source audience marked on-membership produces audience_segment, and another type is refused", () => {
+  const errors = audienced([{ need: "on-membership", type: "scheduled" }]);
+  expect(errors.join("\n")).toContain('trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment');
+  expect(errors.join("\n")).toContain("Use \"audience_segment\", or change the need");
+});
+
+test("a design whose only trigger can hold no sample is refused, naming both remedies", () => {
+  const errors = audienced([{ need: "timer", type: "scheduled" }]).join("\n");
+  expect(errors).toContain("none of this plan's triggers (scheduled) can hold a test dataset");
+  expect(errors).toContain("add a segment entry point");
+  expect(errors).toContain("make the assertions node tests");
+  expect(errors).toContain("gw clay workflows nodes test <wf> <node> --inputs <file>");
+});
+
+test("a signal trigger holds a dataset, so a signal-only plan is not refused", () => {
+  expect(audienced([{ need: "signal-event", type: "audience_signal" }])).toEqual([]);
+});
+
+test("audience_manual is refused unless a segment entry point exists", () => {
+  const alone = audienced([{ need: "manual-audience", type: "audience_manual" }]).join("\n");
+  expect(alone).toContain("audience_manual, which holds no test dataset, and no segment entry point is declared");
+  expect(alone).toContain("Add an audience_segment or audience_scheduled trigger");
+  expect(audienced([{ need: "manual-audience", type: "audience_manual" }, { need: "on-membership", type: "audience_segment" }])).toEqual([]);
+});
+
+test("a no-Audiences plan whose data arrives by CSV keeps ORCHID-252's path even with a timer trigger", () => {
+  expect(data([{ need: "timer", type: "scheduled" }])).toEqual([]);
+});
+
+test("the table covers every Clay trigger type once, and its dataset flag is the engine's one dataset list", () => {
+  const types = TRIGGER_NEEDS.map((need) => TRIGGER_BY_NEED[need].type);
+  expect([...types].sort()).toEqual([...TRIGGER_TYPES].sort());
+  expect(new Set(types).size).toBe(types.length);
+  for (const type of TRIGGER_TYPES) {
+    const rule = TRIGGER_NEEDS.map((need) => TRIGGER_BY_NEED[need]).find((r) => r.type === type)!;
+    expect(rule.dataset).toBe(holdsTestDataset(type));
+  }
+  for (const type of TRIGGER_TYPES) expect(lacksTestDataset(type)).toBe(!holdsTestDataset(type));
+  expect([...TEST_DATASET_TRIGGERS].sort() as string[]).toEqual([...TRIGGER_TYPES].filter((type) => !lacksTestDataset(type)).sort());
+});

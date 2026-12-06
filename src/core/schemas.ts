@@ -2,6 +2,8 @@ import { z } from "zod";
 import { closest } from "./fsutil.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS } from "./coverage.ts";
+import { TRIGGER_NEEDS } from "./trigger-plan.ts";
+import { TRIGGER_TYPES } from "../clay/triggers.ts";
 
 /** Stages in pipeline order. S1 implements decompose → gate_a; later slices add the rest. */
 export const STAGES = [
@@ -483,6 +485,14 @@ export const Prereqs = z.object({
     )
     .default([]),
   audiences: z.array(AudiencePrereq).default([]),
+  /**
+   * The trigger each role need produces (ORCHID-422): need -> Clay triggerType, validated against
+   * src/core/trigger-plan.ts's table. Optional because plans written before it never declared one; the engine
+   * reads it whenever it is present and refuses a design whose only trigger can hold no test sample.
+   */
+  triggers: z
+    .array(z.object({ need: z.enum(TRIGGER_NEEDS), type: z.enum(TRIGGER_TYPES) }))
+    .default([]),
   records: z
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
     .default([]),

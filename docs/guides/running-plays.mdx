@@ -176,6 +176,10 @@ Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no
 
 Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
+### The trigger the plan picked
+
+Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, and the engine validates the pair against one table: `on-membership` is `audience_segment`, `sweep` is `audience_scheduled`, `timer` is `scheduled`, and so on. A plan whose only trigger holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) never reaches Gate A: Verify would have no rows to test, so Plan is refused with its two fixes, a segment entry point or node tests. A plan without Audiences whose data arrives by CSV or webhook is exempt. Build then reads one existing trigger of the chosen type in your workspace and copies its shape before creating the play's trigger. [Troubleshooting](/reference/troubleshooting#plan-fails-no-trigger-can-hold-a-test-dataset) has the exact message.
+
 ### A signal the plan creates for you
 
 When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:

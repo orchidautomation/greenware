@@ -8,7 +8,7 @@
 
 ## Trigger and source
 - Clay's `LinkedinPostMentions` signal is discontinued: never propose it. The source is external.
-- Default: a `scheduled` daily trigger plus a scraper action from the catalog (an Apify-style actor or a provider action; verify with `gw clay workflows actions search`), returning engagers for a list of post URLs or profiles.
+- Default: a `scheduled` daily trigger plus a scraper action from the catalog (an Apify-style actor or a provider action; verify with `gw clay workflows actions search`), returning engagers for a list of post URLs or profiles. A scheduled trigger holds no test dataset: add a `manual`, `csv_upload` or `webhook` entry point beside it (or use `action_source_scheduled` where Find leads is enabled) so Verify can run real rows.
 - Other sources: a `webhook` from an engagement tool that posts engager events.
 - ToS and compliance risk rests with the client; record their acceptance at intake.
 - No-Audiences path: source `schedule:` daily with the scraper action, `webhook: payload` from the engagement tool, or `csv: engager export`; suppression `list: suppression/customers`, `list: suppression/open-opps`, `list: suppression/competitor-employees` and `list: suppression/seen-engagers` (the seen list Audiences would otherwise hold); output `export: deliverables/results.csv` with persona, fit, post URL and draft per kept engager.
