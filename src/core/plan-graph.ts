@@ -12,9 +12,9 @@ import type { PlanDelta } from "./schemas.ts";
  * `golive.md` already bind them.
  */
 
-export interface PlanNode {
+export interface PlanGraphNode {
   name: string;
-  /** The table's type word, or null for a graph read from `workflow.mmd` (which carries no types). */
+  /** The table's type word, or null when the row gives none. */
   type: string | null;
 }
 
@@ -24,7 +24,7 @@ export interface GraphEdge {
 }
 
 export interface StructuralGraph {
-  nodes: PlanNode[];
+  nodes: PlanGraphNode[];
   edges: GraphEdge[];
 }
 
@@ -77,7 +77,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const typeCol = column("type");
   const edgeCol = column("goes to", "edges", "to");
   if (nodeCol < 0 || edgeCol < 0) return null;
-  const nodes: PlanNode[] = [];
+  const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
   for (let i = headerAt + 1; i < lines.length; i++) {
@@ -109,19 +109,29 @@ export function planGraph(dir: string): PlanGraph | null {
   return table ? { source: "table", graph: table } : null;
 }
 
-/** The type words a plan table and Clay's `nodeType` both map onto. Unknown words are never compared. */
+/**
+ * The type words a plan table and Clay's `nodeType` both map onto. Message, rep-task and Write-to-Audiences
+ * nodes are `tool` nodes in Clay, so they map to `tool`. A type neither side names is kept as `other:<type>`,
+ * so an unmapped built type never compares equal to a planned one (the retype check fails closed).
+ */
 export function nodeKind(raw: string | null): string | null {
-  if (!raw) return null;
+  if (!raw || !raw.trim()) return null;
   const t = raw.toLowerCase().replace(/[_-]+/g, " ").trim();
   if (/\btrigger\b|audience scheduled|audience segment|csv upload|webhook|schedul|signal/.test(t)) return "trigger";
+  if (/\bmerge\b/.test(t)) return "merge";
+  if (/\b(repeat|loop)\b/.test(t)) return "repeat";
+  if (/\bmap\b/.test(t)) return "map";
+  if (/\breduce\b/.test(t)) return "reduce";
+  if (/\bcollect\b/.test(t)) return "collect";
+  if (/\bfork\b/.test(t)) return "fork";
+  if (/\bjoin\b/.test(t)) return "join";
   if (/condition|rule/.test(t)) return "conditional";
   if (/\bcode\b/.test(t)) return "code";
   if (/claygent|\bagent\b/.test(t)) return "agent";
-  if (/delay|wait/.test(t)) return "delay";
-  if (/message|email|send/.test(t)) return "message";
-  if (/rep task|\btask\b/.test(t)) return "rep_task";
-  if (/tool|action|function|subworkflow|write|enrich|audience/.test(t)) return "tool";
-  return null;
+  if (/\bdelay\b|wait/.test(t)) return "delay";
+  if (/subworkflow|workflow function/.test(t)) return "subworkflow";
+  if (/tool|action|function|message|rep task|write|enrich|audience|\btask\b/.test(t)) return "tool";
+  return `other:${t}`;
 }
 
 interface RawNode {
@@ -157,7 +167,7 @@ export function builtGraph(json: unknown): StructuralGraph | null {
   } | null;
   const list = Array.isArray(body?.nodes) ? body.nodes : Array.isArray(body?.summary?.nodes) ? body.summary.nodes : null;
   if (!list) return null;
-  const byId = new Map<string, PlanNode>();
+  const byId = new Map<string, PlanGraphNode>();
   for (const raw of list) {
     const n = raw as RawNode;
     const id = text(n.id) ?? text(n.nodeId);
@@ -195,8 +205,8 @@ export type GraphDifference =
   | { kind: "edge-removed"; from: string; to: string; key: string };
 
 /** Nodes that are not triggers: trigger wiring is covered by `build.json` `triggerIds`, not by this diff. */
-function comparable(nodes: PlanNode[]): Map<string, PlanNode> {
-  const out = new Map<string, PlanNode>();
+function comparable(nodes: PlanGraphNode[]): Map<string, PlanGraphNode> {
+  const out = new Map<string, PlanGraphNode>();
   for (const n of nodes) {
     if (nodeKind(n.type) === "trigger") continue;
     const key = norm(n.name);
@@ -205,7 +215,7 @@ function comparable(nodes: PlanNode[]): Map<string, PlanNode> {
   return out;
 }
 
-function edgeKeys(edges: GraphEdge[], nodes: Map<string, PlanNode>): Set<string> {
+function edgeKeys(edges: GraphEdge[], nodes: Map<string, PlanGraphNode>): Set<string> {
   const out = new Set<string>();
   for (const e of edges) {
     const from = norm(e.from);

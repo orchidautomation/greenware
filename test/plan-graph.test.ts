@@ -115,3 +115,16 @@ test("a node whose type changed is a difference", () => {
     { kind: "node-retyped", node: "Check", plannedType: "tool", builtType: "code", key: "check" },
   ]);
 });
+
+test("a built type the plan cannot name is a retype, never a silent match", () => {
+  const planned = { nodes: [{ name: "Fan out", type: "tool" }], edges: [] };
+  for (const builtType of ["repeat", "map", "fork", "merge", "collect", "some_future_type"]) {
+    const built = { nodes: [{ name: "Fan out", type: builtType }], edges: [] };
+    expect(graphDifferences(planned, built)).toEqual([
+      { kind: "node-retyped", node: "Fan out", plannedType: "tool", builtType, key: "fan out" },
+    ]);
+  }
+  // A message or rep task is a Clay tool node; the plan's word for it is not a retype.
+  expect(graphDifferences({ nodes: [{ name: "Email", type: "message" }], edges: [] }, { nodes: [{ name: "Email", type: "tool" }], edges: [] })).toEqual([]);
+  expect(graphDifferences({ nodes: [{ name: "Task", type: "rep task" }], edges: [] }, { nodes: [{ name: "Task", type: "tool" }], edges: [] })).toEqual([]);
+});
