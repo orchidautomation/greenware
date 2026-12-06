@@ -593,7 +593,7 @@ Never edit `setup.json` (or any other engine-signed file) by hand: the engine ig
 gw stop <client>/<play> --comment "why" [--force] [--json]
 ```
 
-The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
+The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. The comment is also written to `feedback/stop-<timestamp>.md`, so the next stage to run after `gw retry` reads why the play was stopped: the play's status message is replaced by that retry, and the event log alone would not reach its agent. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
 
 ### gw wait
 
