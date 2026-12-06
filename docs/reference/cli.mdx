@@ -111,11 +111,11 @@ Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newe
 ### gw version
 
 ```bash
-gw version [--check] [--json]
+gw version [--check] [--json] [--hook]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `gw --version` prints only the number, for example `0.16.0`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `--hook` is the Claude Code status line's quiet check (internal). `gw --version` prints only the number, for example `0.16.0`.
 
 ```txt
 $ gw version --check
@@ -208,18 +208,20 @@ Pins the workspace the client's Clay login resolves to now. It refuses one whose
 ### gw client research
 
 ```bash
-gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions] [--branch]
+gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions]
+  [--accept-proposal | --discard-proposal] [--branch]
 ```
 
-Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` (or `CLAUDE.proposed.md` when you've edited it), `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` the first time. When `CLAUDE.md` is already written (by earlier research or a person), it writes `CLAUDE.proposed.md` instead and says whether that is a newer proposal or a hand edit that was kept. `--accept-proposal` replaces `CLAUDE.md` with the waiting proposal (and refuses if `CLAUDE.md` changed after the proposal was written, so a later hand edit is never lost); `--discard-proposal` deletes it without rerunning research. It also writes `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client functions
 
 ```bash
-gw client functions <id> [--model <m>] [--force] [--branch]
+gw client functions <id> [--model <m>] [--force]
+  [--accept-proposal | --discard-proposal] [--branch]
 ```
 
-Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway. It reads every function's inputs and outputs read-only (table functions by id, workflow functions as `workflow:wf_ID`) into `clients/<id>/functions.json`; a function Clay won't read stays listed with its error and is counted as unreadable. For each workflow function it also compares the published contract with the function's workflow (its Return node and latest completed run) and records the result as `contract` (`same`, `drift` with the fields, or `unknown` with why); it prints a line for each drift and each function it couldn't compare. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Shortlists the workspace's Clay functions into `clients/<id>/functions.md`: which to reuse for which job, which to avoid. When `functions.md` is already written it writes `functions.proposed.md`; `--accept-proposal` replaces the shortlist with it (and refuses if `functions.md` changed after the proposal was written, so a later hand edit is never lost), and `--discard-proposal` deletes it. Keeps an untouched shortlist when the catalog is unchanged; `--force` rewrites it anyway. It reads every function's inputs and outputs read-only (table functions by id, workflow functions as `workflow:wf_ID`) into `clients/<id>/functions.json`; a function Clay won't read stays listed with its error and is counted as unreadable. For each workflow function it also compares the published contract with the function's workflow (its Return node and latest completed run) and records the result as `contract` (`same`, `drift` with the fields, or `unknown` with why); it prints a line for each drift and each function it couldn't compare. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client callers
 
@@ -244,7 +246,7 @@ next: gw check acme   # after a re-publish: each caller whose function changed s
 gw client status <id> [--json]
 ```
 
-The onboarding checklist: what's done, what's missing, and the next command for each, then the **workspace rules** every stage of this client's plays gets (for example "This plan has no Audiences: …", "Clay workflows can't write table rows: …"). `--json`: `{client, ready, items:[{key, title, required, state, detail, next:{command, needsHuman, reason}}], next, workspaceRules:[string]}`; `needsHuman` is `false` only for `research`, `refresh` and `functions`, which an agent can run on its own.
+The onboarding checklist: what's done, what's missing, and the next command for each, then the **workspace rules** every stage of this client's plays gets (for example "This plan has no Audiences: …", "Clay workflows can't write table rows: …"). `--json`: `{client, ready, items:[{key, title, required, state, detail, next:{command, needsHuman, reason}, alternatives:[string]}], next, workspaceRules:[string]}`; `needsHuman` is `false` only for `research`, `refresh` and `functions`, which an agent can run on its own (accepting or discarding a proposal is a person's review). A pending `CLAUDE.proposed.md` or `functions.proposed.md` lists the accept command and the discard/re-run alternatives.
 
 ### gw client refresh
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir } from "../src/core/factory.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
@@ -47,7 +47,7 @@ test("gw init's factory .gitignore keeps logins, holdouts, ledgers and the secre
   expect(FACTORY_GITIGNORE.split("\n")[0]).toContain("https://docs.greenware.sh/guides/factory-in-git");
 });
 
-test("proposals name absolute paths to merge by hand, and each next step says whether it needs the user", () => {
+test("a waiting proposal names the accept command, with discard and re-run as alternatives", () => {
   t = tempFactory();
   const dir = clientDir(t.f, "acme");
   writeFileSync(join(dir, "CLAUDE.md"), "# Acme: client context\n\nEdited by hand.\n");
@@ -55,13 +55,37 @@ test("proposals name absolute paths to merge by hand, and each next step says wh
   writeFileSync(join(dir, "functions.md"), "# functions\n");
   writeFileSync(join(dir, "functions.proposed.md"), "# proposal\n");
   const byKey = Object.fromEntries(clientReadiness(t.f, "acme").items.map((i) => [i.key, i]));
-  expect(byKey.context!.next).toBe(`merge ${join(dir, "CLAUDE.proposed.md")} into ${join(dir, "CLAUDE.md")} with your editor`);
-  expect(byKey.functions!.next).toBe(`merge ${join(dir, "functions.proposed.md")} into ${join(dir, "functions.md")} with your editor`);
+  expect(byKey.context!.next).toBe("gw client research acme --accept-proposal");
+  expect(byKey.context!.alternatives).toEqual(["gw client research acme --discard-proposal", "gw client research acme"]);
+  expect(byKey.functions!.next).toBe("gw client functions acme --accept-proposal");
+  expect(byKey.functions!.alternatives).toEqual(["gw client functions acme --discard-proposal", "gw client functions acme"]);
   expect(byKey.context!.needsHuman).toBe(true);
+  expect(byKey.functions!.needsHuman).toBe(true);
   expect(byKey.workspace!).toMatchObject({ next: "gw client refresh acme", needsHuman: false });
   expect(byKey.golden!.needsHuman).toBe(true);
   expect(byKey.decisions!.needsHuman).toBe(true);
   expect(byKey.gold!.needsHuman).toBe(true);
+});
+
+test("accepting a proposal replaces the file and clears readiness; discarding keeps it", async () => {
+  const { resolveProposal } = await import("../src/cli/client-setup.ts");
+  t = tempFactory();
+  const dir = clientDir(t.f, "acme");
+  const contextItem = () => clientReadiness(t.f, "acme").items.find((i) => i.key === "context")!;
+  writeFileSync(join(dir, "CLAUDE.md"), "# Acme: client context\n\nOld context.\n");
+  writeFileSync(join(dir, "CLAUDE.proposed.md"), "# Acme: client context\n\nNew proposal.\n");
+  expect(resolveProposal(t.f, "acme", "context", "accept")).toBe("accepted CLAUDE.proposed.md as CLAUDE.md");
+  expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("# Acme: client context\n\nNew proposal.\n");
+  expect(existsSync(join(dir, "CLAUDE.proposed.md"))).toBe(false);
+  expect(contextItem().state).toBe("done");
+
+  writeFileSync(join(dir, "CLAUDE.proposed.md"), "# another proposal\n");
+  expect(resolveProposal(t.f, "acme", "context", "discard")).toBe("discarded CLAUDE.proposed.md; CLAUDE.md is unchanged");
+  expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("# Acme: client context\n\nNew proposal.\n");
+  expect(existsSync(join(dir, "CLAUDE.proposed.md"))).toBe(false);
+  expect(contextItem().state).toBe("done");
+
+  expect(() => resolveProposal(t.f, "acme", "context", "accept")).toThrow("No CLAUDE.proposed.md to accept");
 });
 
 test("a client without Audiences whose standards name unsaved suppression lists shows them as a gap, with the command", () => {

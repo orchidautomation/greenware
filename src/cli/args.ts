@@ -53,10 +53,10 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   init: { value: ["runner", "clay"], boolean: ["remember"], positionals: ["folder"] },
 
   "client add": { value: ["name", "domain", "workspace-id", "clay-config-home"], positionals: ["<id>"] },
-  "client research": { value: ["domain", "model"], boolean: ["skip-functions", "branch"], positionals: ["<id>"] },
+  "client research": { value: ["domain", "model"], boolean: ["skip-functions", "accept-proposal", "discard-proposal", "branch"], positionals: ["<id>"] },
   "client login": { value: ["workspace"], boolean: ["yes"], positionals: ["<id>"] },
   "client pin": { positionals: ["<id>"] },
-  "client functions": { value: ["model"], boolean: ["force", "branch"], positionals: ["<id>"] },
+  "client functions": { value: ["model"], boolean: ["force", "accept-proposal", "discard-proposal", "branch"], positionals: ["<id>"] },
   "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },

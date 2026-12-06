@@ -10,8 +10,9 @@ import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
-import { dim, green, headline, nextLine, red, termWidth, truncate, visibleLength, wrapReflow, yellow } from "./format.ts";
+import { dim, green, headline, nextLine, red, termWidth, truncate, visibleLength, wrapCommand, wrapHanging, wrapReflow, yellow } from "./format.ts";
 
 /** `✓ <what was recorded>`, cut to the width. */
 export function done(what: string, width = termWidth()): string {
@@ -48,7 +49,10 @@ export function statusPhrase(play: Pick<PlayState, "stage" | "status" | "deliver
   }
 }
 
-/** The short reason for the status: the first clause of the engine's message, without repeating the status words. */
+/**
+ * The short reason for the status. A stop that needs a person (`manual`/`blocked`) gets the engine's own
+ * reason, which carries the validation error or the refusal; the other statuses keep the short message.
+ */
 function reasonOf(play: PlayState, n: Next | undefined, max: number): string {
   if (play.status === "done") return n?.command ? "" : headline((n?.reason ?? "").replace(/^done; /, ""), max);
   const msg = (play.statusMessage ?? "")
@@ -56,7 +60,9 @@ function reasonOf(play: PlayState, n: Next | undefined, max: number): string {
     .replace(/^Gate [AB]: /, "")
     .replace(/^Stopped by [^:]+: /, "")
     .replace(/ waiting for you\b/, "");
-  return msg ? headline(msg, max) : "";
+  const engine = n?.reason ? headline(n.reason, max) : "";
+  if ((play.status === "manual" || play.status === "blocked") && engine) return engine;
+  return msg ? headline(msg, max) : engine;
 }
 
 /** "acme/la-01 is at Gate A: review spec, contract and plan, then approve or reject", fitted to the width. */
@@ -71,13 +77,43 @@ export function whereLine(play: PlayState, n?: Next, width = termWidth()): strin
 }
 
 /**
- * `next:` with the step's exact command: a command is never cut, so a very long one may wrap. With no command
- * (a finished play) it points at `gw show`. At a gate, a hint says where rejecting is described, when it fits.
+ * `next:` with the engine's reason, the step's exact command, and any alternatives it computed. Everything
+ * that fits stays on one line (`next: <reason> → <command>`); a longer reason wraps and the command stays
+ * whole on its own line, still pasteable. With no command (a finished play) it points at `gw show`.
  */
 export function nextFor(play: PlayState, n: Next, width = termWidth()): string {
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
-  const hint = play.status === "gate" ? "or reject: see gw show" : undefined;
-  return hint && visibleLength(`next: ${n.command}   # ${hint}`) <= width ? nextLine(n.command, hint) : nextLine(n.command);
+  const alts = (n.alternatives ?? []).filter((a) => a.command);
+  const hint = play.status === "gate" && !alts.length ? "or reject: see gw show" : undefined;
+  const head = `${n.reason} → ${n.command}`;
+  const out: string[] = [];
+  if (!alts.length && visibleLength(`next: ${head}`) <= width) return nextLine(head, hint);
+  if (visibleLength(`next: ${head}`) <= width) out.push(nextLine(head));
+  else {
+    // The reason wraps under `next:`; the command is never cut, and breaks before a flag so it still pastes.
+    const reason: string[] = [];
+    let line = "";
+    for (const word of n.reason.replace(/\s+/g, " ").trim().split(" ").filter(Boolean)) {
+      if (line && line.length + 1 + word.length > width - 6) {
+        reason.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    if (line) reason.push(line);
+    out.push(`${dim("next:")} ${reason[0] ?? ""}`.trimEnd());
+    out.push(...reason.slice(1).map((l) => `      ${l}`));
+    const command = wrapCommand(n.command, width - 6, "      ");
+    out.push(`  → ${command[0]}`);
+    out.push(...command.slice(1));
+  }
+  for (const alt of alts) {
+    const lines = wrapCommand(alt.command!, width - 6, "    ");
+    out.push(`  or ${lines[0]}`);
+    out.push(...lines.slice(1));
+    // The reason gets its own wrapped line(s) rather than a cut fragment after a long command.
+    if (alt.reason) for (const l of wrapHanging(`(${alt.reason})`, width - 6, "     ")) out.push(`     ${l}`);
+  }
+  return out.join("\n");
 }
 
 /**
@@ -127,6 +163,7 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
     next = nextLine(`gw show ${refString(play)}`);
   }
   console.error(`gw: ${e.message}`);
+  if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
   io.print(next);
   return 1;
 }
