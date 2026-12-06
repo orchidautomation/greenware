@@ -12,6 +12,7 @@ test("gw doctor requires the Claude Code version that has both working-directory
   expect(claudeVersionCheck("2.2.0 (Claude Code)")).toBeNull();
   expect(claudeVersionCheck(null)).toBeNull();
   expect(claudeVersionCheck("no version here")).toBeNull();
+  expect(claudeVersionCheck("1.20.0")).toBeNull(); // GW_CLAUDE_BIN may be a wrapper, not Claude Code
   const old = claudeVersionCheck("2.1.313 (Claude Code)");
   expect(old?.name).toBe("claude (Claude Code) version");
   expect(old?.ok).toBe(false);

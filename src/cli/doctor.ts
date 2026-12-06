@@ -65,7 +65,8 @@ export function toolCheckout(dir: string, live: boolean): Check {
 
 /** `claude --version` → a check that stage agents get the play-folder boundary; null when fine or unreadable. */
 export function claudeVersionCheck(versionLine: string | null): Check | null {
-  const found = versionLine?.match(/\d+\.\d+\.\d+/)?.[0];
+  // Only a line that says it is Claude Code: GW_CLAUDE_BIN may point at a wrapper (or a test's stand-in).
+  const found = versionLine?.match(/(\d+\.\d+\.\d+)\s*\(Claude Code\)/)?.[1];
   if (!found || compareVersions(found, MIN_CLAUDE_CODE_VERSION) >= 0) return null;
   return {
     name: "claude (Claude Code) version",
