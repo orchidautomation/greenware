@@ -92,6 +92,57 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(published.out).toContain("done");
 }, 60_000);
 
+test("gw clay-read accepts read commands and refuses writes by classification", () => {
+  const ref = twinPlay();
+  const read = gw("clay-read", ref, "--", "whoami");
+  expect(read.code).toBe(0);
+  const write = gw("clay-read", ref, "--", "workflows", "create", "workflow", "--name", "not allowed");
+  expect(write.code).toBe(77);
+  expect(JSON.parse(write.err).error.message).toContain("gw clay-read only allows Clay commands classified as read");
+});
+
+test("gw show notes unreferenced build and evidence files without failing the play", () => {
+  const ref = twinPlay();
+  const dir = join(root, "plays", "acme", "p-01");
+  mkdirSync(join(dir, "build"), { recursive: true });
+  mkdirSync(join(dir, "evidence"), { recursive: true });
+  writeFileSync(join(dir, "build", "n10-exits-customer.json"), "{}\n");
+  writeFileSync(join(dir, "evidence", "orphan.txt"), "unused\n");
+  const shown = gw("show", ref);
+  expect(shown.code).toBe(0);
+  expect(shown.out).toContain("note: unreferenced files in build/ or evidence/");
+  expect(shown.out).toContain("build/n10-exits-customer.json");
+  expect(shown.out).toContain("evidence/orphan.txt");
+  expect(shown.out).not.toContain("error: unreferenced");
+});
+
+test("gw doctor --fix removes agents.mcpStages after preserving factory.yaml", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-cli-"));
+  gw("init", "--runner=scripted", "--clay=twin");
+  const factoryFile = join(root, "factory.yaml");
+  const original = readFileSync(factoryFile, "utf8").replace("agents:\n", "agents:\n  mcpStages:\n    - research\n");
+  writeFileSync(factoryFile, original);
+  const claudeConfig = join(root, "claude-config");
+  mkdirSync(claudeConfig, { recursive: true });
+  writeFileSync(join(claudeConfig, ".claude.json"), "{}\n");
+  const bin = fakeClayBin(root, `"--version ") echo '${catalog.version}';;`);
+  const result = Bun.spawnSync(["bun", MAIN, "doctor", "--fix"], {
+    env: { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_CLAY_BIN: bin, CLAUDE_CONFIG_DIR: claudeConfig },
+  });
+  expect(readFileSync(factoryFile, "utf8")).not.toContain("mcpStages");
+  expect(readFileSync(`${factoryFile}.greenware-backup`, "utf8")).toBe(original);
+  expect(result.stdout.toString()).toContain("Removed retired agents.mcpStages");
+});
+
+test("gw doctor prints exact forget commands for play-scoped precedent without removing it", () => {
+  twinPlay();
+  const path = join(root, "clients", "acme", "answers.jsonl");
+  writeFileSync(path, `${JSON.stringify({ key: "seed.closed_won", answer: "Won accounts", source: "workspace", evidence: "play", play: "acme/p-01", at: "2026-11-28T00:00:00Z" })}\n`);
+  const result = gw("doctor");
+  expect(result.out).toContain("gw client precedent acme --forget seed.closed_won");
+  expect(readFileSync(path, "utf8")).toContain("seed.closed_won");
+});
+
 test("gw Gate A requires both representations and applies a DSL/AST pair in twin mode", () => {
   const ref = twinPlay();
   expect(gw("answer", ref, "--defaults").out).toContain("is at Gate A");
@@ -137,7 +188,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const row = JSON.parse(added.out).data[0].id;
   const run = gw("test-data", playRef, "run", "--rows", row);
   expect(run.code).toBe(0);
-  const runId = JSON.parse(run.out).data[0].run.id;
+  const runId = JSON.parse(run.out).runs[0].workflowRunId as string;
   const receipt = JSON.parse(gw("clay", "workflows", "runs", "get", runId).out);
   const after = loadPlay(f, ref);
   expect(after.spend.actualCredits - tested.spend.actualCredits).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
@@ -349,7 +400,7 @@ test("gw doctor reports what is missing and how to fix it", () => {
   root = mkdtempSync(join(tmpdir(), "gw-cli-"));
   gw("init", "--clay", "live");
   gw("client", "add", "acme");
-  const r = Bun.spawnSync(["bun", MAIN, "doctor"], { env: { ...process.env, GW_HOME: root, GW_CLAY_BIN: "/nonexistent/clay" } });
+  const r = Bun.spawnSync(["bun", MAIN, "doctor"], { env: { ...process.env, GW_HOME: root, GW_CLAY: "live", GW_CLAY_BIN: "/nonexistent/clay" } });
   const out = r.stdout.toString();
   expect(r.exitCode).toBe(1);
   expect(out).toContain("✓ factory");

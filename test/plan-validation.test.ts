@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { Prereqs } from "../src/core/schemas.ts";
+import { validateRequirements } from "../src/core/requirements.ts";
 import { audienceRows, planSuppressionLists, validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -123,4 +124,33 @@ test("plan-stage messages say what to write instead", () => {
   expect(out).toContain("must start with csv, webhook, schedule, search, list, export, table");
   expect(out).toContain('"export: deliverables/results.csv"');
   expect(out).toContain("| output | [GREENWARE] result | export: deliverables/results.csv |");
+});
+
+test("a blocked requirement conflict may cite an existing gate ruling, but not a missing or absent citation", () => {
+  const dir = folder();
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [] }));
+  writeFileSync(join(dir, "feedback", "gate-A-rulings-1.md"), "# Gate A rulings\n\nRuling F1: check former customers first.\n");
+  const file = {
+    decisions: [{ id: "D1", title: "Customer filter" }],
+    requirements: [{
+      key: "crm.customer.flag",
+      decisions: ["D1"],
+      need: "Whether the account is a former customer",
+      status: "blocked",
+      answer: "Check former customers first",
+      source: "client",
+      evidence: "feedback/gate-A-rulings-1.md",
+      recommendation: "Use the person's ruling",
+      conflict: "Current customer text also contains the former phrase",
+    }],
+  };
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify(file));
+  expect(validateRequirements(dir)).toEqual([]);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({ ...file, requirements: [{ ...file.requirements[0], evidence: "ruling:F1" }] }));
+  expect(validateRequirements(dir)).toEqual([]);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({ ...file, requirements: [{ ...file.requirements[0], evidence: "feedback/missing.md" }] }));
+  expect(validateRequirements(dir).join(" ")).toContain("feedback/missing.md is missing");
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({ ...file, requirements: [{ ...file.requirements[0], evidence: "" }] }));
+  expect(validateRequirements(dir).join(" ")).toContain("cites no human answer or existing ruling");
 });

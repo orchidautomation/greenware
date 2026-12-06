@@ -64,6 +64,16 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
+/** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
+export const BlockedReport = z.object({
+  blocked: z.literal(true),
+  kind: z.enum(["environment", "permission", "person_todo"]),
+  blockedReason: z.string().trim().min(1, "blockedReason must say why the stage stopped"),
+  personAction: z.string().trim().min(1).optional(),
+  prereq: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "prereq must be a prereqs.json external key, e.g. signal.news").optional(),
+});
+export type BlockedReport = z.infer<typeof BlockedReport>;
+
 /**
  * A person's ruling on a finding Verify or Audit stopped on (`gw accept`). It is keyed by the snapshot it was
  * made on, so Gate B shows it only for the draft it was about.
@@ -116,6 +126,8 @@ export const PlayState = z.object({
   /** Set while a running stage's agent needs a human in its pane (e.g. a trust or permission prompt). */
   attention: z.string().optional(),
   attempts: z.array(StageAttempt).default([]),
+  /** Monotonic across retries and gate rewinds; `attempt` remains the number within the current visit. */
+  attemptSeq: z.number().int().nonnegative().default(0),
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */

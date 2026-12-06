@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
@@ -228,13 +228,14 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
         (trigger && held.data.input.input.triggerId !== trigger)) return [`Cannot confirm the bounded test rows and target of Clay approval ${id}; inspect it in Clay, do not resubmit`];
     if (held.data.decision === null) return [`Test approval ${id} is pending. Review that bounded test in Clay, then retry Verify without submitting a second test`];
     if (held.data.decision === "denied") continue;
+    const runs = extractTestRuns(held.data.result);
     const result = z.object({ status: z.literal(200).optional(), body: z.object({
-      runs: z.array(z.object({ rowId: z.string(), workflowRunId: z.string() })), failedRowIds: z.array(z.unknown()).max(0),
+      failedRowIds: z.array(z.unknown()).max(0),
     }) }).safeParse(held.data.result);
-    if (!result.success || JSON.stringify(result.data.body.runs.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
+    if (!result.success || JSON.stringify(runs.map((r) => r.rowId).sort()) !== JSON.stringify(rows)) {
       return [`Approved test ${id} did not return run IDs for its exact rows; inspect the executed request in Clay, do not resubmit`];
     }
-    receipts.push(...result.data.body.runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
+    receipts.push(...runs.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
   if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);

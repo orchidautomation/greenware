@@ -24,10 +24,16 @@ if (!dataset.length) {
   dataset = gw("workflows", "test-data", "list", snap.workflowId).data;
 }
 const rowIds = [...new Set([...dataset.slice(0, 3).map((r) => r.id), ...(state.gateFeedback?.rowIds ?? [])])];
-const runs = gw("workflows", "test-data", "run", snap.workflowId, "--rows", rowIds.join(",")).data as Array<{ row: { id: string }; run: { id: string } }>;
+const response = gw("workflows", "test-data", "run", snap.workflowId, "--rows", rowIds.join(",")) as {
+  runs?: Array<{ rowId: string; workflowRunId: string }>;
+  data?: Array<{ row: { id: string }; run: { id: string } }>;
+};
+// An audience trigger answers with workflow run ids; a CSV or manual trigger with the rows it ran.
+const runs = (response.runs ?? response.data ?? []).map((r) =>
+  "workflowRunId" in r ? { rowId: r.rowId, runId: r.workflowRunId } : { rowId: r.row.id, runId: r.run.id });
 let credits = 0;
 for (const r of runs) {
-  const run = gw("workflows", "runs", "get", r.run.id);
+  const run = gw("workflows", "runs", "get", r.runId);
   credits += run.dataCreditsUsed + run.actionCreditsUsed;
 }
 const goldFile = ".greenware/context/client/gold/closed_won.csv";
@@ -43,7 +49,7 @@ writeFileSync(
   JSON.stringify(
     {
       snapshotId: snap.snapshotId,
-      runs: runs.map(({ row, run }) => ({ rowId: row.id, runId: run.id })),
+      runs,
       realRecordsTested: runs.length,
       creditsUsed: credits,
       verdicts: [

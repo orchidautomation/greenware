@@ -97,6 +97,32 @@ export function validateRequirements(dir: string): string[] {
   return errors;
 }
 
+/** A conflict can cite an engine-written feedback file, or a ruling/finding/snapshot id recorded in gate feedback. */
+function hasRulingCitation(dir: string, citation: string): boolean {
+  const feedback = join(dir, "feedback");
+  const file = citation.match(/^feedback\/([A-Za-z0-9][A-Za-z0-9._-]*\.md)$/);
+  if (file) {
+    try {
+      readFileSync(join(feedback, file[1]!), "utf8");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const id = citation.match(/^(?:ruling|snapshot):([A-Za-z0-9_-]+)$/);
+  if (!id || !existsSync(feedback)) return false;
+  const target = id[1]!;
+  return readdirSync(feedback).some((name) => {
+    if (!/^(?:gate-|accepted-).+\.md$/.test(name)) return false;
+    try {
+      const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`\\b${escaped}\\b`).test(readFileSync(join(feedback, name), "utf8"));
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** The person's answers are binding: each is carried by a requirement, outranks the sources below standards and decisions, and a contradiction with a standard is the person's ruling at Gate A. */
 function answerErrors(dir: string, file: RequirementsFile): string[] {
   const q = readQuestions(dir);
@@ -112,7 +138,10 @@ function answerErrors(dir: string, file: RequirementsFile): string[] {
     }
     const theirs = r.questions.filter((id) => human.has(id));
     if (r.conflict.trim()) {
-      if (!theirs.length) errors.push(`requirements.json: ${r.key} names a conflict but cites no answer the person gave; a conflict is between their answer (cite its question id in "questions") and a standard, a decision or CLAUDE.md`);
+      const rulingCitation = r.evidence.trim() && hasRulingCitation(dir, r.evidence.trim());
+      if (!theirs.length && !rulingCitation) {
+        errors.push(`requirements.json: ${r.key} names a conflict but cites no human answer or existing ruling${r.evidence.trim() ? ` (${r.evidence.trim()} is missing)` : ""}; use "questions" for a Clarify answer or "evidence" for feedback/<file>.md, ruling:<id>, or snapshot:<id>`);
+      }
       if (r.status !== "blocked") errors.push(`requirements.json: ${r.key} conflicts with ${r.conflict.trim().slice(0, 80)}; mark it blocked so Gate A asks the person to rule. Neither the answer nor the standard wins silently`);
       continue;
     }

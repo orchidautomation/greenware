@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, ClayUnavailableError } from "../clay/clayx.ts";
+import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
@@ -16,7 +16,7 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
+import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
 import {
@@ -41,8 +41,10 @@ import {
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { engineSkew, staleEngineMessage } from "./engine-version.ts";
+import { VERSION } from "../version.ts";
 import { requireSubstance } from "./reasons.ts";
 import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos } from "./setup.ts";
@@ -124,10 +126,57 @@ function stampOutputs(dir: string, names: string[]): Map<string, string> {
 
 /** The stamped outputs the attempt did not write. A missing file is left to the validators. */
 function unrewrittenOutputs(dir: string, stamped: Map<string, string>): string[] {
+  const explained = unchangedReasons(dir);
   return [...stamped].filter(([name, hash]) => {
+    if (explained.has(name)) return false;
     const path = join(dir, name);
     return existsSync(path) && statSync(path).mtimeMs === STAMP.getTime() && sha256([readFileSync(path, "utf8")]) === hash;
   }).map(([name]) => name);
+}
+
+/** A stage may leave a stamped output as-is only with a non-empty, file-specific reason. */
+function unchangedReasons(dir: string): Set<string> {
+  const path = join(dir, "unchanged.md");
+  if (!existsSync(path)) return new Set();
+  const reasons = new Set<string>();
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const match = /^\s*-\s+([^:]+):\s*(.*?)\s*$/.exec(line);
+    if (match?.[2]) reasons.add(match[1]!.trim());
+  }
+  return reasons;
+}
+
+/** Feedback-driven rewrites apply only to outputs the person's current gate feedback names. */
+function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Set<string> {
+  const feedback = play.gateFeedback;
+  if (!feedback) return new Set(outputs);
+  const dir = join(playDir(f, play), "feedback");
+  if (!existsSync(dir)) return new Set();
+  const since = Date.parse(feedback.at);
+  let text = "";
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith("gate-") || !name.endsWith(".md")) continue;
+    const path = join(dir, name);
+    const writtenAt = /-(\d{13})\.md$/.exec(name)?.[1];
+    if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
+    text += `\n${readFileSync(path, "utf8")}`;
+  }
+  return new Set(outputs.filter((name) => text.includes(name)));
+}
+
+/** Only a blocked.json written during this attempt is a stage stop report. */
+function currentBlockedReport(dir: string, startedAt: string): { report?: ReturnType<typeof BlockedReport.parse>; error?: string } {
+  const path = join(dir, "blocked.json");
+  if (!existsSync(path) || statSync(path).mtimeMs < Date.parse(startedAt)) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return { error: `blocked.json is invalid JSON: ${(e as Error).message}` };
+  }
+  const parsed = BlockedReport.safeParse(raw);
+  if (!parsed.success) return { error: `blocked.json is invalid: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "blocked.json"}: ${issue.message}`).join("; ")}` };
+  return { report: parsed.data };
 }
 
 function parsedQuestions(text: string | null): QuestionsFile | null {
@@ -208,7 +257,7 @@ function ownedPlay(f: Factory, ref: PlayRef, run: Run, k: AttemptKey): PlayState
   const play = loadPlay(f, ref);
   const i = findAttempt(play, k);
   if (!run.lease.held() || i < 0 || play.attempts[i]!.endedAt || play.stage !== k.stage) {
-    throw new RunSupersededError(`${refString(ref)}: another process took over this run of ${stageDef(k.stage).title} (attempt ${k.attempt}); its result was discarded. gw status ${refString(ref)} shows where the play is.`);
+    throw new RunSupersededError(`${refString(ref)}: another process took over this run of ${stageDef(k.stage).title} (attempt ${k.attempt} of this visit, ${play.attemptSeq} total); its result was discarded. gw status ${refString(ref)} shows where the play is.`);
   }
   return play;
 }
@@ -317,16 +366,18 @@ function moveOn(f: Factory, play: PlayState): PlayState {
   const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
   if (def.gate === "A") {
+    const lastWaiver = loadApproval(f, moved, "A")?.waiveGold;
+    const lastReason = lastWaiver ? ` · last reason: ${lastWaiver}` : "";
     if (play.deliverable === "segment") {
       const dir = playDir(f, moved);
       const { name, count: bounds } = readJson(join(dir, "segment.json"), SegmentContract);
       const { count } = readJson(join(dir, "segment-count.json"), SegmentCount);
-      return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.`);
+      return setStatus(f, moved, "gate", `Gate A: save ${name}? The filter matched ${count} records (contract: ${bounds.min}–${bounds.max}). Review segment.json and segment-count.json.${lastReason}`);
     }
     if (buildsFunction(play.deliverable)) {
       const routine = play.deliverable === "routine" ? " and routine.json (how the tested function will be registered)" : "";
       const gold = missingGold(f, moved);
-      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}`);
+      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}${lastReason}`);
     }
     if (play.deliverable === "one_off_search") {
       const dir = playDir(f, moved);
@@ -334,7 +385,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       const { totalCount, unknownReason } = readJson(join(dir, "search-size.json"), SearchSize);
       const size = totalCount === null ? `size unknown (${unknownReason ?? "no preview"})` : `preview count ${totalCount}`;
       const cap = Math.min(maxResults, f.config.maxSearchResultsPerPlay);
-      return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.`);
+      return setStatus(f, moved, "gate", `Gate A: run ${JSON.stringify(query)} for up to ${cap} records (${size}; each counts against Clay's results quota)? Review spec.md, search.json and search-size.json.${lastReason}`);
     }
     const dir = playDir(f, moved);
     let counts = "";
@@ -372,6 +423,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
+      lastWaiver && `last reason: ${lastWaiver}`,
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
@@ -797,6 +849,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
     return setStatus(f, play, "blocked", gateApprovalProblem(f, ref, "A"));
   }
+  // Environmental stops before any attempt is spent: this process outlived `gw update` (GitHub #194), or a live
+  // factory's Clay CLI no longer matches the reviewed pin (GitHub #190).
+  const skew = engineSkew();
+  if (skew) return setStatus(f, play, "blocked", staleEngineMessage(skew));
+  if (f.config.clay === "live") {
+    const pin = clayPinProblem();
+    if (pin) return setStatus(f, play, "blocked", `${def.title} blocked (environment): ${pin}`);
+  }
   // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
   // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
   if (play.stage === "build" && play.deliverable === "workflow") {
@@ -822,21 +882,27 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
   const runner = opts.runner ?? createRunner(f);
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
+  const attemptStartedAt = nowIso();
+  const totalAttempt = play.attemptSeq + 1;
 
   play = savePlay(f, {
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: nowIso(), errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName() } },
     ],
+    attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
-  play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt})`);
-  appendEvent(f, ref, "stage.started", { attempt, runner: runner.name }, play.stage);
+  play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
+  appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name, engine: VERSION }, play.stage);
 
   // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
-  const mustRewrite = def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
+  const feedbackNames = play.gateFeedback ? [...feedbackOutputNames(f, play, def.outputs)] : [];
+  const mustRewrite = play.gateFeedback
+    ? previousErrors.length ? feedbackNames.filter((name) => previousErrors.some((e) => e.startsWith(`${name} was not rewritten`))) : feedbackNames
+    : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -937,9 +1003,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const blockedStop = blockedBuildStop(f, play, recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso());
   if (blockedStop && "message" in blockedStop) return stopBlockedBuild(f, ref, run, key, blockedStop, result.sessionId);
 
+  const blockedReport = currentBlockedReport(ctx.dir, attemptStartedAt);
+  if (blockedReport.report) {
+    const report = blockedReport.report;
+    const action = report.personAction ?? `gw retry ${refString(play)} to run ${def.title} again`;
+    const message = `${def.title} blocked (${report.kind}): ${report.blockedReason}${report.prereq ? ` · prerequisite: ${report.prereq}` : ""} · do this: ${action}`;
+    const stopped = finishAttempt(f, ref, run, key, "blocked", [message], result.sessionId);
+    return setStatus(f, stopped, "blocked", message);
+  }
+
   let errors: string[];
   try {
-    errors = unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and say why).`);
+    errors = blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain the reason in unchanged.md using the format - ${name}: reason).`);
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
@@ -974,7 +1049,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
-    if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]}`);
+    if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]} (attempt ${attempt} of this visit, ${play.attemptSeq} total)`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);
       return setStatus(f, play, "ready", `${def.title} output failed validation; retrying with the errors`);
@@ -1060,7 +1135,8 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
   // Build loops only exist from Build on: a Plan or Research retry has no loop count to show.
   const inLoop = stage === "build" || stage === "verify" || stage === "audit";
-  const budget = inLoop ? ` (build loops ${(fresh.buildLoops ?? play.buildLoops)}/${f.config.maxBuildLoops})` : "";
+  const loopCount = fresh.buildLoops ?? play.buildLoops;
+  const budget = !inLoop ? "" : loopCount === 0 ? ` (build loops 0/${f.config.maxBuildLoops})` : ` (Build change ${loopCount} of ${f.config.maxBuildLoops})`;
   return setStatus(f, { ...play, stage, attempts: kept, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 

@@ -301,19 +301,47 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let advancing: Promise<unknown> | null = null;
   let maestro: MaestroHandle | null = null;
   let maestroKey: string | null | undefined; // undefined: nothing observed yet
+  let pendingMaestro: { key: string; text: string; retried: boolean } | null = null;
   const tellMaestro = (play: PlayState, open: number) => {
     if (!maestro || !o.herdr) return;
-    const m = maestroMessage(f, play, open);
-    const key = m?.key ?? null;
-    if (key === maestroKey) return;
     // The state at startup is covered by the intro (fresh maestro) or already known (reused one).
     const first = maestroKey === undefined;
+    const m = maestroMessage(f, play, open);
+    const key = m?.key ?? null;
+    if (first) {
+      maestroKey = key;
+      return;
+    }
+    if (pendingMaestro) {
+      const current = loadPlay(f, ref);
+      const currentMessage = maestroMessage(f, current, openQuestions(loadQuestions(f, current)).length);
+      if (currentMessage?.key !== pendingMaestro.key) pendingMaestro = null;
+      else {
+        const pending = pendingMaestro;
+        try {
+          o.herdr.agentSend(maestro.name, pending.text);
+          maestroKey = pending.key;
+          pendingMaestro = null;
+          return;
+        } catch {
+          if (pending.retried) pendingMaestro = null;
+          else pendingMaestro = { ...pending, retried: true };
+          return;
+        }
+      }
+    }
+    if (!m || key === maestroKey) return;
     maestroKey = key;
-    if (!m || first) return;
+    // Re-read at the send boundary: a stop can be followed by a stage transition between the tick's
+    // initial read and delivery to Herdr. Never deliver the stale text.
+    const current = loadPlay(f, ref);
+    const currentMessage = maestroMessage(f, current, openQuestions(loadQuestions(f, current)).length);
+    if (currentMessage?.key !== key) return;
+    const text = `${m.text}\n[greenware] ${new Date().toISOString()}`;
     try {
-      o.herdr.agentSend(maestro.name, m.text);
+      o.herdr.agentSend(maestro.name, text);
     } catch {
-      /* busy, blocked or closed by the user: the viewer still shows the state */
+      pendingMaestro = { key, text, retried: false };
     }
   };
   let socket: string | undefined;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
@@ -35,6 +35,8 @@ import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
+import { classify as classifyClayCommand } from "../clay/classes.ts";
+import { clayx } from "../clay/clayx.ts";
 
 const HELP = `gw ${VERSION}: Greenware, from raw idea to verified Clay workflow
 
@@ -126,6 +128,7 @@ Decide
   gw approve <client>/<play> --gate A|B [--comment "..."]
         [--allow-table source:t_ID | destination:t_ID]
         [--waive-field-budget <token>] [--waive-gold "<reason>" |
+        --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--no-run | --detach] [--json]
@@ -278,6 +281,8 @@ Clay
       the guarded Clay CLI
       (stage permissions, workspace check, ledger); --client (or GW_CLIENT)
       picks the client when the factory has several
+  gw clay-read <client>/<play> -- <clay args...>
+      run a read-only Clay command for a play
   gw test-data <client>/<play> add|delete|run --rows <rows> [--trigger <id>]
         [--confirm]
       manage the play's own unpublished draft
@@ -350,10 +355,12 @@ Maintenance
   event), progress on stderr; an error is {"ok":false,"error":{"code",
   "message"}} with the same exit code.
 
-Exit codes (all but gw clay): 0 done, and the play is healthy (moving, at
-  questions or a gate, done) · 1 failed or refused · 2 usage error · 3 the
-  play is blocked, manual or its run was interrupted · 4 busy: another process
-  is running the play · 124 gw wait timed out (the run is still going).
+Exit codes (except gw clay and gw clay-read):
+  0 done; play healthy (moving, at questions or a gate, done)
+  · 1 failed or refused · 2 usage error
+  · 3 blocked, manual or interrupted · 4 busy: another process
+    is running the play
+  · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
   GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
@@ -477,6 +484,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       width,
     ),
   );
+  const orphaned = unreferencedBuildEvidence(f, ref);
+  if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
@@ -535,6 +544,43 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   return 0;
 }
 
+/** Files under build/ or evidence/ that no other play artifact names; informational for the person only. */
+function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
+  const dir = playDir(f, ref);
+  const collect = (relativeDir: string): string[] => {
+    const absolute = join(dir, relativeDir);
+    if (!existsSync(absolute)) return [];
+    return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(relativeDir, entry.name);
+      return entry.isDirectory() ? collect(path) : entry.isFile() ? [path] : [];
+    });
+  };
+  const candidates = [...collect("build"), ...collect("evidence")];
+  if (!candidates.length) return [];
+  const candidateSet = new Set(candidates);
+  const otherFiles: string[] = [];
+  const walk = (relativeDir = ""): void => {
+    const absolute = join(dir, relativeDir);
+    for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+      const path = join(relativeDir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && !candidateSet.has(path)) otherFiles.push(path);
+    }
+  };
+  walk();
+  const contents = otherFiles.map((path) => {
+    try {
+      return readFileSync(join(dir, path), "utf8");
+    } catch {
+      return "";
+    }
+  });
+  return candidates.filter((path) => {
+    const name = path.split(/[\\/]/).at(-1)!;
+    return !contents.some((text) => text.includes(path) || text.includes(name));
+  });
+}
+
 const playState = (p: PlayState) => ({ stage: p.stage, status: p.status });
 
 /** Severity for `gw run` over several plays: a failure, then a play needing a fix, then busy, then fine. */
@@ -577,6 +623,25 @@ async function main(argv: string[], io: Io): Promise<number> {
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     return r.exitCode;
+  }
+  if (cmd === "clay-read") {
+    const separator = rest.indexOf("--");
+    if (separator !== 1 || !rest[0] || rest.length <= separator + 1) {
+      throw new UsageError("Usage: gw clay-read <client>/<play> -- <clay args...>");
+    }
+    const f = loadFactory();
+    const ref = refArg(rest[0], f);
+    const play = loadPlay(f, ref);
+    const args = rest.slice(separator + 1);
+    const classified = classifyClayCommand(args);
+    if (classified.cls !== "read") {
+      process.stderr.write(`${JSON.stringify({ error: { code: "read_only_refused", message: `gw clay-read only allows Clay commands classified as read; ${classified.reason ?? JSON.stringify(classified)}` } })}\n`);
+      return 77;
+    }
+    const result = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play: ref, mode: f.config.clay });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    return result.exitCode;
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
@@ -627,6 +692,15 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           if (!(e instanceof TrustError)) throw e;
           console.log(`✗ ${e.message}`);
+        }
+      }
+      if (root) {
+        const { fixRetiredMcpStages } = await import("./doctor.ts");
+        try {
+          const backup = fixRetiredMcpStages(root);
+          if (backup) console.log(`✓ Removed retired agents.mcpStages from factory.yaml (backup: ${backup})`);
+        } catch (e) {
+          console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
     }
@@ -1143,6 +1217,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
       const gate = gateArg(p.str("gate"));
+      if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
+        throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
+      }
       try {
         decideGate(f, ref, {
           gate,
@@ -1152,7 +1229,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           approveReplan: cmd === "reject" && p.bool("approve"),
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
-          waiveGold: cmd === "approve" ? p.str("waive-gold") : undefined,
+          waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
           acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,

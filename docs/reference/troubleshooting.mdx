@@ -423,7 +423,16 @@ A Gate B rejection named that row with `--rows`, and Verify has no fresh run on 
 
 ### A stage fails with "`<file>` was not rewritten"
 
-A stage sent back by a rejection or a reading correction must write its files again; one that left a file as it found it has redone nothing. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps only the outputs that feedback names. A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <reason>`. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+
+### A stage stopped as `blocked`
+
+Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. A malformed `blocked.json` is a normal validation error instead, and `gw logs` shows the schema problem.
+
+Two environment stops are checked before a stage starts, so they spend no attempt:
+
+- **"This process runs gw X, but Y is installed"** — the driver outlived a `gw update`. Restart its pane (or run the command in a new shell) so it loads the new code, then `gw retry`. `gw approve` from that process refuses the same way.
+- **"Clay CLI X is installed; Greenware's reviewed commands are for Y"** — a live factory's CLI no longer matches the pin. Run `gw doctor --fix`, then `gw retry`. A running driver re-reads the version within a minute.
 
 ### "Gate A has decisions only you can make"
 

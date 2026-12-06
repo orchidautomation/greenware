@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { createPlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { claudeArgs } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, stageSettingsPath } from "../src/runner/herdr.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -113,4 +113,21 @@ test("research, plan, build and audit prompts resolve only non-executable offici
   expect(JSON.parse(readFileSync(stageSettingsPath(ctx), "utf8")).permissions.deny).toContain(rule);
   prepareStageContext(t.f, play, { officialSkills: join(t.f.root, "not-installed") });
   expect(existsSync(snapshots)).toBe(false);
+});
+
+test("a stage prompt carries the person's rulings and gate feedback in force", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes");
+  const dir = playDir(t.f, ref);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "feedback", "gate-A-rulings-1.md"), "# Gate A rulings\n\nUse the client's own status field.\n");
+  savePlay(t.f, {
+    ...loadPlay(t.f, ref),
+    accepted: [{ finding: "F1", stage: "audit", text: "Keep the suppression check before the paid nodes", snapshotId: null }],
+  });
+  const prompt = renderStagePrompt(t.f, loadPlay(t.f, ref), "plan", []);
+  expect(prompt).toContain("## Rulings in force");
+  expect(prompt).toContain("Keep the suppression check before the paid nodes");
+  expect(prompt).toContain("gate-A-rulings-1.md");
+  expect(prompt).toContain("Use the client's own status field.");
 });

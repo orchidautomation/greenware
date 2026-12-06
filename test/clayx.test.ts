@@ -8,6 +8,7 @@ import {
   clayxReads,
   clampWait,
   definitelyNotAccepted,
+  extractTestRuns,
   commandTimeoutMs,
   EXIT_BUDGET,
   EXIT_DENIED,
@@ -102,6 +103,15 @@ describe("classify (fails closed)", () => {
 });
 
 describe("clayx", () => {
+  test("test run receipts normalize Clay workflow and legacy function response shapes", () => {
+    expect(extractTestRuns({ result: { status: 200, body: { runs: [{ rowId: "wfts_2", workflowRunId: "wfr_2" }], failedRowIds: [] } } }))
+      .toEqual([{ rowId: "wfts_2", runId: "wfr_2" }]);
+    expect(extractTestRuns({ result: { status: 200, body: { data: [{ row: { id: "wfts_legacy" }, run: { id: "wfr_legacy" } }] } } }))
+      .toEqual([{ rowId: "wfts_legacy", runId: "wfr_legacy" }]);
+    expect(extractTestRuns({ data: [{ row: { id: "wfts_1" }, run: { id: "wfr_1" } }] }))
+      .toEqual([{ rowId: "wfts_1", runId: "wfr_1" }]);
+  });
+
   test("AC4: the Plan stage may not create a workflow (denied, logged in the ledger)", () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes");

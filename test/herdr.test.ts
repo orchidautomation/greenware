@@ -280,8 +280,9 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(JSON.parse(readFileSync(val("--settings"), "utf8")).disableAllHooks).toBe(true);
     const perms = (JSON.parse(readFileSync(val("--settings"), "utf8")) as { permissions: { allow: string[]; deny: string[]; ask: string[] } }).permissions;
     const allowed = perms.allow;
-    expect(allowed).toEqual(expect.arrayContaining(["Bash(gw answer *)", "Bash(gw show *)", "Read"]));
-    for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop", "clay"]) expect(allowed.join(" ")).not.toContain(`gw ${c}`);
+    expect(allowed).toEqual(expect.arrayContaining(["Bash(gw answer *)", "Bash(gw show *)", "Bash(gw clay-read *)", "Read"]));
+    for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop"]) expect(allowed.join(" ")).not.toContain(`gw ${c}`);
+    expect(allowed).not.toContain("Bash(gw clay *)");
     const ask = perms.ask;
     for (const c of ["approve", "reject", "reopen", "accept", "retry", "stop"]) expect(ask).toContain(`Bash(gw ${c} *)`);
     const denied = perms.deny;
@@ -292,6 +293,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(brief).toContain(`gw approve acme/${play.id} --gate A --comment`); // rulings go in the user's words
     expect(brief).toContain(`gw answer acme/${play.id} reading`);
     expect(brief).toContain(`gw retry acme/${play.id}`);
+    expect(brief).toContain("Clay calls are the person's: reads go through `gw clay-read`; ask them to run writes with `!gw …`.");
     // Herdr refuses multi-line agent arguments, and stage agents can't edit the factory's .greenware folder.
     for (const a of args) expect(a).not.toContain("\n");
     // Herdr types the line into a shell that may cut it at 1024 bytes while it starts (macOS zsh).
@@ -320,6 +322,15 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const ruling = maestroMessage(t.f, { ...p, stage: "audit", status: "manual", statusMessage: "Needs a human: F1: [prompts] fit caps at 20" }, 0)!.text;
     expect(ruling).toContain("Needs a human: F1: [prompts] fit caps at 20");
     expect(ruling).toContain(`gw accept ${p.client}/${p.id} --fix all --comment "<their ruling>"`);
+    const auditStop = maestroMessage(t.f, {
+      ...p,
+      stage: "gate_b",
+      status: "manual",
+      statusMessage: "Needs a human: F1",
+      attempts: [{ stage: "audit", attempt: 1, startedAt: "2026-11-28T00:00:00Z", endedAt: "2026-11-28T00:01:00Z", outcome: "manual", errors: [], runner: "herdr" }],
+    }, 0)!.text;
+    expect(auditStop).toContain("Audit stopped (manual)");
+    expect(auditStop).not.toContain("Gate B stopped");
     expect(maestroMessage(t.f, { ...p, status: "done" }, 0)!.text).toContain("is done");
     expect(maestroMessage(t.f, { ...p, status: "stopped", statusMessage: "Stopped by sam: wait for legal" }, 0)!.text).toContain("gw retry");
     expect(maestroMessage(t.f, { ...p, status: "running" }, 0)).toBeNull();
@@ -343,7 +354,37 @@ describe("the maestro (a pane you talk to about the play)", () => {
     expect(c).toContainEqual(["pane", "swap", "--source-pane", "w1:p1", "--target-pane", maestroPaneId]); // maestro moved to the left
     const sent = c.filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === name).map((x) => x[3]!);
     expect(sent[0]).toContain("Introduce yourself");
-    expect(sent.filter((x) => x.includes(`gw questions acme/${play.id}`))).toHaveLength(1); // told once, not every tick
+    const questionMessages = sent.filter((x) => x.includes(`gw questions acme/${play.id}`));
+    expect(questionMessages).toHaveLength(1); // told once, not every tick
+    expect(questionMessages[0]).toMatch(/\[greenware\] \d{4}-\d{2}-\d{2}T/);
+  });
+
+  test("a manual stop is not sent after the play advances before the next tick", async () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    savePlay(t.f, {
+      ...loadPlay(t.f, play),
+      stage: "audit",
+      status: "manual",
+      statusMessage: "Needs a human: F1",
+      attempts: [{ stage: "audit", attempt: 1, startedAt: "2026-11-28T00:00:00Z", endedAt: "2026-11-28T00:01:00Z", outcome: "manual", errors: [], runner: "herdr" }],
+    });
+    const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" } });
+    let rendered = false;
+    await runWatch(t.f, play, {
+      drive: false,
+      herdr,
+      paneId: "w1:p1",
+      maxTicks: 3,
+      intervalMs: 5,
+      render: () => {
+        if (rendered) return;
+        rendered = true;
+        savePlay(t!.f, { ...loadPlay(t!.f, play), stage: "gate_b", status: "gate", statusMessage: "Ready to publish" });
+      },
+    });
+    const messages = calls().filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === maestroName(play)).map((x) => x[3]!);
+    expect(messages.some((x) => x.includes("stopped (manual)"))).toBe(false);
   });
 
   test("the maestro starts before the first stage: the opening tick only renders", async () => {
