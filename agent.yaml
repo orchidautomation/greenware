@@ -52,11 +52,12 @@ risk:
     - scripts/ci/**
     - .github/**
     - .entire/**
-# Agents may merge their own Routine PRs once orchid-pr's merge gate passes on the exact
-# head. Anything in risk.critical, releases and publishing stay Brandon's.
+# Agents may merge their own Routine and Elevated PRs once orchid-pr's merge gate passes on
+# the exact head (RELAY-187: Elevated two-way doors). One-way doors, risk.critical paths,
+# releases and publishing stay Brandon's.
 merge:
   agents: true
-  sizes: [Routine]
+  sizes: [Routine, Elevated]
   requiredChecks: [validate, main-current, pullfrog-approval]
   method: merge
   # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge
