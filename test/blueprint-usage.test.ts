@@ -145,7 +145,8 @@ test("a play recorded before versions shows 'version unknown', never a made-up h
   expect(bad.code).not.toBe(0);
   expect(bad.err).toContain('No blueprint "lookalike"');
   expect(bad.err).toContain("gw blueprint show lookalikes");
-  expect(bad.err.trimEnd().split("\n").at(-1)).toBe("next: gw blueprints");
+  expect(bad.err.trimEnd().split("\n").at(-2)).toBe("next: gw blueprints");
+  expect(bad.err.trimEnd().split("\n").at(-1)).toStartWith("docs: https://docs.greenware.sh/reference/troubleshooting");
   expect(gw("blueprint", "nope").err).toContain('Unknown blueprint subcommand "nope"');
 });
 
