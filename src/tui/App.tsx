@@ -267,7 +267,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       [m.counts.running, `◐ ${m.counts.running} running`],
       [m.counts.questions, `? ${m.counts.questions} question${m.counts.questions === 1 ? "" : "s"}${m.counts.questions ? wait : ""}`],
       [m.counts.gates, `⛨ ${m.counts.gates} at a gate`],
-      [m.counts.stuck, `✗ ${m.counts.stuck} stopped`],
+      [m.counts.stopped, `✗ ${m.counts.stopped} stopped`],
       [m.counts.done, `✓ ${m.counts.done} done`],
     ];
     const all = parts.map((p) => p[1]).join("  ");

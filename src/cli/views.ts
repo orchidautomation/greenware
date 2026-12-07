@@ -271,7 +271,10 @@ export function statusLabel(play: PlayState): string {
   }
 }
 
-/** A short, plain-words summary of why the play is where it is (about 60 characters); the full text is in `gw show`. */
+/**
+ * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
+ * reason); the full text is in `gw show`.
+ */
 export function statusSummary(play: PlayState): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
@@ -286,6 +289,10 @@ export function statusSummary(play: PlayState): string {
     case "waiting_human":
       // "2 questions waiting for you (Clarify round 1 of 2)": the status word already says who it waits on.
       return headline(msg.replace(/ waiting for you/, "").replace(/\s*\(Clarify round[^)]*\)/, ""));
+    case "stopped":
+      // "Stopped by sam: Client paused the project", whole: who stopped it and why. Only the caller's width cuts it
+      // (ORCHID-331: headline() split it at the colon, leaving "Stopped by sam").
+      return (msg.split("\n")[0] ?? "").trim().replace(/[.:;]$/, "");
     default:
       return msg ? headline(msg) : "";
   }
