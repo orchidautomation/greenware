@@ -1816,6 +1816,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const limit = p.int("limit");
     const keepContact = p.bool("keep-contact");
     const csv = p.str("csv");
+    // Both sources at once: one would be dropped without a word, so refuse before reading either.
+    if (csv !== undefined && p.str("audience") !== undefined) throw new UsageError(`pass --audience <audience-id> or --csv <file>, not both (gw client gold ${cid} ${name})`);
     const r = csv
       ? importGoldCsv(f, cid, name, csv, { limit, keepContact })
       : exportGold(f, cid, name, { audienceId: need(p.str("audience"), "--audience <audience-id> (or --csv <file> when the plan has no Audiences)"), limit, keepContact });

@@ -365,7 +365,7 @@ gw client gold <id> <name> --audience <audience-id> [--limit <n>] [--keep-contac
 gw client gold <id> <name> --csv <file> [--limit <n>] [--keep-contact]
 ```
 
-Exports a holdout into `clients/<id>/gold/<name>.jsonl`, from a saved audience or (without Audiences) a CRM CSV. Only Verify reads it. Email and phone fields are removed unless `--keep-contact`. `--limit` caps the records (default 1,000, at most 10,000).
+Exports a holdout into `clients/<id>/gold/<name>.jsonl`, from a saved audience or (without Audiences) a CRM CSV.. Pass one source: `--audience` and `--csv` together is a usage error (exit 2) and nothing is read or written. Only Verify reads it. Email and phone fields are removed unless `--keep-contact`. `--limit` caps the records (default 1,000, at most 10,000).
 
 ### gw client suppression
 

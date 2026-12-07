@@ -251,6 +251,14 @@ On a plan without Audiences, export from your CRM instead:
 gw client gold acme closed_won_12m --csv closed-won.csv
 ```
 
+Each holdout comes from one source. Given both flags, `gw client gold` refuses rather than pick one:
+
+```text
+$ gw client gold acme closed_won_12m --audience <audience-id> --csv closed-won.csv
+gw: pass --audience <audience-id> or --csv <file>, not both (gw client gold acme closed_won_12m)
+next: gw help client gold
+```
+
 A client with no history to hold out (new to Clay, no CRM yet) records that once instead of waiving at every gate:
 
 ```bash

@@ -31,7 +31,7 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 ### A mistyped command or flag
 
-`gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. `gw help <command>` prints that command's usage.
+`gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
 ### `GW_CLAY must be one of live, twin` (exit 2)
 
