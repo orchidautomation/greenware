@@ -848,6 +848,30 @@ test("reads of a missing play or client fail instead of looking like success", (
   }
 }, 60_000);
 
+test("a client id `gw client add` would refuse is called invalid, with no `gw client add` hint", () => {
+  twinPlay();
+  // A real client.yaml where ../acme would point from clients/: an invalid id must not reach it.
+  mkdirSync(join(root, "acme"));
+  writeFileSync(join(root, "acme", "client.yaml"), readFileSync(join(root, "clients", "acme", "client.yaml")));
+  for (const id of ["../acme", "a/b", "", "Acme"]) {
+    const r = gw("status", id);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(oneLine(r.err)).toBe(
+      `gw: Unknown client "${id}": that isn't a valid client id. Client ids are lowercase letters, digits and dashes, starting with a letter or digit, e.g. "acme". \`gw client list\` shows your clients.`,
+    );
+    expect(r.err).not.toContain("gw client add");
+    expect(r.err).toContain("docs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--that-isnt-a-valid-client-id\n");
+    const json = gw("status", id, "--json");
+    expect(json.code).toBe(1);
+    expect(JSON.parse(json.out).error).toMatchObject({ code: "not_found", message: expect.stringContaining("isn't a valid client id") });
+  }
+  // A valid id with no folder keeps the hint, because `gw client add` can create it.
+  const missing = gw("status", "nosuch");
+  expect(missing.code).toBe(1);
+  expect(missing.err).toBe('gw: Unknown client "nosuch". Run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting\n');
+}, 60_000);
+
 test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {
   const ref = twinPlay();
   const id = gw("client", "add", "Bad_Id");

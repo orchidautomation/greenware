@@ -225,6 +225,7 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
   const anchors = new Set([...TROUBLE.matchAll(/^#{2,3} (.*)$/gm)].map((m) => headingSlug(m[1]!)));
   const messages = [
     "No factory yet. Run `gw start` to set one up.",
+    'Unknown client "../acme": that isn\'t a valid client id. Client ids are lowercase letters, digits and dashes.',
     "factory.yaml in /tmp/factory is invalid: bad key",
     'GW_CLAY must be one of live, twin; got "twin"',
     "Clay unavailable: rate limited",
