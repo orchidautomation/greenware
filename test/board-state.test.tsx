@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "../src/cli/board.ts";
+import { statusCell } from "../src/cli/views.ts";
 import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
@@ -417,6 +418,54 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
     const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
     const play = setStatus(t.f, loadPlay(t.f, ref), "stopped", "Stopped by ops: duplicate of la-07");
     expect(detailLines(t.f, play, "Plan", 80)[0]).toEqual({ text: "■ Stopped by ops: duplicate of la-07. Nothing runs until it's resumed.", tone: "bad" });
+  });
+});
+
+describe("the header counts plays a person stopped, and the list shows the whole stop reason (ORCHID-331)", () => {
+  /** One play stopped with gw stop, one that failed validation (manual). */
+  function stoppedAndFailed(): { stopped: PlayRef; failed: PlayRef } {
+    const stopped = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
+    stopPlay(t.f, stopped, { by: "sam", comment: "Client paused the project" });
+    const failed = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-02" });
+    setStatus(t.f, loadPlay(t.f, failed), "manual", "Plan failed validation 2 times: no cost estimate");
+    return { stopped, failed };
+  }
+
+  async function frame(width: number, height = 30): Promise<string> {
+    setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width, height });
+    for (let i = 0; i < 3; i++) await setup.renderOnce();
+    return setup.captureCharFrame();
+  }
+
+  test("a play stopped with gw stop and a failed play read as 2 stopped in the header", async () => {
+    t = tempFactory();
+    stoppedAndFailed();
+    expect(loadBoard(t.f).counts.stopped).toBe(2);
+    const out = await frame(140);
+    expect(out).toContain("✗ 2 stopped");
+  });
+
+  test("the status cell shows who stopped the play and the whole reason, cut only by the width", async () => {
+    t = tempFactory();
+    const { stopped, failed } = stoppedAndFailed();
+    expect(statusCell(loadPlay(t.f, stopped))).toBe("stopped · Stopped by sam: Client paused the project");
+    // Other statuses keep their short headline.
+    expect(statusCell(loadPlay(t.f, failed))).toBe("manual · Plan failed validation");
+    // The board's play list, wide enough for the whole cell.
+    expect(await frame(140)).toContain("stopped · Stopped by sam: Client paused the project");
+    // gw status: whole when it fits, and cut with … (not at the colon) when it does not.
+    const plays = [loadPlay(t.f, stopped)];
+    expect(renderStatus(t.f, plays, { width: 120, links: false })).toContain("stopped · Stopped by sam: Client paused the project");
+    const narrow = renderStatus(t.f, plays, { width: 60, links: false });
+    expect(narrow).toContain("stopped · Stopped by sam: Cl");
+    expect(narrow).toContain("…");
+  });
+
+  test("a multi-line stop comment shows its first line", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
+    stopPlay(t.f, ref, { by: "sam", comment: "Client paused the project.\nThey restart in January." });
+    expect(statusCell(loadPlay(t.f, ref))).toBe("stopped · Stopped by sam: Client paused the project");
   });
 });
 

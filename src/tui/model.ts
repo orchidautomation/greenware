@@ -26,7 +26,8 @@ export interface BoardRow {
 
 export interface BoardModel {
   rows: BoardRow[];
-  counts: { running: number; questions: number; gates: number; stuck: number; done: number };
+  /** `stopped` counts every play that stopped: failed (manual), blocked, and stopped by a person with `gw stop` (ORCHID-331). */
+  counts: { running: number; questions: number; gates: number; stopped: number; done: number };
   oldestWaitMin: number | null;
   creditsSpent: number;
   /** Sum of the plays' per-run estimates (data plus action); plays with no estimate yet add nothing. */
@@ -59,7 +60,7 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
       running: by("running") + by("ready"),
       questions: rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0),
       gates: by("gate"),
-      stuck: by("manual") + by("blocked"),
+      stopped: by("manual") + by("blocked") + by("stopped"),
       done: by("done"),
     },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
