@@ -54,7 +54,7 @@ test("CI runs are summarized from the latest run of each checked workflow", () =
     { id: 1, path: ".github/workflows/ci.yml", status: "completed", conclusion: "failure", updated_at: "2026-12-01T00:00:01Z" },
     { id: 3, path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", updated_at: "2026-12-01T00:00:05Z" },
     { id: 2, path: ".github/workflows/docs.yml", status: "completed", conclusion: "failure", updated_at: "2026-12-01T00:00:09Z" },
-    { id: 4, path: ".github/workflows/main-current.yml", status: "in_progress", conclusion: null, updated_at: "2026-12-01T00:00:10Z" },
+    { id: 4, path: ".github/workflows/pullfrog.yml", status: "in_progress", conclusion: null, updated_at: "2026-12-01T00:00:10Z" },
   ];
   expect(summarizeRuns(runs)).toEqual({ ciStatus: "completed", ciConclusion: "failure", failedWorkflows: ["docs"], lastRunId: 2 });
   expect(summarizeRuns([{ ...runs[1]!, status: "in_progress" }]).ciStatus).toBe("in_progress");

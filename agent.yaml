@@ -31,7 +31,7 @@ risk:
     - src/herdr/**                # the only module that talks to Herdr
     - scripts/release.sh
     - scripts/install.sh
-    - scripts/ci/**               # merge gate inputs: test selection, main-current, autofix
+    - scripts/ci/**               # merge gate inputs: test selection, autofix
     - .github/**
     - agent.yaml
     - AGENTS.md
@@ -64,7 +64,7 @@ review:
 merge:
   agents: true
   sizes: [Routine, Elevated]
-  requiredChecks: [validate, main-current, pullfrog-approval]
+  requiredChecks: [validate, pullfrog-approval]
   method: merge
   # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge
   # gate refuses them on top of risk.critical and its built-in list; Brandon approves each.

@@ -47,9 +47,7 @@ export const checkedWorkflows = [
 ];
 
 /** pull_request workflows that are not merge checks, with the reason. */
-export const uncheckedWorkflows: Record<string, string> = {
-  ".github/workflows/main-current.yml": "posts the main-current status and itself passes; a stale base is fixed by updating the branch, not by a code fix",
-};
+export const uncheckedWorkflows: Record<string, string> = {};
 
 const failedConclusions = new Set(["failure", "timed_out", "startup_failure"]);
 const checkedPaths = new Set(checkedWorkflows.map((w) => w.path));

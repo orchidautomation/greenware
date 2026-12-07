@@ -49,9 +49,9 @@ test("every pull_request workflow is either one autofix watches or listed with t
 });
 
 test("the checks agent.yaml requires for an agent merge exist", () => {
-  expect(agent.merge.requiredChecks).toEqual(["validate", "main-current", "pullfrog-approval"]);
+  // Green PRs merge as they are (RELAY-193); validate on the push to main is the backstop.
+  expect(agent.merge.requiredChecks).toEqual(["validate", "pullfrog-approval"]);
   expect(Object.keys(workflow(".github/workflows/ci.yml").jobs)).toContain("validate");
-  expect(read("scripts/ci/main-current.ts")).toContain('export const statusContext = "main-current";');
   // Critical and one-way-door changes are never agent-merged; Elevated two-way doors are (RELAY-187).
   expect(agent.merge.sizes).toEqual(["Routine", "Elevated"]);
 });
