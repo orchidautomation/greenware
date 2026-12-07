@@ -13,6 +13,7 @@ import { humanAnswered } from "./requirements.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS } from "./validate.ts";
@@ -213,6 +214,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   const open = r.assertions.filter((a) => a.status !== "passed").map((a) => a.id);
   if (open.length) parts.push(`not passed: ${open.join(", ")}`);
   if (r.audit) parts.push(`audit: ${r.audit.verdict === "pass" ? "pass" : "changes requested"}`);
+  const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
+  if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
   return parts.join(" · ");
 }
@@ -307,7 +310,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     }
   }
   const rulings = play ? currentRulings(f, play) : { accepted: [], sent: [], fixed: [], other: 0 };
-  const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snap) : undefined;
+  const goLive = play?.deliverable === "workflow" ? goLiveView(f, play, snap, declaredWriteSwitches(dir)) : undefined;
   // The audience each trigger will run on, as the engine read it from Clay when the play reached Gate B (live-audience.ts).
   const recorded = goLive ? recordedAudiences(dir) : null;
   const audiences = recorded?.at === "gate_b" ? recorded : null;

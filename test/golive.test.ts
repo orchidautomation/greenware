@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -8,12 +9,13 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { type DraftView, checkedPlanTriggers, editDoor, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
+import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, nodeFacts, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
+import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBLines, gateBReport } from "../src/core/review.ts";
+import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -512,20 +514,32 @@ describe("a play past Gate A with a free-form golive.md from before 0.15.0 (ORCH
 });
 
 describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () => {
-  test("from the signed snapshot: trigger edits are one-way and listed first, an enrichment's edit is two-way", async () => {
+  test("from the signed snapshot: a function call is one-way and listed first; trigger and enrichment edits are two-way", async () => {
     t = tempFactory();
-    const { play, snap } = await toGateB();
+    // A function the twin draft calls (Suppression check → t_suppress): Greenware can't see what it reaches.
+    const golive = `${GOLIVE}- node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}"\n`;
+    const { play, snap } = await toGateB(golive);
     const findSimilar = Object.values(snap.draftNodes!).find((n) => n.name === "Find similar companies")!;
     expect(findSimilar).toMatchObject({ nodeType: "tool", tools: ["clay_action:pkg_clay/find-similar-companies"] });
     const report = gateBReport(t.f, play);
-    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "two-way"]);
+    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "two-way", "two-way", "two-way"]);
     const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit"));
     expect(lines.map((l) => l.text)).toEqual([
-      '  Go-live edit [one-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when the workflow runs)',
-      `  Go-live edit [one-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when the workflow runs)`,
+      '  Go-live edit [one-way]: node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}" (calls clay_function:function:t_suppress/, which can reach outside Clay)',
       '  Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)',
+      '  Go-live edit [two-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when or on which records the workflow runs; set it back to undo)',
+      `  Go-live edit [two-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when or on which records the workflow runs; set it back to undo)`,
     ]);
-    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", undefined]);
+    expect(lines.map((l) => l.tone)).toEqual(["warn", undefined, undefined, undefined]);
+    // The board's approve confirm line says it too.
+    expect(gateSummary(t.f, play, "B")).toContain("1 one-way go-live edit (can't be taken back)");
+  }, 60_000);
+
+  test("a play whose edits are all two-way says nothing about one-way edits in the approve line", async () => {
+    t = tempFactory();
+    const { play } = await toGateB();
+    expect(gateBReport(t.f, play).goLive!.doors.every((d) => d.door === "two-way")).toBe(true);
+    expect(gateSummary(t.f, play, "B")).not.toContain("one-way");
   }, 60_000);
 
   const edit = (line: string) => parseGoLive(line).edits[0]!;
@@ -540,9 +554,22 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
     nd_agent: { name: "Research agent", hash: "h8", nodeType: "agent", tools: [] },
     nd_add: { name: "Add contact", hash: "h9", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/add-contact"] },
     nd_hs: { name: "HubSpot lookup", hash: "h10", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/hubspot-company"] },
+    nd_sw: { name: "Push to CRM", hash: "h11", nodeType: "tool", tools: ["clay_function:function:t_crm/"] },
+    nd_sub: { name: "Save deal", hash: "h12", nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] },
   };
+  const switches: DoorSwitch[] = [
+    { function: "t_crm", writesWhen: { "Dry Run": false }, label: "standard `crm.writes` (v2)", name: "CRM upsert" },
+    { function: "wf_save", writesWhen: { Production: true }, label: "the write switch functions.md declares for wf_save" },
+  ];
   test.each([
-    ["a trigger edit", 'trigger audience_scheduled scheduleConfig: null → {"a":1}', "one-way", "changes when the workflow runs"],
+    ["a trigger's schedule", 'trigger audience_scheduled scheduleConfig: null → {"a":1}', "two-way", "changes when or on which records the workflow runs; set it back to undo"],
+    ["a trigger's audience", 'trigger audience_scheduled segmentId: "seg_test" → "seg_live"', "two-way", "changes when or on which records the workflow runs; set it back to undo"],
+    ["the run mode, even on a node that reaches outside Clay", 'node "Tell the AE" inputs.run_mode: "test" → "production"', "two-way", "sets the run mode; set it back to undo"],
+    ["a write switch turned on", 'node "Push to CRM" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "turns on writes: CRM upsert (t_crm) writes to its system of record once `Dry Run` is false, per standard `crm.writes` (v2)"],
+    ["a write switch kept in dry run", 'node "Push to CRM" tools.0.inputMappingConfig.dryRun.value: false → true', "two-way", "keeps CRM upsert (t_crm) in dry run (`Dry Run: true`), per standard `crm.writes` (v2)"],
+    ["a workflow function's switch turned on", 'node "Save deal" inputMappingConfig.production.value: false → true', "one-way", "turns on writes: wf_save writes to its system of record once `Production` is true, per the write switch functions.md declares for wf_save"],
+    ["a switch input on a node that doesn't call the switched function", 'node "Call function" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls clay_function:t_123/, which can reach outside Clay"],
+    ["a switch input set to text, not a boolean", 'node "Push to CRM" tools.0.inputMappingConfig.dry_run.value: true → "false"', "one-way", "calls clay_function:function:t_crm/, which can reach outside Clay"],
     ["a CRM-write node", 'node "Create SF task" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls create-task, which can reach outside Clay"],
     ["a formula (code) node", 'node "Score fit" code: "a" → "b"', "two-way", "a code node stays inside Clay"],
     ["an unknown node type", 'node "Hologram" x: 1 → 2', "one-way", "a teleport node: Greenware can't tell what it reaches"],
@@ -555,6 +582,30 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
     ["a write whose verb is add", 'node "Add contact" x: 1 → 2', "one-way", "calls add-contact, which can reach outside Clay"],
     ["an action naming a CRM", 'node "HubSpot lookup" x: 1 → 2', "one-way", "calls hubspot-company, which can reach outside Clay"],
   ])("%s", (_name, line, door, why) => {
-    expect(editDoor(edit(line), nodes)).toEqual({ door: door as "one-way" | "two-way", why });
+    expect(editDoor(edit(line), nodes, switches)).toEqual({ door: door as "one-way" | "two-way", why });
+  });
+
+  test("the snapshot records which workflow function a subworkflow_call node calls", () => {
+    expect(nodeFacts({ nodeType: "subworkflow_call", subworkflowId: "wf_save" })).toEqual({ nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] });
+    // Under nodeConfig, and prefixed, as other readers of the same graph body accept it (Pullfrog on #240).
+    expect(nodeFacts({ nodeType: "subworkflow_call", nodeConfig: { subworkflowId: "workflow:wf_save" } })).toEqual({ nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] });
+  });
+
+  test("declared write switches: the client's standards first, then functions.md's on other functions, with catalog names", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gw-switches-"));
+    try {
+      expect(declaredWriteSwitches(dir)).toEqual([]);
+      const ctx = join(dir, ".greenware", "context", "client");
+      mkdirSync(ctx, { recursive: true });
+      writeFileSync(join(ctx, "standards.json"), JSON.stringify({ standards: [{ key: "crm.writes", rule: "Dry run first", writeSwitch: [{ function: "t_crm", writesWhen: { "Dry Run": false } }], version: 2, by: "brandon", at: "2026-12-01T00:00:00Z" }] }));
+      writeFileSync(join(ctx, "functions.md"), "# Functions\n\n### CRM upsert\n- Id: `function:t_crm`\n- Write switch: `Production`=true\n\n### Save deal\n- Id: `workflow:wf_save`\n- Write switch: `Production`=true\n");
+      writeFileSync(join(ctx, "functions.json"), JSON.stringify({ functions: [{ id: "function:t_crm", name: "CRM upsert" }, { id: "workflow:wf_save", name: "Save deal" }] }));
+      expect(declaredWriteSwitches(dir)).toEqual([
+        { function: "t_crm", writesWhen: { "Dry Run": false }, label: "standard `crm.writes` (v2)", name: "CRM upsert" },
+        { function: "wf_save", writesWhen: { Production: true }, label: "the write switch functions.md declares for wf_save", name: "Save deal" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

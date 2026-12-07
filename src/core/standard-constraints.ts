@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMermaid } from "./briefs.ts";
 import { type Precedes, type RequiresInput, type Standard, standardMapping, standardsIn, switchLine, type WriteSwitch } from "./standards.ts";
-import { editLine, loadGoLive, show } from "./golive.ts";
+import { type DoorSwitch, editLine, inputKey, loadGoLive, show } from "./golive.ts";
 
 /**
  * Machine-checkable standards (ORCHID-295): a standard may require a function to be called with an exact input
@@ -257,9 +257,6 @@ function assertions(dir: string): Array<{ statement: string; kind?: string }> {
   }
 }
 
-/** An input name as Clay may key it: case, spaces and separators ignored (`Dry Run` = `dryRun` = `dry_run`). */
-const inputKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-
 /** A value a plan passes that is a real boolean literal: `true` or `false`, nothing else (no quotes, no case). */
 const BOOLEAN = /^(true|false)$/;
 
@@ -366,4 +363,19 @@ export function checkStandardConstraints(dir: string): string[] {
   const switched = new Set(standards.flatMap((s) => (s.writeSwitch ?? []).map((w) => w.function)));
   for (const w of shortlist.switches) if (!switched.has(w.function)) checkWriteSwitch(w, dir, planText, nodes, names, errors);
   return errors;
+}
+
+/**
+ * Every write switch the play declares, for Gate B's one-way labels (ORCHID-337): the client's standards first, then
+ * the function shortlist's switches on functions no standard switches (as checkStandardConstraints reads them), each
+ * with the function's catalog name when the play's context has one. A shortlist line that doesn't parse is Plan's
+ * error to report; here it just labels nothing, so the edit falls back to the node rule.
+ */
+export function declaredWriteSwitches(dir: string): DoorSwitch[] {
+  const fromStandards = standardsIn(dir).flatMap((s) => (s.writeSwitch ?? []).map((w): DoorSwitch => ({ ...w, label: label(s) })));
+  const file = join(dir, ...CONTEXT, "functions.md");
+  const switched = new Set(fromStandards.map((w) => w.function));
+  const shortlist = existsSync(file) ? shortlistWriteSwitches(readFileSync(file, "utf8")).switches.filter((w) => !switched.has(w.function)) : [];
+  const names = catalogNames(dir);
+  return [...fromStandards, ...shortlist].map((w) => (names.has(w.function) ? { ...w, name: names.get(w.function)! } : w));
 }

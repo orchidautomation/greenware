@@ -192,15 +192,19 @@ export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Arra
 // ---------- One-way and two-way edits (ORCHID-337) ----------
 
 /**
- * Whether a go-live edit can be taken back. A two-way edit only changes what Clay does inside Clay (a formula, a
- * filter, an enrichment): if it is wrong, revert it and nothing outside saw it. A one-way edit changes when the
- * workflow runs (a trigger) or a step that reaches outside Clay (sends an email or message, writes a CRM, posts to
- * Slack or a webhook, creates a rep task): once it runs, people and systems outside Clay have seen it. The engine
- * labels every edit from the signed snapshot (what Build left each node as), never from the plan's prose, and a node
- * it can't place is one-way: guessing two-way is the mistake that costs.
+ * Whether a go-live edit can be taken back. A two-way edit can be set back and nothing outside Clay kept it: a
+ * formula, a filter, an enrichment, the run mode, or when and on which records the workflow runs (a trigger's
+ * schedule, audience or batch). A one-way edit turns on something people and systems outside Clay see once it runs:
+ * a declared write switch going live (ORCHID-296), or a step that reaches outside Clay (sends an email or message,
+ * writes a CRM, posts to Slack or a webhook, creates a rep task). The engine labels every edit from the signed
+ * snapshot (what Build left each node as) and the client's declared write switches, never from the plan's prose,
+ * and a node it can't place is one-way: guessing two-way is the mistake that costs.
  *
- * The rule, in full (the only place it lives):
- *   - trigger edit → one-way
+ * The rule, in full (the only place it lives), first match wins:
+ *   - trigger edit → two-way (when or on which records the workflow runs; set it back to undo)
+ *   - node edit of a declared write switch's input, on a node that calls the switched function → one-way when it
+ *     sets the value that turns writes on, two-way when it sets the dry-run value
+ *   - run-mode edit (its path or node names the run mode) → two-way
  *   - node edit → two-way only when the node is one of INSIDE_CLAY_NODE_TYPES, or a tool or agent node whose every
  *     tool is a Clay action that INSIDE_CLAY_ACTION says stays inside Clay (a tool or agent node with no recorded
  *     tool is one-way: its tools may live outside the node body)
@@ -209,6 +213,21 @@ export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Arra
  *     the snapshot has no record of, and every node of a snapshot recorded before node types were (older plays)
  */
 export type Door = "one-way" | "two-way";
+
+/** A declared write switch as Gate B reads it (standard-constraints.ts declaredWriteSwitches). */
+export interface DoorSwitch {
+  /** The bare function id (t_… or wf_…). */
+  function: string;
+  /** Each switch input and the real boolean that turns writes on. */
+  writesWhen: Record<string, boolean>;
+  /** Where it is declared: "standard `crm.writes` (v2)" or "the write switch functions.md declares for t_…". */
+  label: string;
+  /** The function's catalog name, when the play's context has one. */
+  name?: string;
+}
+
+/** An input name as Clay may key it: case, spaces and separators ignored (`Dry Run` = `dryRun` = `dry_run`). */
+export const inputKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** Node types that run their logic inside Clay and call nothing outside it. */
 const INSIDE_CLAY_NODE_TYPES = new Set(["code", "conditional", "merge", "delay", "map", "reduce", "repeat", "fork", "waterfall"]);
@@ -230,6 +249,9 @@ export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; t
   const tools: string[] = [];
   if (body.message) tools.push("message");
   if (body.repTask) tools.push("rep_task");
+  // Clay keeps a workflow function's id on the node or under nodeConfig (as function-contracts.ts reads it); bare, so a prefixed id still matches.
+  const sub = body.subworkflowId ?? (body.nodeConfig as { subworkflowId?: unknown } | undefined)?.subworkflowId;
+  if (typeof sub === "string" && sub) tools.push(`subworkflow:${sub.replace(/^workflow:/, "")}`);
   for (const t of Array.isArray(body.tools) ? body.tools : []) {
     const x = (t ?? {}) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -244,11 +266,34 @@ function insideClayTool(tool: string): boolean {
   return Boolean(m && insideClayAction(m[1]!));
 }
 
-/** The door of one go-live edit, and why, against the signed snapshot's record of the draft's nodes. */
-export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] | undefined): { door: Door; why: string } {
+/** A node calls a function: a table function by its table id, a workflow function by its subworkflow id. */
+const callsFunction = (tools: readonly string[], id: string) =>
+  tools.some((x) => x.startsWith(`clay_function:${id}/`) || x.startsWith(`clay_function:function:${id}/`) || x === `subworkflow:${id}`);
+
+/** The door of an edit to a declared write switch's input on a node that calls the switched function, or null. */
+function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readonly DoorSwitch[]): { door: Door; why: string } | null {
+  for (const w of switches) {
+    if (!callsFunction(tools, w.function)) continue;
+    for (const [input, on] of Object.entries(w.writesWhen)) {
+      if (!edit.path.some((seg) => inputKey(seg) === inputKey(input))) continue;
+      const fn = w.name ? `${w.name} (${w.function})` : w.function;
+      if (edit.to === on) return { door: "one-way", why: `turns on writes: ${fn} writes to its system of record once \`${input}\` is ${on}, per ${w.label}` };
+      if (edit.to === !on) return { door: "two-way", why: `keeps ${fn} in dry run (\`${input}: ${!on}\`), per ${w.label}` };
+    }
+  }
+  return null;
+}
+
+const RUN_MODE = /run[\s_-]*mode/i;
+
+/** The door of one go-live edit, and why, against the signed snapshot's record of the draft's nodes and the client's declared write switches. */
+export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] | undefined, switches: readonly DoorSwitch[] = []): { door: Door; why: string } {
   const t = edit.target;
-  if (t.kind === "trigger") return { door: "one-way", why: "changes when the workflow runs" };
+  if (t.kind === "trigger") return { door: "two-way", why: "changes when or on which records the workflow runs; set it back to undo" };
   const found = Object.values(nodes ?? {}).filter((n) => n.name === t.name);
+  const switched = found.length === 1 ? switchDoor(edit, found[0]!.tools ?? [], switches) : null;
+  if (switched) return switched;
+  if (RUN_MODE.test(edit.path.join(".")) || RUN_MODE.test(t.name)) return { door: "two-way", why: "sets the run mode; set it back to undo" };
   if (found.length !== 1) return { door: "one-way", why: found.length ? "the snapshot has more than one node by that name" : "the snapshot has no record of this node" };
   const { nodeType, tools } = found[0]!;
   if (!nodeType) return { door: "one-way", why: "the snapshot doesn't record the node's type" };
@@ -404,8 +449,6 @@ export interface GoLiveView {
   triggers: Array<{ id: string; type: string; audience: string | null; schedule: string | null; batch: string | null; endDate: string | null; live?: string[] }>;
 }
 
-const RUN_MODE = /run[\s_-]*mode/i;
-
 function formatSchedule(config: unknown): { schedule: string | null; endDate: string | null } {
   if (config === null || config === undefined) return { schedule: null, endDate: null };
   const c = config as { recurrenceType?: string; value?: Record<string, unknown> };
@@ -449,7 +492,7 @@ export function goLiveTriggers(snap: SnapshotRecord | null, edits: GoLiveEdit[],
  * the edits set, and every edit from → to. Read from golive.md and the engine-signed snapshot, never from a
  * stage's notes.
  */
-export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null): GoLiveView {
+export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null, switches: readonly DoorSwitch[] = []): GoLiveView {
   const plan = loadGoLive(playDir(f, ref));
   const edits = plan && !plan.errors.length ? plan.edits : [];
   const names = signedTriggerNames(snap);
@@ -478,7 +521,7 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
         : "none: every run processes the whole segment";
     return { id, type, audience: segment ? `${ids.get(segment) ?? "audience"} (${segment})` : null, schedule, batch, endDate };
   });
-  const labelled = edits.map((e) => ({ line: editLine(e), ...editDoor(e, snap?.draftNodes) }));
+  const labelled = edits.map((e) => ({ line: editLine(e), ...editDoor(e, snap?.draftNodes, switches) }));
   // One-way edits first: those are the ones a person can't take back.
   labelled.sort((a, b) => (a.door === b.door ? 0 : a.door === "one-way" ? -1 : 1));
   return { problem, edits: labelled.map((x) => x.line), doors: labelled.map(({ door, why }) => ({ door, why })), runMode, triggers };
