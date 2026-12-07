@@ -812,6 +812,10 @@ A refusal that clearly changed nothing (a rate limit, a validation or auth error
 
 A failed save claims the name before it calls Clay. When Clay refuses the create outright the claim is released; after an unknown outcome the next approval lists audiences by that exact name, adopts the one that matches the counted filter, and releases the claim when none exists. It stays only when Clay can't settle it: several audiences carry the name, or the list itself fails. Remove the extras in Clay and approve again.
 
+### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
+
+When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
+
 ## Your factory in git
 
 - **What to commit:** client context, standards, decisions, answers, function shortlists, `resources.json`, `workspace.json`, and play artifacts with their `events.jsonl` and signed `approvals/`. `gw init` writes a `.gitignore` that keeps logins, holdouts, ledgers, suppression lists, the engine secret and context snapshots out.

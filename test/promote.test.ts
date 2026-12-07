@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveBlueprints } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
@@ -12,6 +12,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 const MAIN = resolve(import.meta.dir, "..", "src", "cli", "main.ts");
+const SHIPPED_LOOKALIKES = resolve(import.meta.dir, "..", "blueprints", "lookalikes");
 const scripted = new ScriptedRunner("lookalikes");
 /** A person's own answer to Q1: a literal that must not survive into a blueprint. */
 const Q1_ANSWER = "EMEA only, 200-2000 employees, regulated fintech";
@@ -83,6 +84,8 @@ describe("promoting a play that passed Gate B", () => {
     expect(section(md, "## Contract (starting assertions)")).toMatch(/^- \*\*A1 \(deterministic\):\*\* /m);
     for (const re of FORBIDDEN) expect(md, String(re)).not.toMatch(re);
     expect(d.leaks).toEqual([]);
+    // Revising the shipped blueprint (no factory copy): nothing is carried over from it.
+    expect(d.kept).toEqual([]);
     // The planted facts are still there, as placeholders.
     expect(section(md, "## Gates")).toContain("{{client}}'s hard filters ({{Q1}}) run in rules before any paid node; {{workspace id 1}} table {{table id 1}}, field {{field id 1}} on {{workflow id 1}}.");
     expect(section(md, "## Gates")).toContain("Ask {{person}} ({{email}}) at {{client domain}} before changing the {{client}} suppression list.");
@@ -113,6 +116,7 @@ describe("promoting a play that passed Gate B", () => {
     for (const p of ["{{audience id 1}}", "{{table id 1}}", "{{email}}", "{{Q1}}", "{{client domain}}", "{{client}}", "{{play}}"]) expect(report).toContain(`\`${p}\``);
     for (const re of FORBIDDEN) expect(report, String(re)).not.toMatch(re);
     expect(report).toContain("Q2");
+    expect(report).not.toContain("Kept from the current blueprint.md");
   }, 60_000);
 
   test("a saved draft is inert: the resolver doesn't offer it until a person renames it, and it is never overwritten", async () => {
@@ -138,6 +142,60 @@ describe("promoting a play that passed Gate B", () => {
     expect(leaky.leaks).toEqual(['client "Acme"', "client \"acme\"", "id t_0abc123"].sort());
     expect(() => saveDraft(leaky)).toThrow(/still has client specifics/);
     expect(existsSync(join(t.f.root, "blueprints"))).toBe(false);
+  }, 60_000);
+});
+
+/** The agency's own section, which no play's plan produces. */
+const HOUSE_RULE = "## Agency house rule\n\n- Never enrich a contact twice in one week; reuse the last result.\n- A new destination needs a second reviewer.";
+
+/** A factory copy of the shipped lookalikes blueprint with the team's own section appended (the ORCHID-260 twin walk). */
+function seedFactoryLookalikes(extra: string): string {
+  const dir = join(t.f.root, "blueprints", "lookalikes");
+  cpSync(SHIPPED_LOOKALIKES, dir, { recursive: true });
+  const md = `${readFileSync(join(dir, "blueprint.md"), "utf8").trimEnd()}\n\n${extra}\n`;
+  writeFileSync(join(dir, "blueprint.md"), md);
+  return md;
+}
+
+describe("revising a factory blueprint keeps the team's own sections", () => {
+  test("a section the plan doesn't produce is copied into the draft unchanged and named in the saved report", async () => {
+    const ref = await passedGateB();
+    const before = seedFactoryLookalikes(HOUSE_RULE);
+    const d = draftBlueprint(t.f, ref);
+    expect(d.revises).toBe("lookalikes");
+    // Only the house rule: every shipped section (Node graph (reference), Intake questions (…), …) is one the draft writes.
+    expect(d.kept).toEqual(["## Agency house rule"]);
+    expect(d.markdown).toContain(`\n\n${HOUSE_RULE}\n`);
+    expect(d.markdown.endsWith(`${HOUSE_RULE}\n`)).toBe(true);
+    // Each generated section appears once: a carried section never duplicates one the draft already has.
+    for (const h of REQUIRED_SECTIONS) expect(d.markdown.split("\n").filter((l) => l.startsWith(h)).length, h).toBe(1);
+    expect(d.leaks).toEqual([]);
+    const saved = saveDraft(d);
+    expect(readFileSync(saved.report, "utf8")).toContain("Kept from the current blueprint.md (the play's plan doesn't produce these sections; copied into the draft unchanged, at the end):\n\n- ## Agency house rule\n");
+    expect(readFileSync(join(t.f.root, "blueprints", "lookalikes", "blueprint.md"), "utf8")).toBe(before);
+  }, 60_000);
+
+  test("a kept section is still checked for client specifics: one naming the client refuses the save", async () => {
+    const ref = await passedGateB();
+    seedFactoryLookalikes("## Agency house rule\n\n- Acme's AEs get every lookalike first.");
+    const d = draftBlueprint(t.f, ref);
+    expect(d.kept).toEqual(["## Agency house rule"]);
+    expect(d.leaks).toEqual(['client "Acme"', 'client "acme"'].sort());
+    expect(() => saveDraft(d)).toThrow(/still has client specifics/);
+    expect(existsSync(join(t.f.root, "blueprints", "lookalikes", DRAFT_FILE))).toBe(false);
+  }, 60_000);
+
+  test("gw blueprint promote prints the kept sections, and --json carries them", async () => {
+    const ref = await passedGateB();
+    seedFactoryLookalikes(HOUSE_RULE);
+    const r = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("- Never enrich a contact twice in one week; reuse the last result.");
+    expect(r.out).toContain("Kept 1 section from the current blueprint.md (the play's plan doesn't produce them; copied unchanged, at the end of the draft)\n  ## Agency house rule\n");
+    const j = JSON.parse(gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`, "--json").out) as { kept: string[]; markdown: string };
+    expect(j.kept).toEqual(["## Agency house rule"]);
+    expect(j.markdown).toContain(HOUSE_RULE);
   }, 60_000);
 });
 
