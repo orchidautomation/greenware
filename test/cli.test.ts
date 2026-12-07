@@ -580,17 +580,32 @@ test("gw doctor flags a Herdr older than 0.9.4 (it cuts long launch lines silent
   expect(herdrCheck(null, false).detail).toBe("not installed (optional)");
 });
 
+test("gw doctor names a running Herdr server older than 0.9.4 even when the herdr command is newer", async () => {
+  const { herdrCheck } = await import("../src/cli/doctor.ts");
+  const stale = herdrCheck("herdr 0.9.5", true, "0.9.1");
+  expect(stale.ok).toBeNull();
+  expect(stale.detail).toBe(
+    "herdr 0.9.5 · server 0.9.1 running · The running Herdr server is 0.9.1, older than 0.9.4, the oldest Greenware supports, though the herdr command here is 0.9.5: the server still runs the build it started with",
+  );
+  expect(stale.fix).toBe("restart Herdr (herdr server stop closes every pane, then start herdr), then run gw herdr setup");
+  // A current server, one that doesn't say its version, or one that's stopped: as before.
+  expect(herdrCheck("herdr 0.9.5", true, "0.9.5")).toMatchObject({ ok: true, detail: "herdr 0.9.5 · server running" });
+  expect(herdrCheck("herdr 0.9.5", true, null)).toMatchObject({ ok: true, detail: "herdr 0.9.5 · server running" });
+  expect(herdrCheck("herdr 0.9.6", true, "0.9.5")).toMatchObject({ ok: true, detail: "herdr 0.9.6 · server 0.9.5 running" });
+  expect(herdrCheck("herdr 0.9.5", false, null).detail).toBe("herdr 0.9.5 · server not running");
+});
+
 describe("an old Herdr gets one message from doctor and herdr setup (GitHub #55)", () => {
   const FAKE = join(import.meta.dir, "fake-herdr.ts");
   const MIN_PLUGIN = "0.9.4"; // herdr-plugin.toml's min_herdr_version, which real Herdr enforces on plugin link
-  const withHerdr = (version: string) => {
+  const withHerdr = (version: string, serverVersion?: string) => {
     root = mkdtempSync(join(tmpdir(), "gw-cli-"));
     expect(gw("init", "--runner=scripted", "--clay=twin").code).toBe(0);
     const log = join(root, "herdr.log");
     const env = {
       HERDR_BIN_PATH: FAKE,
       FAKE_HERDR_LOG: log,
-      FAKE_HERDR_SCRIPT: JSON.stringify({ version, minPluginVersion: MIN_PLUGIN }),
+      FAKE_HERDR_SCRIPT: JSON.stringify({ version, serverVersion, minPluginVersion: MIN_PLUGIN }),
       XDG_CONFIG_HOME: join(root, ".config"),
       HOME: root,
     };
@@ -612,6 +627,25 @@ describe("an old Herdr gets one message from doctor and herdr setup (GitHub #55)
     // gw doctor says the same sentence about the same Herdr.
     const d = gwEnv(env, "doctor");
     expect(d.out.replace(/\n {4,}/g, " ")).toContain("Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports");
+  });
+
+  test("gw herdr setup with herdr 0.9.5 but a server still running 0.9.1 says to restart Herdr, and changes nothing", () => {
+    // herdr update replaced the binary; the server kept running the old build, and it's the server that links plugins.
+    const { env, calls } = withHerdr("0.9.5", "0.9.1");
+    const before = readFileSync(join(root, "factory.yaml"), "utf8");
+    const r = gwEnv(env, "herdr", "setup");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("internal error");
+    expect(oneLine(r.err)).toBe(
+      "gw: The running Herdr server is 0.9.1, older than 0.9.4, the oldest Greenware supports, though the herdr command here is 0.9.5: the server still runs the build it started with. Nothing was set up; restart Herdr (herdr server stop closes every pane, then start herdr), then run gw herdr setup.",
+    );
+    expect(calls()).not.toContain('"plugin","link"');
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(before);
+    expect(existsSync(join(root, ".config", "herdr", "plugins", "config", "greenware", "factory-root"))).toBe(false);
+
+    const d = gwEnv(env, "doctor");
+    expect(d.out.replace(/\n {4,}/g, " ")).toContain("The running Herdr server is 0.9.1, older than 0.9.4");
+    expect(d.out.replace(/\n {4,}/g, " ")).toContain("restart Herdr");
   });
 
   test("gw herdr setup on Herdr 0.9.4 links the plugin", () => {

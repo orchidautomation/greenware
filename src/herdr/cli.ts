@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { herdrServerVersion } from "./version.ts";
 
 /** The only module that talks to Herdr. Wraps the `herdr` CLI (portable across Unix sockets and Windows pipes). */
 
@@ -101,15 +102,24 @@ export class Herdr {
 
   /** True when a Herdr server is reachable for this session. */
   available(): boolean {
+    return this.serverStatus().running;
+  }
+
+  /**
+   * `herdr status server`: whether the server is reachable, and the version it runs (null when it doesn't say). The
+   * server can be older than the `herdr` binary: an update replaces the file but not a server that's already running.
+   */
+  serverStatus(): { running: boolean; version: string | null } {
     try {
       const r = spawnSync(this.bin, ["status", "server"], {
         encoding: "utf8",
         env: { ...process.env, ...(this.session ? { HERDR_SESSION: this.session } : {}) },
         timeout: 5000,
       });
-      return r.status === 0 && /status:\s*running/.test(r.stdout ?? "");
+      const running = r.status === 0 && /status:\s*running/.test(r.stdout ?? "");
+      return { running, version: running ? herdrServerVersion(r.stdout) : null };
     } catch {
-      return false;
+      return { running: false, version: null };
     }
   }
 

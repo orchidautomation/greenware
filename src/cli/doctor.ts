@@ -12,7 +12,7 @@ import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
-import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage } from "../herdr/version.ts";
+import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
@@ -109,13 +109,19 @@ export function claudeManagedRulesCheck(env: NodeJS.ProcessEnv = process.env, pl
   };
 }
 
-/** `herdr --version` output → the Herdr check: absent, too old to trust with agent launches, or fine. */
-export function herdrCheck(versionLine: string | null, running: boolean): Check {
+/**
+ * `herdr --version` output and the running server's version → the Herdr check: absent, too old to trust with agent
+ * launches, a server still running an older build than the binary, or fine.
+ */
+export function herdrCheck(versionLine: string | null, running: boolean, serverVersion: string | null = null): Check {
   const name = "herdr";
   if (!versionLine) return { name, ok: null, detail: "not installed (optional)", fix: "https://herdr.dev, then `gw herdr setup`" };
-  const detail = `${versionLine}${running ? " · server running" : " · server not running"}`;
+  const cli = parseHerdrVersion(versionLine)?.join(".") ?? null;
+  const server = running && serverVersion && serverVersion !== cli ? ` · server ${serverVersion} running` : running ? " · server running" : " · server not running";
+  const detail = `${versionLine}${server}`;
   const old = herdrTooOld(versionLine);
   if (old) return { name, ok: null, detail: `${detail} · ${herdrTooOldMessage(old)}`, fix: HERDR_UPDATE_FIX };
+  if (running && serverVersion && herdrTooOld(serverVersion)) return { name, ok: null, detail: `${detail} · ${herdrServerTooOldMessage(serverVersion, cli)}`, fix: HERDR_RESTART_FIX };
   return { name, ok: running ? true : null, detail, fix: "https://herdr.dev, then `gw herdr setup`" };
 }
 
@@ -348,7 +354,8 @@ export function runDoctor(): Check[] {
   checks.push(clayCheck);
   const h = new Herdr();
   const herdr = version(h.bin);
-  checks.push(herdrCheck(herdr, herdr ? h.available() : false));
+  const server = herdr ? h.serverStatus() : { running: false, version: null };
+  checks.push(herdrCheck(herdr, server.running, server.version));
   // Reads config.toml only; it needs no running server.
   const config = herdr ? spawnSync(h.bin, ["config", "check"], { encoding: "utf8", timeout: 10_000 }) : null;
   const configCheck = herdrConfigCheck(config && !config.error ? config : null);
