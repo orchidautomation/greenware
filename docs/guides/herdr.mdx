@@ -29,7 +29,7 @@ cd ~/factory && gw herdr setup
 
 `gw herdr setup`:
 
-- checks the Herdr version first: an older Herdr than 0.9.4 is refused before anything changes (see below),
+- checks the Herdr version first: an older Herdr than 0.9.4, or a running server still on an older build, is refused before anything changes (see below),
 - links the Greenware plugin (when Herdr is running),
 - points the plugin's popups, keys and startup hook at this factory (see [Which factory the popups open](#which-factory-the-popups-open)),
 - records which Herdr session it set up: the startup hook reopens your plays only there, so another session (a named test session, say) never opens this factory's tabs or rewrites their ids,
@@ -45,6 +45,15 @@ On a Herdr older than 0.9.4, setup stops with exit 1 and changes nothing (no plu
 $ gw herdr setup
 gw: Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. Nothing was set up; update Herdr (https://herdr.dev), then run gw herdr setup.
 ```
+
+Updating Herdr replaces its binary but not a server that's already running, and it's the server that links the plugin. When `herdr` is new enough but the running server is still an older build, setup says so and changes nothing; restart Herdr, then run setup again:
+
+```text
+$ gw herdr setup
+gw: The running Herdr server is 0.9.1, older than 0.9.4, the oldest Greenware supports, though the herdr command here is 0.9.5: the server still runs the build it started with. Nothing was set up; restart Herdr (herdr server stop closes every pane, then start herdr), then run gw herdr setup.
+```
+
+`herdr status server` shows the version the server runs.
 
 If it printed key bindings, add them to Herdr's `config.toml` (the path is in the message; they're also in [`examples/herdr/keys.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/keys.toml)), then make the running Herdr read them:
 

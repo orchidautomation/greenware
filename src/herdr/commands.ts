@@ -7,7 +7,7 @@ import { UsageError } from "../cli/args.ts";
 import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
-import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "./version.ts";
+import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, herdrVersionLine, parseHerdrVersion } from "./version.ts";
 import { ensurePlayTab, herdrFor } from "./layout.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
@@ -77,9 +77,15 @@ export function startupSession(h: ReturnType<typeof herdrFor>): string | null {
 export async function setupHerdr(f: Factory, o: { chromeHint?: boolean } = {}): Promise<string[]> {
   const h = herdrFor(f);
   // An old Herdr is refused before anything changes (no plugin link, no factory recorded, runner untouched).
-  const old = herdrTooOld(herdrVersionLine(h.bin));
+  const cliLine = herdrVersionLine(h.bin);
+  const old = herdrTooOld(cliLine);
   if (old) throw new FactoryError(`${herdrTooOldMessage(old)}. Nothing was set up; ${HERDR_UPDATE_FIX}.`);
-  const running = h.available();
+  // The server links the plugin, and it can still run an older build than the binary on disk.
+  const server = h.serverStatus();
+  const running = server.running;
+  if (server.version && herdrTooOld(server.version)) {
+    throw new FactoryError(`${herdrServerTooOldMessage(server.version, parseHerdrVersion(cliLine)?.join(".") ?? null)}. Nothing was set up; ${HERDR_RESTART_FIX}.`);
+  }
   const out: string[] = [];
   if (running) {
     try {

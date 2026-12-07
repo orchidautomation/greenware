@@ -36,6 +36,23 @@ export function herdrTooOldMessage(found: string): string {
   return `Herdr ${found} is older than ${MIN_HERDR_VERSION}, the oldest Greenware supports: ${MIN_HERDR_REASON}`;
 }
 
+/** The version a running Herdr server reports on the `version:` line of `herdr status server` ("0.9.1"); null when there's none. */
+export function herdrServerVersion(statusOutput: string | null | undefined): string | null {
+  const m = statusOutput?.match(/^version:\s*(\d+\.\d+\.\d+)/m);
+  return m ? m[1]! : null;
+}
+
+/**
+ * A running server older than the minimum while the `herdr` command is new enough: Herdr updated its binary but the
+ * server still runs the build it started with, and it's the server that refuses the plugin.
+ */
+export function herdrServerTooOldMessage(server: string, cli: string | null): string {
+  return `The running Herdr server is ${server}, older than ${MIN_HERDR_VERSION}, the oldest Greenware supports${cli ? `, though the herdr command here is ${cli}` : ""}: the server still runs the build it started with`;
+}
+
+/** How to get past a stale server: restart it so it runs the installed binary. */
+export const HERDR_RESTART_FIX = "restart Herdr (herdr server stop closes every pane, then start herdr), then run gw herdr setup";
+
 /** `herdr --version`'s first line, or null when the binary is missing or fails. */
 export function herdrVersionLine(bin: string): string | null {
   try {

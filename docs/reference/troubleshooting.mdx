@@ -459,9 +459,31 @@ Greenware needs Herdr 0.9.4 or newer: older Herdr can cut a stage's launch comma
 
 Update Herdr from [herdr.dev](https://herdr.dev), then run `gw herdr setup` in your factory.
 
+### "The running Herdr server is 0.9.1, older than 0.9.4"
+
+`herdr update` (or a new install) replaced Herdr's binary, but the server kept running the build it started with, and the server is what links the plugin. `herdr update` reports the new version while `herdr status server` still shows the old one. `gw herdr setup` refuses with exit 1 and changes nothing; `gw doctor` shows it as a note on the `herdr` row:
+
+```text
+  · herdr                      herdr 0.9.5 · server 0.9.1 running · The running Herdr server is
+                               0.9.1, older than 0.9.4, the oldest Greenware supports, though the
+                               herdr command here is 0.9.5: the server still runs the build it
+                               started with
+                               → restart Herdr (herdr server stop closes every pane, then start
+                                 herdr), then run gw herdr setup
+```
+
+Restart Herdr so the server runs the installed binary. `herdr server stop` closes every pane, so let running plays reach a gate or finish first:
+
+```bash
+herdr server stop
+herdr
+herdr status server   # version: should now match herdr --version
+gw herdr setup
+```
+
 ### "Couldn't link the Herdr plugin" or "Herdr couldn't link the Greenware plugin"
 
-The installer says "Herdr isn't running" when that's the cause; start `herdr`, then run `gw herdr setup`. Otherwise both messages quote what Herdr answered (for example `plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0`). Fix what it names, then run `gw herdr setup` again.
+The installer says "Herdr isn't running" when that's the cause; start `herdr`, then run `gw herdr setup`. Otherwise both messages quote what Herdr answered (for example `plugin requires Herdr 0.9.4 or newer; current Herdr is 0.8.0`). Fix what it names, then run `gw herdr setup` again. If that version is older than what `herdr --version` prints, the running server is a stale build: see the entry above.
 
 ### Every stage fails with `spawn_failed`
 

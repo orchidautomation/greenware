@@ -758,7 +758,7 @@ With `runner: herdr`, every client is a workspace, every play a tab and every st
 
 | Command | What it does |
 | --- | --- |
-| `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr (refuses a Herdr older than 0.9.4 with exit 1, changing nothing), link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
+| `gw herdr setup [--chrome] [--toasts] [--undo-chrome]` | Check Herdr (refuses a Herdr older than 0.9.4, or a running Herdr server still on an older build, with exit 1, changing nothing), link the Greenware plugin, install the factory and this-client views, set `runner: herdr`, offer to trust the factory folder. Asks before adding Greenware's sidebar rows and tab-bar counter (`--chrome`) and turning on toasts (`--toasts`) in Herdr's config, after a backup and Herdr's own check; `--undo-chrome` takes the rows and counter back out |
 | `gw herdr open <client>/<play>` | Open (or re-open) a play's tab |
 | `gw herdr focus <client>/<play>` | Bring a play's tab to the front; what Ctrl-click on a `gw://play/<client>/<play>` link runs |
 | `gw herdr inbox [<client>\|<client>/<play>]` | The questions popup (`prefix+u`): what needs you and the open questions, for one play, one client, or (nothing named) every play |
