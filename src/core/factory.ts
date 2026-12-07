@@ -143,6 +143,13 @@ export function clientDir(f: Factory, id: string): string {
 }
 
 export function loadClient(f: Factory, id: string): ClientConfig {
+  // An id `gw client add` would refuse can't name a client, so don't send anyone there; checking first also
+  // keeps an id like ../acme from reading a client.yaml outside clients/.
+  if (!ClientConfig.shape.id.safeParse(id).success) {
+    throw new FactoryError(
+      `Unknown client "${id}": that isn't a valid client id. Client ids are lowercase letters, digits and dashes, starting with a letter or digit, e.g. "acme". \`gw client list\` shows your clients.`,
+    );
+  }
   const path = join(clientDir(f, id), "client.yaml");
   if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");

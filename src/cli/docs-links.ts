@@ -8,6 +8,7 @@ export const DOCS_BASE = "https://docs.greenware.sh/reference/troubleshooting";
 
 const ENTRIES: readonly [RegExp, string][] = [
   [/^No factory yet\b/, "no-factory-yet"],
+  [/^Unknown client .*: that isn't a valid client id\b/, "unknown-client--that-isnt-a-valid-client-id"],
   [/^factory\.yaml in .* is invalid\b/, "factoryyaml--is-invalid"],
   [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
   [/^Clay unavailable\b/, "a-stage-is-blocked-with-clay-unavailable"],
