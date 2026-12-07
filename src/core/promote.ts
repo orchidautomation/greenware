@@ -70,6 +70,11 @@ export interface Draft {
   unscrubbed: { question: string; value: string }[];
   /** Anything the residual check still finds in the draft. Saving refuses while this is non-empty. */
   leaks: string[];
+  /**
+   * The `## ` headings of the factory blueprint being revised that the play's plan doesn't produce, copied into the
+   * draft unchanged after the generated sections. Empty for a shipped blueprint or a new one.
+   */
+  kept: string[];
 }
 
 interface Rule {
@@ -232,6 +237,21 @@ function section(md: string, heading: string): string {
   return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
 }
 
+/** A `## ` heading's name for matching: without the `## `, a trailing "(…)" note and case. */
+function headingKey(heading: string): string {
+  return heading.slice(3).replace(/\s*\([^()]*\)\s*$/, "").trim().toLowerCase();
+}
+
+/** A markdown file's `## ` sections, each from its heading line up to the next `## ` (or the end), in order. */
+function sections(md: string): { heading: string; text: string }[] {
+  const out: { heading: string; text: string }[] = [];
+  for (const line of md.split("\n")) {
+    if (line.startsWith("## ")) out.push({ heading: line.trim(), text: line });
+    else if (out.length) out[out.length - 1]!.text += `\n${line}`;
+  }
+  return out.map((x) => ({ heading: x.heading, text: x.text.trimEnd() }));
+}
+
 function readIf(path: string): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
@@ -332,7 +352,12 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
     orFill([s.scrub(section(plan, "## Blueprint"), "plan.md"), s.scrub(section(build, "## Deviations from plan"), "build.md")].filter((x) => x.trim()).join("\n\n"), "none declared"),
     "",
   ];
-  const markdown = lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  // A factory blueprint holds the team's own edits; a section the play's plan doesn't produce (a house rule, say)
+  // goes into the draft as written, so renaming the draft doesn't delete it. A shipped blueprint is left as before.
+  const produced = new Set(lines.filter((l) => l.startsWith("## ")).map(headingKey));
+  const carried = base?.source === "factory" ? sections(baseMd).filter((x) => !produced.has(headingKey(x.heading))) : [];
+  const generated = lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  const markdown = carried.length ? `${generated.trimEnd()}\n\n${carried.map((x) => x.text).join("\n\n")}\n` : generated;
   const target = join(factoryBlueprintsDir(f.root), id);
   return {
     id,
@@ -343,6 +368,7 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
     replacements: s.replacements(),
     unscrubbed: terms.answers.flatMap((a) => a.values.filter((v) => v.length < MIN_LITERAL).map((value) => ({ question: a.question, value }))),
     leaks: findLeaks(markdown, terms),
+    kept: carried.map((x) => x.heading),
   };
 }
 
@@ -359,6 +385,9 @@ export function savedReport(d: Draft): string {
     ...(rows.length ? rows : ["| (none) | | | | |"]),
     "",
     ...(d.unscrubbed.length ? [`Answers too short to replace safely (check by hand): ${d.unscrubbed.map((u) => u.question).join(", ")}.`, ""] : []),
+    ...(d.kept.length
+      ? [`Kept from the current blueprint.md (the play's plan doesn't produce these sections; copied into the draft unchanged, at the end):`, "", ...d.kept.map((h) => `- ${h}`), ""]
+      : []),
   ].join("\n");
 }
 

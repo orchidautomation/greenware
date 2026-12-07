@@ -22,7 +22,7 @@ export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): n
   const d = draftBlueprint(f, ref, { as: p.str("as") });
   const saved = accept ? saveDraft(d) : null;
   if (io.json) {
-    io.emit({ id: d.id, revises: d.revises, path: d.path, reportPath: d.reportPath, saved: saved !== null, markdown: d.markdown, replacements: d.replacements, unscrubbed: d.unscrubbed, leaks: d.leaks });
+    io.emit({ id: d.id, revises: d.revises, path: d.path, reportPath: d.reportPath, saved: saved !== null, markdown: d.markdown, replacements: d.replacements, unscrubbed: d.unscrubbed, leaks: d.leaks, kept: d.kept });
     return d.leaks.length ? 1 : 0;
   }
   io.print(d.markdown);
@@ -33,6 +33,10 @@ export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): n
     const rows = d.replacements.map((r) => [r.placeholder, `← ${r.kind} "${r.original}" ×${r.count} (${r.sources.join(", ")})`]);
     io.print(table(["placeholder", "replaces"], rows));
   } else io.print(dim("  nothing"));
+  if (d.kept.length) {
+    io.print(bold(`Kept ${d.kept.length} section${d.kept.length === 1 ? "" : "s"} from the current blueprint.md`) + dim(" (the play's plan doesn't produce them; copied unchanged, at the end of the draft)"));
+    for (const h of d.kept) io.print(`  ${h}`);
+  }
   for (const u of d.unscrubbed) io.print(yellow(`! check by hand: ${u.question}'s answer "${u.value}" is too short to replace safely`));
   if (d.leaks.length) {
     io.print(red(`✗ Still in the draft: ${d.leaks.join("; ")}`));

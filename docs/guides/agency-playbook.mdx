@@ -125,12 +125,14 @@ This prints a draft built from the play's spec, plan and contract. The client's 
   {{audience id 1}}        ← id "audseg_closedwon45d" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (audience id)
   {{play}}                 ← play "lookalikes-02" ×2 (plan.md); supplied by the new play's id
   {{table id 1}}           ← id "t_suppress" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (table id)
+Kept 1 section from the current blueprint.md (the play's plan doesn't produce them; copied unchanged, at the end of the draft)
+  ## Agency house rule
   check by hand: Q2's answer "No" is too short to replace safely
 Not saved (revises lookalikes). To save it to ~/factory/blueprints/lookalikes/blueprint.draft.md, run this in your own terminal:
   gw blueprint promote orbitly/lookalikes-02 --accept
 ```
 
-Saving needs a person at a terminal, because the draft has to be read before anyone uses it. Run the `--accept` command yourself. It writes `blueprint.draft.md` and `scrub-report.md` next to the blueprint and leaves `blueprint.md` as it is. A play that hasn't passed Gate B is refused (`Promote a play after Gate B is approved.`). Add `--as <new-id>` to start a new blueprint instead of revising the one the play used.
+Saving needs a person at a terminal, because the draft has to be read before anyone uses it. Run the `--accept` command yourself. It writes `blueprint.draft.md` and `scrub-report.md` next to the blueprint and leaves `blueprint.md` as it is. When the blueprint is your factory's own, any section your team wrote that the play doesn't produce is kept in the draft (the `Kept` line above). A play that hasn't passed Gate B is refused (`Promote a play after Gate B is approved.`). Add `--as <new-id>` to start a new blueprint instead of revising the one the play used.
 
 ### 5. Review the draft, then make it the blueprint
 
@@ -138,17 +140,22 @@ The draft isn't the blueprint until you rename it. Before you do:
 
 1. **Read every `check by hand` line** in the output and in `scrub-report.md`. These are values the scrub couldn't replace safely, such as a short answer. Make sure no client detail is left.
 2. **Fill in every `{{fill in: …}}` line.** These are parts the play didn't cover, such as the no-Audiences path.
-3. **Diff it against the current blueprint and carry over what the draft lost.** The draft is rebuilt from the play, so a section your team added to `blueprint.md` that the play's plan doesn't produce (a house rule, say) is not in it. Copy those sections back by hand.
+3. **Read the kept sections.** The draft is rebuilt from the play, so a section your team added to `blueprint.md` that the play's plan doesn't produce (a house rule, say) is copied to the end of the draft unchanged. The output's `Kept … from the current blueprint.md` line and `scrub-report.md` name each one:
+
+   ```txt
+   Kept from the current blueprint.md (the play's plan doesn't produce these sections; copied into the draft unchanged, at the end):
+
+   - ## Agency house rule
+   ```
+
+   Check each still holds after what the play learned, and edit or delete it in the draft. A diff against the current blueprint shows everything else the draft changes:
 
    ```bash
    cd ~/factory/blueprints/lookalikes
    git diff --no-index blueprint.md blueprint.draft.md
-   git diff --no-index blueprint.md blueprint.draft.md | grep '^-## '   # just the sections the draft dropped
    ```
 
-   ```txt
-   -## Agency house rule
-   ```
+   Kept sections aren't scrubbed, but the final check reads them: one that names a client stops the save. Revising a shipped blueprint that has no factory copy yet keeps nothing, since there are no team edits to keep.
 
 4. **Delete the `> Draft by gw blueprint promote …` banner.**
 
@@ -243,6 +250,6 @@ Each twin client gets its own twin workspace (`ws_demo`, then `ws_demo2`, …), 
 
 ## Verification
 
-**Verified on the twin** (scripted runner, scratch HOME, 2026-11-30): a factory in a git repo with three clients. A shipped `lookalikes` seeded into the factory and edited. Plays for two clients on it through Gate B (one needed `--ack-live`). `gw blueprint show` and `--json` with all three tags. `gw blueprint promote` without and with `--accept` (`--accept` run under a terminal), the scrub output and `scrub-report.md`, the dropped house-rule section, the rename and a third client's play picking up the new version. `--as` printing a new-id draft. A refused promote of a play that hadn't passed Gate B. A teammate clone flagged as missing the secret until it was copied, a teammate's play pushed and pulled back.
+**Verified on the twin** (scripted runner, scratch HOME, 2026-11-30): a factory in a git repo with three clients. A shipped `lookalikes` seeded into the factory and edited. Plays for two clients on it through Gate B (one needed `--ack-live`). `gw blueprint show` and `--json` with all three tags. `gw blueprint promote` without and with `--accept` (`--accept` run under a terminal), the scrub output and `scrub-report.md`, the rename and a third client's play picking up the new version. `--as` printing a new-id draft. A refused promote of a play that hadn't passed Gate B. A teammate clone flagged as missing the secret until it was copied, a teammate's play pushed and pulled back. Re-walked 2026-12-07 for the house-rule section: a factory `lookalikes` with `## Agency house rule` appended, a play on it through Gate B, then `gw blueprint promote` without and with `--accept` keeps the section at the end of the draft and names it in the output and `scrub-report.md`; the same section naming the client refuses the save.
 
 **Not run:** live Clay (a teammate's own `gw client login`, and per-client workspaces where `--ack-live` isn't needed), the headless runner's blueprint matching, and `gw update` replacing shipped blueprints. The last is from `src/core/blueprints.ts`.
