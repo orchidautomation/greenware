@@ -43,6 +43,7 @@ risk:
   # CLAUDE.md, .claude/, .agents/, .github/workflows/ and agent.yaml to this list).
   security:
     - src/clay/**                 # Clay credentials, spend and permissions
+    - src/cli/claycli.ts          # writes the clay launcher every gw clay call runs
     - src/core/gates.ts
     - src/core/integrity.ts
     - src/runner/headless.ts
