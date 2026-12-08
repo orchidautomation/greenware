@@ -6,7 +6,7 @@ import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
-import { type LedgerStart, readLedger } from "../core/ledger.ts";
+import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { creditEstimate, planEstimate } from "../core/credits.ts";
@@ -168,10 +168,11 @@ export function interruptedClayCalls(f: Factory, play: PlayState): LedgerStart[]
 }
 
 /** The warning `gw show` prints for them, or null. */
-export function interruptedWarning(calls: LedgerStart[]): string | null {
+export function interruptedWarning(clientId: string, calls: LedgerStart[]): string | null {
   if (!calls.length) return null;
   const n = calls.length;
-  return `${n} Clay call${n === 1 ? "" : "s"} started and never answered, so Clay may have done the work and spent credits: ${calls.map((c) => `${c.ts} ${c.stage}: clay ${c.args.join(" ")}`).join("; ")}. Check it in Clay before running it again.`;
+  const list = calls.map((c) => `${c.ts} ${c.stage}: clay ${c.args.join(" ")} (call ${c.callId})`).join("; ");
+  return `${n} Clay call${n === 1 ? "" : "s"} started and never answered, so Clay may have done the work and spent credits: ${list}. Check ${n === 1 ? "it" : "each"} in Clay before running ${n === 1 ? "it" : "them"} again, then record what you found: ${resolveCallCommand(clientId, calls[0]!.callId)}`;
 }
 
 /** `gw questions --json`. */

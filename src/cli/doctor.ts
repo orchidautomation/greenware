@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
-import { interruptedLine, readLedger } from "../core/ledger.ts";
+import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
@@ -300,7 +300,7 @@ export function interruptedCallsCheck(f: Factory, id: string): Check | null {
     name: `client ${id} ledger`,
     ok: null,
     detail: `${n} Clay call${n === 1 ? "" : "s"} started and never answered (may have spent credits); latest: ${interruptedLine(last)}`,
-    fix: `check that work in Clay (the play's runs and resources, or the workspace's credit usage around that time); every one is in clients/${id}/ledger.jsonl as a "started" line with no answer`,
+    fix: `check that work in Clay (the play's runs and resources, or the workspace's credit usage around that time), then record what you found: ${resolveCallCommand(id, last.callId)}`,
   };
 }
 

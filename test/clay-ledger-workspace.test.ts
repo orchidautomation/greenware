@@ -1,16 +1,17 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { interruptedCallsCheck, sharedWorkspaceCheck } from "../src/cli/doctor.ts";
 import { interruptedClayCalls, interruptedWarning, showJson } from "../src/cli/views.ts";
 import { clayx, EXIT_WORKSPACE } from "../src/clay/clayx.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { addClient, clayConfigHome, clientDir, loadClient } from "../src/core/factory.ts";
-import { readLedger } from "../src/core/ledger.ts";
+import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { callRecord, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses.
 setDefaultTimeout(30_000);
@@ -53,8 +54,134 @@ test("a Clay call killed mid-call leaves a started line that every reader report
   // gw show (and --json) and gw doctor say so; neither treats it as a success.
   const play = loadPlay(t.f, { client: "acme", id: "p1" });
   expect(showJson(t.f, play).interruptedClayCalls).toEqual([expect.objectContaining({ callId: started[0].callId, stage: "build", class: "build" })]);
-  expect(interruptedWarning(interruptedClayCalls(t.f, play))).toContain("1 Clay call started and never answered, so Clay may have done the work and spent credits");
-  expect(interruptedCallsCheck(t.f, "acme")).toMatchObject({ ok: null, detail: expect.stringContaining("acme/p1 build: clay workflows create --name Killed mid-call") });
+  const warning = interruptedWarning("acme", interruptedClayCalls(t.f, play));
+  expect(warning).toContain("1 Clay call started and never answered, so Clay may have done the work and spent credits");
+  expect(warning).toContain(`(call ${started[0].callId})`);
+  expect(warning).toContain(`gw client resolve-call acme ${started[0].callId} happened|did-not-happen`);
+  const check = interruptedCallsCheck(t.f, "acme");
+  expect(check).toMatchObject({ ok: null, detail: expect.stringContaining("acme/p1 build: clay workflows create --name Killed mid-call") });
+  expect(check?.fix).toContain(`gw client resolve-call acme ${started[0].callId} happened|did-not-happen`);
+
+  // ORCHID-450: a person checks Clay and answers once; every reader then stops reporting it, and the old line is untouched.
+  const before = readFileSync(ledgerFile(), "utf8");
+  const r = resolveInterruptedCall(t.f, "acme", started[0].callId, "happened", { by: "pat" });
+  const after = readFileSync(ledgerFile(), "utf8");
+  expect(after.startsWith(before)).toBe(true);
+  const added = after.slice(before.length).trim().split("\n");
+  expect(added).toHaveLength(1);
+  expect(JSON.parse(added[0]!)).toEqual({ phase: "resolved", callId: started[0].callId, ts: r.resolution.ts, outcome: "happened", by: "pat" });
+  expect(Math.abs(Date.parse(r.resolution.ts) - Date.now())).toBeLessThan(60_000);
+  const resolved = readLedger(t.f, "acme");
+  expect(resolved.interrupted).toEqual([]);
+  expect(resolved.resolved.map((c) => [c.callId, c.resolution.outcome])).toEqual([[started[0].callId, "happened"]]);
+  expect(resolved.calls).toEqual([]); // an answer from a person is never a call record: no Verify evidence, no Build read-back
+  expect(showJson(t.f, play).interruptedClayCalls).toEqual([]);
+  expect(interruptedWarning("acme", interruptedClayCalls(t.f, play))).toBeNull();
+  expect(interruptedCallsCheck(t.f, "acme")).toBeNull();
+});
+
+/** A started line whose process is gone, so the call reads as interrupted. */
+const deadStart = (callId: string, extra: Record<string, unknown> = {}) =>
+  appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "started", callId, ts: "2026-12-06T00:00:00.000Z", play: "acme/p1", stage: "build", mode: "twin", args: ["workflows", "create", "--name", callId], class: "build", pid: deadPid(), host: hostName(), deadline: "2026-12-06T00:01:00.000Z", ...extra })}\n`);
+const A = "11111111-1111-4111-8111-111111111111";
+const B = "22222222-2222-4222-8222-222222222222";
+
+test("resolving one of two interrupted calls leaves the other reported, and the doctor counts one", () => {
+  t = tempFactory();
+  deadStart(A);
+  deadStart(B);
+  resolveInterruptedCall(t.f, "acme", A, "did-not-happen", { by: "pat", note: "  nothing in Clay  " });
+  const ledger = readLedger(t.f, "acme");
+  expect(ledger.interrupted.map((c) => c.callId)).toEqual([B]);
+  expect(ledger.resolved[0]!.resolution).toMatchObject({ outcome: "did-not-happen", by: "pat", note: "nothing in Clay" });
+  expect(interruptedCallsCheck(t.f, "acme")?.detail).toContain("1 Clay call started");
+});
+
+test("resolve refuses an id the ledger never started, an answered call, a running call and a second answer, and writes nothing", () => {
+  t = tempFactory();
+  expect(clayx(["workflows", "create", "--name", "Answered"], build()).exitCode).toBe(0);
+  const answered = lines().find((e) => e.phase === "started").callId;
+  const me = { host: hostName(), bootId: bootId(), start: procStartTime(process.pid) };
+  deadStart("live", { ...me, pid: process.pid, deadline: new Date(Date.now() + 600_000).toISOString() });
+  deadStart(A);
+  const bytes = readFileSync(ledgerFile(), "utf8");
+  const refuse = (id: string, message: string) => {
+    expect(() => resolveInterruptedCall(t.f, "acme", id, "happened", { by: "pat" })).toThrow(message);
+    expect(readFileSync(ledgerFile(), "utf8")).toBe(bytes);
+  };
+  refuse(B, `No call ${B}`);
+  refuse("nope", "No call nope");
+  refuse(answered, "has an answer from Clay");
+  refuse("live", "still running");
+  resolveInterruptedCall(t.f, "acme", A, "happened", { by: "pat" });
+  expect(() => resolveInterruptedCall(t.f, "acme", A, "did-not-happen", { by: "sam" })).toThrow(/already recorded as happened by pat at /);
+  expect(lines().filter((e) => e.phase === "resolved")).toHaveLength(1);
+});
+
+test("a resolution line never hides a call still running or answered, and the first valid answer wins", () => {
+  t = tempFactory();
+  const me = { host: hostName(), bootId: bootId(), start: procStartTime(process.pid) };
+  deadStart("live", { ...me, pid: process.pid, deadline: new Date(Date.now() + 600_000).toISOString() });
+  const resolution = (callId: string, outcome: string, by = "pat") => appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "resolved", callId, ts: "2026-12-07T00:00:00.000Z", outcome, by })}\n`);
+  resolution("live", "happened");
+  deadStart(A);
+  resolution(A, "did-not-happen", "first");
+  resolution(A, "happened", "second");
+  const ledger = readLedger(t.f, "acme");
+  expect(ledger.inFlight.map((c) => c.callId)).toEqual(["live"]);
+  expect(ledger.resolved.map((c) => [c.callId, c.resolution.by, c.resolution.outcome])).toEqual([[A, "first", "did-not-happen"]]);
+});
+
+test("a malformed resolved line is skipped, and the call stays interrupted", () => {
+  t = tempFactory();
+  deadStart(A);
+  appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "resolved", callId: A, outcome: "maybe", by: "pat", ts: "2026-12-07T00:00:00.000Z" })}\n`);
+  appendFileSync(ledgerFile(), `${JSON.stringify({ phase: "resolved", callId: A, outcome: "happened", ts: "2026-12-07T00:00:00.000Z" })}\n`); // no "by"
+  appendFileSync(ledgerFile(), `{"phase":"resolved","callId":"${A}","outc`); // torn
+  const ledger = readLedger(t.f, "acme");
+  expect(ledger.interrupted.map((c) => c.callId)).toEqual([A]);
+  expect(ledger.resolved).toEqual([]);
+  expect(ledger.calls).toEqual([]);
+});
+
+test("a resolution line carries no play, stage or mode, so an older gw's call filters drop it; the test helper doesn't count it as a call", () => {
+  t = tempFactory();
+  deadStart(A);
+  resolveInterruptedCall(t.f, "acme", A, "happened", { by: "pat" });
+  const line = lines().at(-1);
+  for (const key of ["play", "stage", "mode", "exitCode", "args"]) expect(line).not.toHaveProperty(key);
+  expect(callRecord(JSON.stringify(line))).toBe(false);
+});
+
+test("gw client resolve-call records the OS user, prints the call and refuses what it must", () => {
+  t = tempFactory();
+  deadStart(A);
+  const gw = (env: Record<string, string>, ...args: string[]) =>
+    Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { env: { ...process.env, GW_STAGE: "", GW_STAGE_PROOF: "", GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", ...env } });
+  const bytes = () => readFileSync(ledgerFile(), "utf8");
+  const untouched = bytes();
+  // Bad outcome, oversized or multi-line note, and a stage agent: usage errors (exit 2), nothing written.
+  for (const args of [["maybe"], ["happened", "--note", "x".repeat(501)], ["happened", "--note", "two\nlines"]]) {
+    const r = gw({}, "client", "resolve-call", "acme", A, ...args);
+    expect(r.exitCode).toBe(2);
+    expect(bytes()).toBe(untouched);
+  }
+  const inStage = gw({ GW_STAGE: "build" }, "client", "resolve-call", "acme", A, "happened");
+  expect(inStage.exitCode).toBe(2);
+  expect(inStage.stderr.toString()).toContain("is for a person");
+  expect(bytes()).toBe(untouched);
+  // An unknown call is a refusal (exit 1).
+  expect(gw({}, "client", "resolve-call", "acme", B, "happened").exitCode).toBe(1);
+  expect(bytes()).toBe(untouched);
+
+  const ok = gw({}, "client", "resolve-call", "acme", A, "did-not-happen", "--note", "no workflow in Clay", "--json");
+  expect(ok.exitCode).toBe(0);
+  const out = JSON.parse(ok.stdout.toString());
+  expect(out).toMatchObject({ command: "client resolve-call", client: "acme", callId: A, resolution: { outcome: "did-not-happen", by: userInfo().username, note: "no workflow in Clay" }, call: { stage: "build", play: "acme/p1" } });
+  expect(readLedger(t.f, "acme").interrupted).toEqual([]);
+  const again = gw({}, "client", "resolve-call", "acme", A, "happened");
+  expect(again.exitCode).toBe(1);
+  expect(again.stderr.toString()).toContain("already recorded as did-not-happen");
 });
 
 test("a finished call has a started line and an answer with the same callId; reads and help get no started line", () => {

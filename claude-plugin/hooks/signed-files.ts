@@ -86,7 +86,7 @@ export function advice(hit: Hit): string {
   if (f === "state.json") return `${head}, which signs it: a hand edit stops the play. Move a play with gw retry, gw stop or gw reopen ${ref}; gw show ${ref} says what it needs.`;
   if (f === "feedback/" || f.startsWith("feedback/")) return `${head}: it holds the person's own words. A person gives them with gw answer, gw approve/reject --comment or gw accept on ${ref}.`;
   if (f === "events.jsonl") return `${head}: it is the play's log. Read it with gw logs ${ref}.`;
-  if (/ledger\.jsonl$/.test(f)) return `${head}: it records every Clay call gw clay makes for the client, and only gw clay appends to it.`;
+  if (/ledger\.jsonl$/.test(f)) return `${head}: it records every Clay call gw clay makes for the client. Only gw clay appends calls to it, and a person records what an interrupted call did with gw client resolve-call.`;
   if (f === ".greenware/secret") return `${head}: it is the factory's signing secret. Never write it from an agent; a person copies the original over by hand if a factory moved machines.`;
   return `${head}, which signs it (Build, Verify, Spec or Publish records it). A hand edit makes the engine ignore it. Use gw retry ${ref}, or gw reopen ${ref} --gate A|B to have the stage record it again.`;
 }
