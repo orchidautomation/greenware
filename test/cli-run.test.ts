@@ -9,6 +9,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFactory } from "../src/core/factory.ts";
 import { loadPlay } from "../src/core/play.ts";
+import { validateStage } from "../src/core/validate.ts";
 import { until } from "./run-helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -209,7 +210,43 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const text = gw("show", ref).out;
   expect(text).toContain("why this next step: Gate A is the user's decision");
   expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
+  // A client with no standards gets no Standards section (ORCHID-265: the scripted plan maps only what the client has).
+  expect(readFileSync(join(root, "plays", "acme", "p-01", "plan.md"), "utf8")).not.toMatch(/^## Standards/m);
 }, 60_000);
+
+test("a researched client with accepted standards reaches Gate A on the scripted twin (ORCHID-265)", () => {
+  root = mkdtempSync(join(tmpdir(), "gw-run-"));
+  const env = { GW_TWIN_WORKSPACE: "seeded" };
+  const run = (...args: string[]) => gwEnv(env, ...args);
+  expect(run("init", "--runner=scripted", "--clay=twin").code).toBe(0);
+  expect(run("client", "add", "acme", "--domain", "acme.com").code).toBe(0);
+  expect(run("client", "login", "acme").code).toBe(0);
+  const proposed = join(root, "clients", "acme", "standards.proposed.json");
+
+  // Research proposes the five core standards; accepting adopts them and clears the proposal.
+  expect(run("client", "research", "acme").code).toBe(0);
+  const keys = JSON.parse(readFileSync(proposed, "utf8")).standards.map((s: { key: string }) => s.key);
+  const core = ["customer.definition", "reach.company.exclude", "reach.person.exclude", "persona.default", "icp.company.default"];
+  expect([...keys].sort()).toEqual([...core].sort());
+  const accepted = run("client", "standards", "acme", "--accept");
+  expect(accepted.code).toBe(0);
+  expect(accepted.out).toContain("✓ Adopted 5 standards for acme.");
+  expect(existsSync(proposed)).toBe(false);
+  // A standard the sample plan has no node for is mapped "n/a" with a reason, and still passes Plan.
+  expect(run("client", "standard", "acme", "naming.prefix", "--rule", "Prefix every play's audiences with ACME").code).toBe(0);
+
+  expect(run("idea", "acme", "lookalikes off last 45 days of closed-won, routed to AEs", "--id", "l1").code).toBe(0);
+  const answered = json(run("answer", "acme/l1", "--defaults", "--json").out);
+  expect(answered.to).toMatchObject({ stage: "gate_a", status: "gate" });
+  const dir = join(root, "plays", "acme", "l1");
+  const plan = readFileSync(join(dir, "plan.md"), "utf8");
+  for (const key of core) expect(plan).toMatch(new RegExp(`^\\| \`${key.replaceAll(".", "\\.")}\` \\| node \\d`, "m"));
+  expect(plan).toContain("| `naming.prefix` | n/a: the scripted sample plan has no node for naming.prefix |");
+
+  // The engine's guard still holds: the same plan without its Standards section fails Plan.
+  writeFileSync(join(dir, "plan.md"), plan.replace(/\n## Standards\n[\s\S]*?(?=\n## |$)/, "\n"));
+  expect(validateStage("plan", dir, loadFactory(root).config, "acme/l1")).toContain('plan.md is missing the heading "## Standards" (the client has standards every play must map)');
+}, 90_000);
 
 test("twin gw run: Clarify asks all six P0s past the per-round limit, and Gate A shows every assumed answer", () => {
   const ref = queued();

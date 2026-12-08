@@ -100,7 +100,7 @@ Stage agents never see your skills. Headless stages run with `--disable-slash-co
 | Claude won't approve from the status skill | Working as intended: its steps never run a gate command | `/greenware-gates` |
 | A Bash call timed out and the play still says `running` | The run was interrupted; nothing is driving it | "get it moving" (`greenware-unblock`): `gw retry <client>/<play>` recovers it |
 | "--accept needs a terminal" from `gw blueprint promote` | Working as intended: a person reads a blueprint draft before it is saved | Run the command it prints in your own terminal |
-| A twin play goes `manual` at Plan ("missing the heading \"## Standards\"") | The scripted runner's sample plan doesn't map a client's standards | On the scripted twin, use a client with no research or standards (`gw client add acme --domain acme.com --workspace-id ws_demo`) |
+| A twin play goes `manual` at Plan ("contract.json needs an assertion tagged std:…") | A standard has golden records, and the scripted sample contract has no `std:` assertion to run them | On the scripted twin, leave out `--golden`; the sample plan maps standards without golden records |
 | The sign-in link never appears | `gw client login` is waiting in the background | Ask Claude to read its output again; it re-runs the login if it failed |
 
 ## Verification

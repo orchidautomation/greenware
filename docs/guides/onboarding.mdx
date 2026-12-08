@@ -5,7 +5,7 @@ sidebar:
   icon: users
 ---
 
-Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com>` and `gw client login <id>`, which pins the twin workspace of that client's own login (`ws_demo` for the first client, `ws_demo2` for the next, and so on; see [step by step in twin mode](/install#step-by-step-in-twin-mode)). `--workspace-id ws_demo` works for the first client only, because one workspace belongs to one client: the recorded research proposes no standards, so `gw client standards <id> --accept` there says to run research first even after you have. A twin play runs without standards.
+Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com>` and `gw client login <id>`, which pins the twin workspace of that client's own login (`ws_demo` for the first client, `ws_demo2` for the next, and so on; see [step by step in twin mode](/install#step-by-step-in-twin-mode)). `--workspace-id ws_demo` works for the first client only, because one workspace belongs to one client. A twin play runs without standards, so that is all the sample play needs. To rehearse the whole checklist, run the rest of this guide on the twin too: the recorded research proposes the five core standards, `gw client standards <id> --accept` adopts them, and the sample play's plan maps each one (step 4 shows the output). Use `GW_TWIN_WORKSPACE=seeded`, as [step by step in twin mode](/install#step-by-step-in-twin-mode) does.
 
 Ask Claude Code to "onboard acme.com", run `gw start`, or do it by hand:
 
@@ -128,6 +128,25 @@ Standards are always-on rules every plan for this client must map: who counts as
 gw client standards acme             # what's in force
 gw client standards acme --accept    # adopt what research proposed (read it first)
 ```
+
+Research writes its proposal to `clients/acme/standards.proposed.json`; `--accept` turns each one into version 1 of a standard and removes the file. On the scripted twin, after `gw client research acme`:
+
+```txt
+$ gw client standards acme --accept
+✓ Adopted 5 standards for acme.
+
+STANDARD               VER  RULE                                                      GOLDEN  CHECKS
+customer.definition    v1   An account is a customer when it has a Closed Won oppor…  none    none
+reach.company.exclude  v1   Never prospect customers, open opportunities, partners …  none    none
+reach.person.exclude   v1   Never contact people who opted out, or anyone contacted…  none    none
+persona.default        v1   Field service leaders: VP or Director of Field Service,…  none    none
+icp.company.default    v1   Field service businesses in North America, mid-market (…  none    none
+
+next: gw client standard acme customer.definition --rule "…" \
+        --golden "companies:<record id>=<expected>"
+```
+
+The twin's sample play then reaches Gate A with a `## Standards` table in its plan that names the node for each one, for example `` | `customer.definition` | node 4, Suppression check (`t_suppress`) | … | ``.
 
 Set or change one yourself. Each change makes a new version:
 
