@@ -6,7 +6,7 @@ import { classify } from "../src/clay/classes.ts";
 import reviewed from "../src/clay/commands.json" with { type: "json" };
 import { refreshOfficialClaySkills } from "../src/clay/official.ts";
 import { refreshClayCatalog } from "../src/cli/clay-maintenance.ts";
-import { clayVersion, installClayCli } from "../src/cli/claycli.ts";
+import { clayVersion, ensureClayCli, installClayCli } from "../src/cli/claycli.ts";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "gw-clay-maintenance-")); });
@@ -21,11 +21,17 @@ test("Clay install requests the exact catalog version and never replaces an unma
     writeFileSync(bun, `#!/bin/sh
 case "$1" in
   add) printf '%s\n' "$@" > args;;
-  --bun) printf '%s\n' '${reviewed.version}';;
+  --config=*) printf '%s\n' "$@" > '${root}/probe'; printf '%s\n' '${reviewed.version}';;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
     const launcher = installClayCli(undefined, bun);
+    // ORCHID-448: Bun gets an empty config of Greenware's and no .env, ahead of --bun, and the probe uses the same flags.
+    const config = join(root, "state/clay-cli/runtime.bunfig.toml");
+    const entry = join(root, "state/clay-cli/node_modules/@clay-run/cli/dist/index.js");
+    expect(readFileSync(launcher, "utf8")).toBe(`#!/bin/sh\nexec '${bun}' '--config=${config}' --no-env-file --bun '${entry}' "$@"\n`);
+    expect(readFileSync(config, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))).toEqual([]);
+    expect(readFileSync(join(root, "probe"), "utf8")).toBe(`--config=${config}\n--no-env-file\n--bun\n${entry}\n--version\n`);
     expect(readFileSync(join(root, "state/clay-cli/args"), "utf8")).toBe(`add\n--exact\n@clay-run/cli@${reviewed.version}\n`);
     expect(clayVersion(launcher)).toBe(reviewed.version);
     expect(installClayCli(undefined, bun)).toBe(launcher);
@@ -39,6 +45,109 @@ esac
     if (env.bin === undefined) delete process.env.GREENWARE_BIN;
     else process.env.GREENWARE_BIN = env.bin;
   }
+});
+
+/** A `bun` wrapper (the external process): fakes `add` by writing a Clay entry that reports `version`, runs real Bun for the rest. */
+function wrapperBun(version: string, addLog: string, addFails = false): string {
+  const bun = join(root, "wrapper-bun");
+  writeFileSync(bun, `#!/bin/sh
+if [ "$1" = add ]; then
+  echo add >> '${addLog}'
+  ${addFails ? "echo 'network down' >&2; exit 1" : `mkdir -p node_modules/@clay-run/cli/dist
+  printf '%s\\n' 'console.log(process.argv[2] === "--version" ? "${version}" : "ran");' > node_modules/@clay-run/cli/dist/index.js
+  exit 0`}
+fi
+exec '${process.execPath}' "$@"
+`, { mode: 0o755 });
+  return bun;
+}
+
+/**
+ * Runs `ensureClayCli` in a child Bun with the launcher dir first on PATH: Bun resolves a bare `clay` against the
+ * PATH it started with, so a test can't change that in-process. `bunPath` stands in for process.execPath.
+ */
+function runEnsure(bunPath?: string): { status: number | null; out: string; err: string; state: string; bin: string; launcher: string; entry: string } {
+  const state = join(root, "state");
+  const bin = join(root, "bin");
+  const module = join(import.meta.dir, "..", "src", "cli", "claycli.ts");
+  const script = `${bunPath ? `Object.defineProperty(process, "execPath", { value: ${JSON.stringify(bunPath)} });` : ""}
+const { ensureClayCli } = await import(${JSON.stringify(module)});
+console.log(ensureClayCli((l) => console.error(l)));`;
+  const env = { ...process.env, GREENWARE_STATE_DIR: state, GREENWARE_BIN: bin, PATH: `${bin}:${process.env.PATH}` } as Record<string, string>;
+  delete env.GW_CLAY_BIN;
+  const r = Bun.spawnSync([process.execPath, "-e", script], { env, cwd: root });
+  return { status: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString(), state, bin, launcher: join(bin, "clay"), entry: join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js") };
+}
+
+/** What Greenware wrote before ORCHID-448. */
+function oldLauncher(bun: string, entry: string): string {
+  return `#!/bin/sh\nexec '${bun}' --bun '${entry}' "$@"\n`;
+}
+
+function writeEntry(entry: string, version: string): void {
+  mkdirSync(join(entry, ".."), { recursive: true });
+  writeFileSync(entry, `console.log(process.argv[2] === "--version" ? "${version}" : "ran");\n`);
+}
+
+test("ensureClayCli re-pins an unpinned managed launcher without reinstalling", () => {
+  const addLog = join(root, "add-log");
+  const wrapper = wrapperBun(reviewed.version, addLog);
+  const state = join(root, "state");
+  const bin = join(root, "bin");
+  const launcher = join(bin, "clay");
+  const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
+  mkdirSync(bin, { recursive: true });
+  writeEntry(entry, reviewed.version);
+  writeFileSync(launcher, oldLauncher(wrapper, entry), { mode: 0o755 });
+  const r = runEnsure();
+  expect(r.err).toContain("Clay launcher pinned");
+  expect(r.status).toBe(0);
+  const config = join(state, "clay-cli/runtime.bunfig.toml");
+  expect(readFileSync(launcher, "utf8")).toBe(`#!/bin/sh\nexec '${process.execPath}' '--config=${config}' --no-env-file --bun '${entry}' "$@"\n`);
+  expect(existsSync(config)).toBe(true);
+  expect(existsSync(addLog)).toBe(false);
+  expect(clayVersion(launcher)).toBe(reviewed.version);
+  // Already pinned: a second run changes nothing and doesn't log a re-pin.
+  const before = readFileSync(launcher, "utf8");
+  const again = runEnsure();
+  expect(readFileSync(launcher, "utf8")).toBe(before);
+  expect(again.err).not.toContain("pinned");
+});
+
+test("ensureClayCli leaves an unmanaged launcher alone", () => {
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  const unmanaged = `#!/bin/sh\necho ${reviewed.version}\n`;
+  writeFileSync(join(bin, "clay"), unmanaged, { mode: 0o755 });
+  const r = runEnsure();
+  expect(r.status).toBe(0);
+  expect(readFileSync(join(bin, "clay"), "utf8")).toBe(unmanaged);
+});
+
+test("ensureClayCli reinstalls when the installed entry is wrong, and keeps the old launcher when the install fails", () => {
+  const addLog = join(root, "add-log");
+  const state = join(root, "state");
+  const bin = join(root, "bin");
+  const launcher = join(bin, "clay");
+  const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
+  mkdirSync(bin, { recursive: true });
+  writeEntry(entry, "0.0.1");
+  const failing = wrapperBun(reviewed.version, addLog, true);
+  const old = oldLauncher(failing, entry);
+  writeFileSync(launcher, old, { mode: 0o755 });
+  const bad = runEnsure(failing);
+  expect(bad.status).not.toBe(0);
+  expect(bad.err).toContain("bun add");
+  expect(readFileSync(addLog, "utf8")).toBe("add\n"); // it did reach the reinstall, and stopped there
+  expect(readFileSync(launcher, "utf8")).toBe(old);
+
+  // The same state with a working install: add runs and the launcher ends pinned.
+  const working = wrapperBun(reviewed.version, addLog);
+  const good = runEnsure(working);
+  expect(good.err).toBe("Installing the Clay CLI (@clay-run/cli@" + reviewed.version + ")…\n✓ Clay " + reviewed.version + " installed → " + launcher + "\n");
+  expect(readFileSync(addLog, "utf8")).toBe("add\nadd\n");
+  expect(readFileSync(launcher, "utf8")).toContain(" --no-env-file --bun ");
+  expect(clayVersion(launcher)).toBe(reviewed.version);
 });
 
 /** A fake Clay CLI whose help lists exactly the reviewed commands; every call is appended to `log`. */

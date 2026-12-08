@@ -2,6 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLAY_VERSION, installClayCli } from "../src/cli/claycli.ts";
 import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
@@ -72,6 +73,49 @@ test("a bunfig.toml and .env planted in a play folder do nothing to gw clay run 
   expect(out).not.toContain("PLANTED PRELOAD RAN");
   expect(existsSync(marker)).toBe(false);
   expect(out).not.toContain("Planted Workspace");
+});
+
+test("a bunfig.toml and .env planted in the play folder do nothing to the Clay launcher", () => {
+  const root = scratch("gw-clay-launcher-");
+  const wrapper = join(root, "wrapper-bun");
+  // The only fake is `bun add` (the network); everything else runs the real Bun, so the pinned flags are really exercised.
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "$1" = add ]; then
+  mkdir -p node_modules/@clay-run/cli/dist
+  cat > node_modules/@clay-run/cli/dist/index.js <<'JS'
+console.log(process.argv[2] === "--version" ? ${JSON.stringify(CLAY_VERSION)} : (process.env.GW_TWIN_WORKSPACE_NAME ?? "unset"));
+JS
+  exit 0
+fi
+exec '${process.execPath}' "$@"
+`, { mode: 0o755 });
+  const saved = { dir: process.env.GREENWARE_STATE_DIR, bin: process.env.GREENWARE_BIN };
+  process.env.GREENWARE_STATE_DIR = join(root, "state");
+  process.env.GREENWARE_BIN = join(root, "bin");
+  try {
+    const launcher = installClayCli(undefined, wrapper);
+    const play = join(root, "play");
+    mkdirSync(play);
+    const marker = join(root, "marker");
+    plantBun(play, marker);
+    const run = () => Bun.spawnSync([launcher, "whoami"], { cwd: play, env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+    const pinned = run();
+    expect(pinned.trim()).toBe("unset");
+    expect(existsSync(marker)).toBe(false);
+
+    // Negative control: Greenware's launcher from before ORCHID-448 runs both planted files.
+    const entry = join(root, "state", "clay-cli", "node_modules", "@clay-run", "cli", "dist", "index.js");
+    writeFileSync(launcher, `#!/bin/sh\nexec '${wrapper}' --bun '${entry}' "$@"\n`, { mode: 0o755 });
+    const unpinned = run();
+    expect(unpinned).toContain("PLANTED PRELOAD RAN");
+    expect(unpinned).toContain("Planted Workspace");
+    expect(existsSync(marker)).toBe(true);
+  } finally {
+    for (const [k, v] of [["GREENWARE_STATE_DIR", saved.dir], ["GREENWARE_BIN", saved.bin]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
 
 test("the planted files would run without the flags (the plant itself works)", () => {
