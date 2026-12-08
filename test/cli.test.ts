@@ -813,6 +813,14 @@ test("integer flags are validated: --limit ten leaves the gold holdout untouched
   expect(bad.code).toBe(2);
   expect(oneLine(bad.err)).toContain('--limit must be a positive whole number, got "ten"');
   expect(readFileSync(gold, "utf8")).toBe(before);
+  // --audience and --csv together: the audience used to be dropped and the CSV imported.
+  // Refused as a usage error before anything is read or written.
+  const both = gw("client", "gold", "acme", "closed_won", "--audience", "a", "--csv", csv);
+  expect(both.code).toBe(2);
+  expect(oneLine(both.err)).toContain("pass --audience <audience-id> or --csv <file>, not both");
+  expect(readFileSync(gold, "utf8")).toBe(before);
+  expect(gw("client", "gold", "acme", "fresh", "--csv", csv, "--audience", "a").code).toBe(2);
+  expect(existsSync(join(root, "clients", "acme", "gold", "fresh.jsonl"))).toBe(false);
   expect(gw("logs", ref, "-n", "abc").code).toBe(2);
   expect(gw("logs", ref, "-n2").out.trim().split("\n")).toHaveLength(2);
   expect(gw("logs", ref, "-n=1").out.trim().split("\n")).toHaveLength(1);
