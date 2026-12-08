@@ -35,7 +35,7 @@ Without the installer (skills only):
 
 With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
 
-To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a client added with `--workspace-id ws_demo` and no research or standards. The `greenware-guide` skill has the exact commands.
+To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a bare client added with `--workspace-id ws_demo` or on one you onboard there first (research proposes the five core standards, and the sample plan maps them once you accept). The `greenware-guide` skill has the exact commands.
 
 ## What it looks like
 

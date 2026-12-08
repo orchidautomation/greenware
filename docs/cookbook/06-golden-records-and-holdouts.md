@@ -61,18 +61,22 @@ Verify loads golden records into the draft's test dataset as record rows, and Cl
 
 ### The failure case, on the twin
 
-The twin's scripted planner predates standards, so its plan has no `## Standards` section. Set one standard and start a play:
+The twin's scripted planner maps each standard to a node of its sample plan, but its recorded contract has no `std:` assertion. Set `customer.definition` with the two golden records above and start a play:
 
 ```text
 $ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lal-std
 $ gw answer acme/lal-std --defaults
-acme/lal-std  Plan · manual · Plan failed validation 2 times: plan.md is missing the heading "## Standards" (the client has standards every plan must map)
+acme/lal-std is manual (needs you) at Plan: Plan failed validation after the agent saw the errors (…
+next: Plan failed validation after the agent saw the errors (contract.json needs an assertion tagged
+      std:customer.definition (its statement starts with the tag) that runs its golden records
+      (companies 1042, companies 2077)). Read them all with gw logs; if the cause is in the client's
+      files or settings (standards, decisions, gw client refresh), fix that first, then retry
 ```
 
-That is the check working. The validator is code, not an LLM's opinion. An invalid plan makes the stage `flawed`, the agent gets one retry with the validation errors in front of it, and a second failure stops the play for you (`manual`). There's no fallback that lets a plan through without mapping your rules. A real planner reads the error and adds the table. Other messages you may see:
+That is the check working. The validator is code, not an LLM's opinion. An invalid plan makes the stage `flawed`, the agent gets one retry with the validation errors in front of it, and a second failure stops the play for you (`manual`). There's no fallback that lets a plan through without mapping your rules. A real planner reads the error and adds the assertion. Other messages you may see:
 
 - ``plan.md "## Standards" leaves out `reach.company.exclude`: map it to a node, or write "n/a" and why``
-- `contract.json needs an assertion tagged std:customer.definition (its statement starts with the tag) that runs its golden records (companies 1042, companies 2077)`
+- `plan.md is missing the heading "## Standards" (the client has standards every play must map)`
 - `contract.json: the std:customer.definition assertion must name every golden record it runs (companies 1042, companies 2077)`
 - ``plan.md "## Standards": `geo.default` is n/a with no reason; say why it doesn't apply to this play``
 - `plan.md: the trigger (audience_signal) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 1042, companies 2077); …` (see [troubleshooting](/reference/troubleshooting))
@@ -169,6 +173,6 @@ gw show <client>/<play>                                    # Gate A: plan.md ## 
 
 ## Verification
 
-**Verified on the twin** (isolated factory): `gw client standard … --golden` with two records set `customer.definition v1`; `gw client standards` and `gw client status` showed it and the missing core keys; with that standard set, a new play stopped at `Plan · manual · Plan failed validation 2 times: plan.md is missing the heading "## Standards"`. `gw client gold --csv` imported both sample files with contact fields removed, and the lookalikes play, approved at Gate A with `--waive-gold` because no holdout existed, reached Gate B with "1 assertion unverified" (v0.12.0). Adding `closed_won` and rejecting Gate B `--to verify` re-ran the scripted Verify, which left A2 unverified as described. The other validator messages are quoted from `src/core/standards.ts`.
+**Verified on the twin** (isolated factory): `gw client standard … --golden` with two records set `customer.definition v1`; `gw client standards` and `gw client status` showed it and the missing core keys; with that standard set, a new play stopped at Plan, `manual`, with `contract.json needs an assertion tagged std:customer.definition … (companies 1042, companies 2077)` (re-run when the scripted plan learned to map standards). `gw client gold --csv` imported both sample files with contact fields removed, and the lookalikes play, approved at Gate A with `--waive-gold` because no holdout existed, reached Gate B with "1 assertion unverified" (v0.12.0). Adding `closed_won` and rejecting Gate B `--to verify` re-ran the scripted Verify, which left A2 unverified as described. The other validator messages are quoted from `src/core/standards.ts`.
 
 **Not run:** `gw client gold --audience` and `gw clay audiences create` (live Audiences), a real planner adding the `## Standards` table, and Verify scoring a real holdout.

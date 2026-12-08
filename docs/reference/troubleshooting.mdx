@@ -776,7 +776,7 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 ### "has no standards.proposed.json"
 
-`gw client standards <client> --accept` has no proposal to adopt. On a live factory, run `gw client research <client>` first. On the scripted twin, research proposes no standards, so this appears even after research: twin plays don't need standards, so skip the step, or set one with `gw client standard`.
+`gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
 
 ### "a newer research proposal is waiting"
 

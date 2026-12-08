@@ -244,7 +244,7 @@ gw approve kestrel/lookalikes-02 --gate B --accept-unverified "twin rehearsal"
 
 Each twin client gets its own twin workspace (`ws_demo`, then `ws_demo2`, …), one per login, as on live Clay; a second client can't pin a workspace the first already has. One thing differs from live Clay:
 
-- **The scripted runner always matches `lookalikes`** and doesn't propose standards, so `gw client standards <id> --accept` says there's nothing to accept. Run headless (`GW_RUNNER=headless`) to see real matching and proposals.
+- **The scripted runner always matches `lookalikes`**, and its research proposes the same five core standards for every client (a field service company's), so `gw client standards <id> --accept` adopts those. Run headless (`GW_RUNNER=headless`) to see real matching and proposals.
 
 `gw init ~/factory-rehearsal` makes the rehearsal the factory gw uses from any folder, unless gw already remembers one. Afterwards, switch back with `gw init <your factory folder> --remember`. Name a folder that already holds your factory, because `gw init` on a folder without a `factory.yaml` makes a new, empty factory there.
 
