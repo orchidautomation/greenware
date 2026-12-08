@@ -25,6 +25,16 @@ A key has the wrong type or an unknown value. Compare it with the [configuration
 
 `gw doctor --fix` installs it with Bun into `~/.greenware/clay-cli`, no Node or sudo needed.
 
+### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
+
+The `clay` launcher Greenware writes points Bun at an empty `runtime.bunfig.toml` in `~/.greenware/clay-cli`, and Bun exits when that file is missing (for example after you deleted the folder's contents). `gw doctor --fix` reinstalls the Clay CLI, which writes the file and the launcher again (it needs the network). If you set `GREENWARE_STATE_DIR` for the install, set it the same way when you run it.
+
+```txt
+$ gw doctor --fix
+Installing the Clay CLI (@clay-run/cli@1.23.0)…
+✓ Clay 1.23.0 installed → ~/.local/bin/clay
+```
+
 ### The Claude Code skills don't show up
 
 Restart Claude Code or run `/reload-plugins`. The installer skips the plugin when Claude Code wasn't installed yet; rerun `curl -fsSL greenware.sh | sh` after installing it. If Claude Code already had a `greenware` marketplace from somewhere else, the installer leaves it and tells you how to replace it.
