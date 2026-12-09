@@ -114,6 +114,39 @@ test("ensureClayCli re-pins an unpinned managed launcher without reinstalling", 
   expect(again.err).not.toContain("pinned");
 });
 
+test("ensureClayCli restores a pinned launcher's missing config without reinstalling", () => {
+  const addLog = join(root, "add-log");
+  const wrapper = wrapperBun(reviewed.version, addLog);
+  const state = join(root, "state");
+  const bin = join(root, "bin");
+  const launcher = join(bin, "clay");
+  const config = join(state, "clay-cli/runtime.bunfig.toml");
+  const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
+  writeEntry(entry, reviewed.version);
+  const env = { dir: process.env.GREENWARE_STATE_DIR, bin: process.env.GREENWARE_BIN };
+  process.env.GREENWARE_STATE_DIR = state;
+  process.env.GREENWARE_BIN = bin;
+  try {
+    installClayCli(undefined, wrapper); // writes the pinned launcher and its config (the wrapper's `add` is the one call)
+  } finally {
+    if (env.dir === undefined) delete process.env.GREENWARE_STATE_DIR;
+    else process.env.GREENWARE_STATE_DIR = env.dir;
+    if (env.bin === undefined) delete process.env.GREENWARE_BIN;
+    else process.env.GREENWARE_BIN = env.bin;
+  }
+  writeEntry(entry, reviewed.version); // the wrapper's fake add already wrote an equivalent entry; keep it explicit
+  const pinned = readFileSync(launcher, "utf8");
+  rmSync(config);
+  expect(clayVersion(launcher)).toBeNull(); // Bun exits 1 on a missing --config: the user's `clay` is broken
+  rmSync(addLog);
+  const r = runEnsure(wrapper);
+  expect(r.status).toBe(0);
+  expect(existsSync(config)).toBe(true);
+  expect(readFileSync(launcher, "utf8")).toBe(pinned);
+  expect(existsSync(addLog)).toBe(false); // restored without `bun add`
+  expect(clayVersion(launcher)).toBe(reviewed.version);
+});
+
 test("ensureClayCli leaves an unmanaged launcher alone", () => {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });

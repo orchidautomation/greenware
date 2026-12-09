@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
 import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
@@ -102,15 +102,16 @@ export function installClayCli(log: (line: string) => void = () => {}, bun = pro
 /**
  * A launcher Greenware wrote before ORCHID-448 runs Bun unpinned. Re-pin it in place, without `bun add`, when
  * the installed entry still reports the reviewed version. "failed" means the entry is unusable, so the caller
- * reinstalls; the old launcher is left untouched. Unmanaged launchers, pinned ones and ones that point at the
- * legacy entry are left alone.
+ * reinstalls; the old launcher is left untouched. A pinned launcher whose config file went missing is re-pinned
+ * too (Bun exits 1 without it). Unmanaged launchers, intact pinned ones and ones that point at the legacy entry
+ * are left alone.
  */
 function repinLauncher(log: (line: string) => void, bun = process.execPath): "none" | "repinned" | "failed" {
   const p = clayPaths();
   const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
   if (!stat?.isFile()) return "none";
   const text = readFileSync(p.launcher, "utf8");
-  if (!isManagedLauncher(text, p) || isPinnedLauncher(text, p) || !lstatSync(p.entry, { throwIfNoEntry: false })) return "none";
+  if (!isManagedLauncher(text, p) || (isPinnedLauncher(text, p) && existsSync(p.config)) || !lstatSync(p.entry, { throwIfNoEntry: false })) return "none";
   try {
     writePinnedLauncher(bun, p);
   } catch {
