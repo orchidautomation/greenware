@@ -2,16 +2,16 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { loadResources } from "../src/clay/resources.ts";
+import { addResource, loadResources } from "../src/clay/resources.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
-import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { acquireLease, hostName, leasePath, readLease, withPlayLease } from "../src/core/lease.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readAnswers } from "../src/core/requirements.ts";
 import { Prereqs } from "../src/core/schemas.ts";
-import { loadSetup } from "../src/core/setup.ts";
+import { applySetup, loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
@@ -284,3 +284,30 @@ test("GREE-12 #6: a precedent failure at Gate B is reported but doesn't strand t
   expect(JSON.stringify(readEvents(t.f, ref))).toContain("precedentFailed");
   expect(isGateApproved(t.f, ref, "B")).toBe(true);
 }, 30_000);
+
+// ORCHID-451: with fields and no audiences, reconcilePending is Gate A's first contact with Clay.
+test("Gate A with a shared workspace refuses before reading back a pending field, and approves nothing", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("shared");
+  const calls = fakeWorkspace();
+  const prereqs = readPrereqs(ref);
+  const fld = prereqs.fields[0];
+  writePrereqs(ref, { ...prereqs, audiences: [], records: [], existingTables: [] });
+  addResource(t.f, loadClient(t.f, "acme"), { kind: "field", id: `pending:field:${fld.name}`, name: fld.name, entityType: fld.entityType, pending: true, play: refString(ref), stage: "gate_a", createdAt: "2026-01-01", mode: "live" });
+  addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+
+  // applySetup directly: with no audiences, reconcilePending is Gate A's first contact with Clay.
+  let message = "";
+  try {
+    applySetup(t.f, ref, "hash");
+  } catch (e) {
+    message = (e as Error).message;
+    expect((e as Error).constructor.name).toBe("ClayUnavailableError");
+  }
+  expect(message).toContain("exit 78");
+  expect(message).toContain("already pinned to client beta");
+  expect(calls()).toEqual([]);
+  expect(loadResources(t.f, loadClient(t.f, "acme"))).toMatchObject([{ pending: true, name: fld.name }]);
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  expect(loadSetup(t.f, ref)).toBeNull();
+});

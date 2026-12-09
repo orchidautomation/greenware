@@ -55,6 +55,11 @@ export class ClayUnavailableError extends FactoryError {
   }
 }
 
+/** The client's pinned workspace is also pinned by another client (ORCHID-243): `gw` reports this `code` in its error line. */
+export class WorkspaceSharedError extends FactoryError {
+  readonly code = "workspace_shared";
+}
+
 /** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
 export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
   if (!UNAVAILABLE_EXITS.has(r.exitCode)) return;
@@ -866,6 +871,23 @@ export function clayPinProblem(bin = process.env.GW_CLAY_BIN ?? "clay"): string 
     : null;
 }
 
+/**
+ * One workspace = one client (ORCHID-243): a client.yaml copied or hand-edited onto a workspace another client pins
+ * would run plays in that client's workspace, with its login. The one owner of the rule: `prepare` applies it to every
+ * Clay call and `reconcilePending` to its readbacks, so no path into Clay works around it. Null when the client's
+ * workspace is its own. The caller decides whether `--help` is exempt: it never reaches Clay, so `prepare` skips it.
+ */
+function workspaceSharedDenial(o: ClayCallOptions, classified: Classified): ClayCallResult | null {
+  const expected = o.client.clayWorkspaceId;
+  const sharers = expected ? otherClientsPinning(o.factory, expected, o.client.id) : [];
+  if (!expected || !sharers.length) return null;
+  return denial(o, classified, EXIT_WORKSPACE, "workspace_shared", sharedWorkspaceMessage(o.client.id, expected, sharers), {
+    retryable: false,
+    clients: sharers,
+    hint: `stop and record it as a blocker; a person gives ${o.client.id} its own workspace (\`gw doctor\` names both clients)`,
+  });
+}
+
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   let classified = classify(args);
   const allowed = classesForCall(o);
@@ -893,6 +915,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         ? `fix the command and run it again (e.g. \`gw clay ${suggestions[0]} --help\`)`
         : `\`gw clay ${classified.path.length && isKnownCommand(classified.path) ? `${classified.path.join(" ")} ` : ""}--help\` lists the commands`,
     });
+  }
+
+  // The first rule once the command is known, ahead of every rule that can call Clay (resolveApproval reads it).
+  // Every call is refused, reads included.
+  if (!classified.help) {
+    const shared = workspaceSharedDenial(o, classified);
+    if (shared) return { denied: shared };
   }
 
   if (o.stage === "verify" && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
@@ -1116,16 +1145,6 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
 
   // One client = one Clay login = one workspace. Non-read commands require a pinned workspace.
   const expected = o.client.clayWorkspaceId;
-  // ...and one workspace = one client (ORCHID-243): a client.yaml copied or hand-edited onto a workspace another
-  // client pins would run plays in that client's workspace, with its login. Every call is refused, reads included.
-  const sharers = expected && !classified.help ? otherClientsPinning(o.factory, expected, o.client.id) : [];
-  if (expected && sharers.length) {
-    return deny(EXIT_WORKSPACE, "workspace_shared", sharedWorkspaceMessage(o.client.id, expected, sharers), {
-      retryable: false,
-      clients: sharers,
-      hint: `stop and record it as a blocker; a person gives ${o.client.id} its own workspace (\`gw doctor\` names both clients)`,
-    });
-  }
   if (!expected && classified.cls !== "read") {
     return deny(EXIT_WORKSPACE, "workspace_unpinned", `client ${o.client.id} has no clayWorkspaceId pinned; set it in client.yaml before any non-read Clay command`, {
       retryable: false,
@@ -1486,7 +1505,8 @@ type Readback =
   | { state: "adopted"; resource: FactoryResource }
   | { state: "gone" }
   | { state: "ambiguous"; ids: string[] }
-  | { state: "unreadable"; reason: string };
+  | { state: "unreadable"; reason: string }
+  | { state: "refused"; result: ClayCallResult };
 
 function readbackArgs(r: FactoryResource): string[] | null {
   switch (r.kind) {
@@ -1508,6 +1528,10 @@ function readbackArgs(r: FactoryResource): string[] | null {
  */
 export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): Readback {
   const list = readbackArgs(pending);
+  // Before any Clay read: another client's workspace is not ours to read, adopt from or drop entries against.
+  // A refusal changes nothing, so the pending entry waits for a person to fix the pin.
+  const shared = workspaceSharedDenial(o, classify(list ?? []));
+  if (shared) return { state: "refused", result: shared };
   if (!pending.name || !list) return { state: "unreadable", reason: `${pending.kind} "${pending.name}" can't be looked up by name` };
   const owned = new Set(loadResources(o.factory, o.client).filter((r) => !r.pending).map((r) => `${r.kind}:${r.id}`));
   const found: Array<{ id: string; name?: string; entityType?: string; dataType?: string }> = [];
@@ -1544,6 +1568,7 @@ function adoptPendingCreate(o: ClayCallOptions, args: string[], classified: Clas
   if (!pending) return null;
   const read = reconcilePending(o, pending);
   if (read.state === "gone") return null;
+  if (read.state === "refused") return read.result;
   if (read.state === "adopted") {
     const json = { id: read.resource.id, name: read.resource.name, ...(read.resource.entityType ? { entityType: read.resource.entityType } : {}), adopted: true };
     return { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified };

@@ -4,20 +4,33 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { interruptedCallsCheck, sharedWorkspaceCheck } from "../src/cli/doctor.ts";
 import { interruptedClayCalls, interruptedWarning, showJson } from "../src/cli/views.ts";
-import { clayx, EXIT_WORKSPACE } from "../src/clay/clayx.ts";
+import { clayx, EXIT_WORKSPACE, reconcilePending } from "../src/clay/clayx.ts";
+import { RECORDS } from "../src/clay/twin-records.ts";
+import { addResource, loadResources } from "../src/clay/resources.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { addClient, clayConfigHome, clientDir, loadClient } from "../src/core/factory.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
-import { createPlay, loadPlay } from "../src/core/play.ts";
-import { callRecord, type TempFactory, tempFactory } from "./helpers.ts";
+import { advance } from "../src/core/engine.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { createPlay, loadPlay, readEvents, refString } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { manageTestData } from "../src/core/test-data.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { callRecord, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses.
 setDefaultTimeout(30_000);
 
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+const originalBin = process.env.GW_CLAY_BIN;
+afterEach(() => {
+  t?.cleanup();
+  if (originalBin === undefined) delete process.env.GW_CLAY_BIN;
+  else process.env.GW_CLAY_BIN = originalBin;
+});
 
 const ledgerFile = () => join(clientDir(t.f, "acme"), "ledger.jsonl");
 const lines = () => (existsSync(ledgerFile()) ? readFileSync(ledgerFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -297,4 +310,118 @@ test("gw client add --workspace-id refuses a workspace another client pins and a
   expect(shared.stderr.toString()).toContain("Clay workspace ws_demo is already pinned to client acme; one workspace belongs to one client");
   expect(existsSync(join(t.f.root, "clients", "beta"))).toBe(false);
   expect(gw("client", "add", "beta", "--workspace-id", "ws_demo2").exitCode).toBe(0);
+});
+
+// ORCHID-451: reconcilePending is a second path into Clay, so it obeys the same one-client-one-workspace rule.
+/** acme on ws_demo, beta on its own ws_demo2, a pending workflow "probe" on beta; `share` hand-edits beta onto ws_demo. */
+function pendingOnBeta(share: boolean) {
+  t = tempFactory();
+  addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo2" });
+  if (share) {
+    const yaml = join(clientDir(t.f, "beta"), "client.yaml");
+    writeFileSync(yaml, readFileSync(yaml, "utf8").replace("ws_demo2", "ws_demo"));
+  }
+  const beta = loadClient(t.f, "beta");
+  const play = createPlay(t.f, "beta", "shared", { id: "beta-shared" });
+  const pending = { kind: "workflow" as const, id: "pending:workflow:probe", name: "probe", pending: true as const, play: refString(play), stage: "build" as const, createdAt: "2026-01-01", mode: "twin" as const };
+  addResource(t.f, beta, pending);
+  return { beta, play, pending, o: { factory: t.f, client: beta, stage: "human" as const, play, mode: "twin" as const } };
+}
+
+test("reconcilePending refuses a client whose workspace another client pins, reads nothing and keeps the pending entry", () => {
+  const { beta, play, pending, o } = pendingOnBeta(true);
+  const before = loadResources(t.f, beta);
+  const r = reconcilePending(o, pending);
+  expect(r.state).toBe("refused");
+  if (r.state !== "refused") return;
+  expect(r.result.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.result.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: ["acme"], retryable: false } });
+  expect(loadResources(t.f, beta)).toEqual(before);
+  expect(readEvents(t.f, play).some((e) => e.type === "note" && (e.data as { adopted?: unknown }).adopted)).toBe(false);
+});
+
+test("reconcilePending with distinct workspaces still settles the entry", () => {
+  const { beta, pending, o } = pendingOnBeta(false);
+  expect(reconcilePending(o, pending).state).toBe("gone"); // the twin has no workflow "probe": Clay never made it
+  expect(loadResources(t.f, beta)).toEqual([]);
+});
+
+test("a create that would reconcile a pending entry on a shared workspace is refused with workspace_shared, not pending_create_unresolved", () => {
+  const { beta, play } = pendingOnBeta(true);
+  const r = clayx(["workflows", "create", "--name", "probe"], { factory: t.f, client: beta, stage: "build", play, mode: "twin" });
+  expect(r.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.stderr).error.code).toBe("workspace_shared");
+  expect(loadResources(t.f, beta)).toMatchObject([{ id: "pending:workflow:probe", pending: true }]);
+});
+
+test("a client sharing a pinned workspace can't resolve an approval: refused with workspace_shared before whoami or approvals get", () => {
+  const { beta, play } = pendingOnBeta(true);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"approvals get") echo '{"id":"aar_x","status":"pending"}';;`);
+  const r = clayx(["approvals", "approve", "aar_x"], { factory: t.f, client: beta, stage: "build", play, mode: "live" });
+  expect(r.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: ["acme"], retryable: false } });
+  expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
+});
+
+/** Every leaf value of a ledger line; a string that parses as JSON (a `--rows` payload) is walked too. */
+function leaves(value: unknown, out: unknown[] = []): unknown[] {
+  if (Array.isArray(value)) for (const v of value) leaves(v, out);
+  else if (value && typeof value === "object") for (const v of Object.values(value)) leaves(v, out);
+  else {
+    out.push(value);
+    if (typeof value === "string") {
+      try {
+        const parsed = JSON.parse(value);
+        if (parsed && typeof parsed === "object") leaves(parsed, out);
+      } catch { /* not JSON */ }
+    }
+  }
+  return out;
+}
+
+// ORCHID-452: the ledger is safe to share for audits. It records what was done, not which client records a test touched.
+test("a twin Verify run leaves no client record id or row content in the ledger", async () => {
+  t = tempFactory();
+  const scripted = new ScriptedRunner("lookalikes");
+  let addedRowId = "";
+  // Verify adds test rows (a record id and an inputs row) before the scripted Verify runs its own test-data run.
+  const runner: Runner = {
+    name: "scripted+test-data-add",
+    runStage: async (ctx) => {
+      if (ctx.stage === "verify") {
+        const workflowId = (JSON.parse(readFileSync(join(ctx.dir, "snapshot.json"), "utf8")) as { workflowId: string }).workflowId;
+        const o = { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play: { client: "acme", id: ctx.play.id }, mode: "twin" as const };
+        expect(clayx(["workflows", "test-data", "seed", workflowId], o).exitCode).toBe(0);
+        const rows = JSON.stringify([{ recordId: 101 }, { inputs: { org_name: "Northwind", domain: "northwind.example" } }]);
+        const added = clayx(["workflows", "test-data", "add", workflowId, "--rows", rows], o);
+        expect(added.exitCode).toBe(0);
+        addedRowId = (JSON.parse(added.stdout) as { data: { id: string }[] }).data[0]!.id;
+      }
+      return scripted.runStage(ctx);
+    },
+  };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  expect(addedRowId).toMatch(/^wfts_/);
+  expect(manageTestData(t.f, ref, { operation: "delete", rows: addedRowId, confirmed: true }).exitCode).toBe(0);
+
+  // Coverage guard: the add, run and delete lines are all in the ledger, so a pass isn't vacuous.
+  const calls = lines().filter((l) => l.phase !== "started");
+  const op = (path: string) => calls.filter((l) => (l.args as string[]).slice(0, 3).join(" ") === `workflows test-data ${path}`);
+  expect(op("add").length).toBeGreaterThan(0);
+  expect(op("run").some((l) => (l.testRuns?.length ?? 0) > 0)).toBe(true);
+  expect(op("delete").length).toBeGreaterThan(0);
+
+  // Expected values come from the fixture's record table, not from clayx.
+  const records = [...RECORDS.companies, ...RECORDS.people];
+  const ids = new Set(records.flatMap((r) => [r.id, String(r.id)]));
+  const found = lines().flatMap((l) => leaves(l)).filter((v) => (typeof v === "number" || typeof v === "string") && ids.has(v as never));
+  expect(found).toEqual([]);
+  const text = readFileSync(ledgerFile(), "utf8").toLowerCase();
+  const contents = RECORDS.companies.flatMap((r) => [r.fields.org_name, r.fields.domain]).map((v) => String(v).toLowerCase());
+  expect(contents.filter((v) => text.includes(v))).toEqual([]);
 });
