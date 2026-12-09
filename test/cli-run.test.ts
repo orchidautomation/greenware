@@ -412,7 +412,8 @@ test("SIGTERM to a Herdr viewer that is driving a stage (its pane closing) remov
   await until(() => stageSettingsFiles(root).length > 0);
   proc.kill("SIGTERM");
   await proc.exited;
-  expect(proc.signalCode ?? proc.exitCode).not.toBe(0);
+  // The viewer still dies of the signal, as it did before the file was cleaned up on exit (the re-raise).
+  expect(proc.signalCode === "SIGTERM" || proc.exitCode === 143).toBe(true);
   expect(stageSettingsFiles(root)).toEqual([]);
   writeFileSync(release, ""); // let the fake herdr's blocked start finish
 }, 60_000);
