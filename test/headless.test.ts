@@ -1,11 +1,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
-import { spawnDriver, until } from "./run-helpers.ts";
+import { filesContaining, spawnDriver, stageSettingsFiles, until } from "./run-helpers.ts";
 import { claudeArgs, HeadlessRunner, stagePermissions } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
@@ -17,10 +17,16 @@ import { type TempFactory, tempFactory } from "./helpers.ts";
 setDefaultTimeout(30_000);
 
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
+afterEach(() => {
+  t?.cleanup();
+  delete process.env.FAKE_KEY;
+  if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+});
 
 /** A stand-in for `claude -p`: records its argv and stdin, writes the decompose fixture, streams JSON. */
-function fakeClaude(root: string, opts: { fail?: boolean } = {}): string {
+function fakeClaude(root: string, opts: { fail?: boolean; needsSettings?: boolean } = {}): string {
   const bin = join(root, "fake-claude");
   const fixture = join(SCRIPTED_DIR, "lookalikes", "decompose");
   writeFileSync(
@@ -28,6 +34,10 @@ function fakeClaude(root: string, opts: { fail?: boolean } = {}): string {
     `#!/usr/bin/env bash
 printf '%s\\n' "$@" > "${root}/claude-args.txt"
 cat > "${root}/claude-stdin.txt"
+${opts.needsSettings ? `# The stage's settings file has to exist while the agent runs (the key helper loads it): record whether it held the key.
+while [ $# -gt 0 ]; do [ "$1" = "--settings" ] && f="$2"; shift; done
+[ -s "$f" ] || exit 1
+grep -q "$FAKE_KEY" "$f" && echo yes > "${root}/seen-key.txt"` : ""}
 echo '{"type":"system","subtype":"init","session_id":"sess-123"}'
 ${opts.fail ? "" : `cp "${fixture}"/* .`}
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Writing breakdown"},{"type":"tool_use","name":"Write","input":{"file_path":"breakdown.md"}}]}}'
@@ -364,4 +374,107 @@ test("agents.stageTimeoutMs kills a stage agent that runs too long and blocks th
   expect(play.status).toBe("blocked");
   expect(play.statusMessage).toContain("agents.stageTimeoutMs");
   await until(() => !groupAlive(play.attempts[0]!.childPid!));
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// ORCHID-449: the per-stage settings file carries the user's API key, so it exists only while the stage's agent runs.
+
+const FAKE_KEY = "sk-ant-test-449-" + Math.random().toString(36).slice(2);
+
+/** A Claude Code config dir (outside the factory) whose settings.json holds FAKE_KEY, which the stage settings copy. */
+function configWithKey(): string {
+  const dir = mkdtempSync(join(tmpdir(), "gw-cfg-"));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_API_KEY: FAKE_KEY } }));
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  process.env.FAKE_KEY = FAKE_KEY; // the fake claude reads it from its environment: the key must not sit in a script on disk
+  return dir;
+}
+
+test("a stage run reads its settings file while it runs and leaves no key file anywhere afterwards", async () => {
+  t = tempFactory();
+  const cfg = configWithKey();
+  try {
+    const bin = fakeClaude(t.f.root, { needsSettings: true });
+    const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const play = await advance(t.f, ref, { runner: new HeadlessRunner(bin), maxSteps: 1 });
+    expect(play.stage).toBe("clarify"); // the stage succeeded, so its settings file existed (the fake exits 1 without it)
+    expect(readFileSync(join(t.f.root, "seen-key.txt"), "utf8").trim()).toBe("yes"); // and held the key
+    expect(stageSettingsFiles(t.f.root)).toEqual([]);
+    // Nothing in the factory (play folder, .greenware) or the temp dir holds the key: the config dir's own settings.json is the only copy.
+    expect(filesContaining(t.f.root, FAKE_KEY)).toEqual([]);
+    expect(filesContaining(tmpdir(), FAKE_KEY).filter((p) => !p.startsWith(cfg))).toEqual([]);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("a failed stage run leaves no settings file", async () => {
+  t = tempFactory();
+  const cfg = configWithKey();
+  try {
+    const bin = fakeClaude(t.f.root, { fail: true, needsSettings: true });
+    const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+    const play = await advance(t.f, ref, { runner: new HeadlessRunner(bin) });
+    expect(play.status).toBe("blocked");
+    expect(existsSync(join(t.f.root, "seen-key.txt"))).toBe(true); // the agent did run with the file
+    expect(stageSettingsFiles(t.f.root)).toEqual([]);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("a stage whose agent can't start leaves no settings file", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const play = await advance(t.f, ref, { runner: new HeadlessRunner(join(t.f.root, "no-such-claude")) });
+  expect(play.status).toBe("blocked");
+  expect(stageSettingsFiles(t.f.root)).toEqual([]);
+});
+
+test("aborting a run and the stage timeout both remove the settings file once the agent is gone", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const ctl = new AbortController();
+  const run = advance(t.f, ref, { runner: new HeadlessRunner(bin), signal: ctl.signal });
+  await until(() => existsSync(join(t.f.root, "claude.pid")));
+  expect(stageSettingsFiles(t.f.root)).toHaveLength(1); // present while the agent runs
+  ctl.abort(new Error("SIGINT to gw"));
+  await run;
+  expect(stageSettingsFiles(t.f.root)).toEqual([]);
+
+  const timed = createPlay(t.f, "acme", "route inbound demo requests");
+  t.f.config.agents.stageTimeoutMs = 1_500;
+  const play = await advance(t.f, timed, { runner: new HeadlessRunner(bin) });
+  expect(play.statusMessage).toContain("agents.stageTimeoutMs");
+  expect(stageSettingsFiles(t.f.root)).toEqual([]);
+});
+
+test("SIGTERM to gw removes the settings file even though gw dies of the signal with no finally", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
+  await until(() => existsSync(join(t.f.root, "claude.pid")));
+  expect(stageSettingsFiles(t.f.root)).toHaveLength(1);
+  proc.kill("SIGTERM");
+  await proc.exited;
+  expect(stageSettingsFiles(t.f.root)).toEqual([]);
+});
+
+test("gw stop --force leaves the settings file only until the next sweep (SIGKILL can't clean up)", async () => {
+  t = tempFactory();
+  const bin = hangingClaude(t.f.root);
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const proc = spawnDriver(t.f.root, "p1", `claude:${bin}`);
+  await until(() => existsSync(join(t.f.root, "claude.pid")));
+  expect(stageSettingsFiles(t.f.root)).toHaveLength(1);
+  proc.kill("SIGKILL");
+  await proc.exited;
+  const leader = pidFile(t.f.root, "claude.pid");
+  process.kill(-leader, "SIGKILL");
+  expect(stageSettingsFiles(t.f.root)).toHaveLength(1); // the control: a hard kill leaves the file
+  const { sweepStageSettings } = await import("../src/runner/headless.ts");
+  expect(sweepStageSettings(t.f)).toBe(1);
+  expect(stageSettingsFiles(t.f.root)).toEqual([]);
 });

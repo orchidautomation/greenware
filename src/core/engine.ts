@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, wr
 import { join } from "node:path";
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
-import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION } from "../runner/headless.ts";
+import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings } from "../runner/headless.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { snapshotVersion } from "./blueprints.ts";
@@ -1065,6 +1065,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const questionsFile = join(ctx.dir, "questions.json");
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
+  // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
+  // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
+  if (!recheck) sweepStageSettings(f);
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
