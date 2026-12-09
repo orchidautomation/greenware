@@ -228,16 +228,18 @@ export function applySetup(
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
+  // A Clay call that did not succeed stops Gate A before anything is approved.
+  const failed = (args: string[], r: { exitCode: number; stderr: string }): never => {
+    let msg = r.stderr.trim();
+    try {
+      msg = (JSON.parse(msg.split("\n").at(-1)!) as { error: { message: string } }).error.message;
+    } catch {}
+    const failure = isClayUnavailableExit(r.exitCode) ? ClayUnavailableError : FactoryError;
+    throw new failure(`Gate A setup failed on \`clay ${args.slice(0, 3).join(" ")}\` (exit ${r.exitCode}): ${msg}. Nothing was approved; fix it and approve again (existing items are reused).`);
+  };
   const call = (args: string[]) => {
     const r = clayx(args, o);
-    if (r.exitCode !== 0) {
-      let msg = r.stderr.trim();
-      try {
-        msg = (JSON.parse(msg.split("\n").at(-1)!) as { error: { message: string } }).error.message;
-      } catch {}
-      const failure = isClayUnavailableExit(r.exitCode) ? ClayUnavailableError : FactoryError;
-      throw new failure(`Gate A setup failed on \`clay ${args.slice(0, 3).join(" ")}\` (exit ${r.exitCode}): ${msg}. Nothing was approved; fix it and approve again (existing items are reused).`);
-    }
+    if (r.exitCode !== 0) failed(args, r);
     return r.json;
   };
 
@@ -302,6 +304,7 @@ export function applySetup(
     const pending = pendingResource(f, client, "field", fld.name, refString(ref));
     if (!pending || pending.entityType !== fld.entityType) continue;
     const read = reconcilePending(o, pending);
+    if (read.state === "refused") failed(["audiences", "fields", "list"], read.result);
     if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
     if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
   }

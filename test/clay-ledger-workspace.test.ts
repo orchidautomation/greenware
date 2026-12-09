@@ -3,20 +3,26 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { interruptedCallsCheck, sharedWorkspaceCheck } from "../src/cli/doctor.ts";
 import { interruptedClayCalls, interruptedWarning, showJson } from "../src/cli/views.ts";
-import { clayx, EXIT_WORKSPACE } from "../src/clay/clayx.ts";
+import { clayx, EXIT_WORKSPACE, reconcilePending } from "../src/clay/clayx.ts";
+import { addResource, loadResources } from "../src/clay/resources.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { addClient, clayConfigHome, clientDir, loadClient } from "../src/core/factory.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
-import { createPlay, loadPlay } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { createPlay, loadPlay, readEvents, refString } from "../src/core/play.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses.
 setDefaultTimeout(30_000);
 
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+const originalBin = process.env.GW_CLAY_BIN;
+afterEach(() => {
+  t?.cleanup();
+  if (originalBin === undefined) delete process.env.GW_CLAY_BIN;
+  else process.env.GW_CLAY_BIN = originalBin;
+});
 
 const ledgerFile = () => join(clientDir(t.f, "acme"), "ledger.jsonl");
 const lines = () => (existsSync(ledgerFile()) ? readFileSync(ledgerFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -170,4 +176,55 @@ test("gw client add --workspace-id refuses a workspace another client pins and a
   expect(shared.stderr.toString()).toContain("Clay workspace ws_demo is already pinned to client acme; one workspace belongs to one client");
   expect(existsSync(join(t.f.root, "clients", "beta"))).toBe(false);
   expect(gw("client", "add", "beta", "--workspace-id", "ws_demo2").exitCode).toBe(0);
+});
+
+// ORCHID-451: reconcilePending is a second path into Clay, so it obeys the same one-client-one-workspace rule.
+/** acme on ws_demo, beta on its own ws_demo2, a pending workflow "probe" on beta; `share` hand-edits beta onto ws_demo. */
+function pendingOnBeta(share: boolean) {
+  t = tempFactory();
+  addClient(t.f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo2" });
+  if (share) {
+    const yaml = join(clientDir(t.f, "beta"), "client.yaml");
+    writeFileSync(yaml, readFileSync(yaml, "utf8").replace("ws_demo2", "ws_demo"));
+  }
+  const beta = loadClient(t.f, "beta");
+  const play = createPlay(t.f, "beta", "shared", { id: "beta-shared" });
+  const pending = { kind: "workflow" as const, id: "pending:workflow:probe", name: "probe", pending: true as const, play: refString(play), stage: "build" as const, createdAt: "2026-01-01", mode: "twin" as const };
+  addResource(t.f, beta, pending);
+  return { beta, play, pending, o: { factory: t.f, client: beta, stage: "human" as const, play, mode: "twin" as const } };
+}
+
+test("reconcilePending refuses a client whose workspace another client pins, reads nothing and keeps the pending entry", () => {
+  const { beta, play, pending, o } = pendingOnBeta(true);
+  const before = loadResources(t.f, beta);
+  const r = reconcilePending(o, pending);
+  expect(r.state).toBe("refused");
+  if (r.state !== "refused") return;
+  expect(r.result.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.result.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: ["acme"], retryable: false } });
+  expect(loadResources(t.f, beta)).toEqual(before);
+  expect(readEvents(t.f, play).some((e) => e.type === "note" && (e.data as { adopted?: unknown }).adopted)).toBe(false);
+});
+
+test("reconcilePending with distinct workspaces still settles the entry", () => {
+  const { beta, pending, o } = pendingOnBeta(false);
+  expect(reconcilePending(o, pending).state).toBe("gone"); // the twin has no workflow "probe": Clay never made it
+  expect(loadResources(t.f, beta)).toEqual([]);
+});
+
+test("a create that would reconcile a pending entry on a shared workspace is refused with workspace_shared, not pending_create_unresolved", () => {
+  const { beta, play } = pendingOnBeta(true);
+  const r = clayx(["workflows", "create", "--name", "probe"], { factory: t.f, client: beta, stage: "build", play, mode: "twin" });
+  expect(r.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.stderr).error.code).toBe("workspace_shared");
+  expect(loadResources(t.f, beta)).toMatchObject([{ id: "pending:workflow:probe", pending: true }]);
+});
+
+test("a client sharing a pinned workspace can't resolve an approval: refused with workspace_shared before whoami or approvals get", () => {
+  const { beta, play } = pendingOnBeta(true);
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"approvals get") echo '{"id":"aar_x","status":"pending"}';;`);
+  const r = clayx(["approvals", "approve", "aar_x"], { factory: t.f, client: beta, stage: "build", play, mode: "live" });
+  expect(r.exitCode).toBe(EXIT_WORKSPACE);
+  expect(JSON.parse(r.stderr).error).toMatchObject({ code: "workspace_shared", details: { clients: ["acme"], retryable: false } });
+  expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
 });
