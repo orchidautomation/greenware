@@ -38,7 +38,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage; entries retire in place and a create that timed out is held as pending until it is read back by name |
 | `gold/` | holdouts: labeled records only the Verify stage reads |
 | `suppression/` | factory-held suppression lists, for [workspaces without Audiences](/guides/no-audiences) |
-| `ledger.jsonl` | every Clay call, with its class and result |
+| `ledger.jsonl` | every Clay call, with its class and result; append-only. A call that never answered stays here as a `started` line until a person records what it did with `gw client resolve-call` |
 
 See [Onboarding a client](/guides/onboarding).
 

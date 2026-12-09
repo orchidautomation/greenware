@@ -350,6 +350,25 @@ gw client decisions <id>
 
 The decisions in force.
 
+### gw client resolve-call
+
+```bash
+gw client resolve-call <id> <call-id> happened|did-not-happen [--note "<text>"] [--json]
+```
+
+Records what a Clay call that never answered did, once you have checked Clay. A call that can change Clay or spend credits writes a `started` line before it runs; if `gw` is killed mid-call that line has no answer, and `gw show` and `gw doctor` report it as interrupted, with the call's id and this command. `resolve-call` appends one `{"phase":"resolved", callId, ts, outcome, by, note?}` line to `clients/<id>/ledger.jsonl`: the earlier lines are never rewritten, `by` is your OS user, and `ts` is now. After it, `gw show` (and `interruptedClayCalls` in `--json`) and `gw doctor` stop listing the call. It changes no credit count (spend is metered from Clay) and the call never becomes a call record, so it is not Verify evidence or a Build read-back.
+
+It acts only on a call that is interrupted now, and only once. It refuses (exit `1`) an id the ledger never started, a call Clay answered, a call still running (wait for it or its deadline), and a call already resolved (the message names the first answer, who gave it and when). It exits `2` for an outcome other than `happened` or `did-not-happen`, a `--note` over 500 characters or with a newline, and when `GW_STAGE` or `GW_STAGE_PROOF` is set: a person answers, never a stage agent. It takes no `--branch`: the ledger is not versioned.
+
+```text
+$ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
+✓ acme: recorded call 69dd3e97-aa77-42ff-a420-f71809631a3a (2026-12-08T23:11:43.552Z acme/lookalikes-off-closed-won-01 build: clay workflows create --name Killed) as did-not-happen (pat, 2026-12-08).
+gw show and gw doctor no longer list it. The answer is a new line in the client's ledger; the call's
+own line is unchanged.
+```
+
+`--json`: `{command, client, callId, resolution:{phase, callId, ts, outcome, by, note?}, call:{ts, play, stage, args, class}}`. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor).
+
 ### gw client precedent
 
 ```bash
@@ -662,7 +681,7 @@ Renders one play live (it needs a terminal; without one it exits `2` and names t
 gw clay [--client <id>] <args...>
 ```
 
-The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. A call that can change Clay or spend credits writes a `started` line to the ledger before it runs, so one that is killed mid-call still leaves a record (`gw show` and `gw doctor` report it). Arguments after the client pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
+The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. A call that can change Clay or spend credits writes a `started` line to the ledger before it runs, so one that is killed mid-call still leaves a record (`gw show` and `gw doctor` report it, and a person settles it with [`gw client resolve-call`](#gw-client-resolve-call)). Arguments after the client pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
 
 Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 

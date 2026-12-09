@@ -145,11 +145,28 @@ A Clay call that can change Clay or spend credits writes a `started` line to the
 
 ```text
 1 Clay call started and never answered, so Clay may have done the work and spent credits:
-2026-12-06T13:53:07.930Z human: clay workflows test-data add wf_twin1 --rows=[test rows]. Check it
-in Clay before running it again.
+2026-12-08T23:11:43.552Z build: clay workflows create --name Killed (call
+69dd3e97-aa77-42ff-a420-f71809631a3a). Check it in Clay before running it again, then record what
+you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened|did-not-happen
 ```
 
-Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, so `gw doctor` keeps a note (`·`, not a failure) for the client.
+Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
+
+Once you know what Clay did, answer it once, from your own terminal:
+
+```bash
+gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
+```
+
+`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten, and the answer changes no credit count. Refusals:
+
+| Message | Meaning |
+| --- | --- |
+| `No call <id> in <client>'s ledger` | The id is wrong or belongs to another client. Copy it from the warning |
+| `Call <id> has an answer from Clay` | The call finished after all; there is nothing to resolve |
+| `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
+| `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
 
