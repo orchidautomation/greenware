@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { writeAtomic } from "../core/fsutil.ts";
-import { KILL_GRACE_MS, signalGroup } from "../core/lease.ts";
+import type { Factory } from "../core/factory.ts";
+import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
 
@@ -232,6 +233,87 @@ export function stageSettingsPath(ctx: StageContext): string {
 }
 
 /**
+ * Delete one stage's settings file (and any half-written copy of it). The file may hold the user's API key, so it
+ * lives only while the stage's agent runs: both runners call this when the stage ends, however it ended.
+ */
+export function removeStageSettings(ctx: StageContext): void {
+  const path = stageSettingsPath(ctx);
+  rmSync(path, { force: true });
+  try {
+    for (const name of readdirSync(dirname(path))) if (name.startsWith(`${basename(path)}.`) && name.endsWith(".tmp")) rmSync(join(dirname(path), name), { force: true });
+  } catch {
+    /* no stage folder yet */
+  }
+}
+
+const EXIT_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * Remove a stage's settings file if gw exits or is signalled before the runner's own `finally` runs (a runner that
+ * runs in gw's own process, like Herdr's, can't rely on it). A `process.exit` (the CLI's signal handlers end in one)
+ * fires 'exit'; a signal nothing else handles would kill gw with no 'exit' at all, so this file goes first and gw
+ * then dies of the signal as it would have. Returns the uninstall function.
+ */
+export function removeStageSettingsOnExit(ctx: StageContext): () => void {
+  const drop = () => removeStageSettings(ctx);
+  const handlers = EXIT_SIGNALS.map((sig) => {
+    const h = () => {
+      drop();
+      if (process.listenerCount(sig) === 1) {
+        uninstall();
+        process.kill(process.pid, sig);
+      }
+    };
+    process.on(sig, h);
+    return [sig, h] as const;
+  });
+  process.on("exit", drop);
+  const uninstall = () => {
+    for (const [sig, h] of handlers) process.off(sig, h);
+    process.off("exit", drop);
+  };
+  return uninstall;
+}
+
+const STAGE_SETTINGS_FILE = /\.settings\.json(?:\.[^/]*\.tmp)?$/;
+
+/**
+ * Stage settings files nothing is using: the leftovers of a run that was killed hard (SIGKILL, a power loss) before
+ * it could clean up. A file belongs to a live run when its folder, `<client>--<play>`, has a live run lease. The files
+ * are listed first and the leases read second, so a run that starts in between (it takes its lease before it writes)
+ * is never mistaken for a stale one: a file in the listing either has a live lease or is stale.
+ */
+export function staleStageSettings(f: Pick<Factory, "root">): string[] {
+  const root = join(f.root, ".greenware", "stages");
+  const listed: Array<{ folder: string; path: string }> = [];
+  try {
+    for (const dir of readdirSync(root, { withFileTypes: true })) {
+      if (!dir.isDirectory()) continue;
+      for (const name of readdirSync(join(root, dir.name))) if (STAGE_SETTINGS_FILE.test(name)) listed.push({ folder: dir.name, path: join(root, dir.name, name) });
+    }
+  } catch {
+    return [];
+  }
+  if (!listed.length) return [];
+  const live = new Set(liveRuns(f).map((r) => r.ref.replace("/", "--")));
+  return listed.filter((x) => !live.has(x.folder)).map((x) => x.path);
+}
+
+/** Delete the stage settings files nothing is using (see staleStageSettings); returns how many went. */
+export function sweepStageSettings(f: Pick<Factory, "root">): number {
+  let n = 0;
+  for (const path of staleStageSettings(f)) {
+    try {
+      rmSync(path);
+      n++;
+    } catch {
+      /* gone already, or not ours to remove */
+    }
+  }
+  return n;
+}
+
+/**
  * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
  * since it may hold an API key; a file, never inline JSON, so no key shows on a command line.
  */
@@ -306,20 +388,22 @@ export interface ClaudeRun {
   onPid?: (pid: number) => void;
   /** Kill the agent and fail after this long (ms). */
   timeoutMs?: number;
+  /** Files only this run needs (a settings file with a key in it): removed when it ends, and if gw exits or is signalled first. */
+  transientFiles?: string[];
 }
-
-const EXIT_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /**
  * While an agent runs in its own process group, a signal to gw no longer reaches it through the terminal,
  * so gw passes it on: SIGTERM to the group. When nothing else handles the signal (the CLI may install its
  * own handlers), gw then dies of it as it would have. Returns the uninstall function.
  */
-function forwardExitSignals(pgid: number): () => void {
+function forwardExitSignals(pgid: number, dropFiles: () => void): () => void {
   const handlers = EXIT_SIGNALS.map((sig) => {
     const h = () => {
       signalGroup(pgid, "SIGTERM");
       if (process.listenerCount(sig) === 1) {
+        // gw dies of the signal with no 'exit' event and no `finally`: the files go now.
+        dropFiles();
         uninstall();
         process.kill(process.pid, sig);
       }
@@ -327,7 +411,10 @@ function forwardExitSignals(pgid: number): () => void {
     process.on(sig, h);
     return [sig, h] as const;
   });
-  const onExit = () => signalGroup(pgid, "SIGTERM");
+  const onExit = () => {
+    signalGroup(pgid, "SIGTERM");
+    dropFiles();
+  };
   process.on("exit", onExit);
   const uninstall = () => {
     for (const [sig, h] of handlers) process.off(sig, h);
@@ -361,12 +448,16 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
     const timeout = run.timeoutMs
       ? setTimeout(() => kill({ interrupted: false, error: `the agent ran past agents.stageTimeoutMs (${Math.round(run.timeoutMs! / 60_000)} min) and was stopped; gw retry runs it again` }), run.timeoutMs)
       : null;
-    const unforward = pgid ? forwardExitSignals(pgid) : () => {};
+    const dropFiles = () => {
+      for (const path of run.transientFiles ?? []) rmSync(path, { force: true });
+    };
+    const unforward = pgid ? forwardExitSignals(pgid, dropFiles) : () => {};
     if (pgid) run.onPid?.(pgid);
     const settle = (r: StageRunResult) => {
       run.signal?.removeEventListener("abort", onAbort);
       if (timeout) clearTimeout(timeout);
       unforward();
+      dropFiles();
       resolvePromise(r);
     };
     let buf = "";
@@ -434,17 +525,23 @@ export class HeadlessRunner implements Runner {
   readonly name = "headless";
   constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
 
-  runStage(ctx: StageContext): Promise<StageRunResult> {
-    return runClaude({
-      bin: this.bin,
-      args: claudeArgs(ctx),
-      cwd: ctx.dir,
-      env: ctx.env,
-      prompt: ctx.prompt,
-      onEvent: ctx.onEvent,
-      signal: ctx.signal,
-      onPid: ctx.onChildPid,
-      timeoutMs: ctx.timeoutMs,
-    });
+  async runStage(ctx: StageContext): Promise<StageRunResult> {
+    try {
+      return await runClaude({
+        bin: this.bin,
+        args: claudeArgs(ctx),
+        cwd: ctx.dir,
+        env: ctx.env,
+        prompt: ctx.prompt,
+        onEvent: ctx.onEvent,
+        signal: ctx.signal,
+        onPid: ctx.onChildPid,
+        timeoutMs: ctx.timeoutMs,
+        // Also removed if gw exits or is signalled mid-run, which skips the `finally` below.
+        transientFiles: [stageSettingsPath(ctx)],
+      });
+    } finally {
+      removeStageSettings(ctx);
+    }
   }
 }

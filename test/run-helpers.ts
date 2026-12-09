@@ -33,3 +33,37 @@ export async function until(cond: () => boolean, ms = 30_000): Promise<void> {
     await Bun.sleep(20);
   }
 }
+
+/** Every file in `dir` (recursively) whose name matches `name`, as paths; `dir` may not exist. A leftover-key-file search. */
+export function findFiles(dir: string, name: RegExp, depth = 8): string[] {
+  const { readdirSync } = require("node:fs") as typeof import("node:fs");
+  if (depth < 0) return [];
+  const found: string[] = [];
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const e of entries) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) found.push(...findFiles(path, name, depth - 1));
+    else if (e.isFile() && name.test(e.name)) found.push(path); // regular files only: reading a fifo or socket would block
+  }
+  return found;
+}
+
+/** The per-stage Claude Code settings files (and half-written copies) under a factory: they may hold an API key. */
+export const stageSettingsFiles = (factoryRoot: string): string[] => findFiles(join(factoryRoot, ".greenware", "stages"), /\.settings\.json/);
+
+/** Every file under `dir` whose text contains `needle` (a planted fake key), skipping files over 1 MB and unreadable ones. */
+export function filesContaining(dir: string, needle: string, depth = 6): string[] {
+  const { readFileSync, statSync } = require("node:fs") as typeof import("node:fs");
+  return findFiles(dir, /./, depth).filter((p) => {
+    try {
+      return statSync(p).size < 1_000_000 && readFileSync(p, "utf8").includes(needle);
+    } catch {
+      return false;
+    }
+  });
+}

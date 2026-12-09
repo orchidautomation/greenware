@@ -89,6 +89,14 @@ A stage runs in `dontAsk` mode: what its allow list doesn't name is denied. Clau
 
 Stages no longer load your `~/.claude/settings.json`. Your `claude /login` session keeps working, and `gw` carries the sign-in keys from that file into the stage (`apiKeyHelper`, the AWS and GCP refresh commands, `forceLoginMethod`, `forceLoginOrgUUID`, and provider `env` entries such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION`). If your setup needs another setting, set it as an environment variable where `gw` (or, for Herdr stages, Herdr) runs instead: stage agents inherit that environment.
 
+### `factory stage settings` (`gw doctor` says N leftover stage settings files)
+
+```txt
+✗ factory stage settings     2 leftover stage settings files in .greenware/stages/ (a run was killed before it could clean up; may hold your Claude Code key)
+```
+
+A stage's agent loads its Claude Code settings from a file under `.greenware/stages/<client>--<play>/`, and the file can hold the sign-in keys `gw` copied from your Claude Code settings (an `ANTHROPIC_API_KEY`, an `apiKeyHelper`). The stage deletes it when it ends. A run that was killed outright (`kill -9`, `gw stop --force`, a power loss) can't, so the file stays until something sweeps it. Run `gw doctor --fix`: it deletes every such file whose play has no live run, and prints `✓ Removed N leftover stage settings files`. The next stage that starts in the factory does the same on its own. A file of a play that is running now is never touched, so doctor won't report one while its stage runs.
+
 ## Clay workspace
 
 ### The wrong workspace got pinned

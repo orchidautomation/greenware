@@ -18,7 +18,7 @@ import { herdrHint, HerdrRunner, PaneToolReporter, paneToolUses, typedLaunchLine
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { logEventLine } from "../src/cli/views.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { until } from "./run-helpers.ts";
+import { stageSettingsFiles, until } from "./run-helpers.ts";
 
 // Every Herdr call is a real subprocess (the fake herdr); bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -114,6 +114,47 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(r.error).toContain("couldn't type the stage's launch command");
     expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
   }, 30_000);
+
+  // ORCHID-449: the stage's settings file (it may hold the user's API key) lives only while the stage runs.
+  describe("the stage's settings file", () => {
+    /** A shell line for the fake herdr's prompt hook: records that the file existed while the agent ran. */
+    const seen = (file: string, root: string) => `test -s "${file}" && echo yes > "${root}/seen-settings.txt"`;
+
+    test("exists while the agent runs and is gone when the stage succeeds", async () => {
+      t = tempFactory();
+      const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+      process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+      const file = join(t.f.root, ".greenware", "stages", `acme--${play.id}`, "decompose-1.settings.json");
+      const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+      const { herdr } = fake({ onPrompt: `${seen(file, t.f.root)}; cp "${decompose}"/* .` });
+      const next = await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+      expect(next.stage).toBe("clarify");
+      expect(existsSync(join(t.f.root, "seen-settings.txt"))).toBe(true);
+      expect(stageSettingsFiles(t.f.root)).toEqual([]);
+    });
+
+    test("is gone when the agent ends oddly and its pane stays open for inspection", async () => {
+      t = tempFactory();
+      const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+      process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+      const { herdr, calls } = fake({ promptStatus: ["unknown"] });
+      const next = await advance(t.f, play, { runner: new HerdrRunner(herdr) });
+      expect(next.status).not.toBe("running");
+      expect(calls().filter((x) => x[0] === "pane" && x[1] === "close")).toHaveLength(0); // the pane stayed (failed())
+      expect(stageSettingsFiles(t.f.root)).toEqual([]);
+    });
+
+    test("is gone when herdr itself fails the stage", async () => {
+      t = tempFactory();
+      const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+      process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+      const { herdr } = fake({ failStartPrefix: "gw-" });
+      const next = await advance(t.f, play, { runner: new HerdrRunner(herdr) });
+      expect(next.status).toBe("blocked");
+      expect(next.statusMessage).toContain("herdr agent_start_failed");
+      expect(stageSettingsFiles(t.f.root)).toEqual([]);
+    });
+  });
 
   test("a stage agent that never starts says what to do, not just that herdr timed out", () => {
     const hint = herdrHint(new HerdrError("timeout", "timed out waiting for agent startup"));
@@ -538,6 +579,7 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
   await until(() => !!loadPlay(t.f, play).herdr.stagePaneId);
   const pane = loadPlay(t.f, play).herdr.stagePaneId!;
   expect(pane).toBeTruthy();
+  expect(stageSettingsFiles(t.f.root)).toHaveLength(1); // written for the agent that is starting
   ctl.abort(new Error("SIGTERM to gw"));
   try {
     const p = await run; // settles while the agent start is still blocked in the fake herdr: it didn't wait it out
@@ -546,6 +588,7 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
     expect(p.attempts[0]!.outcome).toBe("interrupted");
     expect(p.herdr.stagePaneId).toBeUndefined();
     expect(calls()).toContainEqual(["pane", "close", pane]);
+    expect(stageSettingsFiles(t.f.root)).toEqual([]);
   } finally {
     writeFileSync(release, "");
   }
