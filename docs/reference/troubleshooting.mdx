@@ -120,7 +120,7 @@ After an agent finishes, the engine reads Clay itself to check the output: the s
 
 ### `workspace_shared` (exit 78), or "is already pinned to client …"
 
-Two clients in the factory pin the same Clay workspace, so a play for either could build in the other's workspace with its login. One workspace belongs to one client, so every Clay call for both is refused, reads included, and `gw doctor` reports it on both. The usual cause is a client folder copied to start a new client: it keeps the old `clayWorkspaceId` and the old login in `.clay/`. Fix the copy, not the original:
+Two clients in the factory pin the same Clay workspace, so a play for either could build in the other's workspace with its login. One workspace belongs to one client, so every Clay call for both is refused, reads included, and `gw doctor` reports it on both. `gw retire`, Gate A approval and `approvals approve` refuse too, before reading Clay. A timed-out create keeps its pending entry until a person fixes the pin. The usual cause is a client folder copied to start a new client: it keeps the old `clayWorkspaceId` and the old login in `.clay/`. Fix the copy, not the original:
 
 ```bash
 rm -rf clients/<copy>/.clay

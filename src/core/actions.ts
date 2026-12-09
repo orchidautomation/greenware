@@ -1,5 +1,5 @@
 import { userInfo } from "node:os";
-import { clayx, type ClayCallResult, errorEnvelope, reconcilePending } from "../clay/clayx.ts";
+import { clayx, type ClayCallResult, errorEnvelope, reconcilePending, WorkspaceSharedError } from "../clay/clayx.ts";
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
 import { classify } from "../clay/classes.ts";
 import { markResourceRetired, workflowScope } from "../clay/resources.ts";
@@ -119,6 +119,8 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
     for (const { resource: r } of ownedResources(f, ref)) {
       if (!r.pending || r.retiredAt) continue;
       const found = reconcilePending(read, r);
+      // Another client's workspace: stop before any other Clay call, preview included. The pending entry stays.
+      if (found.state === "refused") throw new WorkspaceSharedError(`${found.result.denied ?? "The client's Clay workspace is shared with another client."} No cleanup was performed.`);
       if (found.state === "adopted") lines.push(`Found ${r.kind} ${found.resource.id} (${r.name}), left by a create that timed out.`);
       else if (found.state === "gone") lines.push(`No ${r.kind} named ${JSON.stringify(r.name)} exists in Clay; the earlier create never finished.`);
       else if (found.state === "ambiguous") blockers.push(`Clay holds several ${r.kind} resources named ${JSON.stringify(r.name)} (${found.ids.join(", ")}) after a create timed out. Remove the extras in Clay, keep none or one, then rerun.`);

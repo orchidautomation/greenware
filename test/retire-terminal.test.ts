@@ -1,11 +1,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../src/clay/clayx.ts";
+import { clayx, WorkspaceSharedError } from "../src/clay/clayx.ts";
 import { addResource, loadResources } from "../src/clay/resources.ts";
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { acceptFindings, advance, resetForRetry, runCurrentStage, stopPlay } from "../src/core/engine.ts";
-import { loadClient } from "../src/core/factory.ts";
+import { addClient, loadClient } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
@@ -260,6 +260,30 @@ test("retire reads a pending create back by name, adopts it and cleans it up", (
   expect(retirePlay(f, play, true).join(" ")).toContain("1 action(s)");
   expect(calls(f.root)).toContain("audiences archive audseg_late");
   expect(loadResources(f, client)).toMatchObject([{ id: "audseg_late", retiredAt: expect.any(String) }]);
+});
+
+test("retire refuses a shared workspace before reading back a pending create", () => {
+  const { f, client, play } = stopped();
+  f.config.clay = "live";
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies"}]}';;
+"audiences archive") echo '{"ok":true}';;`);
+  addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
+  addClient(f, { id: "beta", name: "Beta", clayWorkspaceId: "ws_demo" });
+  const before = loadResources(f, client);
+  for (const confirm of [false, true]) {
+    let error: unknown;
+    try {
+      retirePlay(f, play, confirm);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(WorkspaceSharedError);
+    expect((error as WorkspaceSharedError).code).toBe("workspace_shared");
+    expect((error as Error).message).toContain("No cleanup was performed.");
+  }
+  expect(calls(f.root)).toEqual([]);
+  expect(loadResources(f, client)).toEqual(before);
+  expect(loadPlay(f, play).status).toBe("stopped");
 });
 
 test("concurrent plays of one client keep every registry entry", async () => {
