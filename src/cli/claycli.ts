@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
 import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
@@ -24,41 +24,112 @@ export function launcherDir(): string {
   return process.env.GREENWARE_BIN ?? join(process.env.HOME ?? "~", ".local", "bin");
 }
 
+const shellQuote = (p: string) => `'${p.replaceAll("'", "'\\''")}'`;
+
+/** Everything the launcher depends on lives in the Clay install folder, beside the entry it runs. */
+function clayPaths() {
+  const dir = join(stateDir(), "clay-cli");
+  return {
+    dir,
+    entry: join(dir, "node_modules", CLAY_PACKAGE, "dist", "index.js"),
+    legacyEntry: join(process.env.HOME ?? "~", ".greenware", "clay-cli", "node_modules", CLAY_PACKAGE, "dist", "index.js"),
+    config: join(dir, "runtime.bunfig.toml"),
+    launcher: join(launcherDir(), "clay"),
+  };
+}
+type ClayPaths = ReturnType<typeof clayPaths>;
+
+/**
+ * `gw clay` runs `clay` from the play folder, where a stage agent can write a bunfig.toml (a preload that runs
+ * code) and a .env (variables Bun loads). The launcher therefore points Bun at an empty config that lives in
+ * the Clay install, beside the entry the launcher needs anyway, and skips .env files (ORCHID-448; the same
+ * hole ORCHID-332 closed for `gw`). A `--config` file that is missing is fatal to Bun, so it is written
+ * whenever the launcher is. Flags go before `--bun` so isManagedLauncher's suffix rule still matches.
+ */
+function launcherArgv(bun: string, p: ClayPaths): string[] {
+  return [bun, `--config=${p.config}`, "--no-env-file", "--bun", p.entry];
+}
+
+function launcherBody(bun: string, p: ClayPaths): string {
+  const [exe, config, noEnv, bunFlag, entry] = launcherArgv(bun, p);
+  return `#!/bin/sh\nexec ${shellQuote(exe!)} ${shellQuote(config!)} ${noEnv} ${bunFlag} ${shellQuote(entry!)} "$@"\n`;
+}
+
+/** The launcher text Greenware wrote: an `exec` line that ends in `--bun <the Clay entry> "$@"`. */
+function isManagedLauncher(text: string, p: ClayPaths): boolean {
+  return text.split("\n").some((line) => line.startsWith("exec ") &&
+    [shellQuote(p.entry), `"${p.entry}"`, `"${p.legacyEntry}"`].some((e) => line.endsWith(` --bun ${e} "$@"`)));
+}
+
+function isPinnedLauncher(text: string, p: ClayPaths): boolean {
+  return text.split("\n").some((line) => line.startsWith("exec ") && line.includes(` ${shellQuote(`--config=${p.config}`)} --no-env-file --bun `));
+}
+
+/** Write the empty config, check the entry reports the reviewed version through the pinned argv, then write the launcher. */
+function writePinnedLauncher(bun: string, p: ClayPaths): void {
+  mkdirSync(p.dir, { recursive: true });
+  writeAtomic(p.config, "# Greenware pins this empty Bun config for the Clay launcher so a bunfig.toml in the\n# folder `clay` runs from never loads (ORCHID-448). Keep it empty; `.env` files are skipped by flag.\n");
+  const [exe, ...args] = launcherArgv(bun, p);
+  const probe = spawnSync(exe!, [...args, "--version"], { encoding: "utf8", timeout: 20_000 });
+  if (probe.status !== 0 || withoutBuildMetadata(probe.stdout.trim()) !== CLAY_VERSION) {
+    throw new Error(`Installed ${CLAY_PACKAGE}@${CLAY_VERSION} did not report version ${CLAY_VERSION}`);
+  }
+  mkdirSync(dirname(p.launcher), { recursive: true });
+  writeAtomic(p.launcher, launcherBody(bun, p));
+  chmodSync(p.launcher, 0o755);
+}
+
 /**
  * Install the Clay CLI for this user: `bun add` into ~/.greenware/clay-cli and a `clay` launcher next to
  * `gw`. No sudo, no Node. Returns the launcher path.
  */
 export function installClayCli(log: (line: string) => void = () => {}, bun = process.execPath): string {
-  const dir = join(stateDir(), "clay-cli");
-  const launcher = join(launcherDir(), "clay");
-  const entry = join(dir, "node_modules", CLAY_PACKAGE, "dist", "index.js");
-  const legacyEntry = join(process.env.HOME ?? "~", ".greenware", "clay-cli", "node_modules", CLAY_PACKAGE, "dist", "index.js");
-  const shellQuote = (p: string) => `'${p.replaceAll("'", "'\\''")}'`;
-  const stat = lstatSync(launcher, { throwIfNoEntry: false });
-  if (stat && (!stat.isFile() || !readFileSync(launcher, "utf8").split("\n").some((line) =>
-    line.startsWith("exec ") && [shellQuote(entry), `"${entry}"`, `"${legacyEntry}"`].some((p) => line.endsWith(` --bun ${p} "$@"`))))) {
-    throw new Error(`Not replacing the unmanaged Clay launcher at ${launcher}; move it or install ${CLAY_PACKAGE}@${CLAY_VERSION} yourself`);
+  const p = clayPaths();
+  const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || !isManagedLauncher(readFileSync(p.launcher, "utf8"), p))) {
+    throw new Error(`Not replacing the unmanaged Clay launcher at ${p.launcher}; move it or install ${CLAY_PACKAGE}@${CLAY_VERSION} yourself`);
   }
-  mkdirSync(dir, { recursive: true });
-  if (!lstatSync(join(dir, "package.json"), { throwIfNoEntry: false })) writeFileSync(join(dir, "package.json"), '{ "private": true }\n');
+  mkdirSync(p.dir, { recursive: true });
+  if (!lstatSync(join(p.dir, "package.json"), { throwIfNoEntry: false })) writeFileSync(join(p.dir, "package.json"), '{ "private": true }\n');
   const pin = `${CLAY_PACKAGE}@${CLAY_VERSION}`;
   log(`Installing the Clay CLI (${pin})…`);
-  const r = spawnSync(bun, ["add", "--exact", pin], { cwd: dir, encoding: "utf8", timeout: 300_000 });
+  const r = spawnSync(bun, ["add", "--exact", pin], { cwd: p.dir, encoding: "utf8", timeout: 300_000 });
   if (r.status !== 0) throw new Error(`bun add ${pin} failed: ${(r.stderr || r.stdout || "").trim().split("\n").pop() || r.error?.message || r.status}`);
-  const probe = spawnSync(bun, ["--bun", entry, "--version"], { encoding: "utf8", timeout: 20_000 });
-  if (probe.status !== 0 || withoutBuildMetadata(probe.stdout.trim()) !== CLAY_VERSION) throw new Error(`Installed ${pin} did not report version ${CLAY_VERSION}`);
-  writeAtomic(launcher, `#!/bin/sh\nexec ${shellQuote(bun)} --bun ${shellQuote(entry)} "$@"\n`);
-  chmodSync(launcher, 0o755);
-  return launcher;
+  writePinnedLauncher(bun, p);
+  return p.launcher;
+}
+
+/**
+ * A launcher Greenware wrote before ORCHID-448 runs Bun unpinned. Re-pin it in place, without `bun add`, when
+ * the installed entry still reports the reviewed version. "failed" means the entry is unusable, so the caller
+ * reinstalls; the old launcher is left untouched. A pinned launcher whose config file went missing is re-pinned
+ * too (Bun exits 1 without it). Unmanaged launchers, intact pinned ones and ones that point at the legacy entry
+ * are left alone.
+ */
+function repinLauncher(log: (line: string) => void, bun = process.execPath): "none" | "repinned" | "failed" {
+  const p = clayPaths();
+  const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return "none";
+  const text = readFileSync(p.launcher, "utf8");
+  if (!isManagedLauncher(text, p) || (isPinnedLauncher(text, p) && existsSync(p.config)) || !lstatSync(p.entry, { throwIfNoEntry: false })) return "none";
+  try {
+    writePinnedLauncher(bun, p);
+  } catch {
+    return "failed";
+  }
+  log(`✓ Clay launcher pinned to Greenware's Bun config → ${p.launcher}`);
+  return "repinned";
 }
 
 /** Select exactly the reviewed CLI, without silently replacing an explicit override or external binary. */
 export function ensureClayCli(log: (line: string) => void): string {
   const bin = clayBin();
-  if (clayVersion(bin) === CLAY_VERSION) return bin;
   if (process.env.GW_CLAY_BIN !== undefined) {
+    if (clayVersion(bin) === CLAY_VERSION) return bin;
     throw new Error(`GW_CLAY_BIN points to ${bin}; set it to Clay ${CLAY_VERSION} or unset it so Greenware can install the pinned CLI`);
   }
+  // Re-pin before the version check: that check runs the launcher itself, so it must already be pinned.
+  if (repinLauncher(log) !== "failed" && clayVersion(bin) === CLAY_VERSION) return bin;
   const launcher = installClayCli(log);
   log(`✓ Clay ${CLAY_VERSION} installed → ${launcher}`);
   if ((process.env.PATH ?? "").split(":")[0] !== launcherDir()) {
