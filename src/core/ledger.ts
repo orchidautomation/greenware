@@ -1,16 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
+import { appendJsonl, FactoryError } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
 
 /**
- * The client's Clay ledger (clients/<id>/ledger.jsonl), written only by clayx. Two kinds of line:
+ * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
+ * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Three kinds of line:
  *
  * - A call record: what Clay answered (exitCode, denied, testRuns, …). Ledgers written before ORCHID-239 have only
  *   these, with no callId.
  * - A `started` line, appended before any call that can change Clay or spend credits reaches the CLI. Its call
  *   record carries the same callId. A started line with no call record is a call whose answer was never written:
  *   `gw` was killed, crashed or timed out mid-call, and Clay may have done the work and spent the credits.
+ * - A `resolved` line (ORCHID-450): a person checked Clay and recorded whether an interrupted call happened. It has
+ *   no play, stage or mode, so it is never a call record and never Verify evidence or a Build read-back.
  */
 
 export interface LedgerCall {
@@ -47,6 +52,34 @@ export interface LedgerStart {
   deadline: string;
 }
 
+export type ResolutionOutcome = "happened" | "did-not-happen";
+
+/** A person's answer to an interrupted call (ORCHID-450). */
+export interface LedgerResolution {
+  phase: "resolved";
+  callId: string;
+  ts: string;
+  outcome: ResolutionOutcome;
+  by: string;
+  note?: string;
+}
+
+export interface ResolvedCall extends LedgerStart {
+  resolution: LedgerResolution;
+}
+
+/** The longest note a resolution carries. */
+export const RESOLUTION_NOTE_CAP = 500;
+
+const resolutionSchema = z.object({
+  phase: z.literal("resolved"),
+  callId: z.string().min(1),
+  ts: z.string().min(1),
+  outcome: z.enum(["happened", "did-not-happen"]),
+  by: z.string().min(1),
+  note: z.string().optional(),
+});
+
 export interface Ledger {
   /** Every call Clay answered (or clayx refused), in order. */
   calls: LedgerCall[];
@@ -54,6 +87,8 @@ export interface Ledger {
   interrupted: LedgerStart[];
   /** Started calls still running: the very `gw` process that made them is alive here, or another machine's call before its deadline. */
   inFlight: LedgerStart[];
+  /** Interrupted calls a person has answered (ORCHID-450); they are no longer in `interrupted`. */
+  resolved: ResolvedCall[];
 }
 
 export const ledgerPath = (f: Factory, clientId: string): string => join(clientDir(f, clientId), "ledger.jsonl");
@@ -62,13 +97,16 @@ export const ledgerPath = (f: Factory, clientId: string): string => join(clientD
  * Reads the ledger. A line cut short by a killed process is skipped (appendJsonl starts the next record on a fresh
  * line). A started line without a call record is in flight until its deadline when the very process that wrote it
  * still runs here (same boot and start time, so a recycled pid doesn't count), or when another machine sharing the
- * factory wrote it (its process can't be seen from here); otherwise it is interrupted. `now` is for tests.
+ * factory wrote it (its process can't be seen from here); otherwise it is interrupted, unless a person resolved it:
+ * the first valid resolution line for a call wins, and a resolution never hides a call that is still running. A
+ * malformed resolution line is skipped like a torn one. `now` is for tests.
  */
 export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
   const path = ledgerPath(f, clientId);
   const calls: LedgerCall[] = [];
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
+  const resolutions = new Map<string, LedgerResolution>();
   for (const line of existsSync(path) ? readFileSync(path, "utf8").split("\n") : []) {
     if (!line.trim()) continue;
     let entry: unknown;
@@ -83,22 +121,62 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       if (typeof e.callId === "string") started.set(e.callId, e as LedgerStart);
       continue;
     }
+    if (e.phase === ("resolved" as unknown)) {
+      const r = resolutionSchema.safeParse(entry);
+      if (r.success && !resolutions.has(r.data.callId)) resolutions.set(r.data.callId, r.data);
+      continue;
+    }
     if (typeof e.callId === "string") answered.add(e.callId);
     calls.push(e as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];
+  const resolved: ResolvedCall[] = [];
   const host = hostName();
   for (const [id, s] of started) {
     if (answered.has(id)) continue;
     const live = s.host !== host || (typeof s.pid === "number" && (s.start !== undefined ? sameProcess(s) : pidAlive(s.pid)));
     const running = live && Date.parse(s.deadline) > now;
-    (running ? inFlight : interrupted).push(s);
+    const resolution = resolutions.get(id);
+    if (running) inFlight.push(s);
+    else if (resolution) resolved.push({ ...s, resolution });
+    else interrupted.push(s);
   }
-  return { calls, interrupted, inFlight };
+  return { calls, interrupted, inFlight, resolved };
+}
+
+/**
+ * Appends a person's answer to an interrupted call: whether Clay did it. Only a call that is interrupted now can be
+ * answered, and only once; the earlier lines are never touched. Throws a FactoryError naming why when it can't.
+ */
+export function resolveInterruptedCall(
+  f: Factory,
+  clientId: string,
+  callId: string,
+  outcome: ResolutionOutcome,
+  o: { by: string; note?: string; now?: number },
+): ResolvedCall {
+  const now = o.now ?? Date.now();
+  const ledger = readLedger(f, clientId, now);
+  const done = ledger.resolved.find((c) => c.callId === callId);
+  if (done) {
+    const r = done.resolution;
+    throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
+  }
+  if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);
+  if (ledger.calls.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
+  const call = ledger.interrupted.find((c) => c.callId === callId);
+  if (!call) throw new FactoryError(`No call ${callId} in ${clientId}'s ledger. gw show <client>/<play> lists the calls that never answered.`);
+  const note = o.note?.trim();
+  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}) };
+  appendJsonl(ledgerPath(f, clientId), resolution);
+  return { ...call, resolution };
 }
 
 /** One line a person reads: when, which play and stage, and the command. */
 export function interruptedLine(s: LedgerStart): string {
   return `${s.ts} ${s.play ?? "(no play)"} ${s.stage}: clay ${s.args.join(" ")}`;
 }
+
+/** The command a person runs once they have checked Clay (ORCHID-450). */
+export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} happened|did-not-happen`;

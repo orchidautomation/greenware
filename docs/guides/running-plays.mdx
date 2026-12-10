@@ -425,6 +425,7 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `manual`: "failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass" | The retry was shown the errors and changed nothing they check, so the engine stopped instead of spending another attempt (even when `maxStageAttempts` allows more). The cause is usually outside the agent's output: read every error with `gw logs <client>/<play> --errors`, fix it (the client's files or settings, a decision in the plan), then `gw retry` |
 | `running`, but `gw show` says the run was **interrupted** | The process running it died (a closed terminal, a reboot, a killed job): `gw retry` recovers it |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
+| `gw show` warns that a Clay call **started and never answered** | `gw` was killed mid-call, and Clay may have done the work and spent credits. Check it in Clay, then record what you found once: `gw client resolve-call <client> <call-id> happened\|did-not-happen` (the warning prints the id and the command). The warning and the `gw doctor` note go away; the ledger keeps both lines. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor) |
 
 ### Accept what Verify or Audit stopped on
 

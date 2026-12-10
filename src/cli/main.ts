@@ -255,6 +255,12 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
+  gw client resolve-call <id> <call-id> happened|did-not-happen
+        [--note "..."] [--json]
+      record what a Clay call that never answered did, once you have
+      checked Clay (gw show and gw doctor print the call id and this
+      command); appended to the ledger once, and the call is no longer
+      reported as interrupted. A person runs it, never an agent
   gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
       (answers.md): verified requirements and answers marked --standing,
@@ -503,7 +509,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
-  const interrupted = interruptedWarning(interruptedClayCalls(f, play));
+  const interrupted = interruptedWarning(play.client, interruptedClayCalls(f, play));
   if (interrupted) say(`\n${yellow(block(interrupted, ""))}`);
   const reading = loadReading(f, ref);
   if (reading) {
@@ -1735,6 +1741,27 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { decide } = await import("../core/decisions.ts");
     const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note") });
     console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
+    return 0;
+  }
+  if (sub === "resolve-call") {
+    // A person's answer to a Clay call that never answered (ORCHID-450). Stage agents can't reach `gw client` (their Bash is
+    // `gw clay *`); this refuses them anyway.
+    if (process.env.GW_STAGE || process.env.GW_STAGE_PROOF) throw new UsageError("gw client resolve-call is for a person who has checked Clay; run it from a shell without GW_STAGE or GW_STAGE_PROOF");
+    const { RESOLUTION_NOTE_CAP, resolveInterruptedCall } = await import("../core/ledger.ts");
+    const { userInfo } = await import("node:os");
+    const callId = need(p.positional[1], "<call-id>");
+    const outcome = need(p.positional[2], "happened or did-not-happen");
+    if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
+    const noteText = p.str("note")?.trim();
+    if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
+    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText });
+    const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
+    if (io.json) {
+      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });
+      return 0;
+    }
+    console.log(`${green("✓")} ${cid}: recorded call ${callId} (${r.ts} ${r.play ?? "(no play)"} ${r.stage}: clay ${r.args.join(" ")}) as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}).`);
+    note("gw show and gw doctor no longer list it. The answer is a new line in the client's ledger; the call's own line is unchanged.");
     return 0;
   }
   if (sub === "decisions") {
