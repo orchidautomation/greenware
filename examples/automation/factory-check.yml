@@ -24,7 +24,7 @@ jobs:
           GREENWARE_NO_START: "1"
           GREENWARE_NO_PROFILE: "1"
         run: |
-          curl -fsSL greenware.sh | sh -s -- v0.16.0
+          curl -fsSL greenware.sh | sh -s -- v0.17.0
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
 
