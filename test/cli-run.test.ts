@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { loadFactory } from "../src/core/factory.ts";
 import { loadPlay } from "../src/core/play.ts";
 import { validateStage } from "../src/core/validate.ts";
-import { until } from "./run-helpers.ts";
+import { stageSettingsFiles, until } from "./run-helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 let root = "";
@@ -360,9 +360,13 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
       return false;
     }
   });
+  // The stage's settings file (it can hold the user's API key) exists while the agent runs...
+  expect(stageSettingsFiles(root)).toEqual([join(root, ".greenware", "stages", "acme--p-01", "decompose-1.settings.json")]);
   proc.kill("SIGTERM");
   expect(await proc.exited).toBe(143);
   expect(await new Response(proc.stderr).text()).toContain(`interrupted ${ref}; gw retry ${ref} resumes`);
+  // ...and is gone once gw has exited on the signal (gw's own handler ends in process.exit, which skips every finally).
+  expect(stageSettingsFiles(root)).toEqual([]);
   await until(() => claude.pids().every((p) => !alive(p)));
   const show = json(gw("show", ref, "--json").out);
   expect(show.status).toBe("ready");
@@ -376,6 +380,42 @@ test("SIGTERM to a foreground gw run leaves the play ready with an interrupted a
   const retry = gw("retry", ref);
   expect(retry.code).toBe(0);
   expect(retry.out).toContain("is waiting on you in Clarify");
+}, 60_000);
+
+test("SIGTERM to a Herdr viewer that is driving a stage (its pane closing) removes the stage's settings file", async () => {
+  const ref = queued();
+  const fakeHerdr = join(import.meta.dir, "fake-herdr.ts");
+  const release = join(root, "never");
+  // No maestro pane: its agent start would block on the fake herdr's startUntilFile before the stage's does.
+  writeFileSync(join(root, "factory.yaml"), readFileSync(join(root, "factory.yaml"), "utf8").replace("maestro: true", "maestro: false"));
+  // `gw watch <ref> --drive` is what a Herdr tab's viewer pane runs, and the Herdr runner runs in its process
+  // (`gw run <ref>` on a Herdr factory only opens the tab). It has no signal handler of its own.
+  const proc = Bun.spawn(["bun", MAIN, "watch", ref, "--drive"], {
+    env: {
+      ...process.env,
+      HERDR_ENV: "1",
+      HERDR_PANE_ID: "w1:p2",
+      GW_HOME: root,
+      GW_RUNNER: "herdr",
+      GW_CLAY: "twin",
+      GW_NO_UPDATE_CHECK: "1",
+      HERDR_BIN_PATH: fakeHerdr,
+      FAKE_HERDR_LOG: join(root, "herdr-calls.log"),
+      FAKE_HERDR_CWD: join(root, "clients", "acme", "plays", "p-01"),
+      // The agent start blocks, so the stage is mid-run (its settings file written) when the signal comes.
+      FAKE_HERDR_SCRIPT: JSON.stringify({ startUntilFile: release }),
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  cleanups.push(() => proc.kill("SIGKILL"));
+  await until(() => stageSettingsFiles(root).length > 0);
+  proc.kill("SIGTERM");
+  await proc.exited;
+  // The viewer still dies of the signal, as it did before the file was cleaned up on exit (the re-raise).
+  expect(proc.signalCode === "SIGTERM" || proc.exitCode === 143).toBe(true);
+  expect(stageSettingsFiles(root)).toEqual([]);
+  writeFileSync(release, ""); // let the fake herdr's blocked start finish
 }, 60_000);
 
 test("gw wait on a ready play nobody runs returns 0 with the run command, instead of hanging", () => {

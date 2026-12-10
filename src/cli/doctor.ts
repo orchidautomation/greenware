@@ -14,7 +14,7 @@ import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
-import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening } from "../runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening, staleStageSettings } from "../runner/headless.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -311,6 +311,21 @@ export function workspaceFactsCheck(f: Factory, id: string): Check | null {
 }
 
 /**
+ * Stage settings files a killed run left behind (a stage agent's settings carry the user's Claude Code key, and a
+ * stage deletes its file when it ends). Null when there are none. `gw doctor --fix` removes them.
+ */
+export function stageSettingsCheck(f: Factory): Check | null {
+  const n = staleStageSettings(f).length;
+  if (!n) return null;
+  return {
+    name: "factory stage settings",
+    ok: false,
+    detail: `${n} leftover stage settings file${n === 1 ? "" : "s"} in .greenware/stages/ (a run was killed before it could clean up; may hold your Claude Code key)`,
+    fix: "gw doctor --fix (the next stage run also removes them)",
+  };
+}
+
+/**
  * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
  * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine.
  */
@@ -402,6 +417,8 @@ export function runDoctor(): Check[] {
   if (f.config.clay === "live" && !clay) clayCheck.ok = false;
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
+  const leftovers = stageSettingsCheck(f);
+  if (leftovers) checks.push(leftovers);
   checks.push(factoryGitCheck(f));
   checks.push(...sharedStatusFilterChecks(f));
   checks.push(...playScopedPrecedentChecks(f));

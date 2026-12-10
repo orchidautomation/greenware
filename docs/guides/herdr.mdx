@@ -236,6 +236,7 @@ The first time Claude Code starts in a folder, it asks whether you trust it, and
 - **Trust the factory once:** `gw start`, `gw herdr setup` and `gw init --runner herdr` offer it at a terminal (without one, `gw init` prints how), and `gw doctor --fix` does it. Every play under the factory then starts without the prompt. Greenware writes the single flag in `~/.claude.json` only on your yes, after a backup to `~/.claude.json.greenware-backup`, keeping every other key. Claude Code must have run once on this machine first: without a `~/.claude.json`, `gw doctor --fix` says `Claude Code hasn't run on this machine yet` and changes nothing. Run `claude` once, then try again.
 - **Detection:** if a stage is waiting on the prompt anyway, within about 2 seconds the play says "Waiting on folder trust: switch to the stage pane and choose "Yes, I trust this folder"". Accepting there covers only that play.
 - **Doctor:** `gw doctor` shows `✗ claude trusts the factory` when stages run in Herdr panes and the folder isn't trusted.
+- **Stage settings files:** each stage pane's Claude Code settings (they may hold your sign-in keys) are deleted when the stage ends, and when the viewer pane driving it is stopped by a signal. Closing a viewer pane in a way that sends no signal can leave one behind; `gw doctor` then shows `✗ factory stage settings`, and `gw doctor --fix` (or the next stage) deletes it.
 
 To stop trusting the factory, set its flag back in `~/.claude.json` (the key is the factory's real path, as `gw doctor` prints it):
 

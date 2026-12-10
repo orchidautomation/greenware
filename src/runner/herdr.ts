@@ -4,7 +4,7 @@ import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cl
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
-import { RESTRICTED_SETTINGS, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
+import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 
 export { stageSettingsPath };
@@ -234,6 +234,10 @@ export class HerdrRunner implements Runner {
   async runStage(ctx: StageContext): Promise<StageRunResult> {
     const h = this.herdr ?? herdrFor(ctx.factory);
     const timeout = ctx.factory.config.herdr.stageTimeoutMs;
+    // The stage's settings file may hold the user's API key, so it lives only while the stage runs. The Herdr
+    // viewer (`gw watch --drive`) runs the stage in its own process, and a signal to it (its pane closing) would
+    // skip the `finally` below, so the file is also removed on exit and on a signal.
+    const uninstallExit = removeStageSettingsOnExit(ctx);
     try {
       const play = ensurePlayTab(ctx.factory, h, ctx.play);
       // One working pane per play (layout.ts): the previous attempt's, if it is still up, makes way for this
@@ -321,6 +325,9 @@ export class HerdrRunner implements Runner {
     } catch (e) {
       if (e instanceof HerdrError) return { ok: false, error: `herdr ${e.code}: ${e.message}${herdrHint(e)}` };
       throw e;
+    } finally {
+      uninstallExit();
+      removeStageSettings(ctx);
     }
   }
 }

@@ -727,6 +727,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       if (root) {
+        const { sweepStageSettings } = await import("../runner/headless.ts");
+        const swept = sweepStageSettings(loadFactory(root));
+        if (swept) console.log(`✓ Removed ${swept} leftover stage settings file${swept === 1 ? "" : "s"}`);
+      }
+      if (root) {
         const { fixRetiredMcpStages } = await import("./doctor.ts");
         try {
           const backup = fixRetiredMcpStages(root);
