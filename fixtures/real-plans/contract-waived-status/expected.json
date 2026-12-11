@@ -25,14 +25,5 @@
   "gateA": [
     "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\"",
     "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver"
-  ],
-  "knownFailure": {
-    "issue": "ORCHID 564",
-    "pr": "PR #262",
-    "reason": "until #262 merges, Plan never parses contract.json, so the waived status passes Plan and only Gate A's re-check reports it",
-    "plan": [],
-    "gateA": [
-      "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\""
-    ]
-  }
+  ]
 }

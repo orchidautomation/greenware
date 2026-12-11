@@ -20,18 +20,5 @@
     }
   ],
   "plan": [],
-  "gateA": [],
-  "knownFailure": {
-    "issue": "ORCHID 563",
-    "pr": "PR #259",
-    "reason": "until #259 merges, plan validation counts every node naming \"Work Email\" as a call to the function",
-    "plan": [
-      "plan.md: node 6 calls t_synth0002, whose published outputs are $.result.Work Email; it declares $.qa_status. A function call publishes its outputs under $.result",
-      "plan.md: node 8 calls t_synth0002, whose published outputs are $.result.Work Email; it declares $.crm_id. A function call publishes its outputs under $.result"
-    ],
-    "gateA": [
-      "plan.md: node 6 calls t_synth0002, whose published outputs are $.result.Work Email; it declares $.qa_status. A function call publishes its outputs under $.result",
-      "plan.md: node 8 calls t_synth0002, whose published outputs are $.result.Work Email; it declares $.crm_id. A function call publishes its outputs under $.result"
-    ]
-  }
+  "gateA": []
 }
