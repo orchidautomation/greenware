@@ -1,0 +1,207 @@
+docs/install.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 179,181
+  s_7b876d194f6848::t_e8414c475f5179 151,158
+fixtures/real-plans/function-output-read-by-code/play/plan.md
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-66
+scripts/twin-probes.ts
+  s_7b876d194f6848::t_69f740a6ad2137 18-19
+  s_7b876d194f6848::t_01f3ab297b1a3b 101-102
+  s_7b876d194f6848::t_7242bd99987071 20-24,89-100,103-124
+src/clay/classes.ts
+  s_cf66b89111499e::t_898be078e81af5 71-73
+  s_cf66b89111499e::t_38081f8b9b2753 32-36,70,74-77,101-104,162-165,314,316-317
+  s_cf66b89111499e::t_2e3e9082db9d27 235,238,243-244,248,251,273,277,315,318-319,328-329,332,334,340,386
+src/clay/commands.json
+  s_7b876d194f6848::t_3599fdad256ecc 3-4,39-41,50-52,64,68,139-142,144,151-152,158,234,276,298-299
+test/clay-cli-watch.test.ts
+  s_cf66b89111499e::t_b83ea9993e5e8b 1-86
+fixtures/real-plans/function-output-read-by-code/play/spec.md
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-20
+fixtures/real-plans/contract-waived-status/play/plan.md
+  s_511e2ba6d34d58::t_d013e89364681a 1-66
+scripts/record-twin-help.ts
+  s_7b876d194f6848::t_69f740a6ad2137 7,14-16,24-26,29,43
+scripts/real-plans.ts
+  s_511e2ba6d34d58::t_d90689047532d5 1-116
+fixtures/real-plans/function-output-read-by-code/play/workflow.mmd
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-13
+fixtures/real-plans/baseline-lookalikes/play/workflow.mmd
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-13
+fixtures/real-plans/function-output-read-by-code/context/workspace.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-85
+test/twin-132.test.ts
+  s_7b876d194f6848::t_b6f271379797d9 4-7,10,16-108,110,112,115-131,134-143,145-146,149-165,167-186,238
+  s_7b876d194f6848::t_cbf6c4157c1bf5 8,217-221,223-229,231,234-237
+  s_7b876d194f6848::t_439c90d19c1eab 1-3,9,11-15,187-216,222,230,232-233
+  s_7b876d194f6848::t_77b795442be9d9 109,111,113-114,132-133,144,147-148,166
+src/cli/main.ts
+  s_cf66b89111499e::t_3e4c178b265f0a 1433-1435
+test/cli.test.ts
+  s_7b876d194f6848::t_24c749f056804c 226-231
+fixtures/real-plans/baseline-lookalikes/scrub-report.md
+  s_511e2ba6d34d58::t_ca51cee4676d24 19-24
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-18,25-26
+docs/reference/troubleshooting.mdx
+  s_7b876d194f6848::t_8e9d74833923b1 28
+  s_7b876d194f6848::t_e8414c475f5179 29-32,35-36,38-65,72,405-412,447-448,451,635-638,667-678,904
+  s_7b876d194f6848::t_903a132d7a1893 37
+  s_7b876d194f6848::t_71b86b9ecc475f 33-34
+fixtures/real-plans/function-output-read-by-code/play/contract.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-43
+fixtures/real-plans/baseline-lookalikes/play/prereqs.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-60
+fixtures/real-plans/function-output-read-by-code/context/functions.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-2,5-6
+  s_511e2ba6d34d58::t_1477f88fb68575 3-4
+AGENTS.md
+  s_511e2ba6d34d58::t_daf96279104690 57
+MAINTAINING.md
+  s_511e2ba6d34d58::t_f99b14368c70e6 20-43
+  s_511e2ba6d34d58::t_daf96279104690 44-45
+src/core/engine.ts
+  s_cf66b89111499e::t_3e4c178b265f0a 428-458,666,676-681,686,689-692,920-924,1359-1364
+src/clay/twin-args.ts
+  s_7b876d194f6848::t_7681833a745eac 11,13-28,41-42,80-81
+test/contract-plan.test.ts
+  s_cf66b89111499e::t_e2b1e7bd2b206d 160-196
+test/select-tests.test.ts
+  s_511e2ba6d34d58::t_ec6c26bc7640f9 4,169-199
+src/cli/update.ts
+  s_2e04e4cd11a3ad::t_1d1ad774699e49 2
+fixtures/real-plans/baseline-lookalikes/play/breakdown.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-17
+src/clay/twin.ts
+  s_7b876d194f6848::t_57a95be6bb342a 13-14,28-29,153-170,437,794,796,801,814,928,931
+  s_7b876d194f6848::t_cfb54ce844dfe3 61-63,78-79,974-981,985-994
+  s_7b876d194f6848::t_5f0bd2cbdf7a7b 713-767,775-780,1549
+  s_7b876d194f6848::t_5e01c068c52cd3 667-668
+  s_7b876d194f6848::t_37ace52ec1681c 889-917,1431-1438,1521-1533,1538-1539,1551,1576-1578,1594,1626-1629,1643
+  s_7b876d194f6848::t_9eb961875e3592 192-196,933-934,982-984
+  s_7b876d194f6848::t_01f3ab297b1a3b 271-299,1060,1091-1106,1134-1179
+  s_7b876d194f6848::t_77b795442be9d9 768-774
+fixtures/real-plans/baseline-lookalikes/expected.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-2,4-11
+  s_511e2ba6d34d58::t_b772a0f5477ef9 3
+fixtures/clay-cli/commands-1.32.0.json
+  s_cf66b89111499e::t_810a15e39ee8a0 1-313
+test/real-plans.test.ts
+  s_511e2ba6d34d58::t_bafecf9abe76a4 101-103,106-107,110
+  s_511e2ba6d34d58::t_c2ca018dff35a1 1-100,104-105,108-109,111-128,135-212,216-222
+  s_511e2ba6d34d58::t_21d0c47ca51fcf 129-134
+  s_511e2ba6d34d58::t_c3127f8a4c5cb2 213-215
+src/core/gates.ts
+  s_511e2ba6d34d58::t_15a930c316fde7 43
+  s_511e2ba6d34d58::t_558012f209b3d5 10,38-42,54-55
+fixtures/twin/clay-1.32.0.json
+  s_7b876d194f6848::t_69f740a6ad2137 1-2141,2167-2429
+  s_7b876d194f6848::t_30b6a9c21d55e5 2142-2166
+src/core/contract-plan.ts
+  s_cf66b89111499e::t_868d6cfd248cb7 142-164,214-216,218
+fixtures/real-plans/function-output-read-by-code/play/questions.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-72
+.github/workflows/clay-cli-watch.yml
+  s_cf66b89111499e::t_7a98ed6213d8ae 1-75
+fixtures/real-plans/function-output-read-by-code/expected.json
+  s_511e2ba6d34d58::t_2ca4e9390000e1 23
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1,3,5,8,22,24
+  s_511e2ba6d34d58::t_a43fa0257eb0a1 2,4,6-7,9-21
+fixtures/real-plans/baseline-lookalikes/play/questions.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-72
+scripts/ci/select-tests.ts
+  s_511e2ba6d34d58::t_77d3d1c8f17e2f 18-19,82-91
+  s_511e2ba6d34d58::t_ec6c26bc7640f9 210,218
+fixtures/real-plans/contract-waived-status/play/contract.json
+  s_511e2ba6d34d58::t_d013e89364681a 1-43
+src/clay/clayx.ts
+  s_cf66b89111499e::t_cb0cfe872bf7b9 1259
+fixtures/real-plans/baseline-lookalikes/context/workspace.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-21,23-31,33-36,38-41,43-46,48-51,53-85
+  s_511e2ba6d34d58::t_ca51cee4676d24 22,32,37,42,47,52
+fixtures/real-plans/function-output-read-by-code/play/audience-counts.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-14
+scripts/clay-cli-watch.ts
+  s_cf66b89111499e::t_b9a2e227c0192b 1-240
+fixtures/real-plans/function-output-read-by-code/play/breakdown.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-17
+fixtures/real-plans/baseline-lookalikes/play/requirements.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-75
+fixtures/real-plans/function-output-read-by-code/play/requirements.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-75
+fixtures/real-plans/contract-waived-status/play/prereqs.json
+  s_511e2ba6d34d58::t_d013e89364681a 1-60
+fixtures/real-plans/function-output-read-by-code/play/prereqs.json
+  s_511e2ba6d34d58::t_b772a0f5477ef9 1-60
+test/twin-conformance.test.ts
+  s_7b876d194f6848::t_d1dfae88f5d48a 2,18-21,26,29-39,41
+fixtures/real-plans/baseline-lookalikes/play/contract.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-43
+test/ci-workflows.test.ts
+  s_cf66b89111499e::t_5c72287b17a54a 46-60
+src/core/real-plans.ts
+  s_511e2ba6d34d58::t_ca51cee4676d24 59-63,305-306,312,345-349
+  s_511e2ba6d34d58::t_c3127f8a4c5cb2 66-69,129,135,336
+  s_511e2ba6d34d58::t_f8c82ef98a8269 1-58,64-65,70-128,130-134,136-304,307-311,313-335,337-344,350-416
+fixtures/real-plans/baseline-lookalikes/play/audience-counts.json
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-14
+fixtures/real-plans/baseline-lookalikes/play/spec.md
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-20
+docs/reference/cli.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 109
+  s_7b876d194f6848::t_8e9d74833923b1 741
+docs/reference/security.mdx
+  s_cf66b89111499e::t_0fb8ead80f7fb0 62,66
+  s_cf66b89111499e::t_898be078e81af5 65
+src/core/promote.ts
+  s_511e2ba6d34d58::t_38edbb78f76d06 38,40-41,43,80,93,97-103,105,108-112,131-134,140-143,163,174,208-218,227,230-233
+fixtures/clay-cli/commands-1.23.0.json
+  s_7b876d194f6848::t_64fed5d5e9e69e 1-293
+fixtures/real-plans/README.md
+  s_511e2ba6d34d58::t_2ca4e9390000e1 8-9
+  s_511e2ba6d34d58::t_f99b14368c70e6 1-7,10-11
+fixtures/real-plans/baseline-lookalikes/play/plan.md
+  s_511e2ba6d34d58::t_19e1204cbf12f6 1-66
+test/clay-132-classes.test.ts
+  s_cf66b89111499e::t_cde45824d037c5 11,16
+  s_7b876d194f6848::t_64fed5d5e9e69e 3-4,8,35,48-54
+  s_cf66b89111499e::t_43ad4ffd25b651 1-2,5-7,9-10,12-15,17-34,36-47,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "a06828d17878b4731e50fe8e686c8b6e899bc9f9",
+  "prompts": {},
+  "sessions": {
+    "s_2e04e4cd11a3ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "57bb0905-41d2-4635-9d71-e7f6c24a3c61",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    },
+    "s_511e2ba6d34d58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c8ab9c-59e7-4f5b-977e-4de7827306a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    },
+    "s_7b876d194f6848": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "336b3c6f-5e08-4f34-b2ab-c4b9cb16cf1c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    },
+    "s_cf66b89111499e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f2a200d0-bfc2-41de-9be0-5eddd63aa252",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
