@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { classify } from "../src/clay/classes.ts";
+import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, setStatus } from "../src/core/play.ts";
@@ -235,4 +236,56 @@ test("a function play's Build may set its own unpublished draft's outputs throug
   // A function play's Build edits only its own draft: the client's other workflows stay out of reach.
   const other = clayx(["workflows", "create", "--name", "Someone else's"], { factory: t.f, client, stage: "build", mode: "twin", play: createPlay(t.f, "acme", "other", { id: "other-01" }) }).json as { id: string };
   expect(build(["workflows", "set-outputs", other.id, "--input", outputs({}, {})]).exitCode).toBe(77);
+});
+
+// Review fix on the pin (ORCHID 574): the 1.32 flags that change how much one call runs or builds.
+function buildPlay() {
+  const play = createPlay(t.f, "acme", "lookalikes", { id: "lookalikes-01" });
+  const client = loadClient(t.f, "acme");
+  const call = (args: string[]) => clayx(args, { factory: t.f, client, stage: "build", mode: "twin", play });
+  const errorCode = (r: ReturnType<typeof call>) => (r.stderr ? JSON.parse(r.stderr).error.code : null);
+  const wf = (call(["workflows", "create", "--name", "Lookalikes"]).json as { id: string }).id;
+  const trigger = call(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}']).json as { workflowNodeId: string };
+  const tool = (name: string, from: string) => (call(["workflows", "nodes", "create", wf, "--input", JSON.stringify({
+    nodeType: "tool", name, tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }],
+    incomingEdges: [{ sourceNode: from }],
+  })]).json as { nodeId: string }).nodeId;
+  const first = tool("Enrich", trigger.workflowNodeId);
+  const second = tool("Enrich again", first);
+  return { play, client, call, errorCode, wf, first, second };
+}
+
+test("workflows create --preset is gated: Build creates an empty draft and adds nodes itself", () => {
+  const { call, errorCode } = buildPlay();
+  expect(classify(["workflows", "create", "--name", "x", "--preset", "{}"]).cls).toBe("gated");
+  expect(classify(["workflows", "create", "--name", "x", "--preset={}"]).cls).toBe("gated");
+  expect(classify(["workflows", "create", "--name", "x"]).cls).toBe("build");
+  const r = call(["workflows", "create", "--name", "People", "--preset", '{"kind":"people-onboarding","searchId":"sscp_1","enrichments":[]}']);
+  expect([r.exitCode, errorCode(r)]).toEqual([77, "stage_permission_denied"]);
+});
+
+test("test-data run --wait only observes: a one-row run is metered as one run, not two", () => {
+  const { play, call, wf } = buildPlay();
+  const rows = (call(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.example"}}]']).json as { data: { id: string }[] }).data;
+  const r = clayx(["workflows", "test-data", "run", wf, "--rows", rows[0]!.id, "--wait", "20", "--nodes"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", mode: "twin", play });
+  expect(r.exitCode).toBe(0);
+  expect((r.json as { data: { waitStatus: string }[] }).data[0]!.waitStatus).toBe("stopped");
+  expect(loadPlay(t.f, play).spend.countedRuns).toHaveLength(1);
+});
+
+test("Build approves only a held single-node test: a held downstream test (--from-here) is refused", () => {
+  const { call, wf, first } = buildPlay();
+  const source = (call(["workflows", "nodes", "test", wf, first, "--inputs", '{"domain":"a.example"}']).json as { runId: string }).runId;
+  // A person started a downstream test outside the factory, and Clay holds it for approval.
+  const config = loadTwinConfig(t.f.root);
+  const hold = (id: string, args: string[]) => {
+    config.requests[id] = { args, cwd: t.f.root, action: "workflows.nodes.test", workflowId: wf, decision: null };
+  };
+  hold("aar_downstream", ["workflows", "nodes", "test", wf, first, "--source-run", source, "--from-here"]);
+  hold("aar_single", ["workflows", "nodes", "test", wf, first, "--source-run", source]);
+  saveTwinConfig(t.f.root, config);
+  const downstream = call(["approvals", "approve", "aar_downstream"]);
+  expect(downstream.exitCode).toBe(77);
+  expect(downstream.stderr).toContain("Build may approve only a pending single-node test");
+  expect(call(["approvals", "approve", "aar_single"]).exitCode).toBe(0);
 });
