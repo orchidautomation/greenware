@@ -8,12 +8,24 @@ interface Recorded {
   options: { flag: string; arg: "required" | "optional" | null; placeholder?: string }[];
 }
 
-let recorded: Record<string, Recorded> | null = null;
+const recordings = new Map<string, Record<string, Recorded>>();
 
-/** What `clay <command> --help` declares, recorded from the pinned CLI by scripts/record-twin-help.ts. */
-export function recordedCommand(command: string): Recorded | undefined {
-  recorded ??= (JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", `clay-${catalog.version}.json`), "utf8")) as { commands: Record<string, Recorded> }).commands;
-  return recorded[command];
+/** The Clay CLI version a twin models unless told otherwise: the pinned catalog's. */
+export const PINNED_CLAY_VERSION: string = catalog.version;
+
+/** Every command `clay --help` declared in a version's recording (scripts/record-twin-help.ts). */
+export function recordedCommands(version = PINNED_CLAY_VERSION): Record<string, Recorded> {
+  let recorded = recordings.get(version);
+  if (!recorded) {
+    recorded = (JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", `clay-${version}.json`), "utf8")) as { commands: Record<string, Recorded> }).commands;
+    recordings.set(version, recorded);
+  }
+  return recorded;
+}
+
+/** What `clay <command> --help` declares in a version of the CLI (the pinned one by default). */
+export function recordedCommand(command: string, version = PINNED_CLAY_VERSION): Recorded | undefined {
+  return Object.hasOwn(recordedCommands(version), command) ? recordedCommands(version)[command] : undefined;
 }
 
 export interface ParsedArgs {
@@ -26,8 +38,8 @@ export interface ParsedArgs {
  * arguments. Live Clay raises these before any request, so they come first. Null means the twin has no
  * recording of the command, and the caller carries on without checking.
  */
-export function parseClayArgs(command: string, args: string[]): ParsedArgs | { error: string } | null {
-  const spec = recordedCommand(command);
+export function parseClayArgs(command: string, args: string[], version = PINNED_CLAY_VERSION): ParsedArgs | { error: string } | null {
+  const spec = recordedCommand(command, version);
   if (!spec) return null;
   const flags = new Map<string, string | true>();
   const positionals: string[] = [];
@@ -65,7 +77,7 @@ export function parseClayArgs(command: string, args: string[]): ParsedArgs | { e
 }
 
 /** The message commander and Clay's option parsers give a flag value they refuse. */
-export function invalidOption(command: string, flag: string, value: string, why: string): string {
-  const option = recordedCommand(command)?.options.find((o) => o.flag === flag);
+export function invalidOption(command: string, flag: string, value: string, why: string, version = PINNED_CLAY_VERSION): string {
+  const option = recordedCommand(command, version)?.options.find((o) => o.flag === flag);
   return `option '${flag} ${option?.placeholder ?? ""}' argument '${value}' is invalid. ${why}`.replace(" ' argument", "' argument");
 }
