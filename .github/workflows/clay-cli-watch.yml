@@ -1,0 +1,75 @@
+# Clay CLI watch: once a day, check npm for a Clay CLI newer than the version Greenware pins (src/clay/commands.json)
+# and report what it changes against the reviewed catalog.
+#
+#   gh workflow run clay-cli-watch.yml
+#
+# `check` runs scripts/clay-cli-watch.ts with a read-only token: it installs the newer @clay-run/cli into a temporary
+# folder and reads only its --help (no login, no Clay secrets), so it holds no write permission. When there is a newer
+# version it uploads report.md and outputs the version. `report` then opens one issue per version, titled
+# "Clay CLI <version>: changes against Greenware's catalog", unless an issue with that title exists (open or closed).
+# Nothing here changes the repository, the pin or Linear; moving the pin is a reviewed pull request.
+name: Clay CLI watch
+
+on:
+  schedule:
+    # 09:17 UTC daily.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clay-cli-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.watch.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - id: watch
+        run: bun scripts/clay-cli-watch.ts --out report.md
+      - if: steps.watch.outputs.version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: clay-cli-report
+          path: report.md
+          if-no-files-found: error
+          retention-days: 30
+
+  report:
+    needs: check
+    if: needs.check.outputs.version != ''
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clay-cli-report
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TITLE: "Clay CLI ${{ needs.check.outputs.version }}: changes against Greenware's catalog"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::unexpected version '$VERSION'"; exit 1; }
+          found="$(gh issue list --state all --limit 100 --search "Clay CLI $VERSION in:title" --json title --jq '[.[] | select(.title == env.TITLE)] | length')"
+          if [ "$found" != "0" ]; then echo "An issue titled \"$TITLE\" already exists; not opening another."; exit 0; fi
+          # An issue body holds at most 65536 characters; a longer report is cut, and the run keeps the whole one.
+          if [ "$(wc -c < report.md)" -gt 60000 ]; then
+            { head -c 60000 report.md; printf '\n\n…cut here. The whole report is the clay-cli-report artifact of %s\n' "$RUN_URL"; } > body.md
+          else
+            cp report.md body.md
+          fi
+          gh issue create --title "$TITLE" --body-file body.md

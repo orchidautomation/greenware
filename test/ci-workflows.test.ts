@@ -43,6 +43,21 @@ test("every job runs on its runner variable, and a fork's pull request defaults 
   expect(workflow(".github/workflows/pullfrog-autofix.yml").jobs.decide.if).toStartWith(`${SAME_REPO_RUN} && (`);
 });
 
+// The watcher's check job installs and runs a package downloaded from npm, so it holds no write permission; only the
+// job that opens the issue may write, and only issues.
+test("the Clay CLI watch's check job can't write, and its report job can write only issues", () => {
+  const wf = workflow(".github/workflows/clay-cli-watch.yml");
+  expect(wf.permissions).toEqual({ contents: "read" });
+  expect(Object.keys(wf.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+  const perms = wf.jobs.check.permissions;
+  if (perms !== undefined) {
+    expect(typeof perms).toBe("object");
+    for (const [scope, level] of Object.entries(perms)) expect(`${scope}: ${level}`).not.toEndWith(": write");
+  }
+  expect(wf.jobs.report.permissions).toEqual({ issues: "write" });
+  expect(wf.jobs.report.needs).toBe("check");
+});
+
 test("every pull_request workflow is either one autofix watches or listed with the reason it isn't", () => {
   const prWorkflows = WORKFLOWS.filter((f) => "pull_request" in (workflow(f).on ?? {}));
   const known = [...checkedWorkflows.map((w) => w.path), ...Object.keys(uncheckedWorkflows)];

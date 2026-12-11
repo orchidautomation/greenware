@@ -26,6 +26,7 @@
     "test",
     "scripts/ci",
     "scripts/setup.ts",
-    "scripts/real-plans.ts"
+    "scripts/real-plans.ts",
+    "scripts/clay-cli-watch.ts"
   ]
 }
