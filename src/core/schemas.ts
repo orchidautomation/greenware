@@ -878,3 +878,152 @@ export const WorkspaceFactsSchema = z
   })
   .strict();
 export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;
+
+/** A name that becomes a folder or a table cell: lowercase letters, digits and dashes (benchmark plays and configurations). */
+const BENCH_NAME = /^[a-z0-9][a-z0-9-]*$/;
+const benchName = (what: string) => z.string().regex(BENCH_NAME, `${what} names are lowercase letters, digits and dashes, starting with a letter or digit`);
+
+/**
+ * One configuration a benchmark compares: the `models` and `agents.effort` it overrides, layered over the factory's
+ * own settings. The same keys and the same unknown-key errors as factory.yaml. `{}` means "what this factory runs today".
+ */
+export const BenchConfiguration = configObject({
+  models: settingsMap(z.string().min(1)).default({}),
+  agents: configObject({ effort: settingsMap(z.enum(EFFORT_LEVELS)).default({}) }).default({ effort: {} }),
+});
+export type BenchConfiguration = z.infer<typeof BenchConfiguration>;
+
+/** `<factory>/benchmarks/<suite>/suite.yaml`: the plays to replay, the stage range to measure and the configurations to compare. */
+export const BenchSuite = configObject({
+  schema: z.literal("greenware.bench/v1"),
+  description: z.string().optional(),
+  /** First measured stage: the plays replay every stage before it from their recording. An agent stage. */
+  start: z.enum(AGENT_STAGES),
+  /** Last measured stage, inclusive. An agent stage at or after `start` in each play's pipeline. */
+  end: z.enum(AGENT_STAGES),
+  /** Who plays the measured stages. `GW_RUNNER` wins. */
+  runner: z.enum(["headless", "scripted"]).default("headless"),
+  /** Trials per play and configuration. `--trials` wins. */
+  trials: z.number().int().positive().default(1),
+  plays: z
+    .array(configObject({ name: benchName("Play"), recording: z.string().min(1) }))
+    .min(1, "name at least one play")
+    .superRefine((plays, ctx) => {
+      const seen = new Set<string>();
+      plays.forEach((p, i) => {
+        if (seen.has(p.name)) ctx.addIssue({ code: "custom", path: [i, "name"], message: `duplicate play name "${p.name}"; each play of a suite needs its own` });
+        seen.add(p.name);
+      });
+    }),
+  configurations: z
+    .record(z.string(), BenchConfiguration)
+    .superRefine((all, ctx) => {
+      if (!Object.keys(all).length) ctx.addIssue({ code: "custom", message: "name at least one configuration" });
+      for (const name of Object.keys(all)) {
+        if (!BENCH_NAME.test(name)) ctx.addIssue({ code: "custom", path: [name], message: `configuration "${name}": names are lowercase letters, digits and dashes, starting with a letter or digit` });
+      }
+    }),
+});
+export type BenchSuite = z.infer<typeof BenchSuite>;
+
+/** `recording.yaml` in a benchmark recording folder: what a play was asked, for whom, and the twin workspace it replays against. */
+export const BenchRecording = configObject({
+  schema: z.literal("greenware.bench-recording/v1"),
+  idea: z.string().trim().min(1),
+  client: configObject({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "client ids are lowercase letters, digits and dashes"),
+    name: z.string().min(1).optional(),
+    domain: z.string().min(1).optional(),
+  }),
+  /** What Decompose reads the idea as: the pipeline `start` and `end` are checked against. */
+  deliverable: Deliverable.default("workflow"),
+  /** The twin workspace the trial starts in (`GW_TWIN_WORKSPACE`). */
+  twin: z.enum(["seeded", "empty"]).default("seeded"),
+  /** A bundled scripted scenario (fixtures/scripted/<name>) that plays the stages this folder doesn't record. */
+  scenario: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "a scenario name is a folder under fixtures/scripted").optional(),
+});
+export type BenchRecording = z.infer<typeof BenchRecording>;
+
+const benchCount = z.number().int().nonnegative();
+const benchMean = z.number().nonnegative().nullable();
+const benchVerdicts = z.object({ passed: benchCount, failed: benchCount, unverified: benchCount });
+const benchCredits = z.object({ meanPerRun: benchMean, meanPerMonth: benchMean });
+
+/** One measured stage of one configuration, summed over all of its trials. */
+export const BenchStageRow = z.object({
+  stage: z.enum(AGENT_STAGES),
+  /** What the configuration resolves for this stage (agentSettings), so the file reads the same after factory.yaml changes. */
+  model: z.string(),
+  effort: z.string(),
+  /** Trials of this configuration (plays x trials). */
+  trials: benchCount,
+  /** Trials that ran this stage at least once. */
+  reached: benchCount,
+  firstAttemptPass: benchCount,
+  firstAttemptPassRate: benchMean,
+  attempts: benchCount,
+  meanAttempts: benchMean,
+  /** Trials that stopped at this stage: `manual` and `blocked` are the play's status; `error` is a gate refusal or the bench's step limit. */
+  ended: z.object({ manual: benchCount, blocked: benchCount, error: benchCount }),
+  costUsd: z.number().nonnegative().nullable(),
+  wallMs: benchCount,
+  /** Build only: loops back to Build, summed and averaged over the trials that reached it. */
+  buildLoops: z.object({ total: benchCount, mean: benchMean }).nullable(),
+  /** Verify only: the final verification.json's verdicts, summed. */
+  verdicts: benchVerdicts.nullable(),
+  /** Plan (the plan's own estimate) and Build (Clay's price of the built draft): credits per run, averaged over the trials that have one. */
+  credits: benchCredits.nullable(),
+});
+export type BenchStageRow = z.infer<typeof BenchStageRow>;
+
+export const BenchTrial = z.object({
+  play: z.string(),
+  trial: z.number().int().positive(),
+  /** completed: the play got past the last measured stage. failed: it stopped short. setup_failed: the recording's earlier stages didn't replay. */
+  result: z.enum(["completed", "failed", "setup_failed"]),
+  finalStage: z.string(),
+  finalStatus: z.string(),
+  message: z.string().nullable(),
+  stages: z.array(
+    z.object({
+      stage: z.enum(AGENT_STAGES),
+      attempts: benchCount,
+      firstAttemptPass: z.boolean(),
+      outcomes: z.array(z.string()),
+      costUsd: z.number().nonnegative().nullable(),
+      wallMs: benchCount,
+      buildLoops: benchCount.nullable(),
+      verdicts: benchVerdicts.nullable(),
+      creditsPerRun: z.number().nonnegative().nullable(),
+      creditsPerMonth: z.number().nonnegative().nullable(),
+    }),
+  ),
+  /** The trial's factory, when `--keep` left it on disk. */
+  keptAt: z.string().optional(),
+});
+export type BenchTrial = z.infer<typeof BenchTrial>;
+
+/** `<factory>/benchmarks/<suite>/results/<timestamp>.json`. */
+export const BenchResults = z.object({
+  schema: z.literal("greenware.bench-results/v1"),
+  suite: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  runner: z.enum(["headless", "scripted"]),
+  start: z.enum(AGENT_STAGES),
+  end: z.enum(AGENT_STAGES),
+  trialsPerPlay: z.number().int().positive(),
+  plays: z.array(z.string()),
+  configurations: z.array(
+    z.object({
+      name: z.string(),
+      trials: benchCount,
+      completed: benchCount,
+      failed: benchCount,
+      setupFailed: benchCount,
+      stages: z.array(BenchStageRow),
+      results: z.array(BenchTrial),
+    }),
+  ),
+});
+export type BenchResults = z.infer<typeof BenchResults>;

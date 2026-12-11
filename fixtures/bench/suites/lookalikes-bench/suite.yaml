@@ -1,0 +1,14 @@
+schema: greenware.bench/v1
+description: "Does Plan on sonnet at high effort change the result? (scripted: checks the harness, not a model)"
+start: spec
+end: verify
+runner: scripted
+trials: 1
+plays:
+  - name: lookalikes
+    recording: builtin:lookalikes
+configurations:
+  default: {}
+  plan-mid:
+    models: { plan: sonnet }
+    agents: { effort: { plan: high } }

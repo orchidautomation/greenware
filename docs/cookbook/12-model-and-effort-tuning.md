@@ -121,12 +121,118 @@ On a twin factory with the headless runner, a stacked-signals idea stopped at Cl
 
 `runs` counts attempts, so retries and build loops show up. If Build has 4 runs and Verify 4, the problem is usually the contract (Spec), not Build's effort. Spend more at Spec or Plan, not at Build.
 
-A tuning loop that works:
+A tuning loop that works (or measure the change on replayed plays instead of spending real ones: [Compare configurations with `gw bench`](#compare-configurations-with-gw-bench)):
 
 1. Run a play on the defaults and record the per-stage cost and runs.
 2. Lower one stage (Research or Document first).
 3. Run a comparable play. If that stage's runs went up (validation failures, more loops), the saving was false: put it back.
 4. Never lower Verify below medium to save money. Its whole value is being right when the builder is wrong.
+
+## Compare configurations with `gw bench`
+
+The tuning loop above spends real plays: you change a stage, run a comparable play, and hope the two are comparable. `gw bench` replays the same recorded plays on the twin under each configuration you name and prints the results side by side, so a change to `models` or `agents.effort` (or to a prompt in `prompts/stages/`) is measured on the same inputs.
+
+It's a command and a folder. A suite is `<factory>/benchmarks/<suite>/suite.yaml`:
+
+```yaml
+schema: greenware.bench/v1
+description: "Does Plan on sonnet at high effort change the result?"
+start: spec              # the first measured stage; every stage before it replays from the recording
+end: verify              # the last measured stage, inclusive
+runner: headless         # headless (real claude -p runs) or scripted; GW_RUNNER wins
+trials: 1                # per play and configuration; --trials wins
+plays:
+  - name: lookalikes     # lowercase letters, digits, dashes; unique in the suite
+    recording: builtin:lookalikes   # or a folder inside the suite, e.g. recordings/acme-lookalikes
+configurations:
+  default: {}            # {} is what your factory.yaml runs today
+  plan-mid:
+    models: { plan: sonnet }
+    agents: { effort: { plan: high } }
+```
+
+Each configuration lays its `models` and `agents.effort` keys over your factory's own, with the same keys and the same unknown-key errors as `factory.yaml` (a `plann` typo fails the suite before anything runs). Nothing else changes between configurations, so a difference in the table is the setting you changed.
+
+A **recording** is a folder with a `recording.yaml`: the idea, the client, which twin workspace to start in, and optionally a bundled scripted scenario (`scenario: lookalikes`) that supplies the stages the folder doesn't record. A stage folder you add (`plan/plan.md`, `plan/workflow.mmd`, …) has the shape of `fixtures/scripted/<scenario>/<stage>/` and replaces that stage of the scenario whole. Optional `CLAUDE.md` is the client's context and `gold/` its holdouts.
+
+```yaml
+schema: greenware.bench-recording/v1
+idea: lookalikes off last 45 days of closed-won, routed to AEs
+client: { id: acme, name: Acme, domain: acme.com }
+deliverable: workflow    # the pipeline `start` and `end` are checked against
+twin: seeded             # seeded | empty
+scenario: lookalikes
+```
+
+`builtin:lookalikes` ships with Greenware: the idea `gw demo` runs. Recording a play of your own (`gw bench record`) isn't there yet, so your own recordings are written by hand in this format for now.
+
+Run it:
+
+```bash
+gw bench run lookalikes-bench
+```
+
+This is the output of `fixtures/bench/suites/lookalikes-bench` in the Greenware repository (the suite above, with `runner: scripted`, copied into a twin factory's `benchmarks/` folder). The scripted runner spends no tokens and reports no cost, so `COST` is `–` and the two configurations differ only in the settings the file records. It proves the harness, and it's the table's shape:
+
+```text
+gw bench lookalikes-bench · 1 play × 2 configurations × 1 trial · runner scripted · spec → verify
+
+CONFIG    STAGE   MODEL          1ST PASS  ATTEMPTS  LOOPS  P/F/U  CREDITS  COST  TIME  STOPPED
+default   spec    opus·medium    1/1       1         –      –      –        –     0.0s
+default   plan    opus·medium    1/1       1         –      –      40       –     0.1s
+default   build   sonnet·medium  1/1       1         0      –      15       –     0.2s
+default   verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
+plan-mid  spec    opus·medium    1/1       1         –      –      –        –     0.0s
+plan-mid  plan    sonnet·high    1/1       1         –      –      40       –     0.1s
+plan-mid  build   sonnet·medium  1/1       1         0      –      15       –     0.2s
+plan-mid  verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
+
+default: 1 completed, 0 failed (1 trial)
+plan-mid: 1 completed, 0 failed (1 trial)
+✓ every trial completed
+Results: benchmarks/lookalikes-bench/results/2026-12-11T19-05-21Z.json
+```
+
+How to read it, one row per configuration and measured stage:
+
+| Column | What it counts | Where it comes from |
+|---|---|---|
+| `MODEL` | the model and effort that configuration resolved for the stage | `agentSettings`, the same as `gw models` |
+| `1ST PASS` | trials whose first attempt at the stage passed the engine's validators, out of the trials that reached it | `attempts` in each play's `state.json` |
+| `ATTEMPTS` | mean attempts per trial that reached the stage (a retry after a failed validation is a second attempt) | the same |
+| `LOOPS` | Build only: loops back to Build from Verify or Audit | `buildLoops` |
+| `P/F/U` | Verify only: contract assertions passed, failed, unverified | `verification.json` |
+| `CREDITS` | Plan: the plan's own credits per run. Build: Clay's price of the built draft per run | `plan.md`'s estimate, the draft snapshot |
+| `COST` | summed `costUsd` of the stage's agent runs (headless only) | `agent.result` events in `events.jsonl` |
+| `TIME` | wall time of the stage's attempts | attempt start and end times |
+| `STOPPED` | trials that ended at this stage: `manual`, `blocked`, or `error` (a gate refusal, or the bench's 100-step limit) | the play's final status |
+
+Nothing is scored by a model: every column is read from what the engine already recorded, and `gw bench` never judges prose. A change is worth keeping when `1ST PASS` and `ATTEMPTS` hold, `P/F/U` and `LOOPS` don't get worse, and `COST` or `TIME` goes down. One trial per play is a sample of one, so raise `trials`, or add plays, before believing a small difference.
+
+A trial that ends `manual` or `blocked` is a result, not a crash: it counts as a failed trial, shows in `STOPPED`, and the other trials still run. `failures-bench`, in `fixtures/bench/suites/` of the Greenware repository, holds one play that completes, one whose Spec never validates and one whose Build stops on a to-do only a person can do:
+
+```text
+gw bench failures-bench · 3 plays × 1 configuration × 1 trial · runner scripted · spec → verify
+
+CONFIG   STAGE   MODEL          1ST PASS  ATTEMPTS  LOOPS  P/F/U  CREDITS  COST  TIME  STOPPED
+default  spec    opus·medium    2/3       1.33      –      –      –        –     0.1s  manual 1
+default  plan    opus·medium    2/2       1         –      –      40       –     0.2s
+default  build   sonnet·medium  1/2       1         0      –      15       –     0.2s  blocked 1
+default  verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
+
+default: 1 completed, 2 failed (3 trials)
+✗ default · broken-spec #1: manual at spec: Spec + Contract failed validation 2 times: attempt 2 …
+✗ default · blocked-build #1: blocked at build: Build stopped on your to-do signal.news. · do thi…
+Results: benchmarks/failures-bench/results/2026-12-11T19-05-22Z.json
+```
+
+A recording that doesn't replay up to `start` (its plan is invalid, say) is a **setup failure**, not a configuration failure: it's reported as `setup failed` with the reason, and `gw bench run` exits `1` after writing the results.
+
+**Cost.** Scripted runs are free. A headless bench starts one `claude -p` agent per measured stage, per play, per configuration, per trial, under your own Claude login, plus the retries and loops that follow. `gw bench run` prints that estimate first and refuses a headless bench above 10 stage agents unless you add `--yes`. Start narrow: `start: plan`, `end: plan`, two configurations, three plays.
+
+**Safety.** Every trial runs in a throwaway twin factory in the OS temp folder, with its own signing secret and twin workspace, and is deleted afterwards (`--keep` leaves it, and records the path as `keptAt`). The bench refuses a factory that runs Clay live, whatever the suite says; to bench from a live factory run `GW_CLAY=twin gw bench run <suite>`, which doesn't edit `factory.yaml`. Your plays, clients and ledger are never read or written. Results land in `benchmarks/<suite>/results/<UTC time>.json`, which you can commit; `gw bench list` shows each suite's newest. `gw bench` never changes `factory.yaml`: it reports, and you decide.
+
+Two caveats. Replayed stages before `start` are recorded, not run, so a bench measures `start` onwards and says nothing about earlier stages. And the twin isn't Clay: it checks that a stage produces artifacts the engine accepts and a build the twin runs, not that real data behaves.
 
 ## Failure modes
 
@@ -137,6 +243,7 @@ A tuning loop that works:
 | A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need v0.8.0 |
 | Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; v0.8.0 adds `onboarding` |
 | `costUsd` missing in the events | The scripted runner (twin) reports none; the figure comes from `claude -p`'s result | Measure with the headless runner |
+| `gw bench` says it never touches a live Clay workspace | The factory runs Clay live; every trial runs on the twin regardless | `GW_CLAY=twin gw bench run <suite>` |
 
 ## Verification
 
@@ -148,4 +255,6 @@ A tuning loop that works:
 
 **Re-checked on v0.12.0** (twin factory): the stage tiers above match `src/core/pipeline.ts`; `gw models` on the default factory shows every agent on its tier; `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `verify` and `document` rows above; an `agents.effort.verfy` typo exits 1 with the unknown-key message; and `agents.effort.research: low` sets both `research` and `onboarding`, the latter marked `(legacy; set onboarding)`. The cost query ran on the `events.jsonl` of a play whose Decompose and Clarify ran headless (`claude -p`), giving the figures above.
 
-**Not run:** a whole play on the headless runner, so no measured savings from a profile.
+**`gw bench` (this release):** the two tables above are the output of `gw bench run lookalikes-bench` and `gw bench run failures-bench` on a twin factory with the scripted runner, from this checkout's source; two consecutive runs of the first gave the same results file apart from `startedAt`, `finishedAt` and `wallMs`.
+
+**Not run:** a whole play on the headless runner, so no measured savings from a profile, and `gw bench` with the headless runner on real `claude -p` agents (the `COST` column is filled from `agent.result` events there; a test drives it with a stand-in `claude` that reports a cost).

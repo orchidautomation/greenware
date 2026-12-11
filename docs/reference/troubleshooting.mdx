@@ -907,6 +907,54 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 
 When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
 
+## Benchmarks
+
+`gw bench` ([reference](/reference/cli#gw-bench-run), [guide](/cookbook/model-and-effort-tuning#compare-configurations-with-gw-bench)) replays recorded plays on the twin. Its errors all appear before a trial starts, so nothing has been created or spent when you see one.
+
+### "gw bench never touches a live Clay workspace"
+
+```txt
+gw: gw bench never touches a live Clay workspace, and this factory runs Clay live (clay: live in factory.yaml, or GW_CLAY=live). … GW_CLAY=twin gw bench run lookalikes-bench
+```
+
+A bench only runs on the twin, and it refuses a factory whose effective `clay` mode is `live` (the `clay:` key in `factory.yaml`, or `GW_CLAY=live`). Every trial runs in a throwaway twin factory whatever your factory says, so you don't need to edit `factory.yaml`: run `GW_CLAY=twin gw bench run <suite>`. If `GW_CLAY=live` is set in your shell, unset it or override it the same way.
+
+### "gw bench runs the measured stages with the headless or scripted runner"
+
+`GW_RUNNER=herdr` (or `runner: herdr` in the suite) was asked for. A Herdr stage waits for a person in a pane, so a bench would never finish. Unset `GW_RUNNER`, or set it to `headless` (real `claude -p` runs) or `scripted` (recorded, free). The suite's own `runner:` takes `headless` or `scripted` only.
+
+### A benchmark suite is rejected before anything runs
+
+```txt
+gw: …/benchmarks/lookalikes-bench/suite.yaml doesn't match its schema (configurations.plan-mid.models.plann: unknown key "plann"; use strong or mid, a stage (decompose, …) or onboarding, shortlist, maestro). Fix it by hand; …
+gw: plays[0] (lookalikes): recording "builtin:nope" isn't bundled with Greenware (bundled: builtin:lookalikes).
+gw: start: "build" isn't a stage of plays[0] (seg)'s segment pipeline (its agent stages: decompose, spec).
+```
+
+The bench checks the whole suite before it starts an agent, and the message names the bad entry:
+
+- **`configurations.<name>.models.<key>` or `….agents.effort.<key>`:** the key isn't a tier or an agent, the same rule as `factory.yaml` (`gw models` lists the valid ones). An effort value is `low`, `medium`, `high`, `xhigh` or `max`.
+- **`start` or `end`:** an agent stage (`decompose` … `document`; gates and Publish run no agent) that exists in the pipeline of every play's recording (a segment has only `decompose` and `spec`), with `end` at or after `start`.
+- **`plays[N] (<name>)`:** its `recording:` is `builtin:<name>` (bundled with Greenware) or a folder inside the suite's own folder that holds a `recording.yaml`; a path that leaves the suite folder is refused. Play and configuration names are lowercase letters, digits and dashes, and unique.
+- **"the recording has no `<stage>` folder":** a stage before `start` has to replay, so the recording needs a folder for it, or a `scenario:` in `recording.yaml` that supplies it (`fixtures/scripted/<scenario>`). With `runner: scripted`, the measured stages need folders too.
+- **"No benchmark suite `<name>`":** the suite is `<factory>/benchmarks/<name>/suite.yaml`; the message lists the ones that exist (`gw bench list`).
+
+### "This bench would start about N stage agents on your Claude login"
+
+A headless bench starts one `claude -p` agent per measured stage, per play, per configuration, per trial (a retry or a build loop starts another), all under your own Claude login. Above 10 it won't start without `--yes`. Lower `--trials`, narrow `start` and `end`, or add `--yes` once the estimate is what you want to spend. The scripted runner spends nothing and never asks.
+
+### A bench trial says "setup failed"
+
+```text
+✗ default · bad-plan #1: setup failed: the recording didn't replay up to build: Plan + Cost failed validation 2 times: …
+```
+
+The stages before `start` replay through the engine from the recording, and one of them didn't pass its own checks (the recording's plan is invalid, a recorded stage is missing, or its decisions were refused). That's the recording's fault, not the configuration's: the trial is `setup_failed`, it says why, the other trials still run, and `gw bench run` exits `1` after writing the results. Fix the recording, or run the same stages with `gw run` in a twin factory to see the full error. `--keep` leaves the trial's factory so you can read its `events.jsonl`.
+
+### A bench trial says "step limit"
+
+A trial took 100 engine steps without finishing (for example a stage that keeps asking Clarify's questions). The bench stops it and reports `error` at the stage it was on, never retrying around it. Look at that play with `--keep`.
+
 ## Your factory in git
 
 - **What to commit:** client context, standards, decisions, answers, function shortlists, `resources.json`, `workspace.json`, and play artifacts with their `events.jsonl` and signed `approvals/`. `gw init` writes a `.gitignore` that keeps logins, holdouts, ledgers, suppression lists, the engine secret and context snapshots out.

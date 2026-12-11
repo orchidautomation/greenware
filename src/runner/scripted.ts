@@ -1,6 +1,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUN_RUN_FLAGS, PACKAGE_ROOT } from "../core/factory.ts";
+import type { StageId } from "../core/schemas.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
 
@@ -12,14 +13,32 @@ export const SCRIPTED_DIR = join(PACKAGE_ROOT, "fixtures", "scripted");
  */
 export class ScriptedRunner implements Runner {
   readonly name = "scripted";
-  constructor(private readonly scenario = process.env.GW_SCENARIO ?? "lookalikes") {}
+  /**
+   * `overlay` is a folder shaped like a scenario (`<stage>/…`) that is checked before the bundled scenario: a stage it
+   * holds replaces that stage's bundled folder whole (`gw bench` recordings), and any other stage is the scenario's.
+   */
+  constructor(private readonly scenario = process.env.GW_SCENARIO ?? "lookalikes", private readonly opts: { overlay?: string } = {}) {}
 
-  async runStage(ctx: StageContext): Promise<StageRunResult> {
-    let src = join(SCRIPTED_DIR, this.scenario, ctx.stage);
+  /** The folder that plays a stage: the overlay's, else the scenario's, else the scenario's `base`; undefined when none records it. */
+  private stageFolder(stage: StageId): string | undefined {
+    const overlay = this.opts.overlay ? join(this.opts.overlay, stage) : undefined;
+    if (overlay && existsSync(overlay)) return overlay;
+    const own = join(SCRIPTED_DIR, this.scenario, stage);
+    if (existsSync(own)) return own;
     // A scenario that records only some stages names the scenario that plays the rest in its `base` file.
     const base = join(SCRIPTED_DIR, this.scenario, "base");
-    if (!existsSync(src) && existsSync(base)) src = join(SCRIPTED_DIR, readFileSync(base, "utf8").trim(), ctx.stage);
-    if (!existsSync(src)) return { ok: false, error: `no scripted fixture for ${this.scenario}/${ctx.stage}` };
+    const inherited = existsSync(base) ? join(SCRIPTED_DIR, readFileSync(base, "utf8").trim(), stage) : undefined;
+    return inherited && existsSync(inherited) ? inherited : undefined;
+  }
+
+  /** Whether this runner has recorded artifacts for the stage (a stage without them fails with "no scripted fixture"). */
+  hasFixture(stage: StageId): boolean {
+    return this.stageFolder(stage) !== undefined;
+  }
+
+  async runStage(ctx: StageContext): Promise<StageRunResult> {
+    let src = this.stageFolder(ctx.stage);
+    if (!src) return { ok: false, error: `no scripted fixture for ${this.scenario}/${ctx.stage}` };
     // A Clarify follow-up round plays clarify/round-<n>/ when the scenario records one; otherwise it asks
     // nothing new and keeps the person's answers.
     const round = ctx.play.clarifyRounds + 1;

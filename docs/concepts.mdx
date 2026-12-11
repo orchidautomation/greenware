@@ -181,6 +181,10 @@ The twin also fails the way live Clay does, so retries, timeouts and races can b
 - **Concurrent processes.** Every twin call runs under a lock file next to `state.json`, so several `gw` processes can share one twin without losing writes. A lock left by a dead process is taken over.
 - **Signals, schedules and alerts.** `signals`, `schedules` and `workflows alerts` keep state: a new signal is Paused, pause and resume are idempotent, a second delete is `not_found`, an alert rule's revision moves with its condition, and a signal can only watch audiences that exist. The signal Clay recorded for the demo workspace can be listed and read, not changed.
 
+## Bench
+
+`gw bench` measures a change to `models`, `agents.effort` or a stage prompt instead of guessing. A **suite** (`<factory>/benchmarks/<suite>/suite.yaml`) names recorded plays, the stages to measure and two or more **configurations** (each a set of `models` and `agents.effort` overrides). The bench replays every play under every configuration on the [twin](#twin), each trial in its own throwaway factory: the stages before the measured range replay from the recording through the engine, and the measured stages run with the headless or scripted [runner](#runners). It scores each stage from what the engine already records (attempts, build loops, Verify's verdicts, credit estimates, agent cost) and prints one table. It never touches your plays or a live workspace, and never edits `factory.yaml`. See [Compare configurations with `gw bench`](/cookbook/model-and-effort-tuning#compare-configurations-with-gw-bench).
+
 ## Runners
 
 How a stage's agent runs. Runners produce artifact files; they never decide transitions.

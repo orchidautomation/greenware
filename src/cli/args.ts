@@ -92,6 +92,8 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   board: { value: ["client"], boolean: ["plain"], positionals: [] },
   watch: { boolean: ["drive"], positionals: ["<client>/<play>"] },
   models: { boolean: ["json"], positionals: [] },
+  "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
+  "bench list": { boolean: ["json"], positionals: [] },
   inbox: { value: ["client", "reason", "for"], boolean: ["json", "line", "all"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
@@ -113,7 +115,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {
