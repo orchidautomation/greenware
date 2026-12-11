@@ -1,0 +1,43 @@
+test/artifacts.test.ts
+  s_2e04e4cd11a3ad::t_3c517f73567fb7 7-8,109-133
+  s_2e04e4cd11a3ad::t_2fe5d242943650 147-154
+src/core/searches.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,82
+  s_2e04e4cd11a3ad::t_a93290fc4b5431 9
+src/core/play.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,123
+  s_2e04e4cd11a3ad::t_a93290fc4b5431 4,7
+docs/reference/troubleshooting.mdx
+  s_2e04e4cd11a3ad::t_30be10905b8ee0 321-327
+src/core/checks.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,199-200,202-203,313,420-422
+  s_2e04e4cd11a3ad::t_a93290fc4b5431 13
+src/core/segments.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,114
+src/core/gates.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,665,801
+  s_2e04e4cd11a3ad::t_a93290fc4b5431 9
+src/core/freeze.ts
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,183
+src/core/artifacts.ts
+  s_2e04e4cd11a3ad::t_fcee4824365d8c 5-6,9,15,104-143
+src/core/setup.ts
+  s_2e04e4cd11a3ad::t_a93290fc4b5431 10-11
+  s_2e04e4cd11a3ad::t_830c4560261d68 1,143,450
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "5bb9f1461b09375dbcae5d7fb3021e63ba04cb9e",
+  "prompts": {},
+  "sessions": {
+    "s_2e04e4cd11a3ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "57bb0905-41d2-4635-9d71-e7f6c24a3c61",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
