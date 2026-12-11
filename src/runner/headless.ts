@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
+import { privateClayLauncher } from "../clay/bin.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import type { Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
@@ -60,6 +61,8 @@ export function stageDisallowedTools(ctx: StageContext): string[] {
     // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
     `Edit(${abs(`${ctx.dir}/.greenware/context/**`)})`,
     `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
+    // Greenware's own Clay CLI (ORCHID 591): its launcher runs every Clay call, so no stage may rewrite it.
+    `Edit(${abs(`${dirname(dirname(privateClayLauncher()))}/**`)})`,
   ];
 }
 

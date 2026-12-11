@@ -20,6 +20,7 @@ import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
+import { clayBin } from "../clay/bin.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
@@ -401,7 +402,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
 
 /** Sign in to a client's isolated Clay login, in this pane, by the person at the keyboard. */
 function clayLogin(configHome: string): boolean {
-  const r = spawnSync(process.env.GW_CLAY_BIN ?? "clay", ["login", "--device"], { stdio: "inherit", env: { ...process.env, CLAY_CONFIG_HOME: configHome } });
+  const r = spawnSync(clayBin(), ["login", "--device"], { stdio: "inherit", env: { ...process.env, CLAY_CONFIG_HOME: configHome } });
   return r.status === 0;
 }
 

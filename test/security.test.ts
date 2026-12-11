@@ -221,6 +221,16 @@ test("stage agents can't write feedback/, which later stages obey as the person'
   expect(rules).toContain(`Edit(/${playDir(t.f, play)}/feedback/**)`);
 });
 
+test("stage agents can't rewrite Greenware's own Clay CLI, whose launcher runs every Clay call (ORCHID 591)", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes");
+  const { privateClayLauncher } = await import("../src/clay/bin.ts");
+  const rules = stageDisallowedTools({ factory: t.f, dir: playDir(t.f, play) } as StageContext);
+  const install = join(privateClayLauncher(), "..", "..");
+  expect(rules).toContain(`Edit(/${install}/**)`);
+  expect(install.endsWith("/clay-cli")).toBe(true);
+});
+
 test("spend is metered after every spend command and before the next, even when the agent never polls its runs", () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "lookalikes");

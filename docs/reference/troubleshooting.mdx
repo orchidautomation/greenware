@@ -36,19 +36,25 @@ Greenware pins one exact Clay CLI release: the one its command catalog (`src/cla
 
 In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.32.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
 
-### "Not replacing the unmanaged Clay launcher"
+### Your own `clay` is a different version from Greenware's
 
-`gw update`, `gw doctor --fix` and the installer install the pinned Clay CLI as a small `clay` launcher next to `gw` (usually `~/.local/bin/clay`). If a `clay` that Greenware didn't write is already there, for example Clay's own standalone binary, Greenware leaves it alone and says what it found:
+That's fine. Greenware runs its own pinned Clay CLI from `~/.greenware/clay-cli/bin/clay` and never uses, reads or replaces the `clay` on your PATH, so Clay's own installer and `clay update` can keep yours on any version. `gw doctor`'s `clay` row checks Greenware's copy. To make Greenware use a different binary on purpose, set `GW_CLAY_BIN` to it (it must report the pinned version for anything but reads).
+
+When `gw update` or `gw doctor --fix` finds the launcher an older release wrote to your PATH, it removes it once:
 
 ```txt
-Greenware Clay setup: Not replacing the unmanaged Clay launcher at /Users/you/.local/bin/clay: Greenware didn't install it, and it reports Clay CLI 1.23.0; Greenware needs @clay-run/cli@1.32.0. Move it aside and install the pinned CLI: mv '/Users/you/.local/bin/clay' '/Users/you/.local/bin/clay-1.23.0.bak' && gw doctor --fix
+✓ Removed Greenware's old clay launcher from /Users/you/.local/bin/clay: Greenware now runs its own Clay CLI from /Users/you/.greenware/clay-cli/bin/clay, and any `clay` on your PATH is yours
 ```
 
-Run the command it prints. Renaming the binary keeps it, so you can put it back. Your Clay logins aren't stored in the binary: each client's lives in its own `clients/<id>/.clay/`, so moving it signs nobody out. Then `clay --version` prints the pinned version.
+If you used that launcher as your everyday `clay`, install Clay's CLI yourself. Your logins aren't affected: each client's lives in its own `clients/<id>/.clay/`.
+
+### "Not replacing the unmanaged Clay launcher"
+
+Greenware found a file it didn't write at its own launcher path, `~/.greenware/clay-cli/bin/clay`, and left it alone. The message names the version it reports and the command that moves it aside so `gw doctor --fix` can install the pinned CLI there.
 
 ### `gw update` says "Greenware … is installed, but its Clay setup didn't finish"
 
-The update did install the new release; only the installer's last step, setting up the Clay CLI, stopped. The message above that line says why (most often the [unmanaged Clay launcher](#not-replacing-the-unmanaged-clay-launcher) one):
+The update did install the new release; only the installer's last step, setting up the Clay CLI, stopped. The message above that line says why (for example no network for the Clay CLI download):
 
 ```txt
 gw update: Greenware 0.19.0 is installed, but its Clay setup didn't finish (the message above says why)
@@ -63,7 +69,7 @@ The `clay` launcher Greenware writes points Bun at an empty `runtime.bunfig.toml
 
 ```txt
 $ gw doctor --fix
-✓ Clay launcher pinned to Greenware's Bun config → ~/.local/bin/clay
+✓ Clay launcher pinned to Greenware's Bun config → ~/.greenware/clay-cli/bin/clay
 ```
 
 ### The Claude Code skills don't show up

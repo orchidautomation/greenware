@@ -1,25 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
 import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
+import { clayBin, privateClayLauncher } from "../clay/bin.ts";
 
 /** The official Clay CLI package. It runs under Bun, so users don't need Node. */
 export const CLAY_PACKAGE = "@clay-run/cli";
 export const CLAY_VERSION: string = catalog.version;
 
-export function clayBin(): string {
-  return process.env.GW_CLAY_BIN ?? "clay";
-}
+export { clayBin } from "../clay/bin.ts";
 
 /** The Clay CLI's version, or null when it isn't installed. */
 export function clayVersion(bin = clayBin()): string | null {
   return readClayVersion(bin);
 }
 
-/** Where `gw` puts launchers; the installer's choice (GREENWARE_BIN), else ~/.local/bin. */
+/** Where the installer puts `gw` (GREENWARE_BIN, else ~/.local/bin). Greenware's Clay launcher no longer lives here. */
 export function launcherDir(): string {
   return process.env.GREENWARE_BIN ?? join(process.env.HOME ?? "~", ".local", "bin");
 }
@@ -34,7 +33,9 @@ function clayPaths() {
     entry: join(dir, "node_modules", CLAY_PACKAGE, "dist", "index.js"),
     legacyEntry: join(process.env.HOME ?? "~", ".greenware", "clay-cli", "node_modules", CLAY_PACKAGE, "dist", "index.js"),
     config: join(dir, "runtime.bunfig.toml"),
-    launcher: join(launcherDir(), "clay"),
+    launcher: privateClayLauncher(),
+    /** Where releases before ORCHID 591 wrote the launcher, on the person's PATH. */
+    legacyLauncher: join(launcherDir(), "clay"),
   };
 }
 type ClayPaths = ReturnType<typeof clayPaths>;
@@ -132,6 +133,19 @@ function repinLauncher(log: (line: string) => void, bun = process.execPath): "no
   return "repinned";
 }
 
+/**
+ * Releases before ORCHID 591 wrote Greenware's launcher to the person's PATH as `clay`. Remove that one, the one
+ * Greenware wrote (it runs Greenware's own install), so the person's PATH holds only a `clay` they chose. A `clay`
+ * Greenware didn't write is theirs: never touched, never mentioned.
+ */
+function retireLegacyLauncher(log: (line: string) => void): void {
+  const p = clayPaths();
+  const stat = lstatSync(p.legacyLauncher, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !isManagedLauncher(readFileSync(p.legacyLauncher, "utf8"), p)) return;
+  rmSync(p.legacyLauncher, { force: true });
+  log(`✓ Removed Greenware's old clay launcher from ${p.legacyLauncher}: Greenware now runs its own Clay CLI from ${p.launcher}, and any \`clay\` on your PATH is yours`);
+}
+
 /** Select exactly the reviewed CLI, without silently replacing an explicit override or external binary. */
 export function ensureClayCli(log: (line: string) => void): string {
   const bin = clayBin();
@@ -139,13 +153,22 @@ export function ensureClayCli(log: (line: string) => void): string {
     if (clayVersion(bin) === CLAY_VERSION) return bin;
     throw new Error(`GW_CLAY_BIN points to ${bin}; set it to Clay ${CLAY_VERSION} or unset it so Greenware can install the pinned CLI`);
   }
+  retireLegacyLauncher(log);
   // Re-pin before the version check: that check runs the launcher itself, so it must already be pinned.
   if (repinLauncher(log) !== "failed" && clayVersion(bin) === CLAY_VERSION) return bin;
+  // An earlier release installed the pinned CLI here but wrote its launcher on PATH: write the private launcher,
+  // without the network, when that install still reports the pinned version.
+  const p = clayPaths();
+  if (lstatSync(p.entry, { throwIfNoEntry: false })) {
+    try {
+      writePinnedLauncher(process.execPath, p);
+      log(`✓ Clay ${CLAY_VERSION} → ${p.launcher}`);
+      return p.launcher;
+    } catch {
+      // Not the pinned version, or unusable: install it below.
+    }
+  }
   const launcher = installClayCli(log);
   log(`✓ Clay ${CLAY_VERSION} installed → ${launcher}`);
-  if ((process.env.PATH ?? "").split(":")[0] !== launcherDir()) {
-    log(`Put ${launcherDir()} first on PATH so subsequent commands select this launcher.`);
-    process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
-  }
   return launcher;
 }
