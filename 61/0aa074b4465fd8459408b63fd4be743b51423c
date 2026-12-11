@@ -1,0 +1,21 @@
+src/core/gate-replan.ts
+  s_2e04e4cd11a3ad::t_1c1055bee95cd2 1-2,7,38-40
+src/core/next.ts
+  s_2e04e4cd11a3ad::t_1c1055bee95cd2 224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "610aa074b4465fd8459408b63fd4be743b51423c",
+  "prompts": {},
+  "sessions": {
+    "s_2e04e4cd11a3ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "57bb0905-41d2-4635-9d71-e7f6c24a3c61",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
