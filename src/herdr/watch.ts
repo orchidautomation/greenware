@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
+import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
@@ -301,6 +302,8 @@ export interface WatchOptions {
   reload?: () => void;
   /** How long a changed install must stay unchanged before the driver reloads it (default 10 s). */
   settleMs?: number;
+  /** For tests: what the driver calls to move the play on (default: the engine's advance). */
+  advance?: typeof advance;
 }
 
 /** How long a changed install must stay unchanged before a driver reloads it: a checkout's pull lands before its bun install. */
@@ -389,6 +392,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
   };
   let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
+  let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
@@ -413,10 +417,14 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
     if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed) {
-      advancing = advance(f, ref)
+      advancing = (o.advance ?? advance)(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
-          if (!(e instanceof PlayBusyError) && !(e instanceof RunSupersededError)) throw e;
+          if (e instanceof PlayBusyError || e instanceof RunSupersededError) return;
+          // Anything else stops this driver cleanly (no unhandled rejection, no stack in the pane): the error goes
+          // to gw logs, the loop ends, and `gw herdr open` sees a dead viewer and starts it again (ORCHID-564).
+          driverError = e instanceof Error ? e : new Error(String(e));
+          appendEvent(f, ref, "note", { driver: "stopped", error: driverError.message.slice(0, 2000), stack: driverError.stack?.slice(0, 4000) ?? null });
         })
         .finally(() => {
           advancing = null;
@@ -456,6 +464,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
     await tick(n > 0 || !wantMaestro, n);
+    if (driverError) break;
     if (n > 0 && reloadIfUpdated()) return;
     if (n === 0 && wantMaestro) {
       try {
@@ -470,4 +479,9 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     await Bun.sleep(o.intervalMs ?? 1000);
   }
   if (advancing) await advancing; // advance() releases the run lease itself
+  if (driverError) {
+    const name = refString(ref);
+    const line = (driverError as Error).message.split("\n")[0]!.slice(0, 300);
+    throw new FactoryError(`The driver for ${name} stopped: ${line}. gw logs ${name} has the details; gw herdr open ${name} starts it again.`);
+  }
 }
