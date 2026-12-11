@@ -157,3 +157,40 @@ test("a plan and contract with no capability tags and no paths are unchanged", (
   const { errors } = planPlay({ catalog: CATALOG });
   expect(errors()).toEqual([]);
 });
+
+// ORCHID-563: a client function named like its own output ("Work Email" → `Work Email`). Only the node that
+// calls the function is held to its published outputs; nodes that read `$.result.Work Email` are readers.
+const WORK_EMAIL = { functions: [{ id: "t_0tp89cr4oaNAmmWZmb8", name: "Work Email", kind: "workflow", inputs: ["domain"], outputs: ["Work Email"] }] };
+
+function workEmailPlan(caller: string, ...readers: Array<[string, string]>) {
+  let plan = lookalikePlan().replace("4. Tool (clay_function): suppression_check. [verified]", caller);
+  for (const [from, to] of readers) plan = plan.replace(from, to);
+  return plan;
+}
+
+test("a Code node reading $.result.<Function Name> after the call is a reader, not a call", () => {
+  const plan = workEmailPlan(
+    "4. Tool (clay_function): Work Email `t_0tp89cr4oaNAmmWZmb8`; inputs: `$.domain`; outputs: `$.result.Work Email`. [verified]",
+    ["6. Code: fit score (formula over firmographics).", "6. Code: QA gate on the Work Email; inputs: `$.result.Work Email`; outputs: `$.qa_status`."],
+    ["8. Tool (clay_action): find contacts by persona, max 3. [to verify]", "8. Tool (clay_action): push the Work Email to the CRM; inputs: `$.result.Work Email`, `$.qa_status`; outputs: `$.crm_id`."],
+  );
+  const { errors } = planPlay({ plan, catalog: WORK_EMAIL });
+  expect(errors().filter((e) => e.includes(" calls "))).toEqual([]);
+});
+
+test("with no id cited, a name match inside a backticked $.result path is still only a read", () => {
+  const plan = workEmailPlan(
+    "4. Tool (clay_function): Work Email. [verified]",
+    ["8. Tool (clay_action): find contacts by persona, max 3. [to verify]", "8. Tool (clay_action): find contacts; inputs: `$.result.Work Email`; outputs: `$.contacts`."],
+  );
+  const { errors } = planPlay({ plan, catalog: WORK_EMAIL });
+  expect(errors().filter((e) => e.includes(" calls "))).toEqual([]);
+});
+
+test("the node that really calls a function named like its output is still held to $.result", () => {
+  const plan = workEmailPlan("4. Tool (clay_function): Work Email `t_0tp89cr4oaNAmmWZmb8`; outputs: `$.qa_status`. [verified]");
+  const { errors } = planPlay({ plan, catalog: WORK_EMAIL });
+  expect(errors().join("\n")).toContain(
+    "plan.md: node 4 calls t_0tp89cr4oaNAmmWZmb8, whose published outputs are $.result.Work Email; it declares $.qa_status",
+  );
+});
