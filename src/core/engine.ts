@@ -947,7 +947,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),

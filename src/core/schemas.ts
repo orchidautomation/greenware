@@ -58,6 +58,11 @@ export const StageAttempt = z.object({
   sessionId: z.string().optional(),
   /** The `advance` run that started this attempt; it matches the run lease (src/core/lease.ts). Older plays lack it. */
   runId: z.string().optional(),
+  /**
+   * The gw version the attempt ran under, so the artifacts a stage wrote say which gw's checks they were written for
+   * (ORCHID-569). Attempts recorded before it read as unknown; their stage.started event may still name it.
+   */
+  engine: z.string().optional(),
   /** The `gw` process that ran the attempt. Its start time and boot tell it apart from whatever holds the pid now. */
   owner: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().optional() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */

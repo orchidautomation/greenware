@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { markUpdating } from "../core/engine-version.ts";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
 import { liveRuns } from "../core/lease.ts";
-import { dim, green, nextLine } from "./format.ts";
+import { dim, green, nextLine, yellow } from "./format.ts";
 
 export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/greenware";
 
@@ -124,6 +125,29 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
   console.log(dim("  Stopped plays and plays at a gate use it from their next command;"));
   console.log(dim("  each play tab in Herdr reloads it on its own before its next stage."));
   console.log(dim("  The release notes say what changes for plays in flight."));
+  recheckAfterUpdate(dir);
   console.log(nextLine("gw version", "shows the new one"));
   return 0;
+}
+
+/** The argv that runs `gw recheck` on the code installed in `dir` now (not the code this process loaded). */
+export function recheckArgv(dir: string = PACKAGE_ROOT): string[] {
+  // Like a Herdr driver's reload (ORCHID-332): Bun never reads a bunfig.toml or .env from the current folder.
+  const config = join(dir, "src", "runtime.bunfig.toml");
+  return [process.execPath, ...(existsSync(config) ? [`--config=${config}`] : []), "--no-env-file", join(dir, "src", "cli", "main.ts"), "recheck"];
+}
+
+type Run = (cmd: string, args: string[], opts: { stdio: "inherit" }) => { status: number | null; error?: Error };
+
+/**
+ * After an update, re-check every play in flight against the new rules (ORCHID-569). This process still runs the
+ * old code, so the check runs in a new one on the files the update just installed. It only reports: a failure to
+ * run it is a warning and never fails the update. Nothing to do outside a factory.
+ */
+export function recheckAfterUpdate(dir: string = PACKAGE_ROOT, run: Run = spawnSync): void {
+  if (!findFactoryRoot()) return;
+  console.log("");
+  const [cmd, ...args] = recheckArgv(dir);
+  const r = run(cmd!, args, { stdio: "inherit" });
+  if (r.status !== 0) console.error(yellow(`gw update: couldn't re-check the plays in flight (${r.error?.message ?? `exit ${r.status}`}); run gw recheck`));
 }

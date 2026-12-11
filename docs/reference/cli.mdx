@@ -106,7 +106,15 @@ gw update [vX.Y.Z]
 gw update --check [--json]
 ```
 
-Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. A play tab's driver in Herdr restarts itself on the new code between stages, and waits while an update is still running ([Herdr](/guides/herdr#when-you-update-greenware)). `--check` only asks whether a newer release is out and installs nothing. The update's refresh step also re-pins a `clay` launcher written by an older release (`~/.local/bin/clay`) so it runs Bun with Greenware's empty config; `gw doctor --fix` does the same. See [Updating](/install#updating).
+Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. A play tab's driver in Herdr restarts itself on the new code between stages, and waits while an update is still running ([Herdr](/guides/herdr#when-you-update-greenware)). `--check` only asks whether a newer release is out and installs nothing. The update's refresh step also re-pins a `clay` launcher written by an older release (`~/.local/bin/clay`) so it runs Bun with Greenware's empty config; `gw doctor --fix` does the same. Once the update succeeds, it runs [`gw recheck`](#gw-recheck) on the newly installed code and prints which plays in flight need a replan; a recheck that can't run is a warning and never fails the update. See [Updating](/install#updating).
+
+### gw recheck
+
+```bash
+gw recheck [--json]
+```
+
+Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts (`gw reject … --to plan` or `--to spec`), and a play past Gate A whose contract has no `pathNode` or whose `golive.md` isn't edits (`gw reopen … --gate A`). Each line says where the play is, `replan needed (planned under <version>)` and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command}]}`.
 
 ### gw version
 

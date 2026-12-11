@@ -26,7 +26,7 @@ import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../cor
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
-import { gateReplan } from "../core/gate-replan.ts";
+import { gateReplan, inFlightReplans } from "../core/gate-replan.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
@@ -357,6 +357,9 @@ Maintenance
       (or a clean checkout to origin/main; alias: gw upgrade)
   gw update --check [--json]
       is a newer release out? (installs nothing; same as gw version --check)
+  gw recheck [--json]
+      which plays in flight this gw can't take forward, and the command for each
+      (gw update runs it on the new code after updating)
   gw upgrade [vX.Y.Z] [--check] [--json]
       same as gw update
   gw version [--check] [--json] [--hook]
@@ -1146,6 +1149,28 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
+    case "recheck": {
+      // Re-check every play in flight against this gw's rules (ORCHID-569). Read-only: a report, so it exits 0.
+      const { plays } = listPlaysWithProblems(f);
+      const found = inFlightReplans(f, plays);
+      if (io.json) {
+        io.emit({ version: VERSION, plays: found });
+        return 0;
+      }
+      if (!found.length) {
+        console.log(`Every play in flight passes gw ${VERSION}'s checks.`);
+        return 0;
+      }
+      const width = termWidth();
+      console.log(bold(`${found.length} play${found.length === 1 ? "" : "s"} in flight need${found.length === 1 ? "s" : ""} a replan under gw ${VERSION}:`));
+      for (const x of found) {
+        console.log(`\n${x.ref}  ${x.where} · ${yellow(x.summary)}`);
+        for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
+        if (x.checks.length > 3) console.log(dim(`    and ${x.checks.length - 3} more: gw show ${x.ref}`));
+        console.log(nextLine(forPerson(x.command)));
+      }
+      return 0;
+    }
     case "brief": {
       // One reader's brief of a play (ORCHID-279).
       const { cmdBrief } = await import("./brief.ts");

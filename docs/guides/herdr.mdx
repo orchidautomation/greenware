@@ -267,6 +267,8 @@ gw logs acme/lookalikes-01 --json -n 1
 
 A git checkout of `main` shows its commit too (`0.16.0 @ dd9756d → 0.16.0 @ d8c3abf`), so a pull that keeps the version number is picked up the same way. Edits you haven't committed in a development checkout are not: restart the pane for those.
 
+After the restart the tab reads the play with the new release's rules: a play waiting at a gate that the new release would refuse to approve shows `at Gate A · replan needed (planned under 0.16.2)` in red, with the `gw reject` command as its next step ([replan needed](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)).
+
 A driver started on Greenware 0.16.0 or earlier doesn't have this check: restart its board pane once after updating to the release that adds it. See [Troubleshooting](/reference/troubleshooting#a-stage-stopped-as-blocked) if a driver can't restart itself.
 
 ## Commands
