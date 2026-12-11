@@ -1,0 +1,29 @@
+{
+  "summary": "A replan wrote status \"waived\" on the holdout assertion A2 after a Gate A ruling. Plan must refuse it, naming --waive-gold, so the stage retries instead of handing Gate A a contract it can't read. The shape of the real TAM plan of 2026-12-11.",
+  "origin": "synthetic",
+  "issue": "ORCHID 564",
+  "captured": {
+    "plan": "pass",
+    "gateA": "fail"
+  },
+  "verdictChanges": [
+    {
+      "from": {
+        "plan": "pass",
+        "gateA": "fail"
+      },
+      "to": {
+        "plan": "fail",
+        "gateA": "fail"
+      },
+      "reason": "ORCHID 564 (PR #262): Plan checks each contract assertion against the schema, so a status Gate A can't read fails at Plan with the waiver guidance."
+    }
+  ],
+  "plan": [
+    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver"
+  ],
+  "gateA": [
+    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\"",
+    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver"
+  ]
+}

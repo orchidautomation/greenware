@@ -25,6 +25,7 @@
     "src",
     "test",
     "scripts/ci",
-    "scripts/setup.ts"
+    "scripts/setup.ts",
+    "scripts/real-plans.ts"
   ]
 }

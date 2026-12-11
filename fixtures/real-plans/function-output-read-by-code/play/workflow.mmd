@@ -1,0 +1,13 @@
+flowchart LR
+  T[Schedule: closed-won 45d] --> S[Similar companies x25]
+  S --> D[Code: dedupe]
+  D --> SUP[suppression_check]
+  SUP --> H{Hard ICP filters}
+  H -- default --> X[Audiences: rejected]
+  H -- pass --> FIT[Code: fit score]
+  FIT --> F{Fit >= 70}
+  F -- default --> X
+  F -- yes --> C[Contacts by persona x3]
+  C --> CARD[Code: review card]
+  CARD --> WA[Audiences: pending_ae_review]
+  WA --> AE[Rep task: seed AE]

@@ -15,6 +15,30 @@ Drafts allocate nothing. Adding the `ci:affected` label to a draft runs the affe
 
 Locally, `bun run check:changed` runs the same selection (typecheck plus selected tests). `bun run check` runs everything.
 
+## The real-plan corpus
+
+`fixtures/real-plans/` keeps Gate A plans, with client specifics scrubbed, as a regression suite for plan validation and Gate A's checks. `test/real-plans.test.ts` runs `validateStage("plan", …)` and Gate A's own re-check (`gateAArtifactErrors` in `src/core/gates.ts`) over every entry and compares the exact errors with the entry's `expected.json`. A change that moves an entry's verdict fails that test, naming the entry and the errors that appeared or went, until `expected.json` records the change and why. Hand-made fixtures fit the rules they were written against; real plans are what catch a check that is wrong for them.
+
+Each entry holds `play/` (the plan-stage artifacts), `context/` (the client context files validation reads), `expected.json` and `scrub-report.md`. The rules and the copy list are in `src/core/real-plans.ts`.
+
+**Add a real plan** (on your own machine; never from a factory VM or automatically). Point the script at a play folder that reached Gate A, or failed at Plan:
+
+```bash
+bun scripts/real-plans.ts add ~/factory/plays/<client>/<play> --as <entry-name> \
+  --summary "<what the plan is and why it belongs in the corpus>" [--issue "ORCHID 123"] [--dry-run]
+```
+
+It only reads the play folder. It replaces Clay ids with same-shape synthetic ids (`t_synth0001`), the client's name, id, domain and workspace with `client-x`, the play id with the entry name, emails, the people who approved gates or appear as first.last addresses, and every answered question's answer. It prints what it replaced, with the original values, at your terminal only, then refuses to write while anything is left (`--term "<literal>"` adds a value the rules can't know, like a product or competitor name) or while the scrubbed copy's validation errors differ from the original's. The second refusal usually means an answer validation reads was replaced; `--keep-answer <question id>` keeps one that holds nothing client-specific. Read every file it wrote before committing: the scrub is rules, not judgment.
+
+**Check and record changes:**
+
+```bash
+bun scripts/real-plans.ts check                       # every entry: ok, known (an open fix), or CHANGED with the diff
+bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict should change>"
+```
+
+`accept` rewrites the entry's expected errors to what the code reports now; when the verdict changes it needs `--reason` and appends it to `verdictChanges`. An entry can carry a `knownFailure` (an issue, a PR and today's errors) for a fix that isn't merged yet: until then either result passes, and once the fix lands the block can go. The folder name is the play id the scrubbed contract names, so don't rename an entry.
+
 ## Runners
 
 - `VERIFY_RUNNER` (repository variable, default `jog`): `ci` and `docs`.
