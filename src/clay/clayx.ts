@@ -14,6 +14,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { nodeFacts, nodeReach } from "../core/golive.ts";
+import { edgeSource, edgeTarget } from "../core/plan-graph.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
@@ -804,30 +805,32 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
   return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
 }
 
-/** What a spend call will start, priced per run by the caller; a string says why the call can't be bounded. */
 /**
  * The nodes a `nodes test --from-here` runs: the named node and every node its edges reach on the current draft, read
  * from `graph get --mode full`. `outside` names the first one that can reach outside Clay (by the go-live door rule):
  * a single-node test names its node on purpose, but a downstream run would also run write nodes it never named.
- * undefined when the graph can't be read, so the call can't be priced.
+ * Edges are read the way `builtGraph` reads them: `summary.edges` and each node's `incomingEdges`/`outgoingEdges`, in
+ * either key spelling. undefined when the graph can't be read, or holds an edge whose ends can't be read (a shorter
+ * path would under-price the call and skip its write nodes), so the call can't be priced.
  */
 function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string): { nodes: string[]; outside?: string } | undefined {
   const response = exec(["workflows", "graph", "get", workflowId, "--mode", "full"], o, METER_CALL_TIMEOUT_MS);
-  const graph = parseJson(response.stdout) as
-    | { summary?: { workflowId?: unknown; edges?: { sourceNodeId?: unknown; targetNodeId?: unknown }[] }; nodes?: Record<string, unknown>[] }
-    | undefined;
+  const graph = parseJson(response.stdout) as { summary?: { workflowId?: unknown; edges?: unknown }; nodes?: Record<string, unknown>[] } | undefined;
   const edges = graph?.summary?.edges;
   if (response.exitCode !== 0 || graph?.summary?.workflowId !== workflowId || !Array.isArray(edges) || !Array.isArray(graph.nodes)) return undefined;
   const bodies = new Map<string, Record<string, unknown>>();
+  const wired: [string | null, string | null][] = edges.map((e) => [edgeSource(e), edgeTarget(e)]);
   for (const n of graph.nodes) {
     const id = n?.id ?? n?.nodeId;
-    if (typeof id === "string") bodies.set(id, n);
+    if (typeof id !== "string") continue;
+    bodies.set(id, n);
+    for (const e of Array.isArray(n.incomingEdges) ? n.incomingEdges : []) wired.push([edgeSource(e), id]);
+    for (const e of Array.isArray(n.outgoingEdges) ? n.outgoingEdges : []) wired.push([id, edgeTarget(e)]);
   }
+  if (wired.some(([from, to]) => !from || !to)) return undefined;
   const nodes = [nodeId];
   for (let i = 0; i < nodes.length; i++) {
-    for (const e of edges) {
-      if (e?.sourceNodeId === nodes[i] && typeof e.targetNodeId === "string" && !nodes.includes(e.targetNodeId)) nodes.push(e.targetNodeId);
-    }
+    for (const [from, to] of wired) if (from === nodes[i] && !nodes.includes(to!)) nodes.push(to!);
   }
   for (const id of nodes) {
     const body = bodies.get(id);
@@ -839,6 +842,7 @@ function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string):
   return { nodes };
 }
 
+/** What a spend call will start, priced per run by the caller; a string says why the call can't be bounded. */
 function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean, heldFromSource = false): { runs: number; node?: string; fromHere?: true } | string {
   const { flags, positionals } = argParts(args, pathLen);
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));

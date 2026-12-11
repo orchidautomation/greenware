@@ -1,16 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { addResource } from "../src/clay/resources.ts";
 import { injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { createPlay, loadPlay } from "../src/core/play.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { createPlay, loadPlay, refString } from "../src/core/play.ts";
+import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
 // ORCHID 575: Clay CLI 1.32's `nodes test <wf> <node> --source-run <run> --from-here` runs the node and its downstream
 // path from the source run's saved upstream results, so a fix to one node is re-tested without re-paying for the nodes
 // above it. clayx prices every node on the path before Clay runs it, and refuses a path that reaches outside Clay.
 
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+afterEach(() => {
+  t?.cleanup();
+  delete process.env.GW_CLAY_BIN;
+});
 
 const errorOf = (r: { stderr: string }) => (JSON.parse(r.stderr.trim()) as { error: { code: string; message: string } }).error;
 const json = (r: { json?: unknown }) => r.json as Record<string, any>;
@@ -154,4 +160,47 @@ test("a held source-run test whose path is inside Clay is priced as the whole pa
   // From the last node it is 2: approved.
   holdSourceRunTest(d, "aar_last", d.nodes[5]!, source);
   expect(clayx(["approvals", "approve", "aar_last"], d.build).exitCode).toBe(0);
+});
+
+/** A live Build call against a fake `clay` whose `graph get --mode full` answers `graph`: two paid nodes, then Slack. */
+function liveGraph(graph: { edges: unknown[]; incoming?: Record<string, unknown[]> }) {
+  t = tempFactory();
+  const client = loadClient(t.f, "acme");
+  const play = createPlay(t.f, "acme", "Live edge shapes");
+  addResource(t.f, client, { kind: "workflow", id: "wf_mine", name: "draft", createdAt: "x", stage: "build", play: refString(play), workspaceId: "ws_demo", mode: "live" });
+  const node = (id: string, name: string, actionKey: string) => ({
+    id, name, nodeType: "tool", ...(graph.incoming?.[id] ? { incomingEdges: graph.incoming[id] } : {}),
+    tools: [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig: {} }],
+  });
+  const body = JSON.stringify({
+    summary: { workflowId: "wf_mine", edges: graph.edges },
+    nodes: [node("nd_1", "Company", "enrich-company"), node("nd_2", "Headcount", "enrich-company"), node("nd_3", "Notify AE", "send-slack-message")],
+  });
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+  "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;
+  "workflows get") echo '{"id":"wf_mine","publishedSnapshotId":null}';;
+  "workflows graph") echo '${body}';;
+  "workflows nodes") echo '{"runId":"wfr_p1"}';;
+  "workflows runs")
+    if [[ "$3" = list ]]; then echo '{"data":[]}';
+    else echo '{"runId":"wfr_p1","workflow":{"id":"wf_mine"},"status":"succeeded","dataCreditsUsed":0,"actionCreditsUsed":0}'; fi;;
+`);
+  const o = { factory: t.f, client, play, stage: "build" as const, mode: "live" as const };
+  const r = clayx(["workflows", "nodes", "test", "wf_mine", "nd_1", "--source-run", "wfr_7", "--from-here"], o);
+  return { r, ran: readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").includes("workflows nodes test") };
+}
+
+test("the downstream walk reads edges in either key spelling and from each node's own edge lists", () => {
+  // summary.edges spelled the way Clay writes them (sourceNode/targetNode), not the read side's *NodeId.
+  const written = liveGraph({ edges: [{ sourceNode: "nd_1", targetNode: "nd_2" }, { sourceNode: "nd_2", targetNode: "nd_3" }] });
+  expect([written.r.exitCode, errorOf(written.r).code, written.ran]).toEqual([EXIT_DENIED, "downstream_writes_outside", false]);
+  expect(errorOf(written.r).message).toContain("Notify AE");
+  // summary.edges empty while the nodes' incomingEdges carry the wiring.
+  const stored = liveGraph({ edges: [], incoming: { nd_2: [{ sourceNode: "nd_1" }], nd_3: [{ sourceNodeId: "nd_2" }] } });
+  expect([stored.r.exitCode, errorOf(stored.r).code, stored.ran]).toEqual([EXIT_DENIED, "downstream_writes_outside", false]);
+});
+
+test("an edge the downstream walk can't read refuses the call instead of shortening the path", () => {
+  const unread = liveGraph({ edges: [{ from: "nd_1", to: "nd_3" }] });
+  expect([unread.r.exitCode, errorOf(unread.r).code, unread.ran]).toEqual([EXIT_BUDGET, "build_test_allowance", false]);
 });
