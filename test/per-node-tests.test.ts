@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { injectFault } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
@@ -102,4 +103,21 @@ test("a downstream path that reaches outside Clay is refused, and nothing runs",
   expect(d.spent()).toBe(spent);
   // The single node it names still tests on its own.
   expect(clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--source-run", source], d.build).exitCode).toBe(0);
+});
+
+test("Build can't approve its own held --from-here test: approving it would price one node on a draft it may have changed since", () => {
+  const d = chain();
+  const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  d.settle(source);
+  injectFault(d.t.f.root, { command: "workflows nodes test", kind: "approval_required" });
+  const held = clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--source-run", source, "--from-here"], d.build);
+  expect([held.exitCode, errorOf(held).code]).toEqual([1, "approval_required"]);
+  const aar = /aar_[A-Za-z0-9]+/.exec(held.stderr + held.stdout)![0];
+  // Meanwhile Build adds a write node downstream; approving now would run it, priced as the one named node.
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
+  const spent = d.spent();
+  const approve = clayx(["approvals", "approve", aar], d.build);
+  expect(approve.exitCode).toBe(EXIT_DENIED);
+  expect(approve.stderr).toContain("Build may approve only a pending single-node test");
+  expect(d.spent()).toBe(spent);
 });

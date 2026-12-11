@@ -818,7 +818,9 @@ export class ClayTwin {
     const held = requestId ? config.requests[requestId] : undefined;
     if (requestId && held) {
       if (key === "approvals get") {
-        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1] }
+        // A held node test carries its source run and, for Clay CLI 1.32's --from-here, a downstream marker. The marker's
+        // key is the twin's own (live's is unrecorded); clayx accepts only the keys a single-node test carries.
+        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1], ...(flag(held.args, "source-run") ? { sourceRunId: flag(held.args, "source-run") } : {}), ...(held.args.some((a) => a === "--from-here" || a.startsWith("--from-here=")) ? { fromHere: true } : {}) }
           : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }
           : {} };
         return ok({ id: requestId, action: held.action, input, decision: held.decision, result: held.result ?? null });
