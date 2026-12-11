@@ -1,0 +1,37 @@
+fixtures/clay-cli/commands-1.23.0.json
+  s_7b876d194f6848::t_64fed5d5e9e69e 1-293
+test/clay-132-classes.test.ts
+  s_7b876d194f6848::t_64fed5d5e9e69e 3-4,8,35,48-54
+src/clay/commands.json
+  s_7b876d194f6848::t_3599fdad256ecc 3-4,39-41,50-52,64,68,139-142,144,151-152,158,234,276,298-299
+test/twin-132.test.ts
+  s_7b876d194f6848::t_439c90d19c1eab 1-3,9,11-15,187-216,222,230,232-233
+  s_7b876d194f6848::t_cbf6c4157c1bf5 8,217-221,223-229,231,234-237
+docs/install.mdx
+  s_7b876d194f6848::t_e8414c475f5179 151,158
+test/cli.test.ts
+  s_7b876d194f6848::t_24c749f056804c 226-231
+docs/reference/cli.mdx
+  s_7b876d194f6848::t_8e9d74833923b1 704
+docs/reference/troubleshooting.mdx
+  s_7b876d194f6848::t_8e9d74833923b1 28
+  s_7b876d194f6848::t_e8414c475f5179 29-32,35-36,38,804
+  s_7b876d194f6848::t_71b86b9ecc475f 33-34
+  s_7b876d194f6848::t_903a132d7a1893 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "e246ef91ca9a216ca30f224ed4947f49bb7495cc",
+  "prompts": {},
+  "sessions": {
+    "s_7b876d194f6848": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "336b3c6f-5e08-4f34-b2ab-c4b9cb16cf1c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
