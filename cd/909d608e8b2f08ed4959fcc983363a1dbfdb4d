@@ -1,0 +1,121 @@
+test/no-audiences.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 98
+test/herdr-viewer.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-113
+docs/concepts.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 114
+src/herdr/cli.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 190-207
+test/contract-plan.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 160-196
+docs/guides/no-audiences.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 69,76,93,96-100,103-112
+docs/reference/troubleshooting.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 347-354,389-390,411-437,577-580,609-619
+prompts/stages/plan.md
+  s_511e2ba6d34d58::t_30fa67764bbbfc 25
+src/cli/doctor.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-2,238-258,447
+src/core/contract-plan.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 142-164,214-216,218
+src/cli/suppression-save.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-35
+docs/reference/cli.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 82,396,486,507
+src/core/engine.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 22-23,222,420-450,658,668-673,678,681-684,912-916,1344-1349
+src/core/gate-replan.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-76
+src/core/setup.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 13,33-51,56-57,63,66-67
+src/herdr/layout.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 133-154,164-172
+test/twin-132.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-189
+test/write-switch.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 27
+test/fake-herdr.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 10-11,85-90
+src/core/validate.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 481-511,748-750
+test/gate-replan.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-151
+src/clay/clayx.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1256
+claude-plugin/skills/greenware-gates/SKILL.md
+  s_511e2ba6d34d58::t_30fa67764bbbfc 15
+docs/guides/herdr.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 284-291
+test/standards.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 33-34
+test/suppression-save.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-154
+src/core/review.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 99
+src/herdr/watch.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 11,305-306,395,420,423-427,467,482-486
+docs/cookbook/05-no-audiences.md
+  s_511e2ba6d34d58::t_30fa67764bbbfc 103-104
+fixtures/clay-cli/commands-1.32.0.json
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-313
+test/twin-conformance.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 2,18-21,26,29-39,41
+src/clay/twin.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 13-14,28-29,61-63,78-79,153-170,192-196,271-299,437,667-668,712-780,794,796,801,814,889-917,928,931,933-934,974-994,1060,1091-1106,1134-1180,1431-1438,1521-1533,1538-1539,1549,1551,1576-1578,1594,1626-1629,1643
+src/core/inbox.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 12,64-69
+docs/reference/security.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 60,63-64
+scripts/record-twin-help.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 7,14-16,24-26,29,43
+docs/install.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 176-177
+scripts/twin-probes.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 18-24,89-124
+src/clay/classes.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 32-36,70-77,101-104,162-165,235,238,243-244,248,251,273,277,314-319,328-329,332,334,340,386
+src/clay/twin-args.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 11,13-28,41-42,80-81
+src/core/next.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 9,19-20,41-42,168,203-217
+src/core/suppression.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 5-6,201-212
+src/herdr/commands.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 11,431-432
+fixtures/twin/clay-1.32.0.json
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-2429
+src/cli/main.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 3,29,490-491,516-522,542-543,566,1350-1352,1408,1412,1900-1901
+src/cli/views.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 5,120-125,131,144,287,293-294,312-313,340,354,370,372
+src/tui/main.tsx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 11,21-22
+src/cli/board.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1,79-80,94,129
+src/tui/now.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1,166-178
+test/clay-132-classes.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-51
+docs/guides/running-plays.mdx
+  s_511e2ba6d34d58::t_30fa67764bbbfc 290-302
+test/engine-errors.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-108
+test/plan-contract-schema.test.ts
+  s_511e2ba6d34d58::t_30fa67764bbbfc 1-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "cd909d608e8b2f08ed4959fcc983363a1dbfdb4d",
+  "prompts": {},
+  "sessions": {
+    "s_511e2ba6d34d58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c8ab9c-59e7-4f5b-977e-4de7827306a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
