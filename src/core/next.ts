@@ -6,6 +6,7 @@ import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
+import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -15,7 +16,8 @@ import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
-import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
+import { RESULT_NODE } from "./validate.ts";
+import { planListsMissing } from "./suppression.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { SIGNAL_STOP } from "./engine-signals.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
@@ -36,6 +38,8 @@ export interface Next {
   /** Files in the play folder to review before deciding. */
   review?: string[];
   alternatives?: Next[];
+  /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
+  replan?: true;
 }
 
 export type NextAction =
@@ -85,16 +89,6 @@ function cut(text: string, max = 300): string {
 function firstError(play: PlayState): string {
   const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
-}
-
-function missingLists(f: Factory, play: PlayState): string[] {
-  try {
-    const plan = readFileSync(join(playDir(f, play), "plan.md"), "utf8");
-    const saved = join(clientDir(f, play.client), "suppression");
-    return planSuppressionLists(plan).filter((n) => !existsSync(join(saved, `${n}.csv`)));
-  } catch {
-    return [];
-  }
 }
 
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
@@ -171,7 +165,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     }
     case "waiting_human": {
       if (play.stage === "plan") {
-        const names = missingLists(f, play);
+        const names = planListsMissing(f, play).missing;
         const name = names[0] ?? "<name>";
         return {
           action: "supply_list",
@@ -206,6 +200,21 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
+      // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
+      // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
+      const replan = gateReplan(f, play);
+      if (replan) {
+        const shown = replan.checks.slice(0, 3).map((c) => cut(c, 200)).join("; ");
+        const more = replan.checks.length > 3 ? ` (and ${replan.checks.length - 3} more: gw show ${ref})` : "";
+        return {
+          action: "reject_gate",
+          command: replan.command,
+          needsHuman: true,
+          replan: true,
+          reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
+          review: gateReviewFiles(f, play, replan.gate),
+        };
+      }
       if (play.deliverable !== "workflow") {
         const fn = buildsFunction(play.deliverable);
         const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];

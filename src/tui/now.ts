@@ -1,3 +1,4 @@
+import { gateReplan, replanSummary } from "../core/gate-replan.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
@@ -162,6 +163,19 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
 
 function gate(f: Factory, play: PlayState): DetailLine[] {
   const g = stageDef(play.stage).gate!;
+  // Approving is refused until it's replanned (ORCHID-565): say so instead of asking for a review.
+  const replan = gateReplan(f, play);
+  if (replan) {
+    return [
+      { text: `✗ Gate ${g}: ${replanSummary(replan)}. Approving is refused: it fails today's checks.`, tone: "bad" },
+      { text: "" },
+      ...replan.checks.slice(0, 5).map((c): DetailLine => ({ text: c, bullet: "-" })),
+      ...(replan.checks.length > 5 ? [{ text: `and ${replan.checks.length - 5} more: gw show ${refString(play)}`, tone: "dim" as const }] : []),
+      { text: "" },
+      { text: `Reject with the command below: it goes back to ${stageDef(replan.to).title} to write it again under this gw.`, tone: "dim" },
+      ...nextLines(f, play),
+    ];
+  }
   const assumed = g === "A" ? assumedAnswers(loadQuestions(f, play)).length : 0;
   return [
     { text: `⛨ Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, tone: "warn" },

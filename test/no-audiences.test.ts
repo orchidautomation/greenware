@@ -95,7 +95,7 @@ test("a plan needing a suppression list nobody saved waits once for a person, th
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
   const { releasePlaysWaitingOnLists } = await import("../src/core/engine.ts");
   const released = releasePlaysWaitingOnLists(t.f, "acme");
-  expect(released.map((p) => [p.id, p.stage])).toEqual([["needs-lists", "gate_a"]]);
+  expect(released.map((r) => [r.play.id, r.play.stage])).toEqual([["needs-lists", "gate_a"]]);
   play = loadPlay(t.f, ref);
   expect(play.stage).toBe("gate_a");
   expect(planRuns()).toBe(1);

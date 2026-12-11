@@ -1,3 +1,4 @@
+import { gateReplan } from "../core/gate-replan.ts";
 import type { Factory } from "../core/factory.ts";
 import { nextStep } from "../core/next.ts";
 import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
@@ -75,6 +76,8 @@ export interface BoardOptions {
   width?: number;
   /** Wrap play refs in OSC 8 links; defaults to linksOn(). */
   links?: boolean;
+  /** The factory the plays are in: with it, a play at a gate its approval would refuse reads `replan needed`. */
+  factory?: Factory;
 }
 
 /**
@@ -88,7 +91,7 @@ export function renderBoard(plays: PlayState[], width: number | BoardOptions = t
   const ordered = boardOrder(plays);
   const strip = PIPELINE.length;
   const playMax = Math.max(20, w - strip - 4 - 32);
-  const rows = ordered.map((p) => [playRefCell(refString(p), truncateMiddle(refString(p), playMax), links), stageStrip(p), statusCell(p)]);
+  const rows = ordered.map((p) => [playRefCell(refString(p), truncateMiddle(refString(p), playMax), links), stageStrip(p), statusCell(p, o.factory ? gateReplan(o.factory, p) : null)]);
   return table(["PLAY", "STAGES", "STATUS"], rows, { width: w });
 }
 
@@ -123,7 +126,7 @@ const MAX_NEXT = 5;
 export function renderStatus(f: Factory, plays: PlayState[], width: number | BoardOptions = termWidth()): string {
   const o = typeof width === "number" ? { width } : width;
   const w = o.width ?? termWidth();
-  const lines = [renderBoard(plays, { ...o, width: w })];
+  const lines = [renderBoard(plays, { ...o, width: w, factory: f })];
   const steps = boardOrder(plays)
     .filter((p) => !["running", "done", "retired"].includes(p.status))
     .map((p) => humanNext(p, nextStep(f, p), "board"))

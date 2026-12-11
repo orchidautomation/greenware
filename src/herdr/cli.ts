@@ -187,6 +187,24 @@ export class Herdr {
     }
   }
 
+  /**
+   * What runs in a pane's foreground: each process's name and argv, from `herdr pane process-info`. Null when Herdr
+   * can't say (an older Herdr without the command, or any error), so a caller treats the pane as it did before.
+   */
+  paneForeground(id: string): { name: string; argv: string[] }[] | null {
+    try {
+      const r = this.call(["pane", "process-info", "--pane", id]) as {
+        process_info?: { foreground_processes?: Array<{ name?: string; argv0?: string; argv?: string[]; cmdline?: string }> };
+      };
+      const list = r.process_info?.foreground_processes;
+      if (!Array.isArray(list)) return null;
+      return list.map((x) => ({ name: x.name ?? x.argv0 ?? "", argv: x.argv ?? (x.cmdline ? x.cmdline.split(/\s+/) : x.argv0 ? [x.argv0] : []) }));
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
   paneSplit(paneId: string, o: { direction: "right" | "down"; ratio?: number; cwd: string; env?: Record<string, string> }): string {
     const args = ["pane", "split", paneId, "--direction", o.direction, "--cwd", o.cwd, "--no-focus"];
     if (o.ratio) args.push("--ratio", String(o.ratio));

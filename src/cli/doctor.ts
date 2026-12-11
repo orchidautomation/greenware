@@ -1,3 +1,5 @@
+import { gateReplan, replanSummary } from "../core/gate-replan.ts";
+import { forPerson } from "./views.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -233,6 +235,27 @@ export function sharedStatusFilterChecks(f: Factory): Check[] {
   return checks;
 }
 
+/**
+ * Plays waiting at a gate that its approval would refuse on the artifacts alone, usually because they were planned
+ * under an older gw whose checks have since tightened (ORCHID-565). A warning: the play is fine to leave, but
+ * reviewing it is wasted until it's replanned.
+ */
+export function gateReplanChecks(f: Factory): Check[] {
+  const checks: Check[] = [];
+  for (const play of listPlaysWithProblems(f).plays) {
+    const r = gateReplan(f, play);
+    if (!r) continue;
+    const n = r.checks.length;
+    checks.push({
+      name: `play ${refString(play)}`,
+      ok: null,
+      detail: `at Gate ${r.gate}, ${replanSummary(r)}: approving is refused, it fails ${n} of today's checks (${r.checks[0]!.length > 200 ? `${r.checks[0]!.slice(0, 199)}…` : r.checks[0]}${n > 1 ? "; …" : ""})`,
+      fix: forPerson(r.command),
+    });
+  }
+  return checks;
+}
+
 /** Clients whose precedent still holds play-scoped entries from before Gate B limited it to client-level facts. A warning: the person decides which to keep. */
 export function playScopedPrecedentChecks(f: Factory): Check[] {
   const checks: Check[] = [];
@@ -421,6 +444,7 @@ export function runDoctor(): Check[] {
   if (leftovers) checks.push(leftovers);
   checks.push(factoryGitCheck(f));
   checks.push(...sharedStatusFilterChecks(f));
+  checks.push(...gateReplanChecks(f));
   checks.push(...playScopedPrecedentChecks(f));
   const clients = listClients(f);
   if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
