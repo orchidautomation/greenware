@@ -13,6 +13,8 @@ import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
+import { nodeFacts, nodeReach } from "../core/golive.ts";
+import { edgeSource, edgeTarget } from "../core/plan-graph.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
@@ -742,7 +744,7 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
  * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; fromSource?: true } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -761,6 +763,7 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
   if (response.exitCode !== 0 || !req?.action || (workspaceIdOf(req) && workspaceIdOf(req) !== who)) return `approval request ${id} could not be read in this workspace`;
   if (req.decision) return `approval request ${id} is already ${req.decision}`;
   let nodeId: string | undefined;
+  let fromSource = false;
   if (o.stage === "publish") {
     // The person's Gate B approval of this exact draft is the consent; the Publish stage checked the
     // snapshot is unchanged right before asking Clay to publish.
@@ -783,13 +786,17 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
       nodeId = input.nodeId;
     }
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";
+    // A held test that reuses a source run may be a Clay CLI 1.32 --from-here (node + downstream path), and Clay's record
+    // of one isn't known to carry a marker. Price it as one: every node downstream on the current draft, outside-write
+    // check included. A true single-node test is only over-priced.
+    fromSource = typeof input?.sourceRunId === "string";
   } else if (!TEST_RUN_ACTIONS.has(req.action)) return `approval request ${id} is ${req.action}, not a test run; a person decides it in Clay`;
   const wf = req.input?.workflowId;
   if (!wf || (o.stage === "build" ? !own.ids.has(wf) : wf !== draft)) {
     return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
-  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined };
+  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined, ...(fromSource ? { fromSource: true as const } : {}) };
 }
 
 function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
@@ -799,14 +806,51 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
   return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
 }
 
+/**
+ * The nodes a `nodes test --from-here` runs: the named node and every node its edges reach on the current draft, read
+ * from `graph get --mode full`. `outside` names the first one that can reach outside Clay (by the go-live door rule):
+ * a single-node test names its node on purpose, but a downstream run would also run write nodes it never named.
+ * Edges are read the way `builtGraph` reads them: `summary.edges` and each node's `incomingEdges`/`outgoingEdges`, in
+ * either key spelling. undefined when the graph can't be read, or holds an edge whose ends can't be read (a shorter
+ * path would under-price the call and skip its write nodes), so the call can't be priced.
+ */
+function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string): { nodes: string[]; outside?: string } | undefined {
+  const response = exec(["workflows", "graph", "get", workflowId, "--mode", "full"], o, METER_CALL_TIMEOUT_MS);
+  const graph = parseJson(response.stdout) as { summary?: { workflowId?: unknown; edges?: unknown }; nodes?: Record<string, unknown>[] } | undefined;
+  const edges = graph?.summary?.edges;
+  if (response.exitCode !== 0 || graph?.summary?.workflowId !== workflowId || !Array.isArray(edges) || !Array.isArray(graph.nodes)) return undefined;
+  const bodies = new Map<string, Record<string, unknown>>();
+  const wired: [string | null, string | null][] = edges.map((e) => [edgeSource(e), edgeTarget(e)]);
+  for (const n of graph.nodes) {
+    const id = n?.id ?? n?.nodeId;
+    if (typeof id !== "string") continue;
+    bodies.set(id, n);
+    for (const e of Array.isArray(n.incomingEdges) ? n.incomingEdges : []) wired.push([edgeSource(e), id]);
+    for (const e of Array.isArray(n.outgoingEdges) ? n.outgoingEdges : []) wired.push([id, edgeTarget(e)]);
+  }
+  if (wired.some(([from, to]) => !from || !to)) return undefined;
+  const nodes = [nodeId];
+  for (let i = 0; i < nodes.length; i++) {
+    for (const [from, to] of wired) if (from === nodes[i] && !nodes.includes(to!)) nodes.push(to!);
+  }
+  for (const id of nodes) {
+    const body = bodies.get(id);
+    if (!body) return { nodes, outside: `node ${id} is not in the draft's graph` };
+    const facts = nodeFacts(body);
+    const reach = facts.nodeType ? nodeReach(facts.nodeType, facts.tools) : { inside: false, why: "its type is unknown" };
+    if (!reach.inside) return { nodes, outside: `${typeof body.name === "string" && body.name ? `"${body.name}" (${id})` : id}: ${reach.why}` };
+  }
+  return { nodes };
+}
+
 /** What a spend call will start, priced per run by the caller; a string says why the call can't be bounded. */
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean): { runs: number; node?: string } | string {
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean, heldFromSource = false): { runs: number; node?: string; fromHere?: true } | string {
   const { flags, positionals } = argParts(args, pathLen);
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   const count = (value: string | undefined) => new Set((value ?? "").split(",").map((v) => v.trim()).filter(Boolean)).size;
   const unbounded = (what: string) => `\`clay ${command}\` ${what}, so the credits it spends can't be bounded; refused`;
   if (command === "approvals approve") {
-    if (nodeId) return { runs: 1, node: nodeId };
+    if (nodeId) return heldFromSource ? { runs: 1, node: nodeId, fromHere: true } : { runs: 1, node: nodeId };
     if (held && heldRuns !== undefined) return { runs: heldRuns };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
@@ -836,8 +880,12 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     case "workflows runs resume":
       return { runs: 1 };
     case "workflows nodes test":
-      // Clay CLI 1.32: --from-here runs the node and its whole downstream path, which a single-node estimate doesn't price.
-      if (has("--from-here")) return unbounded("runs the node's whole downstream path (--from-here), which the node's estimate doesn't price");
+      // Clay CLI 1.32: --from-here runs the node and its downstream path from a source run's saved upstream results.
+      // The caller prices every node on that path (downstreamPath), not just the named one.
+      if (has("--from-here")) {
+        if (!has("--source-run") || has("--inputs")) return unbounded("uses --from-here, which needs --source-run <run> and no --inputs");
+        return nodeId ? { runs: 1, node: nodeId, fromHere: true } : unbounded("names no node");
+      }
       return nodeId ? { runs: 1, node: nodeId } : unbounded("names no node");
     case "workflows code test":
     case "workflows test-data seed":
@@ -901,6 +949,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let workflowId: string | undefined;
   let nodeId: string | undefined;
   let heldRuns: number | undefined;
+  let heldFromSource = false;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
@@ -965,6 +1014,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     workflowId = resolved.workflowId;
     nodeId = resolved.nodeId;
     heldRuns = resolved.heldRuns;
+    heldFromSource = resolved.fromSource === true;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
@@ -1328,7 +1378,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
-    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, heldRuns, !!human);
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, heldRuns, !!human, heldFromSource);
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
@@ -1352,11 +1402,24 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         fanOutPriced ||= !!priced.hasFanOut;
         return Math.max(0, priced.data + (priced.action ?? 0)) * (priced.hasFanOut ? maxFanout! : 1);
       };
-      const perRun = price(plan.node);
+      let perRun: number | undefined;
+      if ("fromHere" in plan && plan.fromHere && workflowId && plan.node) {
+        const path = downstreamPath(o, workflowId, plan.node);
+        if (path?.outside) {
+          return deny(EXIT_DENIED, "downstream_writes_outside", `${approval ? "the held test reuses a source run, so it may run its downstream path, and that" : "nodes test --from-here"} would also run ${path.outside}`, {
+            retryable: false,
+            hint: "test that path's nodes one at a time with nodes test <wf> <node> --source-run <run>, and check the payload a write node would receive; never run a write path from a test",
+          });
+        }
+        // Every node on the path, each at its own one-run estimate; a conditional's branches are all counted, which over-prices.
+        const each = path?.nodes.map((n) => price(n));
+        perRun = each && each.every((c) => c !== undefined) ? each.reduce<number>((a, c) => a + c!, 0) : undefined;
+      } else perRun = price(plan.node);
+      const what = "fromHere" in plan && plan.fromHere ? "the downstream path's estimate" : "the single-node estimate";
       const openRun = open > 0 ? (plan.node ? price() : perRun) : 0;
       if (perRun === undefined || openRun === undefined) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_unverifiable", buildTest
-          ? "the single-node estimate is unknown or above Build's remaining credits"
+          ? `${what} is unknown or above Build's remaining credits`
           : fanOutFloor
             ? "this graph fans out, so Clay's estimate is only a per-item floor, and no maximum fan-out was approved at Gate A to price it against the credit ceiling"
             : "Clay could not price this call (the estimate is missing), so it can't be checked against the credit ceiling", {
@@ -1371,7 +1434,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       const cost = plan.runs * (buildTest ? Math.max(1, perRun) : perRun);
       if (cost > remaining) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_would_exceed",
-          buildTest ? `the single-node estimate is unknown or above Build's remaining ${remaining} credits`
+          buildTest ? `${what} is unknown or above Build's remaining ${remaining} credits`
             : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"} at about ${perRun} credits each${fanOutPriced ? ` (the fan-out floor × the ${maxFanout} a person approved at Gate A)` : ""} (${cost} in all), but only ${Math.max(0, remaining)} of the play's ${cap} credits are left${open ? ` after counting ${open} unfinished run${open === 1 ? "" : "s"} at their estimate` : ""}`, {
           retryable: !buildTest && plan.runs > 1,
           hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor"

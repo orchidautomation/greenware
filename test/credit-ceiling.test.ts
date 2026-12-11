@@ -83,13 +83,16 @@ test("calls whose run count is unbounded are refused, and a bounded one is price
   refused(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "1", "--replay"]);
   refused(["workflows", "runs", "test", d.wf, "--inputs", "{}", "--live"]);
   refused(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1", "--live"]);
-  // Clay CLI 1.32: nodes test --from-here runs the node's whole downstream path, so it can't be priced as one node,
-  // in Build (whose single-node allowance it would stretch) or Verify.
+  // Clay CLI 1.32: nodes test --from-here runs the node's downstream path from a source run's saved results, so it needs
+  // --source-run and no --inputs. A path through agent nodes with no recorded tool is refused: Greenware can't tell
+  // what they reach (the priced path is in test/per-node-tests.test.ts).
+  refused(["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--from-here"]);
+  refused(["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", "wfr_1", "--inputs", "{}", "--from-here"]);
   const fromHere = ["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", "wfr_1", "--from-here"];
-  refused(fromHere);
-  refused([...fromHere.slice(0, -1), "--from-here=true"]);
-  const build = clayx(fromHere, d.build);
-  expect([build.exitCode, errorOf(build).code]).toEqual([EXIT_BUDGET, "budget_unbounded"]);
+  for (const o of [verify, d.build]) {
+    const r = clayx(fromHere, o);
+    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+  }
   expect(d.runCount()).toBe(0);
   const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify);
   expect(errorOf(bounded).code).toBe("twin_unsupported");

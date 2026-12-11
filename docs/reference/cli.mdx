@@ -747,7 +747,8 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `clay_session_expired` | 78 | The client's Clay login expired or was rejected, so the pre-call `whoami` could not confirm the workspace. A person runs `gw client login <client>`; `gw retry` then resumes the same attempt |
 | `workspace_check_unavailable` | 82 | Clay could not answer the pre-call `whoami` (rate limit, network error or timeout), so the workspace is unchecked. Nothing was sent. Retryable: run the same command again |
 | `budget_exhausted` | 79 | The play's credit cap is spent |
-| `build_test_allowance` | 79 | Build's test is still settling, or the next test can't fit its remaining allowance |
+| `build_test_allowance` | 79 | Build's test is still settling, or the next test (for `nodes test --from-here`, every node on its downstream path) can't fit its remaining allowance |
+| `downstream_writes_outside` | 77 | `nodes test --from-here` would also run a node that can write outside Clay, or one Greenware can't place. Nothing ran; test the path's nodes one at a time ([troubleshooting](/reference/troubleshooting#downstream_writes_outside-exit-77)) |
 | `client_ambiguous` | nonzero | Several clients and no `--client`, `GW_CLIENT` or `GW_PLAY` |
 
 `GW_STAGE` must match the engine's context for an active stage. `--` inside the Clay arguments is refused, since it can hide the real subcommand.

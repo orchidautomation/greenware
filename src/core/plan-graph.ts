@@ -147,13 +147,14 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-function edgeSource(e: unknown): string | null {
+/** An edge entry's source node id, in either spelling Clay uses (`sourceNode` written, `sourceNodeId` read). */
+export function edgeSource(e: unknown): string | null {
   if (!e || typeof e !== "object") return null;
   const o = e as Record<string, unknown>;
   return text(o.sourceNode) ?? text(o.sourceNodeId);
 }
 
-function edgeTarget(e: unknown): string | null {
+export function edgeTarget(e: unknown): string | null {
   if (!e || typeof e !== "object") return null;
   const o = e as Record<string, unknown>;
   return text(o.targetNode) ?? text(o.targetNodeId);

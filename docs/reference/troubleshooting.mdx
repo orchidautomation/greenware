@@ -440,7 +440,17 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`) or ran more than it can price (`nodes test --from-here` runs the node's whole downstream path; test that path with `test-data run --rows` instead); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
+The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
+
+### `downstream_writes_outside` (exit 77)
+
+`gw clay workflows nodes test <wf> <node> --source-run <run> --from-here` re-runs a node and everything after it, so a stage can re-test a fix without paying again for the nodes above it. Greenware reads the draft first, and refuses the call when a node on that path can write outside Clay (a CRM, sequencer, Slack or HTTP action) or is one it can't place (an agent with no recorded tool, an unknown node type), because the test would run writes nobody named:
+
+```txt
+nodes test --from-here would also run "Notify AE" (wfn_…): calls send-slack-message, which can reach outside Clay
+```
+
+Nothing ran. Test the path's nodes one at a time with `--source-run` and no `--from-here`, and check the payload the write node would receive; Verify's full runs still cover the path on real rows.
 
 ### `approval_requires_person` (exit 77)
 
