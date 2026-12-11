@@ -494,6 +494,9 @@ function checkPlannedContract(dir: string, errors: string[]): void {
     /* not JSON: checkJson already said so */
   }
   for (const e of found) {
+    // Plan edits assertions (a replan rewrites them), so those are what it answers for here, with JSON it can't parse.
+    // The rest of the contract is Spec's, checked when Spec wrote it.
+    if (!/^contract\.json: assertions\.\d+\./.test(e) && !/^contract\.json is not valid JSON/.test(e)) continue;
     const m = /^contract\.json: assertions\.(\d+)\.status: /.exec(e);
     if (!m) {
       errors.push(e);

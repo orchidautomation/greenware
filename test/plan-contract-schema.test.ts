@@ -51,3 +51,9 @@ test("other schema errors in the contract are reported as they are", () => {
   expect(errors.some((e) => e.startsWith("contract.json: assertions.0.statement:"))).toBe(true);
   expect(errors.join("\n")).not.toContain("--waive-gold");
 });
+
+test("the parts of the contract Plan doesn't edit are left to Spec's check", () => {
+  const c = contract() as Record<string, unknown>;
+  delete c.play;
+  expect(planErrors(c as never).filter((e) => e.startsWith("contract.json"))).toEqual([]);
+});
