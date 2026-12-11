@@ -742,7 +742,7 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
  * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; fromSource?: true } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -761,6 +761,7 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
   if (response.exitCode !== 0 || !req?.action || (workspaceIdOf(req) && workspaceIdOf(req) !== who)) return `approval request ${id} could not be read in this workspace`;
   if (req.decision) return `approval request ${id} is already ${req.decision}`;
   let nodeId: string | undefined;
+  let fromSource = false;
   if (o.stage === "publish") {
     // The person's Gate B approval of this exact draft is the consent; the Publish stage checked the
     // snapshot is unchanged right before asking Clay to publish.
@@ -783,13 +784,17 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
       nodeId = input.nodeId;
     }
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";
+    // A held test that reuses a source run may be a Clay CLI 1.32 --from-here (node + downstream path), and Clay's record
+    // of one isn't known to carry a marker. Price it as one: every node downstream on the current draft, outside-write
+    // check included. A true single-node test is only over-priced.
+    fromSource = typeof input?.sourceRunId === "string";
   } else if (!TEST_RUN_ACTIONS.has(req.action)) return `approval request ${id} is ${req.action}, not a test run; a person decides it in Clay`;
   const wf = req.input?.workflowId;
   if (!wf || (o.stage === "build" ? !own.ids.has(wf) : wf !== draft)) {
     return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
-  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined };
+  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined, ...(fromSource ? { fromSource: true as const } : {}) };
 }
 
 function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
@@ -834,13 +839,13 @@ function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string):
   return { nodes };
 }
 
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean): { runs: number; node?: string; fromHere?: true } | string {
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean, heldFromSource = false): { runs: number; node?: string; fromHere?: true } | string {
   const { flags, positionals } = argParts(args, pathLen);
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   const count = (value: string | undefined) => new Set((value ?? "").split(",").map((v) => v.trim()).filter(Boolean)).size;
   const unbounded = (what: string) => `\`clay ${command}\` ${what}, so the credits it spends can't be bounded; refused`;
   if (command === "approvals approve") {
-    if (nodeId) return { runs: 1, node: nodeId };
+    if (nodeId) return heldFromSource ? { runs: 1, node: nodeId, fromHere: true } : { runs: 1, node: nodeId };
     if (held && heldRuns !== undefined) return { runs: heldRuns };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
@@ -939,6 +944,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let workflowId: string | undefined;
   let nodeId: string | undefined;
   let heldRuns: number | undefined;
+  let heldFromSource = false;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
@@ -1003,6 +1009,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     workflowId = resolved.workflowId;
     nodeId = resolved.nodeId;
     heldRuns = resolved.heldRuns;
+    heldFromSource = resolved.fromSource === true;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
@@ -1366,7 +1373,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
-    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, heldRuns, !!human);
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, heldRuns, !!human, heldFromSource);
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
@@ -1394,7 +1401,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       if ("fromHere" in plan && plan.fromHere && workflowId && plan.node) {
         const path = downstreamPath(o, workflowId, plan.node);
         if (path?.outside) {
-          return deny(EXIT_DENIED, "downstream_writes_outside", `nodes test --from-here would also run ${path.outside}`, {
+          return deny(EXIT_DENIED, "downstream_writes_outside", `${approval ? "the held test reuses a source run, so it may run its downstream path, and that" : "nodes test --from-here"} would also run ${path.outside}`, {
             retryable: false,
             hint: "test that path's nodes one at a time with nodes test <wf> <node> --source-run <run>, and check the payload a write node would receive; never run a write path from a test",
           });

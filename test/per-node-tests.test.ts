@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
@@ -120,4 +120,38 @@ test("Build can't approve its own held --from-here test: approving it would pric
   expect(approve.exitCode).toBe(EXIT_DENIED);
   expect(approve.stderr).toContain("Build may approve only a pending single-node test");
   expect(d.spent()).toBe(spent);
+});
+
+/** Hold a node test in the twin whose recorded input is only { nodeId, sourceRunId }: nothing says whether it runs downstream. */
+function holdSourceRunTest(d: ReturnType<typeof chain>, id: string, node: string, source: string) {
+  const config = loadTwinConfig(d.t.f.root);
+  config.requests[id] = { args: ["workflows", "nodes", "test", d.wf, node, "--source-run", source], cwd: d.t.f.root, action: "workflows.nodes.test", workflowId: d.wf, decision: null };
+  saveTwinConfig(d.t.f.root, config);
+}
+
+test("a held source-run test is approved as a downstream test, even when Clay's record carries no marker", () => {
+  const d = chain();
+  const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  d.settle(source);
+  // Build adds a write node at the end. A held source-run test of the middle node names one node, but may run the path.
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
+  holdSourceRunTest(d, "aar_middle", d.nodes[1]!, source);
+  const spent = d.spent();
+  const r = clayx(["approvals", "approve", "aar_middle"], d.build);
+  expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+  expect(errorOf(r).message).toContain("Notify AE");
+  expect(d.spent()).toBe(spent);
+});
+
+test("a held source-run test whose path is inside Clay is priced as the whole path against Build's allowance", () => {
+  const d = chain(6);
+  const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  d.settle(source);
+  // From the first node the path is 12 credits: over the allowance, though the node alone is 2.
+  holdSourceRunTest(d, "aar_first", d.nodes[0]!, source);
+  const over = clayx(["approvals", "approve", "aar_first"], d.build);
+  expect([over.exitCode, errorOf(over).code]).toEqual([EXIT_BUDGET, "build_test_allowance"]);
+  // From the last node it is 2: approved.
+  holdSourceRunTest(d, "aar_last", d.nodes[5]!, source);
+  expect(clayx(["approvals", "approve", "aar_last"], d.build).exitCode).toBe(0);
 });
