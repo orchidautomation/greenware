@@ -15,6 +15,8 @@
  * - Anything that can change every result (the lockfile, package.json, tsconfig, bunfig, the test preload, this
  *   selector, the CI workflow), and any other data file (prompts, blueprints, fixtures, knowledge, the plugin's
  *   hooks), runs everything. Data is read by name in too many ways to trace safely.
+ * - A few tests are owed by files they don't import (ALSO_SELECTS): the real-plan corpus runs whenever plan validation,
+ *   the engine or the gates change, stated here so the rule doesn't hang on an import staying in place.
  * - A changed code file no test reaches also runs everything, so a selection never comes back empty and green having
  *   checked nothing.
  *
@@ -76,6 +78,16 @@ export function versionOnly(before: string | null | undefined, after: string | n
     return false;
   }
 }
+
+/**
+ * Tests a change to a file always selects, on top of the tests its importers reach. The real-plan corpus
+ * (test/real-plans.test.ts, ORCHID 580) is how a plan or gate check change shows which real plans it moves: it must run
+ * for every change to plan validation, the engine (which validates each stage's artifacts) and the gates, even where
+ * no import leads from the file to the test (engine.ts doesn't).
+ */
+export const ALSO_SELECTS: Record<string, string[]> = Object.fromEntries(
+  ["src/core/validate.ts", "src/core/contract-plan.ts", "src/core/gates.ts", "src/core/engine.ts", "src/core/real-plans.ts"].map((f) => [f, ["test/real-plans.test.ts"]]),
+);
 
 /** Code the selector never parses (docs-site has its own build). */
 const UNPARSED = [/^docs-site\//, /^docs\//, /^site\//];
@@ -195,6 +207,7 @@ export function selectTests({ changed, files, read, previous }: {
   if (everything) return all(`${everything} can change every test`);
 
   const importers = dependents(files, read);
+  const tracked = new Set(files);
   const selected = new Set<string>();
   for (const file of unique) {
     const owner = snapshotOwner(file);
@@ -202,7 +215,7 @@ export function selectTests({ changed, files, read, previous }: {
       selected.add(`test/${owner}`);
       continue;
     }
-    const reached = [...reach([file], importers)].filter(isTest);
+    const reached = [...new Set([...reach([file], importers)].filter(isTest).concat((ALSO_SELECTS[file] ?? []).filter((t) => tracked.has(t))))];
     const isLight = light.has(file) || LIGHT.some((p) => p.test(file));
     if (CODE.test(file) && !isLight) {
       if (!reached.length) return all(`no test reaches ${file}`);

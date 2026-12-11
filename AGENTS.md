@@ -54,6 +54,7 @@ Two kinds, both Brandon's:
 - TypeScript strict, Bun runtime, `bun test`. Test through public module functions; fake only external processes (`claude`, `clay`, `herdr`).
 - Artifact validation is deterministic code (`src/core/validate.ts`), never an LLM judgment.
 - Never add a fallback that hides a failed stage: an invalid artifact makes the stage `flawed` (one retry with the validation errors), then `manual`.
+- A change that adds, tightens or loosens a plan or gate check (`src/core/validate.ts`, `contract-plan.ts`, `gates.ts`, `engine.ts`) must pass the real-plan corpus (`test/real-plans.test.ts`, which `check:changed` selects for those files). Run `bun scripts/real-plans.ts check`. Its PR names each corpus entry whose verdict changes, why, and the replan path for in-flight plays that the change newly fails. `bun scripts/real-plans.ts accept <entry> --reason "…"` records it in the entry's `expected.json`. The corpus is in `MAINTAINING.md`.
 
 ## Documentation
 
