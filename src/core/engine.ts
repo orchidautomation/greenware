@@ -417,6 +417,37 @@ export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): P
   }
 }
 
+/**
+ * Any error while running or leaving a stage (a bad artifact a gate reads, an unexpected Clay answer, a bug)
+ * ends with the play `blocked`: this run's open attempt closed `blocked` with the error, the full stack in
+ * `gw logs`, and a status that names `gw retry` (ORCHID-567). Without this the error escaped the driver and
+ * left the play `running` with nothing running it, which recovery then turned into a `ready` no command acted on.
+ * A run that was aborted (Ctrl-C, its lease lost) or taken over is not an engine error: those rethrow, and
+ * their own paths record the interruption.
+ */
+function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown): PlayState {
+  if (e instanceof PlayBusyError || e instanceof RunSupersededError || run.signal.aborted || !run.lease.held()) throw e;
+  const raw = e instanceof Error ? e.message : String(e);
+  const line = raw.split("\n").find((x) => x.trim())?.trim() ?? "unknown error";
+  const reason = line.length > 300 ? `${line.slice(0, 297)}...` : line;
+  let play: PlayState;
+  try {
+    play = loadPlay(f, ref);
+  } catch {
+    throw e; // the play's own record can't be read: nothing safe to write, so the original error stands
+  }
+  const open = openAttempt(play);
+  if (open && open.runId === run.runId) {
+    const attempts = [...play.attempts];
+    attempts[attempts.lastIndexOf(open)] = { ...open, endedAt: nowIso(), outcome: "blocked", errors: [reason] };
+    appendEvent(f, ref, "stage.ended", { outcome: "blocked", errors: [reason] }, play.stage);
+    play = savePlay(f, { ...play, attempts });
+  }
+  appendEvent(f, ref, "note", { engineError: raw.slice(0, 2000), stack: e instanceof Error && e.stack ? e.stack.slice(0, 4000) : null }, play.stage);
+  const name = refString(play);
+  return setStatus(f, play, "blocked", `${stageDef(play.stage).title} stopped on an engine error: ${reason}. gw logs ${name} has the details; fix the cause, then gw retry ${name}`);
+}
+
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
@@ -878,7 +909,11 @@ export async function runCurrentStage(f: Factory, ref: PlayRef, opts: RunStageOp
   const run = startRun(f, ref, opts.signal);
   try {
     recoverIfRunning(f, loadPlay(f, ref), inspected);
-    return await runStageHeld(f, ref, opts, run);
+    try {
+      return await runStageHeld(f, ref, opts, run);
+    } catch (e) {
+      return blockOnEngineError(f, ref, run, e);
+    }
   } finally {
     run.lease.release();
   }
@@ -1306,8 +1341,12 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
     if (held) return held;
     for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
-      const resumed = resumeAnsweredClarify(f, play);
-      play = resumed ?? (await runStageHeld(f, ref, opts, run));
+      try {
+        const resumed = resumeAnsweredClarify(f, play);
+        play = resumed ?? (await runStageHeld(f, ref, opts, run));
+      } catch (e) {
+        return blockOnEngineError(f, ref, run, e);
+      }
     }
     return play;
   } finally {

@@ -567,6 +567,18 @@ If a popup starts with "`<client>/<play>` isn't in this factory any more, so thi
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw show <client>/<play>` reports the run as interrupted. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
+### A play is `blocked` with "stopped on an engine error"
+
+```txt
+Plan stopped on an engine error: …/contract.json doesn't match its schema (assertions.9.status: Invalid option …). gw logs acme/inbound-01 has the details; fix the cause, then gw retry acme/inbound-01
+```
+
+Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
+
+### A play says `ready · Interrupted: …` and `gw retry` refused it
+
+An older Greenware left plays here after a crash between two stages: the last stage had finished, so there was no interrupted attempt for `gw retry` to resume. `gw retry <client>/<play>` now runs it on from where it stopped.
+
 ### "busy" (exit 4)
 
 Another live process is running that play, or deciding on it: Herdr, a detached run, a cron job, or another terminal approving, rejecting, reopening or accepting at the same moment. Don't start a second one. A decision that got this error changed nothing: check `gw show`, then repeat it if it still applies. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
