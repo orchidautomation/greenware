@@ -19,7 +19,8 @@ import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds,
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planDescribesData, planSuppressionLists, validateStage } from "./validate.ts";
+import { planListsMissing } from "./suppression.ts";
+import { validateStage } from "./validate.ts";
 import {
   acquireLease,
   attemptChild,
@@ -218,7 +219,7 @@ function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: B
       return `blocked.json names prereq "${report.prereq}", but prereqs.json external lists no such to-do (${todos.map((x) => x.key).join(", ") || "it lists none"}): name one of those, or leave prereq out and say in blockedReason and personAction what a person must do`;
     }
     if (todo.done) {
-      return `blocked.json says ${stageDef(play.stage).title} is blocked on ${report.prereq}, but the engine's signed setup.json records it done: a prerequisite recorded done cannot block the stage, so finish it instead`;
+      return `blocked.json says ${stageDef(play.stage).title} is blocked on ${report.prereq}, but the engine records it done: a prerequisite recorded done cannot block the stage, so finish it instead`;
     }
   }
   if (!artifactErrors.length) {
@@ -623,10 +624,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
  * goes on to Gate A once they all exist (no re-plan). Null when nothing is missing.
  */
 function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
-  const dir = playDir(f, play);
-  if (!planDescribesData(dir)) return null;
-  const saved = join(clientDir(f, play.client), "suppression");
-  const missing = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8")).filter((n) => !existsSync(join(saved, `${n}.csv`)));
+  const { missing } = planListsMissing(f, play);
   if (!missing.length) return null;
   return setStatus(
     f,
@@ -636,14 +634,23 @@ function awaitSuppressionLists(f: Factory, play: PlayState): PlayState | null {
   );
 }
 
+/** One play checked again after a list was saved: where it is now, and the lists it still waits on (none: the save released it). */
+export interface ListRecheck {
+  play: PlayState;
+  missing: string[];
+}
+
 /**
  * After a suppression list is saved: each play of this client that waited on lists is checked again, and
  * goes on to Gate A once every list exists (no re-plan); otherwise it keeps waiting with what's left.
  */
-export function releasePlaysWaitingOnLists(f: Factory, clientId: string): PlayState[] {
+export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRecheck[] {
   return listPlays(f, clientId)
     .filter((p) => p.stage === "plan" && p.status === "waiting_human" && lastAttempt(p)?.outcome === "success")
-    .map((p) => awaitSuppressionLists(f, p) ?? moveOn(f, p));
+    .map((p) => {
+      const waiting = awaitSuppressionLists(f, p);
+      return { play: waiting ?? moveOn(f, p), missing: waiting ? planListsMissing(f, p).missing : [] };
+    });
 }
 
 /**

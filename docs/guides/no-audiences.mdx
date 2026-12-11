@@ -66,15 +66,14 @@ gw client suppression initech customers --csv customers.csv
 ```txt
 2 domains from customers.csv, e.g. acme.com, northbeam.io
 Save it as initech's "customers" suppression list? Plays will never reach these domains. [y/N] › y
-✓ clients/initech/suppression/customers.csv
-  Build turns it into a [GREENWARE] suppress: customers code node (clients/initech/suppression/customers.py).
+✓ Saved initech "customers" (2 domains) → clients/initech/suppression/customers.csv
 ```
 
 - A person confirms every list, at a terminal (`--yes` skips the question there). Without a terminal nothing is saved, and `--yes` is refused.
 - Without `--column`, the first column whose header looks like a domain (for example `domain`, `website`) is used, else one that looks like an email. `--column <c>` names it; it's read as emails if any value has an `@`, else as domains. Values are normalized and deduplicated; rows with no usable value are skipped and counted.
 - List names are lowercase letters, digits and dashes.
 - A list holds at most 10,000 entries (one code node). Split a bigger list.
-- The engine generates the code node's handler, so no agent rewrites the list.
+- Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list.
 - `gw client suppression initech` lists the saved lists.
 
 Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the factory `.gitignore` keeps out of git, like holdouts.
@@ -91,11 +90,26 @@ The planner names the suppression lists the play needs. If one isn't saved yet, 
 initech/lookalikes-csv  Plan · waiting_human · The plan needs 1 suppression list initech hasn't saved: gw client suppression initech customers --csv <file>
 ```
 
-Save it, and every play waiting on that client's lists is re-checked. Plays with everything they need move to Gate A without re-planning:
+Save it, and every play waiting on that client's lists is re-checked. The save prints one line per waiting play: the list names it still needs, or, once it has them all, where it moved and the one command to read next. Each missing list's exact command is printed once at the end, however many plays need it. Saving the first of three lists while two plays wait:
 
 ```txt
-  initech/lookalikes-csv had every list it needs: Gate A: review spec, contract and plan, then approve or reject
+✓ Saved initech "competitors" (25 domains) → clients/initech/suppression/competitors.csv
+  initech/tam-01      still needs: own-domains
+  initech/inbound-01  still needs: recently-touched
+next: gw client suppression initech own-domains --csv <file>
+next: gw client suppression initech recently-touched --csv <file>
 ```
+
+Saving the last list a play needs moves it to Gate A without re-planning. The Gate A detail (rulings, counts, to-dos) stays in `gw show`:
+
+```txt
+✓ Saved initech "own-domains" (2 domains) → clients/initech/suppression/own-domains.csv
+  initech/tam-01      ready for Gate A · next: gw show initech/tam-01
+  initech/inbound-01  still needs: recently-touched
+next: gw client suppression initech recently-touched --csv <file>
+```
+
+A to-do in `prereqs.json` `external` about saving the lists (`suppression`, `suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so approving needs no `--ack-todo` for it. `gw show` lists it as done, with the lists that satisfied it. Any other `suppression.…` key, such as `suppression.dnc-sync`, stays yours.
 
 ## Results
 

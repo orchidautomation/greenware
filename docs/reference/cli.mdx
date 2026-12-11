@@ -393,7 +393,7 @@ gw client suppression <id>                                          # list saved
 gw client suppression <id> <name> --csv <file> [--column <c>] [--yes]
 ```
 
-Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists and prints one line per play: the list names it still needs, or `ready for Gate A · next: gw show <ref>` once it has them all, then the exact command for each missing list, once. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
 
 ### gw client list
 

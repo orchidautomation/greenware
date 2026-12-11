@@ -10,6 +10,7 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { planListsMissing } from "./suppression.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -29,20 +30,38 @@ export function loadPrereqs(dir: string): Prereqs | null {
  * A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done.
  * `engine`: a signal in prereqs.json `signals` satisfies it, which the engine creates paused before Build.
  */
-export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number] };
+export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[] };
+
+/** To-do keys a planner uses for "save the suppression lists": the engine already waits for each list before Gate A. */
+const SAVE_ALL_LISTS = new Set(["suppression", "suppression.save", "suppression.lists"]);
+
+/**
+ * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression`,
+ * `suppression.save` and `suppression.lists` name every list the plan applies, `suppression.<name>` that one.
+ * Anything else (`suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
+ * saved lists applies none, or a list it names is not saved yet.
+ */
+function listsSavedFor(key: string, lists: { needed: string[]; missing: string[] }): string[] | null {
+  if (!lists.needed.length) return null;
+  const named = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
+  return named.length && named.every((n) => !lists.missing.includes(n)) ? named : null;
+}
 
 /**
  * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
  * for the same key and wording (an earlier Gate A approval confirmed a gate_a one; `gw todo done` records the
- * rest); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine.
+ * rest); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
+ * way: a to-do about saving the plan's suppression lists is done once the engine finds them saved (`savedLists`).
  */
 export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const prereqs = loadPrereqs(playDir(f, ref));
   if (!prereqs) return [];
   const setup = loadSetup(f, ref);
+  const lists = prereqs.external.some((x) => x.key.startsWith("suppression")) ? planListsMissing(f, ref) : { needed: [], missing: [] };
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
-    return { ...x, done: !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}) };
+    const savedLists = listsSavedFor(x.key, lists);
+    return { ...x, done: !!savedLists || !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
   });
 }
 

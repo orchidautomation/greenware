@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
@@ -1885,11 +1885,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       return 1;
     }
     const saved = saveSuppressionList(f, cid, list);
-    console.log(`✓ ${saved.csv}\n  Build turns it into a [GREENWARE] suppress: ${list.name} code node (${saved.code}).`);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
-    for (const x of releasePlaysWaitingOnLists(f, cid)) {
-      console.log(x.stage === "plan" ? `  ${refString(x)} still waits: ${x.statusMessage}` : `  ${refString(x)} had every list it needs: ${x.statusMessage}`);
-    }
+    const { renderListSaved } = await import("./suppression-save.ts");
+    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid)));
     return 0;
   }
   throw unknownSubcommand("client", sub);
