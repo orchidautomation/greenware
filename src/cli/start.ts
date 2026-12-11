@@ -7,7 +7,7 @@ import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "../herdr/version.ts";
-import { CLAY_VERSION, clayVersion, ensureClayCli, launcherDir } from "./claycli.ts";
+import { CLAY_VERSION, clayVersion, ensureClayCli } from "./claycli.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
@@ -83,7 +83,6 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       if (await yes("  Install it now?")) {
         if (deps.installClay) {
           log(done(`Clay CLI → ${deps.installClay()}`));
-          process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
         } else {
           ensureClayCli((l) => log(`  ${l}`));
         }
