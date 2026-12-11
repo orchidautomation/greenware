@@ -38,13 +38,15 @@ async function answeredPlay(runner: Runner) {
 }
 
 test("a throw while leaving Plan for Gate A (a contract Gate A can't read) blocks the play with retry as the next step", async () => {
-  // The 2026-12-11 shape: Plan ends with a contract.json Gate A's gold check can't parse, so moveOn → goldGaps throws.
+  // Plan ends with a contract.json Gate A's gold check can't parse, so moveOn → goldGaps throws. (The 2026-12-11
+  // case, a bad assertion status, is now caught by Plan's own check (ORCHID 564), so this breaks a part of the
+  // contract Plan leaves to Spec: Gate A still reads the whole file.)
   const runner = new FaultyRunner(async (ctx, ran) => {
     const r = await ran();
     if (ctx.stage === "plan") {
       const file = join(ctx.dir, "contract.json");
-      const contract = JSON.parse(readFileSync(file, "utf8")) as { assertions: Array<Record<string, unknown>> };
-      contract.assertions[0]!.status = "not-a-status";
+      const contract = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      contract.schema = "not-a-schema";
       writeFileSync(file, JSON.stringify(contract));
     }
     return r;
