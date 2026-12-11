@@ -1,0 +1,26 @@
+test/select-tests.test.ts
+  s_511e2ba6d34d58::t_ec6c26bc7640f9 4,169-199
+scripts/ci/select-tests.ts
+  s_511e2ba6d34d58::t_ec6c26bc7640f9 210,218
+  s_511e2ba6d34d58::t_77d3d1c8f17e2f 18-19,82-91
+MAINTAINING.md
+  s_511e2ba6d34d58::t_daf96279104690 42-43
+AGENTS.md
+  s_511e2ba6d34d58::t_daf96279104690 57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "0561f872f4582d48574afd84ef74e9c9c6a0d7d8",
+  "prompts": {},
+  "sessions": {
+    "s_511e2ba6d34d58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c8ab9c-59e7-4f5b-977e-4de7827306a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
