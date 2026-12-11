@@ -1,0 +1,48 @@
+docs/install.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 176-186
+src/herdr/watch.ts
+  s_2e04e4cd11a3ad::t_8a9e71ecb2bb50 4,187-190
+test/play-version.test.ts
+  s_2e04e4cd11a3ad::t_e0f581bc65d473 1-131
+docs/guides/herdr.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 270-271
+docs/reference/cli.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 109-117
+src/cli/update.ts
+  s_2e04e4cd11a3ad::t_1d1ad774699e49 2,7,128,132-152
+src/core/engine.ts
+  s_2e04e4cd11a3ad::t_2e139600701004 950
+src/core/schemas.ts
+  s_2e04e4cd11a3ad::t_2e139600701004 61-65
+src/cli/main.ts
+  s_2e04e4cd11a3ad::t_111417bf00ed78 29,360-362,1152-1173
+src/core/gate-replan.ts
+  s_2e04e4cd11a3ad::t_9bc0c8dce8db84 57-59,63-65
+  s_2e04e4cd11a3ad::t_0a614d089ca116 7-8,83-104,106-121
+  s_2e04e4cd11a3ad::t_111417bf00ed78 105
+src/cli/args.ts
+  s_2e04e4cd11a3ad::t_111417bf00ed78 76
+claude-plugin/skills/greenware-guide/SKILL.md
+  s_2e04e4cd11a3ad::t_cfb94fe7d6472d 16
+  s_2e04e4cd11a3ad::t_bd88952f854ccd 4
+docs/reference/troubleshooting.mdx
+  s_2e04e4cd11a3ad::t_4d7034e43f9a46 413
+test/gate-replan.test.ts
+  s_2e04e4cd11a3ad::t_e6da2d74767115 12,38-41,43-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "c7022b77771503895a46ff785e5f2608cbe7fc54",
+  "prompts": {},
+  "sessions": {
+    "s_2e04e4cd11a3ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "57bb0905-41d2-4635-9d71-e7f6c24a3c61",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
