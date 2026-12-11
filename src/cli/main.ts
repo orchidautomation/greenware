@@ -1337,8 +1337,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       const from = stageArg(p.str("from"));
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
-      const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
+      // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
+      // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
+      const interrupted = before.status === "ready" && (before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
       try {
         if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {
