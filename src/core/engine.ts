@@ -50,6 +50,7 @@ import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCov
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
+import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
 import { requireSubstance } from "./reasons.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
@@ -266,6 +267,13 @@ function safeQuestions(f: Factory, play: PlayState) {
   } catch {
     return null;
   }
+}
+
+/** The shared artifacts the previous attempt of this stage was refused for, when it ended flawed (ORCHID-568). */
+function refusedArtifacts(play: PlayState): SharedArtifact[] {
+  const prior = play.attempts.slice(0, -1).reverse().find((a) => a.outcome !== "interrupted");
+  if (!prior || prior.stage !== play.stage || prior.outcome !== "flawed") return [];
+  return SHARED_ARTIFACTS.filter((name) => prior.errors.some((e) => e.startsWith(`${name}: `) || e.startsWith(`${name} was written by this stage`)));
 }
 
 /** The current stage's last attempt that ran to an outcome (an interrupted one says nothing about the stage). */
@@ -1065,6 +1073,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const questionsFile = join(ctx.dir, "questions.json");
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
+  // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
+  const artifactsBefore = sharedArtifactStamps(ctx.dir);
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepStageSettings(f);
@@ -1085,6 +1095,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
+  // A shared artifact this attempt wrote that its readers can't parse, whichever stage owns it (ORCHID-568).
+  // A file an earlier flawed attempt of this stage was refused for is judged too: it stays on disk until fixed.
+  const schemaErrors = stageArtifactErrors(ctx.dir, artifactsBefore, refusedArtifacts(play));
   // Read before the runner's own failure so a stop records both the agent's report and the engine's exit code.
   const blockedReport = currentBlockedReport(ctx.dir, attemptStartedAt);
   if (!result.ok) {
@@ -1128,6 +1141,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
     if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
+    if (!errors.length) errors = schemaErrors;
     if (!errors.length && play.stage === "plan") {
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);

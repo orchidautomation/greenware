@@ -1,3 +1,4 @@
+import { writeArtifact } from "./artifacts.ts";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
@@ -158,7 +159,7 @@ export function renderQuestionsMd(q: QuestionsFile): string {
 }
 
 function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
-  writeJson(questionsPath(f, ref), q);
+  writeArtifact(playDir(f, ref), "questions.json", q);
   writeAtomic(join(playDir(f, ref), "questions.md"), renderQuestionsMd(q));
 }
 

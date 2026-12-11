@@ -1,3 +1,4 @@
+import { writeArtifact } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
@@ -406,7 +407,7 @@ export function applyVerification(f: Factory, play: PlayState): VerificationOutc
     a.status = verdict.status;
     a.verdictEvidence = verdict.evidence;
   }
-  writeJson(join(dir, "contract.json"), contract);
+  writeArtifact(dir, "contract.json", contract);
   return { failed: v.verdicts.filter((x) => x.status === "failed"), unverified: v.verdicts.filter((x) => x.status === "unverified") };
 }
 
