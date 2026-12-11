@@ -1,0 +1,4 @@
+schema: greenware.bench-recording/v1
+idea: lookalikes off last 45 days of closed-won, routed to AEs
+client: { id: acme, name: Acme, domain: acme.com }
+scenario: lookalikes

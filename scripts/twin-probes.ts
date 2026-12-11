@@ -15,6 +15,13 @@ export const TWIN_COMMANDS = [
   "searches preview create", "searches query-mode create", "searches query-mode run",
 ] as const;
 
+/** Commands Clay CLI 1.32.0 added that the twin models (ORCHID 573); recorded only from a CLI that has them. */
+export const TWIN_COMMANDS_1_32 = [
+  "workflows get-outputs", "workflows set-outputs", "workflows upsert-outputs", "workflows usage",
+  "sequences usage", "approvals tier get", "audiences records search", "audiences export start", "audiences export get",
+  "sequences events export start", "sequences events export get",
+] as const;
+
 export const TWIN_PROBES: string[][] = [
   ["workflows", "nodes", "test", "wf_1", "nd_1", "--bogus"],
   ["workflows", "nodes", "test", "wf_1"],
@@ -78,4 +85,41 @@ export const TWIN_PROBES: string[][] = [
   ["workflows", "publish", "wf_1", "--name", ""],
   ["workflows", "snapshots", "restore", "wf_1"],
   ["approvals", "get"],
+];
+
+/** Probes of what Clay CLI 1.32.0 added; recorded only from a CLI that has those commands and flags. */
+export const TWIN_PROBES_1_32: string[][] = [
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--nodes"],
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--verbose"],
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--node-id", "n"],
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--wait", "31"],
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--wait", "0"],
+  ["workflows", "test-data", "run", "wf_1", "--rows", "a", "--wait", "abc"],
+  ["workflows", "nodes", "test", "wf_1", "nd_1", "--from-here"],
+  ["workflows", "nodes", "test", "wf_1", "nd_1", "--from-here", "--inputs", "{}"],
+  ["workflows", "publish", "wf_1", "--notes", ""],
+  ["workflows", "publish", "wf_1", "--notes", "x".repeat(2001)],
+  ["workflows", "create", "--name", "x", "--preset", "[]"],
+  ["workflows", "create", "--name", "x", "--preset", "notjson"],
+  ["workflows", "create", "--name", "x", "--preset", "{}"],
+  ["workflows", "usage", ""],
+  ["workflows", "get-outputs", ""],
+  ["workflows", "set-outputs", "wf_1"],
+  ["workflows", "set-outputs", "wf_1", "--input", "notjson"],
+  ["workflows", "set-outputs", "wf_1", "--input", "[]"],
+  ["workflows", "set-outputs", "wf_1", "--input", "{}"],
+  ["workflows", "set-outputs", "wf_1", "--input", '{"outputSchema":{},"outputRefs":{}}'],
+  ["workflows", "set-outputs", "wf_1", "--input", '{"outputSchema":{"type":"object","properties":{"a":{"type":"string"}}},"outputRefs":{"a":{"sourceNodeId":"n"}}}'],
+  ["workflows", "set-outputs", "wf_1", "--input", '{"outputSchema":{"type":"object","properties":{}},"outputRefs":{},"x":1}'],
+  ["workflows", "set-outputs", "", "--input", '{"outputSchema":{"type":"object","properties":{}},"outputRefs":{}}'],
+  ["workflows", "upsert-outputs", "wf_1"],
+  ["workflows", "upsert-outputs", "wf_1", "--input", "{}"],
+  ["audiences", "records", "search"],
+  ["audiences", "records", "search", "--query", ""],
+  ["audiences", "export", "start", "seg"],
+  ["audiences", "export", "start", "seg", "--fields", ""],
+  ["audiences", "export", "get", ""],
+  ["sequences", "events", "export", "get", "s", "e", "--output", "x.csv"],
+  ["sequences", "events", "export", "get", "s", "e", "--wait", "5000"],
+  ["sequences", "events", "export", "get", "s", "e", "--wait", "abc"],
 ];

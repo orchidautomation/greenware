@@ -96,7 +96,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
     for (const x of soon) lines.push({ text: `  ${x.key} (${x.neededBy === "gate_a" ? "approving confirms it" : `Build needs it: approve with --ack-todo ${x.key}`}): ${cut(x.what)}`, tone: "warn" });
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build") && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build") && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build" && !x.engine);
   for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}`, tone: "dim" });
   return lines;

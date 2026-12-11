@@ -78,7 +78,7 @@ test("gw --help: every command with the arguments to type, grouped by task, fits
   expect(longest(r.out)).toBeLessThanOrEqual(80);
   expect(lines.at(-1)).toBe("next: gw help <command>   # its flags and details; gw help all for everything");
   const groups = lines.filter((l) => /^[A-Z]/.test(l));
-  expect(groups).toEqual(["Get started", "Run and watch", "Decide", "Clients", "Blueprints", "Clay", "Herdr", "Maintenance"]);
+  expect(groups).toEqual(["Get started", "Run and watch", "Decide", "Clients", "Blueprints", "Clay", "Herdr", "Benchmarks", "Maintenance"]);
   // Every command gw accepts is listed, each once, with its summary.
   for (const name of commandNames(HELP).filter((n) => !n.startsWith("-"))) expect(r.out, name).toMatch(new RegExp(`^  gw ${name}\\b`, "m"));
   expect(r.out).toContain("  gw --version|-V ");

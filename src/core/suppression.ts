@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeAtomic } from "./fsutil.ts";
+import { type PlayRef, playDir } from "./play.ts";
+import { planDescribesData, planSuppressionLists } from "./validate.ts";
 
 /**
  * Suppression lists (`gw client suppression`): who a play must never reach, kept in the factory as a
@@ -195,4 +197,17 @@ export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder
   for (const m of readFileSync(file, "utf8").matchAll(/(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi)) named.add(m[1]!.toLowerCase());
   const saved = new Set(suppressionLists(f, clientId));
   return [...named].filter((n) => NAME.test(n) && !saved.has(n)).sort();
+}
+
+/**
+ * The suppression lists a play's plan applies (`needed`) and the ones the client hasn't saved (`missing`), in the
+ * plan's order. Only a plan whose `## Audiences` table describes data applies factory lists; any other has none.
+ */
+export function planListsMissing(f: Factory, play: PlayRef): { needed: string[]; missing: string[] } {
+  const dir = playDir(f, play);
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan) || !planDescribesData(dir)) return { needed: [], missing: [] };
+  const saved = join(clientDir(f, play.client), "suppression");
+  const needed = planSuppressionLists(readFileSync(plan, "utf8"));
+  return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
 }

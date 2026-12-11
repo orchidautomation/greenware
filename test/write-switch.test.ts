@@ -24,7 +24,7 @@ const CRM = (extra: Partial<Standard> = {}): Standard => ({ key: "crm.writes", r
 const DRY = "`Production: false`, `Dry Run: true`";
 const NODE = `Tool (clay_function): save to CRM \`wf_crmsave01\`, ${DRY}.`;
 const ROW = `| \`crm.writes\` | 12 | dry run: ${DRY} |`;
-const ASSERTION = { id: "A9", kind: "deterministic", statement: "switch:wf_crmsave01 in dry run nothing is written to the CRM", status: "pending", pathNode: "save to CRM" };
+const ASSERTION = { id: "A9", kind: "deterministic", statement: "switch:wf_crmsave01 in dry run nothing is written to the CRM", status: "pending", pathNode: "save to CRM", evidence: "the dry-run row's node outputs", tool: "gw clay workflows runs get" };
 
 /** A play at the end of Plan: the lookalikes fixture plus a node 12, a Standards table, a contract and maybe golive.md / functions.md. */
 function play(o: { standards?: Standard[]; node?: string; nodes?: string[]; row?: string; assertions?: unknown[]; golive?: string; shortlist?: string; reuse?: string; catalog?: Array<{ id: string; name: string }> }) {

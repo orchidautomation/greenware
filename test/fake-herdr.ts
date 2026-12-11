@@ -7,7 +7,8 @@
 //   "tabList": [{"tab_id", "number", "label"}] (what `tab list` answers, for any workspace),
 //   "version": "<x.y.z>" (what `--version` prints, as "herdr x.y.z"; without it, nothing),
 //   "serverVersion": "<x.y.z>" (the running server's version: `status server` prints it, and `plugin link` checks it; defaults to "version"),
-//   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older)}
+//   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
+//   "foreground": {"<pane id>": [["argv0", "arg", ...], ...]} (what `pane process-info` reports; without it the command is unknown)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -81,7 +82,12 @@ else if (a === "tab" && b === "close") {
   console.log("");
 } else if (a === "pane" && b === "get" && gone(args[2]!)) err("pane_not_found");
 else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
-else if (a === "pane" && b === "read") console.log(script.paneText ?? "$ ");
+else if (a === "pane" && b === "process-info") {
+  // "foreground": {"<pane id>": [[argv...], ...]} answers like Herdr 0.9.5; without it, like an older Herdr that lacks the command.
+  const id = args[args.indexOf("--pane") + 1]!;
+  if (!script.foreground) err("unknown_command");
+  else out({ process_info: { pane_id: id, foreground_processes: (script.foreground[id] ?? []).map((argv: string[], i: number) => ({ pid: 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
+} else if (a === "pane" && b === "read") console.log(script.paneText ?? "$ ");
 else if (a === "pane" && b === "split") {
   const id = `w1:p${next()}`;
   place(id, state.paneTab?.[args[2]!]);

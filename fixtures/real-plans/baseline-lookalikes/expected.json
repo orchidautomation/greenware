@@ -1,0 +1,11 @@
+{
+  "summary": "The sample lookalikes play (twin, scripted runner) at Gate A: a plan every check accepts.",
+  "origin": "synthetic",
+  "captured": {
+    "plan": "pass",
+    "gateA": "pass"
+  },
+  "verdictChanges": [],
+  "plan": [],
+  "gateA": []
+}

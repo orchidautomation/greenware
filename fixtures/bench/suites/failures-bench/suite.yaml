@@ -1,0 +1,14 @@
+schema: greenware.bench/v1
+description: "One play that completes, one whose Spec never validates, one whose Build blocks"
+start: spec
+end: verify
+runner: scripted
+plays:
+  - name: lookalikes
+    recording: builtin:lookalikes
+  - name: broken-spec
+    recording: recordings/broken-spec
+  - name: blocked-build
+    recording: recordings/blocked-build
+configurations:
+  default: {}

@@ -31,6 +31,10 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^busy\b|is already running/i, "busy-exit-4"],
   [/Gate A needs gold data/, "gate-a-needs-gold-data"],
   [/a newer research proposal is waiting/, "a-newer-research-proposal-is-waiting"],
+  [/^gw bench never touches a live Clay/, "gw-bench-never-touches-a-live-clay-workspace"],
+  [/^gw bench runs the measured stages with the headless or scripted runner/, "gw-bench-runs-the-measured-stages-with-the-headless-or-scripted-runner"],
+  [/^This bench would start about \d+ stage agents/, "this-bench-would-start-about-n-stage-agents-on-your-claude-login"],
+  [/benchmarks\/[^/]+\/suite\.yaml (doesn't match its schema|is not valid YAML)|^plays\[\d+\] \(|^(start|end): "|^No benchmark suite/, "a-benchmark-suite-is-rejected-before-anything-runs"],
 ];
 
 /** The troubleshooting URL for an error's message; a usage error goes to the typo entry. */

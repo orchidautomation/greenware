@@ -30,7 +30,8 @@ function planDir(standards: unknown[], planExtra: string, contractExtra = "") {
   writeFileSync(join(dir, "plan.md"), plan.replace("\n## Function reuse", `\n${planExtra}\n\n## Function reuse`));
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
   writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
-  writeFileSync(join(dir, "contract.json"), `{"assertions":[{"statement":"${contractExtra}"}]}`);
+  const assertion = { id: "A1", kind: "deterministic", statement: contractExtra || "every routed row names an AE", evidence: "the test rows' node outputs", tool: "gw clay workflows runs get" };
+  writeFileSync(join(dir, "contract.json"), JSON.stringify({ assertions: [assertion] }));
   return dir;
 }
 
