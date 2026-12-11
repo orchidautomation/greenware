@@ -83,6 +83,13 @@ test("calls whose run count is unbounded are refused, and a bounded one is price
   refused(["workflows", "runs", "test", d.wf, "--trigger", "trg_1", "--limit", "1", "--replay"]);
   refused(["workflows", "runs", "test", d.wf, "--inputs", "{}", "--live"]);
   refused(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1", "--live"]);
+  // Clay CLI 1.32: nodes test --from-here runs the node's whole downstream path, so it can't be priced as one node,
+  // in Build (whose single-node allowance it would stretch) or Verify.
+  const fromHere = ["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", "wfr_1", "--from-here"];
+  refused(fromHere);
+  refused([...fromHere.slice(0, -1), "--from-here=true"]);
+  const build = clayx(fromHere, d.build);
+  expect([build.exitCode, errorOf(build).code]).toEqual([EXIT_BUDGET, "budget_unbounded"]);
   expect(d.runCount()).toBe(0);
   const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify);
   expect(errorOf(bounded).code).toBe("twin_unsupported");

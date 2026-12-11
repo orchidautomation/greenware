@@ -709,6 +709,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `synthetic_test_rows_denied` | 77 | Verify tried to add synthetic rows with `--count`; use `--rows` with real record ids |
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
+| `clay_version_mismatch` | 77 | Live mode, a command that isn't a read, and the installed Clay CLI isn't the version `commands.json` pins (1.32.0). Reads still run. `details` has `installed` and `required`; `gw doctor --fix` installs the pinned CLI ([troubleshooting](/reference/troubleshooting#clay_version_mismatch-or-gw-doctor-says-the-clay-cli-must-be-1320)) |
 | `twin_unsupported` | own code | Twin mode doesn't model that command. It says nothing about real Clay |
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds). A bare `--wait` or one above 570 reaches Clay as `--wait 570`, so Clay answers before clayx stops the call |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |

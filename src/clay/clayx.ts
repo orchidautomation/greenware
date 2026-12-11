@@ -833,6 +833,8 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     case "workflows runs resume":
       return { runs: 1 };
     case "workflows nodes test":
+      // Clay CLI 1.32: --from-here runs the node and its whole downstream path, which a single-node estimate doesn't price.
+      if (has("--from-here")) return unbounded("runs the node's whole downstream path (--from-here), which the node's estimate doesn't price");
       return nodeId ? { runs: 1, node: nodeId } : unbounded("names no node");
     case "workflows code test":
     case "workflows test-data seed":
