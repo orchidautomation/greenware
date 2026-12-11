@@ -297,16 +297,25 @@ export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] |
   if (found.length !== 1) return { door: "one-way", why: found.length ? "the snapshot has more than one node by that name" : "the snapshot has no record of this node" };
   const { nodeType, tools } = found[0]!;
   if (!nodeType) return { door: "one-way", why: "the snapshot doesn't record the node's type" };
-  if (INSIDE_CLAY_NODE_TYPES.has(nodeType)) return { door: "two-way", why: `a ${nodeType} node stays inside Clay` };
+  const reach = nodeReach(nodeType, tools);
+  return { door: reach.inside ? "two-way" : "one-way", why: reach.why };
+}
+
+/**
+ * Whether a node, by its type and the tools it calls (as nodeFacts records them), stays inside Clay, and why.
+ * Anything Greenware can't place is outside: a go-live door is then one-way, and clayx won't run it unnamed.
+ */
+export function nodeReach(nodeType: string, tools: readonly string[] | undefined): { inside: boolean; why: string } {
+  if (INSIDE_CLAY_NODE_TYPES.has(nodeType)) return { inside: true, why: `a ${nodeType} node stays inside Clay` };
   if (nodeType === "tool" || nodeType === "agent") {
     const list = tools ?? [];
     const outside = list.filter((x) => !insideClayTool(x));
-    if (outside.length) return { door: "one-way", why: `calls ${outside.map((x) => x.replace(/^clay_action:[^/]*\//, "")).join(", ")}, which can reach outside Clay` };
+    if (outside.length) return { inside: false, why: `calls ${outside.map((x) => x.replace(/^clay_action:[^/]*\//, "")).join(", ")}, which can reach outside Clay` };
     // No recorded tool is absence of evidence, not evidence of none: a Claygent's tools may live outside its node body.
-    if (!list.length) return { door: "one-way", why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
-    return { door: "two-way", why: `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` };
+    if (!list.length) return { inside: false, why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
+    return { inside: true, why: `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` };
   }
-  return { door: "one-way", why: `a ${nodeType} node: Greenware can't tell what it reaches` };
+  return { inside: false, why: `a ${nodeType} node: Greenware can't tell what it reaches` };
 }
 
 // ---------- Reading the draft ----------

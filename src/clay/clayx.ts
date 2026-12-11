@@ -13,6 +13,7 @@ import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
+import { nodeFacts, nodeReach } from "../core/golive.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
@@ -797,7 +798,41 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
 }
 
 /** What a spend call will start, priced per run by the caller; a string says why the call can't be bounded. */
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean): { runs: number; node?: string } | string {
+/**
+ * The nodes a `nodes test --from-here` runs: the named node and every node its edges reach on the current draft, read
+ * from `graph get --mode full`. `outside` names the first one that can reach outside Clay (by the go-live door rule):
+ * a single-node test names its node on purpose, but a downstream run would also run write nodes it never named.
+ * undefined when the graph can't be read, so the call can't be priced.
+ */
+function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string): { nodes: string[]; outside?: string } | undefined {
+  const response = exec(["workflows", "graph", "get", workflowId, "--mode", "full"], o, METER_CALL_TIMEOUT_MS);
+  const graph = parseJson(response.stdout) as
+    | { summary?: { workflowId?: unknown; edges?: { sourceNodeId?: unknown; targetNodeId?: unknown }[] }; nodes?: Record<string, unknown>[] }
+    | undefined;
+  const edges = graph?.summary?.edges;
+  if (response.exitCode !== 0 || graph?.summary?.workflowId !== workflowId || !Array.isArray(edges) || !Array.isArray(graph.nodes)) return undefined;
+  const bodies = new Map<string, Record<string, unknown>>();
+  for (const n of graph.nodes) {
+    const id = n?.id ?? n?.nodeId;
+    if (typeof id === "string") bodies.set(id, n);
+  }
+  const nodes = [nodeId];
+  for (let i = 0; i < nodes.length; i++) {
+    for (const e of edges) {
+      if (e?.sourceNodeId === nodes[i] && typeof e.targetNodeId === "string" && !nodes.includes(e.targetNodeId)) nodes.push(e.targetNodeId);
+    }
+  }
+  for (const id of nodes) {
+    const body = bodies.get(id);
+    if (!body) return { nodes, outside: `node ${id} is not in the draft's graph` };
+    const facts = nodeFacts(body);
+    const reach = facts.nodeType ? nodeReach(facts.nodeType, facts.tools) : { inside: false, why: "its type is unknown" };
+    if (!reach.inside) return { nodes, outside: `${typeof body.name === "string" && body.name ? `"${body.name}" (${id})` : id}: ${reach.why}` };
+  }
+  return { nodes };
+}
+
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, heldRuns: number | undefined, held: boolean): { runs: number; node?: string; fromHere?: true } | string {
   const { flags, positionals } = argParts(args, pathLen);
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   const count = (value: string | undefined) => new Set((value ?? "").split(",").map((v) => v.trim()).filter(Boolean)).size;
@@ -833,8 +868,12 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     case "workflows runs resume":
       return { runs: 1 };
     case "workflows nodes test":
-      // Clay CLI 1.32: --from-here runs the node and its whole downstream path, which a single-node estimate doesn't price.
-      if (has("--from-here")) return unbounded("runs the node's whole downstream path (--from-here), which the node's estimate doesn't price");
+      // Clay CLI 1.32: --from-here runs the node and its downstream path from a source run's saved upstream results.
+      // The caller prices every node on that path (downstreamPath), not just the named one.
+      if (has("--from-here")) {
+        if (!has("--source-run") || has("--inputs")) return unbounded("uses --from-here, which needs --source-run <run> and no --inputs");
+        return nodeId ? { runs: 1, node: nodeId, fromHere: true } : unbounded("names no node");
+      }
       return nodeId ? { runs: 1, node: nodeId } : unbounded("names no node");
     case "workflows code test":
     case "workflows test-data seed":
@@ -1349,11 +1388,24 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         fanOutPriced ||= !!priced.hasFanOut;
         return Math.max(0, priced.data + (priced.action ?? 0)) * (priced.hasFanOut ? maxFanout! : 1);
       };
-      const perRun = price(plan.node);
+      let perRun: number | undefined;
+      if ("fromHere" in plan && plan.fromHere && workflowId && plan.node) {
+        const path = downstreamPath(o, workflowId, plan.node);
+        if (path?.outside) {
+          return deny(EXIT_DENIED, "downstream_writes_outside", `nodes test --from-here would also run ${path.outside}`, {
+            retryable: false,
+            hint: "test that path's nodes one at a time with nodes test <wf> <node> --source-run <run>, and check the payload a write node would receive; never run a write path from a test",
+          });
+        }
+        // Every node on the path, each at its own one-run estimate; a conditional's branches are all counted, which over-prices.
+        const each = path?.nodes.map((n) => price(n));
+        perRun = each && each.every((c) => c !== undefined) ? each.reduce<number>((a, c) => a + c!, 0) : undefined;
+      } else perRun = price(plan.node);
+      const what = "fromHere" in plan && plan.fromHere ? "the downstream path's estimate" : "the single-node estimate";
       const openRun = open > 0 ? (plan.node ? price() : perRun) : 0;
       if (perRun === undefined || openRun === undefined) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_unverifiable", buildTest
-          ? "the single-node estimate is unknown or above Build's remaining credits"
+          ? `${what} is unknown or above Build's remaining credits`
           : fanOutFloor
             ? "this graph fans out, so Clay's estimate is only a per-item floor, and no maximum fan-out was approved at Gate A to price it against the credit ceiling"
             : "Clay could not price this call (the estimate is missing), so it can't be checked against the credit ceiling", {
@@ -1368,7 +1420,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       const cost = plan.runs * (buildTest ? Math.max(1, perRun) : perRun);
       if (cost > remaining) {
         return deny(EXIT_BUDGET, buildTest ? "build_test_allowance" : "budget_would_exceed",
-          buildTest ? `the single-node estimate is unknown or above Build's remaining ${remaining} credits`
+          buildTest ? `${what} is unknown or above Build's remaining ${remaining} credits`
             : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"} at about ${perRun} credits each${fanOutPriced ? ` (the fan-out floor × the ${maxFanout} a person approved at Gate A)` : ""} (${cost} in all), but only ${Math.max(0, remaining)} of the play's ${cap} credits are left${open ? ` after counting ${open} unfinished run${open === 1 ? "" : "s"} at their estimate` : ""}`, {
           retryable: !buildTest && plan.runs > 1,
           hint: buildTest ? "leave testing of this node to Verify; fan-out estimates are only a floor"

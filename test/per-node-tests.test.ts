@@ -1,0 +1,105 @@
+import { afterEach, expect, test } from "bun:test";
+import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { createPlay, loadPlay } from "../src/core/play.ts";
+import { tempFactory, type TempFactory } from "./helpers.ts";
+
+// ORCHID 575: Clay CLI 1.32's `nodes test <wf> <node> --source-run <run> --from-here` runs the node and its downstream
+// path from the source run's saved upstream results, so a fix to one node is re-tested without re-paying for the nodes
+// above it. clayx prices every node on the path before Clay runs it, and refuses a path that reaches outside Clay.
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const errorOf = (r: { stderr: string }) => (JSON.parse(r.stderr.trim()) as { error: { code: string; message: string } }).error;
+const json = (r: { json?: unknown }) => r.json as Record<string, any>;
+const tool = (name: string, actionKey: string, from: string) => JSON.stringify({
+  nodeType: "tool", name, incomingEdges: [{ sourceNode: from }],
+  tools: [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }],
+});
+
+/** A twin play whose draft is a manual trigger and `count` paid enrichment nodes in a row, with one test row. */
+function chain(count = 3) {
+  t = tempFactory();
+  const client = loadClient(t.f, "acme");
+  const play = createPlay(t.f, "acme", "Per-node tests");
+  const build = { factory: t.f, client, play, stage: "build" as const, mode: "twin" as const };
+  const verify = { ...build, stage: "verify" as const };
+  const wf: string = json(clayx(["workflows", "create", "--name", "Chain"], build)).id;
+  let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
+  const nodes: string[] = [];
+  for (const name of ["Company", "Headcount", "Funding", "Tech", "Hiring", "News"].slice(0, count)) {
+    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", tool(name, "enrich-company", prev)], build)).nodeId;
+    nodes.push(prev);
+  }
+  const node = (n: string) => { const c = json(clayx(["workflows", "estimate-credits", wf, "--node", n], build)).estimatedCredits; return c.data + (c.action ?? 0); };
+  const row: string = json(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.example"}}]'], verify)).data[0].id;
+  const spent = () => loadPlay(t.f, play).spend.actualCredits;
+  /** Settle a run so metering counts it (the twin finishes runs as time passes). */
+  const settle = (runId: string, o: typeof build | typeof verify = verify) => { for (let i = 0; i < 10; i++) if (json(clayx(["workflows", "runs", "get", runId], o)).status !== "running") return; };
+  return { t, build, verify, wf, nodes, node, row, spent, settle, play };
+}
+
+test("re-testing a fixed node from a Verify run pays for that node's path, not the nodes above it", () => {
+  const d = chain();
+  const full = clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify);
+  expect(full.exitCode).toBe(0);
+  const source: string = json(full).data[0].run.id;
+  d.settle(source);
+  const fullCost = d.spent();
+  expect(fullCost).toBeGreaterThan(0);
+  const last = d.nodes[2]!;
+  // Build's fix loop: re-test the fixed last node from the Verify run.
+  const retest = clayx(["workflows", "nodes", "test", d.wf, last, "--source-run", source, "--from-here"], d.build);
+  expect([retest.exitCode, retest.stderr]).toEqual([0, ""]);
+  d.settle(json(retest).runId, d.build);
+  const oneNode = d.spent() - fullCost;
+  expect(oneNode).toBe(d.node(last));
+  expect(oneNode).toBeLessThan(fullCost);
+  expect(loadPlay(d.t.f, d.play).spend.buildTestCredits).toBe(oneNode);
+});
+
+test("a downstream path is priced at every node on it, against Build's allowance and the play's ceiling", () => {
+  const d = chain(6);
+  const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  d.settle(source);
+  const fromFirst = ["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", source, "--from-here"];
+  const path = d.nodes.reduce((a, n) => a + d.node(n), 0);
+  const runs = () => Object.keys(json(clayx(["workflows", "runs", "list", d.wf], d.verify)).data ?? {}).length;
+  // Six nodes at the twin's 2 credits each: over Build's 10-credit allowance, though the named node alone is 2.
+  expect([path, d.node(d.nodes[0]!)]).toEqual([12, 2]);
+  const overAllowance = clayx(fromFirst, d.build);
+  expect([overAllowance.exitCode, errorOf(overAllowance).code]).toEqual([EXIT_BUDGET, "build_test_allowance"]);
+  expect(errorOf(overAllowance).message).toContain("downstream path's estimate");
+  // From the fifth node the path is 4 credits: inside the allowance.
+  const inside = clayx(["workflows", "nodes", "test", d.wf, d.nodes[4]!, "--source-run", source, "--from-here"], d.build);
+  expect(inside.exitCode).toBe(0);
+  d.settle(json(inside).runId, d.build);
+  expect(loadPlay(d.t.f, d.play).spend.buildTestCredits).toBe(4);
+  const counted = runs();
+  expect(counted).toBe(2);
+  // Verify is held to the ceiling: one credit short of the whole path is refused, though the named node alone fits.
+  d.t.f.config.maxCreditsPerPlay = d.spent() + path - 1;
+  expect(d.node(d.nodes[0]!)).toBeLessThan(path);
+  const r = clayx(fromFirst, d.verify);
+  expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_BUDGET, "budget_would_exceed"]);
+  expect(runs()).toBe(counted);
+  d.t.f.config.maxCreditsPerPlay = d.spent() + path;
+  expect(clayx(fromFirst, d.verify).exitCode).toBe(0);
+});
+
+test("a downstream path that reaches outside Clay is refused, and nothing runs", () => {
+  const d = chain();
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
+  const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  d.settle(source);
+  const spent = d.spent();
+  for (const o of [d.build, d.verify]) {
+    const r = clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--source-run", source, "--from-here"], o);
+    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+    expect(errorOf(r).message).toContain("Notify AE");
+  }
+  expect(d.spent()).toBe(spent);
+  // The single node it names still tests on its own.
+  expect(clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--source-run", source], d.build).exitCode).toBe(0);
+});
