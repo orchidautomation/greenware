@@ -36,6 +36,27 @@ Greenware pins one exact Clay CLI release: the one its command catalog (`src/cla
 
 In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.32.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
 
+### "Not replacing the unmanaged Clay launcher"
+
+`gw update`, `gw doctor --fix` and the installer install the pinned Clay CLI as a small `clay` launcher next to `gw` (usually `~/.local/bin/clay`). If a `clay` that Greenware didn't write is already there, for example Clay's own standalone binary, Greenware leaves it alone and says what it found:
+
+```txt
+Greenware Clay setup: Not replacing the unmanaged Clay launcher at /Users/you/.local/bin/clay: Greenware didn't install it, and it reports Clay CLI 1.23.0; Greenware needs @clay-run/cli@1.32.0. Move it aside and install the pinned CLI: mv '/Users/you/.local/bin/clay' '/Users/you/.local/bin/clay-1.23.0.bak' && gw doctor --fix
+```
+
+Run the command it prints. Renaming the binary keeps it, so you can put it back. Your Clay logins aren't stored in the binary: each client's lives in its own `clients/<id>/.clay/`, so moving it signs nobody out. Then `clay --version` prints the pinned version.
+
+### `gw update` says "Greenware … is installed, but its Clay setup didn't finish"
+
+The update did install the new release; only the installer's last step, setting up the Clay CLI, stopped. The message above that line says why (most often the [unmanaged Clay launcher](#not-replacing-the-unmanaged-clay-launcher) one):
+
+```txt
+gw update: Greenware 0.19.0 is installed, but its Clay setup didn't finish (the message above says why)
+next: gw doctor --fix   # finishes the Clay setup
+```
+
+`gw update` still re-checks the plays in flight (`gw recheck`) and exits 1, because setup isn't finished. Fix the cause, then run `gw doctor --fix`. Plays in twin mode don't need the Clay CLI and keep running in the meantime. If instead it says "couldn't reinstall … Nothing changed", the download failed and the installed release is the one you had.
+
 ### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
 
 The `clay` launcher Greenware writes points Bun at an empty `runtime.bunfig.toml` in `~/.greenware/clay-cli`, and Bun exits when that file is missing (for example after you deleted the folder's contents). `gw doctor --fix` (or `gw update`) writes the file again without the network when the Clay CLI in that folder is otherwise intact, and reinstalls the CLI (which needs the network) when it isn't. If you set `GREENWARE_STATE_DIR` for the install, set it the same way when you run it.

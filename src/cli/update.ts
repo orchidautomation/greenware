@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { markUpdating } from "../core/engine-version.ts";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
@@ -16,7 +16,8 @@ export interface UpdateStep {
   label: string;
 }
 
-export type UpdatePlan = { ok: true; how: string; steps: UpdateStep[] } | { ok: false; reason: string };
+/** `reinstall`: the one step is the release installer, which replaces the whole app folder before its Clay setup. */
+export type UpdatePlan = { ok: true; how: string; steps: UpdateStep[]; reinstall?: true } | { ok: false; reason: string };
 
 function git(dir: string, args: string[]): string | null {
   const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
@@ -41,6 +42,7 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
     return {
       ok: true,
       how: `reinstall ${tag ?? "the newest release"} from ${RELEASE_REPO}`,
+      reinstall: true,
       steps: [{ argv: ["sh", "-c", script, "gw-update", RELEASE_REPO, url, dir], label: `reinstall ${tag ?? "the newest release"} (the message above says why)` }],
     };
   }
@@ -63,6 +65,24 @@ export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan
       ...refresh,
     ],
   };
+}
+
+/** Which file the app folder holds right now: the installer swaps the whole folder in, so a new release is a new file. */
+function appIdentity(dir: string): string | null {
+  try {
+    const st = statSync(join(dir, "src", "version.ts"));
+    return `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The version a failed reinstall left installed, when it did replace the app folder; null when nothing changed. */
+function installedVersion(dir: string, before: string | null): string | null {
+  const now = appIdentity(dir);
+  if (now === null || now === before) return null;
+  const m = /VERSION = "([^"]+)"/.exec(readFileSync(join(dir, "src", "version.ts"), "utf8"));
+  return m?.[1] ?? "(unknown version)";
 }
 
 /** Which copy of Greenware a directory is, in the terms `gw update` acts on. */
@@ -92,7 +112,8 @@ export function updateBlockers(): string[] {
   return root ? liveRuns({ root }).map((r) => r.ref + " (pid " + r.lease.pid + " on " + r.lease.host + ", since " + r.lease.startedAt + ")") : [];
 }
 
-export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
+/** `plan` is for tests: a fake installer step, never the network. */
+export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT, plan: UpdatePlan = updatePlan(dir, tag)): number {
   const running = updateBlockers();
   if (running.length) {
     const first = running[0]!.split(" (")[0]!;
@@ -101,25 +122,40 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT): number {
     console.error(nextLine(`gw wait ${first}`, `then update again; or gw stop ${first} --force --comment "<why>"`));
     return 1;
   }
-  const plan = updatePlan(dir, tag);
   if (!plan.ok) {
     console.error(`gw update: ${plan.reason}`);
     if (tag !== undefined && !/^v\d/.test(tag)) console.error(nextLine("gw update", "the newest release"));
     return 1;
   }
   console.log(`Updating Greenware: ${plan.how}`);
+  let partial = false;
   // Herdr play drivers wait while this runs, so none reloads half-updated code (ORCHID-289).
   const done = markUpdating();
+  const before = appIdentity(dir);
   try {
     for (const s of plan.steps) {
-      const r = spawnSync(s.argv[0]!, s.argv.slice(1), { cwd: s.cwd, stdio: "inherit" });
+      // env explicitly: Bun's spawnSync otherwise hands the child the environment gw started with, not process.env now.
+      const r = spawnSync(s.argv[0]!, s.argv.slice(1), { cwd: s.cwd, stdio: "inherit", env: process.env });
       if (r.status !== 0) {
-        console.error(`gw update: couldn't ${s.label} (exit ${r.status ?? r.signal ?? r.error?.message})`);
-        return 1;
+        const landed = plan.reinstall ? installedVersion(dir, before) : null;
+        if (landed === null) {
+          console.error(`gw update: couldn't ${s.label} (exit ${r.status ?? r.signal ?? r.error?.message})`);
+          return 1;
+        }
+        // The installer swapped in the new release, then a later step of its own (Clay setup) failed: the update
+        // landed, so say so and still re-check the plays in flight, but exit 1 because setup isn't finished.
+        console.error(`gw update: Greenware ${landed} is installed, but its Clay setup didn't finish (the message above says why)`);
+        console.error(nextLine("gw doctor --fix", "finishes the Clay setup"));
+        partial = true;
+        break;
       }
     }
   } finally {
     done();
+  }
+  if (partial) {
+    recheckAfterUpdate(dir);
+    return 1;
   }
   console.log(`${green("✓")} Updated Greenware (${plan.how})`);
   console.log(dim("  Stopped plays and plays at a gate use it from their next command;"));

@@ -38,7 +38,13 @@ esac
     const unmanaged = "#!/bin/sh\necho 1.20.0\n";
     writeFileSync(launcher, unmanaged);
     expect(() => installClayCli(undefined, bun)).toThrow("Not replacing the unmanaged Clay launcher");
+    // It names what it found and the one move that fixes it (a standalone 1.23.0 binary on Brandon's machine).
+    expect(() => installClayCli(undefined, bun)).toThrow(`it reports Clay CLI 1.20.0; Greenware needs @clay-run/cli@${reviewed.version}`);
+    expect(() => installClayCli(undefined, bun)).toThrow(`mv '${launcher}' '${launcher}-1.20.0.bak' && gw doctor --fix`);
     expect(readFileSync(launcher, "utf8")).toBe(unmanaged);
+    writeFileSync(launcher, "#!/bin/sh\nexit 3\n");
+    expect(() => installClayCli(undefined, bun)).toThrow(`it reports an unknown version; Greenware needs @clay-run/cli@${reviewed.version}. Move it aside and install the pinned CLI: mv '${launcher}' '${launcher}.bak'`);
+    expect(readFileSync(launcher, "utf8")).toBe("#!/bin/sh\nexit 3\n");
   } finally {
     if (env.dir === undefined) delete process.env.GREENWARE_STATE_DIR;
     else process.env.GREENWARE_STATE_DIR = env.dir;
