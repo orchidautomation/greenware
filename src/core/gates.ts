@@ -416,6 +416,51 @@ function rejectPlaceholderComment(comment: string | undefined, option: string): 
   }
 }
 
+/** Why approving Gate A would be refused on the play's artifacts alone (see gateAArtifactProblem). */
+export interface GateAArtifactProblem {
+  /** The refusal exactly as `gw approve` words it. */
+  message: string;
+  /** The failing checks, one per line. */
+  checks: string[];
+  /** The earliest stage a rejection must go back to so the artifacts are written again under today's checks. */
+  to: "spec" | "plan";
+}
+
+/**
+ * The Gate A approval checks that depend only on the play's artifacts and the client's context: the client's
+ * standards and checked decisions as the stages saw them, and Spec's and Plan's validation as this gw runs it.
+ * decideGate refuses an approval on the first problem found here; views call it to say so before anyone reviews
+ * (ORCHID-565). Read-only. Null when the deliverable has no such checks or they all pass.
+ */
+export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState): GateAArtifactProblem | null {
+  if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
+  // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
+  const dir = playDir(f, ref);
+  const workflow = state.deliverable === "workflow";
+  const revise = workflow ? "plan" : "spec";
+  if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) {
+    return { message: `Client standards changed. Reject Gate A and revise the ${revise}.`, checks: ["the client's standards changed since the stages ran"], to: revise };
+  }
+  // Machine-checked decisions are the client's rules too: the plan was validated against the snapshot, so a
+  // live decision that differs means this approval would cover a plan written under other rules.
+  const decisionsSeen = constraintDecisionsIn(dir);
+  if (decisionsSeen.problem) {
+    return { message: `Client decisions can't be checked: ${decisionsSeen.problem}. Reject Gate A and revise the ${revise} so the context is written again.`, checks: [`client decisions can't be checked: ${decisionsSeen.problem}`], to: revise };
+  }
+  const live = new Map(constraintFingerprint(f, ref.client).map((x) => [x.key, x.value]));
+  const seen = new Map(decisionsSeen.decisions.map((x) => [x.key, x.value]));
+  const changedDecisions = [...new Set([...live.keys(), ...seen.keys()])].filter((k) => live.get(k) !== seen.get(k)).sort();
+  if (changedDecisions.length) {
+    const keys = changedDecisions.map((k) => `\`${k}\``).join(", ");
+    return { message: `Client decisions changed since the ${revise} was written: ${keys}. Reject Gate A and revise the ${revise}.`, checks: [`client decisions changed: ${keys}`], to: revise };
+  }
+  const specErrors = validateStage("spec", dir, f.config, refString(ref), state.deliverable, true);
+  const planErrors = workflow ? validateStage("plan", dir, f.config, refString(ref), state.deliverable, true) : [];
+  const errors = [...specErrors, ...planErrors];
+  if (!errors.length) return null;
+  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "), checks: errors, to: specErrors.length ? "spec" : "plan" };
+}
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
 }
@@ -545,23 +590,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
   let standingHoldouts: HoldoutsDecision | null = null;
-  if (d.gate === "A" && d.decision === "approved" && (buildsFunction(state.deliverable) || state.deliverable === "workflow")) {
-    // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
-    const dir = playDir(f, ref);
-    const workflow = state.deliverable === "workflow";
-    if (canonical(loadStandards(f, ref.client)) !== canonical(standardsIn(dir))) throw new FactoryError(`Client standards changed. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
-    // Machine-checked decisions are the client's rules too: the plan was validated against the snapshot, so a
-    // live decision that differs means this approval would cover a plan written under other rules.
-    const decisionsSeen = constraintDecisionsIn(dir);
-    if (decisionsSeen.problem) throw new FactoryError(`Client decisions can't be checked: ${decisionsSeen.problem}. Reject Gate A and revise the ${workflow ? "plan" : "spec"} so the context is written again.`);
-    const live = new Map(constraintFingerprint(f, ref.client).map((x) => [x.key, x.value]));
-    const seen = new Map(decisionsSeen.decisions.map((x) => [x.key, x.value]));
-    const changedDecisions = [...new Set([...live.keys(), ...seen.keys()])].filter((k) => live.get(k) !== seen.get(k)).sort();
-    if (changedDecisions.length) {
-      throw new FactoryError(`Client decisions changed since the ${workflow ? "plan" : "spec"} was written: ${changedDecisions.map((k) => `\`${k}\``).join(", ")}. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
-    }
-    const errors = (workflow ? (["spec", "plan"] as const) : (["spec"] as const)).flatMap((stage) => validateStage(stage, dir, f.config, refString(ref), state.deliverable, true));
-    if (errors.length) throw new FactoryError(`Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "));
+  if (d.gate === "A" && d.decision === "approved") {
+    const problem = gateAArtifactProblem(f, ref, state);
+    if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
   const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), d.ackTodos ?? [], refString(ref)) : undefined;

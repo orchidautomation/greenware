@@ -408,6 +408,33 @@ Something other than Publish tried to make a go-live edit. Only the engine's Pub
 
 Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play past Gate A with such a `golive.md` stops before any stage runs (next entry). One already waiting at Gate B is refused when you approve; reject it to Plan there, since reopen is for blocked plays: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits"`.
 
+### A play at a gate says "replan needed"
+
+The play is waiting at a gate, but approving it would be refused: its artifacts fail checks this `gw` runs at approval. Most often it was planned under an older release whose checks have since tightened (a `prereqs.json` from before `triggers` was required, a contract whose assertions name no `pathNode`). Greenware never changes a waiting play's artifacts, so it can't fix them; it says so before you spend a review on them:
+
+```text
+$ gw status
+PLAY                STAGES        STATUS
+acme/lookalikes-01  ✓✓✓✓✓⛨······  at Gate A · replan needed (planned under 0.16.2)
+
+next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
+```
+
+`gw show` lists every failing check and the command, and `gw inbox` and `gw doctor` carry the same line:
+
+```text
+Gate A can't be approved: it fails today's checks, so only a replan fixes it. It was planned under
+gw 0.16.2; this is 0.17.0.
+  - prereqs.json: triggers is missing; list every trigger this plan builds as …
+replan: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings for the replan>"
+```
+
+Run that command. `--to plan` reruns Plan, which writes the plan again under this `gw` and stops at Gate A for you; when a Spec check fails (a contract problem) the command says `--to spec` instead. If you'd already decided anything about the plan (rulings on the planner's questions, a limit), put it in `--comment` so the replan keeps it. `gw retry` doesn't apply: a play waiting at a gate moves only on your decision.
+
+At Gate B the same status means `golive.md` isn't a list of edits Publish can apply (next entries), and the command is `gw reject <client>/<play> --gate B --to plan`.
+
+The version comes from the play's own record of the `gw` its Plan (or Spec) ran under. "planned under an older gw" means it ran before v0.16.0, which didn't record one; plain "replan needed" means it was written under this `gw` and edited by hand since, or the client's standards or checked decisions changed after it was planned (the check names which).
+
 ### A play past Gate A is `blocked`: "golive.md can't be applied as written … No stage ran"
 
 The play was planned before Greenware 0.15.0, whose Plan wrote `golive.md` as notes (`- Run mode: test → production`). Since 0.15.0, go-live edits apply at Publish, after Gate B, and each one must be an edit Publish can apply. Greenware can't turn the notes into edits for you, so it stops the play before Build, Verify or Audit spends anything on a draft that couldn't publish:
