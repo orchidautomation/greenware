@@ -478,6 +478,37 @@ export const ANSWERS_NOT_TESTED = "## Answers not tested";
  * assumption, shown at Gate A, that nobody chose, and binding it would make Verify test defaults. An `answers`
  * entry must name a question the person answered.
  */
+/**
+ * Plan: contract.json still matches its schema. An assertion status outside it (the 2026-12-11 `"waived"`) gets a
+ * note that a waiver is the person's decision at the gate, never a contract status.
+ */
+function checkPlannedContract(dir: string, errors: string[]): void {
+  const found: string[] = [];
+  checkJson(dir, "contract.json", Contract, found);
+  if (!found.length) return;
+  let ids: unknown[] = [];
+  try {
+    const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { assertions?: Array<{ id?: unknown }> };
+    ids = (raw.assertions ?? []).map((a) => a?.id);
+  } catch {
+    /* not JSON: checkJson already said so */
+  }
+  for (const e of found) {
+    // Plan edits assertions (a replan rewrites them), so those are what it answers for here, with JSON it can't parse.
+    // The rest of the contract is Spec's, checked when Spec wrote it.
+    if (!/^contract\.json: assertions\.\d+\./.test(e) && !/^contract\.json is not valid JSON/.test(e)) continue;
+    const m = /^contract\.json: assertions\.(\d+)\.status: /.exec(e);
+    if (!m) {
+      errors.push(e);
+      continue;
+    }
+    const id = typeof ids[Number(m[1])] === "string" ? (ids[Number(m[1])] as string) : `assertion ${Number(m[1]) + 1}`;
+    errors.push(
+      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending and say in needs-ruling.md that it needs a waiver`,
+    );
+  }
+}
+
 function checkContractAnswers(dir: string, contract: Contract, errors: string[]): void {
   const qPath = join(dir, "questions.json");
   const q = existsSync(qPath) ? checkJson(dir, "questions.json", QuestionsFile, []) : null;
@@ -714,6 +745,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // also fails a Plan that deleted it (keysLeftBlockedWithoutRuling), and Gate A treats a missing one as a ruling.
       if (existsSync(join(dir, "requirements.json"))) errors.push(...validateRequirements(dir));
       checkFunctionReuse(dir, errors);
+      // The planner edits contract.json on a replan (pathNode, rulings), and Gate A reads it with the same schema:
+      // a value outside it must fail here and go back to the planner, not crash Gate A (ORCHID-564).
+      if (existsSync(join(dir, "contract.json"))) checkPlannedContract(dir, errors);
       errors.push(...checkContractAgainstPlan(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);

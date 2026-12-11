@@ -35,12 +35,12 @@ const ID_KINDS: [prefixes: string[], kind: string][] = [
   [["t"], "table id"],
   [["f"], "field id"],
 ];
-const ID_PREFIX_KIND = new Map(ID_KINDS.flatMap(([ps, kind]) => ps.map((p) => [p, kind] as const)));
+export const ID_PREFIX_KIND = new Map(ID_KINDS.flatMap(([ps, kind]) => ps.map((p) => [p, kind] as const)));
 /** An id: a known prefix, an underscore, then at least one letter or digit, not glued to a preceding word. */
-const ID_RE = new RegExp(`(?<![A-Za-z0-9_])(${[...ID_PREFIX_KIND.keys()].join("|")})_[A-Za-z0-9][A-Za-z0-9_-]*`, "g");
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+export const ID_RE = new RegExp(`(?<![A-Za-z0-9_])(${[...ID_PREFIX_KIND.keys()].join("|")})_[A-Za-z0-9][A-Za-z0-9_-]*`, "g");
+export const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 /** Literal values shorter than this are not replaced (a bare "No" or "45" would rewrite unrelated text); the report lists them. */
-const MIN_LITERAL = 3;
+export const MIN_LITERAL = 3;
 
 export type ScrubKind = "answer" | "id" | "email" | "client" | "domain" | "play" | "person";
 
@@ -77,7 +77,7 @@ export interface Draft {
   kept: string[];
 }
 
-interface Rule {
+export interface Rule {
   kind: ScrubKind;
   /** A literal (matched case-insensitively, on word edges) or a regex with the g flag. */
   match: string | RegExp;
@@ -90,15 +90,26 @@ function escapeRe(s: string): string {
 }
 
 /** A literal as a case-insensitive regex that doesn't match inside a longer word. */
-function literalRe(value: string): RegExp {
+export function literalRe(value: string): RegExp {
   return new RegExp(`(?<![A-Za-z0-9])${escapeRe(value)}(?![A-Za-z0-9])`, "gi");
 }
 
+/**
+ * What an id becomes. The default is a `{{table id 1}}` placeholder, numbered per kind; the real-plan corpus passes
+ * one that keeps the id's shape (`t_synth0001`), so checks that read ids still run on the scrubbed text.
+ */
+export type IdFormat = (id: { prefix: string; kind: string; n: number }) => string;
+const placeholderId: IdFormat = ({ kind, n }) => `{{${kind} ${n}}}`;
+
 /** Runs the rules over each source text in order and keeps a tally of what it replaced. */
-class Scrubber {
+export class Scrubber {
   private readonly byKey = new Map<string, Replacement>();
   private readonly idNumbers = new Map<string, string>();
-  constructor(private readonly rules: Rule[]) {}
+  private readonly counters = new Map<string, number>();
+  constructor(
+    private readonly rules: Rule[],
+    private readonly idFormat: IdFormat = placeholderId,
+  ) {}
 
   scrub(text: string, source: string): string {
     let out = text;
@@ -117,14 +128,19 @@ class Scrubber {
     return out;
   }
 
-  /** Distinct ids of one kind get distinct numbers, in the order first seen, so the draft keeps which node uses which. */
+  /**
+   * Distinct ids get distinct numbers, in the order first seen, so the draft keeps which node uses which. The default
+   * format numbers per kind; a custom one (the corpus's) numbers per prefix, so `wf_` and `wfrs_` ids stay apart.
+   */
   private idPlaceholder(value: string): string {
     const known = this.idNumbers.get(value);
     if (known) return known;
     const prefix = value.slice(0, value.indexOf("_"));
     const kind = ID_PREFIX_KIND.get(prefix) ?? "id";
-    const n = [...this.idNumbers.values()].filter((p) => p.startsWith(`{{${kind} `)).length + 1;
-    const p = `{{${kind} ${n}}}`;
+    const counter = this.idFormat === placeholderId ? `kind ${kind}` : `prefix ${prefix}`;
+    const n = (this.counters.get(counter) ?? 0) + 1;
+    this.counters.set(counter, n);
+    const p = this.idFormat({ prefix, kind, n });
     this.idNumbers.set(value, p);
     return p;
   }
@@ -144,7 +160,7 @@ export interface ScrubTerms {
 }
 
 /** An answer and its comma/semicolon parts, without a trailing "(source)" note, longest first. */
-function answerValues(answer: string): string[] {
+export function answerValues(answer: string): string[] {
   const whole = answer.trim();
   const bare = whole.replace(/\s*\([^()]*\)\s*$/, "").trim();
   const parts = bare.split(/[;,]/).map((s) => s.trim());
@@ -155,7 +171,7 @@ function answerValues(answer: string): string[] {
 const PLAY_SOURCES = ["breakdown.json", "plan.md", "build.md", "workflow.mmd", "contract.json", "questions.json", "spec.md"];
 
 /** "jane.doe@x.com" → "Jane Doe"; null unless the local part is two or more alphabetic words (not "sales@" or "j@"). */
-function nameFromEmail(email: string): string | null {
+export function nameFromEmail(email: string): string | null {
   const parts = email.slice(0, email.indexOf("@")).split(/[._-]/);
   if (parts.length < 2 || !parts.every((x) => /^[A-Za-z]{2,}$/.test(x))) return null;
   return parts.map((x) => x[0]!.toUpperCase() + x.slice(1).toLowerCase()).join(" ");
@@ -189,7 +205,17 @@ export function scrubTerms(f: Factory, ref: PlayRef): ScrubTerms {
   };
 }
 
-function rulesFor(terms: ScrubTerms): Rule[] {
+/** What each literal kind becomes. `gw blueprint promote` uses these; the real-plan corpus swaps in its own. */
+export const PROMOTE_PLACEHOLDERS: Record<"email" | "domain" | "play" | "client" | "person", string> = {
+  email: "{{email}}",
+  domain: "{{client domain}}",
+  play: "{{play}}",
+  client: "{{client}}",
+  person: "{{person}}",
+};
+
+/** The scrub rules for `terms`, in the order they run. */
+export function rulesFor(terms: ScrubTerms, placeholders: Record<"email" | "domain" | "play" | "client" | "person", string> = PROMOTE_PLACEHOLDERS): Rule[] {
   const longestFirst = <T extends { value: string }>(xs: T[]) => xs.sort((a, b) => b.value.length - a.value.length);
   const answerRules: Rule[] = longestFirst(
     terms.answers.flatMap((a) => a.values.filter((v) => v.length >= MIN_LITERAL).map((value) => ({ value, question: a.question }))),
@@ -198,13 +224,13 @@ function rulesFor(terms: ScrubTerms): Rule[] {
     longestFirst(values.map((value) => ({ value }))).map(({ value }) => ({ kind, match: value, placeholder: () => placeholder, suppliedBy: () => suppliedBy }));
   return [
     // Emails first, so a domain or a name inside an address goes with the whole address.
-    { kind: "email", match: EMAIL_RE, placeholder: () => "{{email}}", suppliedBy: () => "the client's context" },
+    { kind: "email", match: EMAIL_RE, placeholder: () => placeholders.email, suppliedBy: () => "the client's context" },
     { kind: "id", match: ID_RE, placeholder: () => "{{id}}", suppliedBy: (v) => `the client's workspace, chosen at Plan (${ID_PREFIX_KIND.get(v.slice(0, v.indexOf("_"))) ?? "id"})` },
     ...answerRules,
-    ...literal("domain", terms.domains, "{{client domain}}", "the client's settings"),
-    ...literal("play", [terms.playId], "{{play}}", "the new play's id"),
-    ...literal("client", terms.clientNames, "{{client}}", "the client's settings"),
-    ...literal("person", terms.people, "{{person}}", "the client's context"),
+    ...literal("domain", terms.domains, placeholders.domain, "the client's settings"),
+    ...literal("play", [terms.playId], placeholders.play, "the new play's id"),
+    ...literal("client", terms.clientNames, placeholders.client, "the client's settings"),
+    ...literal("person", terms.people, placeholders.person, "the client's context"),
   ];
 }
 

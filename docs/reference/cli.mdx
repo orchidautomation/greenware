@@ -106,7 +106,7 @@ gw update [vX.Y.Z]
 gw update --check [--json]
 ```
 
-Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. A play tab's driver in Herdr restarts itself on the new code between stages, and waits while an update is still running ([Herdr](/guides/herdr#when-you-update-greenware)). `--check` only asks whether a newer release is out and installs nothing. The update's refresh step also re-pins a `clay` launcher written by an older release (`~/.local/bin/clay`) so it runs Bun with Greenware's empty config; `gw doctor --fix` does the same. Once the update succeeds, it runs [`gw recheck`](#gw-recheck) on the newly installed code and prints which plays in flight need a replan; a recheck that can't run is a warning and never fails the update. See [Updating](/install#updating).
+Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newest release (or the tag you name) with its installer, which also refreshes the Claude Code and Herdr plugins; a clean checkout of `main` moves to `origin/main`. A development checkout is refused. Only the tool is replaced: your factory, including its own blueprints in `<factory>/blueprints/`, is never touched. It also refuses while any play has a live run (it names them): the code is swapped in place under their engines and stage agents. Let them finish with `gw wait`, or `gw stop --force` them, then update. A play tab's driver in Herdr restarts itself on the new code between stages, and waits while an update is still running ([Herdr](/guides/herdr#when-you-update-greenware)). `--check` only asks whether a newer release is out and installs nothing. The update's refresh step also sets up Greenware's own Clay CLI in `~/.greenware/clay-cli` (run by full path, never from your PATH) and removes the `~/.local/bin/clay` launcher an older release wrote there, only if Greenware wrote it; `gw doctor --fix` does the same. Once the update succeeds, it runs [`gw recheck`](#gw-recheck) on the newly installed code and prints which plays in flight need a replan; a recheck that can't run is a warning and never fails the update. See [Updating](/install#updating).
 
 ### gw recheck
 
@@ -123,12 +123,12 @@ gw version [--check] [--json] [--hook]
 gw --version
 ```
 
-`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `--hook` is the Claude Code status line's quiet check (internal). `gw --version` prints only the number, for example `0.17.0`.
+`gw version` prints the version and which copy this is (installed release, or a development checkout with its branch and commit). `--check` also asks GitHub for the newest release; `--json` prints it all as JSON. `--hook` is the Claude Code status line's quiet check (internal). `gw --version` prints only the number, for example `0.18.0`.
 
 ```txt
 $ gw version --check
-✓ Up to date (the newest release is 0.17.0).
-gw 0.17.0 · installed release · ~/.greenware/app
+✓ Up to date (the newest release is 0.18.0).
+gw 0.18.0 · installed release · ~/.greenware/app
 ```
 
 ### gw help
@@ -401,7 +401,7 @@ gw client suppression <id>                                          # list saved
 gw client suppression <id> <name> --csv <file> [--column <c>] [--yes]
 ```
 
-Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists and prints one line per play: the list names it still needs, or `ready for Gate A · next: gw show <ref>` once it has them all, then the exact command for each missing list, once. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
 
 ### gw client list
 
@@ -681,6 +681,35 @@ gw watch <client>/<play> [--drive]
 
 Renders one play live (it needs a terminal; without one it exits `2` and names the alternative). `--drive` also runs its engine, holding the play's run lease like any driver; it's what the Herdr viewer pane runs.
 
+## Benchmarks
+
+### gw bench run
+
+```bash
+gw bench run <suite> [--trials <n>] [--json] [--yes] [--keep]
+```
+
+Replays recorded plays on the Clay twin, once for each model and effort configuration a suite names, and prints one table to compare them: per configuration and stage, how many trials passed the stage's checks on the first attempt (`1ST PASS`), the mean `ATTEMPTS`, Build `LOOPS`, Verify's contract verdicts (`P/F/U`: passed, failed, unverified), the `CREDITS` a run is estimated to cost (Plan's own estimate, and Clay's price of the built draft at Build), the agent `COST` in dollars and the wall `TIME`. `STOPPED` counts the trials that ended at that stage as `manual`, `blocked` or `error`. A suite is `<factory>/benchmarks/<suite>/suite.yaml`: the plays to replay, the stages to measure and the configurations to compare ([the suite format](/cookbook/model-and-effort-tuning#compare-configurations-with-gw-bench)).
+
+Every trial runs in its own throwaway twin factory in the OS temp folder, built from your `factory.yaml` with the configuration's `models` and `agents.effort` laid on top. The stages before the first measured one replay from the recording through the engine, so every state change is a real, signed transition; the measured stages run with the suite's `runner` (`headless`, the default, or `scripted`) or `GW_RUNNER` when set. Your plays, clients, ledger and `factory.yaml` are never touched; the only files `gw bench` writes in your factory are `benchmarks/<suite>/results/<UTC time>.json`.
+
+- `--trials <n>`: runs per play and configuration. It replaces the suite's `trials`.
+- `--json`: prints `{file, results}` instead of the table. `results` is the file's contents: per configuration, a row per stage (`trials`, `reached`, `firstAttemptPass`, `firstAttemptPassRate`, `attempts`, `meanAttempts`, `ended`, `costUsd`, `wallMs`, and for the stages that have them `buildLoops`, `verdicts` and `credits`) and every trial (`result`: `completed`, `failed` or `setup_failed`, where it stopped and why).
+- `--yes`: confirm a headless bench of more than 10 stage agents (plays × configurations × trials × measured stages; retries and build loops start more). Each one is a `claude -p` run under your Claude login, so the command prints its estimate first and refuses to start above 10 without `--yes`. The scripted runner spends nothing and is never asked.
+- `--keep`: leave each trial's factory on disk and record its path as `keptAt` in the results, to open a trial's plan or events.
+
+It refuses to start, before it creates anything, when the factory runs Clay live (`clay: live` in `factory.yaml`, or `GW_CLAY=live`): run it as `GW_CLAY=twin gw bench run <suite>`, which leaves `factory.yaml` alone, since every trial uses the twin whatever the factory says. It also refuses `GW_RUNNER=herdr` and a suite that doesn't validate (an unknown `models` or `agents.effort` key, a stage the recording's pipeline lacks, a recording that can't replay a stage before `start`), naming the entry. A trial that ends `manual` or `blocked` is a result, counted as a failed trial, and the rest still run.
+
+Exit `0` when every trial ran, failed ones included. Exit `1` when the bench was refused or the suite is invalid, and when a recording didn't replay up to `start` (`setup_failed`; the results are written first). Exit `2` for a usage error. With the scripted runner, two runs of a suite give the same results file apart from `startedAt`, `finishedAt` and `wallMs`.
+
+### gw bench list
+
+```bash
+gw bench list [--json]
+```
+
+The suites in `<factory>/benchmarks/`, one line each: plays, configurations, the stage range and the newest results file. A suite that doesn't validate shows `invalid` with its problem under the table. `--json`: `[{name, plays, configurations, start, end, problem, lastResult}]`.
+
 ## Clay
 
 ### gw clay
@@ -709,6 +738,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | `synthetic_test_rows_denied` | 77 | Verify tried to add synthetic rows with `--count`; use `--rows` with real record ids |
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
 | `unknown_command` | 77 | No such Clay command; the message suggests the closest. Retryable |
+| `clay_version_mismatch` | 77 | Live mode, a command that isn't a read, and the installed Clay CLI isn't the version `commands.json` pins (1.32.0). Reads still run. `details` has `installed` and `required`; `gw doctor --fix` installs the pinned CLI ([troubleshooting](/reference/troubleshooting#clay_version_mismatch-or-gw-doctor-says-the-clay-cli-must-be-1320)) |
 | `twin_unsupported` | own code | Twin mode doesn't model that command. It says nothing about real Clay |
 | `timeout` | own code | The Clay CLI ran out of time (derived from `--wait`, at most 600 seconds). A bare `--wait` or one above 570 reaches Clay as `--wait 570`, so Clay answers before clayx stops the call |
 | `validation_error` | 2 | Also returned when `graph validate` reports `valid: false`; `errors[]` is still on stdout |

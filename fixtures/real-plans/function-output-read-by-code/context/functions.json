@@ -1,0 +1,6 @@
+{
+  "functions": [
+    { "id": "t_synth0001", "name": "suppression_check", "kind": "table_function", "inputs": ["domain"], "outputs": ["suppressed"] },
+    { "id": "t_synth0002", "name": "Work Email", "kind": "workflow", "inputs": ["domain"], "outputs": ["Work Email"] }
+  ]
+}

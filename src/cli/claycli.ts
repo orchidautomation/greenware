@@ -1,25 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
 import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
+import { clayBin, privateClayLauncher } from "../clay/bin.ts";
 
 /** The official Clay CLI package. It runs under Bun, so users don't need Node. */
 export const CLAY_PACKAGE = "@clay-run/cli";
 export const CLAY_VERSION: string = catalog.version;
 
-export function clayBin(): string {
-  return process.env.GW_CLAY_BIN ?? "clay";
-}
+export { clayBin } from "../clay/bin.ts";
 
 /** The Clay CLI's version, or null when it isn't installed. */
 export function clayVersion(bin = clayBin()): string | null {
   return readClayVersion(bin);
 }
 
-/** Where `gw` puts launchers; the installer's choice (GREENWARE_BIN), else ~/.local/bin. */
+/** Where the installer puts `gw` (GREENWARE_BIN, else ~/.local/bin). Greenware's Clay launcher no longer lives here. */
 export function launcherDir(): string {
   return process.env.GREENWARE_BIN ?? join(process.env.HOME ?? "~", ".local", "bin");
 }
@@ -34,7 +33,9 @@ function clayPaths() {
     entry: join(dir, "node_modules", CLAY_PACKAGE, "dist", "index.js"),
     legacyEntry: join(process.env.HOME ?? "~", ".greenware", "clay-cli", "node_modules", CLAY_PACKAGE, "dist", "index.js"),
     config: join(dir, "runtime.bunfig.toml"),
-    launcher: join(launcherDir(), "clay"),
+    launcher: privateClayLauncher(),
+    /** Where releases before ORCHID 591 wrote the launcher, on the person's PATH. */
+    legacyLauncher: join(launcherDir(), "clay"),
   };
 }
 type ClayPaths = ReturnType<typeof clayPaths>;
@@ -80,6 +81,17 @@ function writePinnedLauncher(bun: string, p: ClayPaths): void {
 }
 
 /**
+ * Why Greenware won't replace a `clay` it didn't write (a Clay CLI installed some other way, say Clay's own
+ * standalone binary), and the one move that lets it: rename that binary aside, then install the pinned CLI.
+ * The version it reports is only for the message and the backup's name; nothing runs it otherwise.
+ */
+export function unmanagedLauncherMessage(launcher: string, found: string | null): string {
+  const version = found ? withoutBuildMetadata(found) : null;
+  const backup = `${launcher}${version && /^[\w.-]+$/.test(version) ? `-${version}` : ""}.bak`;
+  return `Not replacing the unmanaged Clay launcher at ${launcher}: Greenware didn't install it, and it reports ${version ? `Clay CLI ${version}` : "an unknown version"}; Greenware needs ${CLAY_PACKAGE}@${CLAY_VERSION}. Move it aside and install the pinned CLI: mv ${shellQuote(launcher)} ${shellQuote(backup)} && gw doctor --fix`;
+}
+
+/**
  * Install the Clay CLI for this user: `bun add` into ~/.greenware/clay-cli and a `clay` launcher next to
  * `gw`. No sudo, no Node. Returns the launcher path.
  */
@@ -87,7 +99,7 @@ export function installClayCli(log: (line: string) => void = () => {}, bun = pro
   const p = clayPaths();
   const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || !isManagedLauncher(readFileSync(p.launcher, "utf8"), p))) {
-    throw new Error(`Not replacing the unmanaged Clay launcher at ${p.launcher}; move it or install ${CLAY_PACKAGE}@${CLAY_VERSION} yourself`);
+    throw new Error(unmanagedLauncherMessage(p.launcher, stat.isFile() ? readClayVersion(p.launcher) : null));
   }
   mkdirSync(p.dir, { recursive: true });
   if (!lstatSync(join(p.dir, "package.json"), { throwIfNoEntry: false })) writeFileSync(join(p.dir, "package.json"), '{ "private": true }\n');
@@ -121,6 +133,19 @@ function repinLauncher(log: (line: string) => void, bun = process.execPath): "no
   return "repinned";
 }
 
+/**
+ * Releases before ORCHID 591 wrote Greenware's launcher to the person's PATH as `clay`. Remove that one, the one
+ * Greenware wrote (it runs Greenware's own install), so the person's PATH holds only a `clay` they chose. A `clay`
+ * Greenware didn't write is theirs: never touched, never mentioned.
+ */
+function retireLegacyLauncher(log: (line: string) => void): void {
+  const p = clayPaths();
+  const stat = lstatSync(p.legacyLauncher, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !isManagedLauncher(readFileSync(p.legacyLauncher, "utf8"), p)) return;
+  rmSync(p.legacyLauncher, { force: true });
+  log(`✓ Removed Greenware's old clay launcher from ${p.legacyLauncher}: Greenware now runs its own Clay CLI from ${p.launcher}, and any \`clay\` on your PATH is yours`);
+}
+
 /** Select exactly the reviewed CLI, without silently replacing an explicit override or external binary. */
 export function ensureClayCli(log: (line: string) => void): string {
   const bin = clayBin();
@@ -128,13 +153,22 @@ export function ensureClayCli(log: (line: string) => void): string {
     if (clayVersion(bin) === CLAY_VERSION) return bin;
     throw new Error(`GW_CLAY_BIN points to ${bin}; set it to Clay ${CLAY_VERSION} or unset it so Greenware can install the pinned CLI`);
   }
+  retireLegacyLauncher(log);
   // Re-pin before the version check: that check runs the launcher itself, so it must already be pinned.
   if (repinLauncher(log) !== "failed" && clayVersion(bin) === CLAY_VERSION) return bin;
+  // An earlier release installed the pinned CLI here but wrote its launcher on PATH: write the private launcher,
+  // without the network, when that install still reports the pinned version.
+  const p = clayPaths();
+  if (lstatSync(p.entry, { throwIfNoEntry: false })) {
+    try {
+      writePinnedLauncher(process.execPath, p);
+      log(`✓ Clay ${CLAY_VERSION} → ${p.launcher}`);
+      return p.launcher;
+    } catch {
+      // Not the pinned version, or unusable: install it below.
+    }
+  }
   const launcher = installClayCli(log);
   log(`✓ Clay ${CLAY_VERSION} installed → ${launcher}`);
-  if ((process.env.PATH ?? "").split(":")[0] !== launcherDir()) {
-    log(`Put ${launcherDir()} first on PATH so subsequent commands select this launcher.`);
-    process.env.PATH = `${launcherDir()}:${process.env.PATH ?? ""}`;
-  }
   return launcher;
 }

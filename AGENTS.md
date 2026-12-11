@@ -27,7 +27,7 @@ Two kinds, both Brandon's:
 - **Commands** that need a real Clay login run only on Brandon's machine, by Brandon or with his explicit go-ahead. Clay credentials never reach a VM, CI included: no workflow here has Clay secrets. They are:
 
   - `gw` against a live factory or workspace (`clay: live`), `gw client login`, `gw clay …` outside the twin.
-  - `scripts/release.sh`: it tags a release and publishes the installer and plugins.
+  - A release: the `Release` workflow (`gh workflow run release.yml -f tag=vX.Y.Z`), which waits for Brandon's approval in the `release` environment, or `scripts/release.sh` on his machine. Either tags a release and publishes the installer and plugins. An agent may prepare the version bump and start the workflow when Brandon asks; only his approval publishes.
 
 `scripts/record-twin-help.ts` and `scripts/gen-clay-commands.ts` run the real `clay` CLI but only read its help, with no login; they rewrite checked-in twin data, so treat their output as a reviewed change. Everything in `quality` (agent.yaml), the test suite and the verify skill runs on the twin with no login. If proof needs live Clay, record it as **Not run** and say what Brandon would run.
 
@@ -54,6 +54,7 @@ Two kinds, both Brandon's:
 - TypeScript strict, Bun runtime, `bun test`. Test through public module functions; fake only external processes (`claude`, `clay`, `herdr`).
 - Artifact validation is deterministic code (`src/core/validate.ts`), never an LLM judgment.
 - Never add a fallback that hides a failed stage: an invalid artifact makes the stage `flawed` (one retry with the validation errors), then `manual`.
+- A change that adds, tightens or loosens a plan or gate check (`src/core/validate.ts`, `contract-plan.ts`, `gates.ts`, `engine.ts`) must pass the real-plan corpus (`test/real-plans.test.ts`, which `check:changed` selects for those files). Run `bun scripts/real-plans.ts check`. Its PR names each corpus entry whose verdict changes, why, and the replan path for in-flight plays that the change newly fails. `bun scripts/real-plans.ts accept <entry> --reason "…"` records it in the entry's `expected.json`. The corpus is in `MAINTAINING.md`.
 
 ## Documentation
 

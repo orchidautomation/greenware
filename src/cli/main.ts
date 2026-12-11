@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
@@ -344,6 +344,19 @@ a live Claude Code pane)
       internal: the plugin's actions open panes with it
   gw herdr doctor
       what Greenware sees in Herdr
+
+Benchmarks
+  gw bench run <suite> [--trials <n>] [--json] [--yes] [--keep]
+      compare model and effort settings on replayed plays
+      replays a suite's recorded plays on the twin under each configuration it
+      names and prints them side by side
+      (<factory>/benchmarks/<suite>/suite.yaml; never touches your plays or a
+      live Clay workspace). --trials: runs per play and configuration, over the
+      suite's. --yes: confirm a headless bench of more than 10 stage agents on
+      your Claude login. --keep: leave each trial's throwaway factory on disk
+  gw bench list [--json]
+      the benchmark suites in this factory
+      and each one's latest results
 
 Maintenance
   gw doctor [--fix]
@@ -1048,6 +1061,51 @@ async function main(argv: string[], io: Io): Promise<number> {
       console.log(dim("Change one in factory.yaml: models.<agent|tier>, agents.effort.<agent|tier>"));
       return 0;
     }
+    case "bench": {
+      if (p.command === "bench list") {
+        const { listSuites } = await import("../core/bench.ts");
+        const { renderSuites } = await import("./bench-view.ts");
+        const suites = listSuites(f);
+        if (io.json) {
+          io.emit(suites.map((s) => ({ name: s.name, plays: s.suite?.plays.map((x) => x.name) ?? null, configurations: s.suite?.configurations.map((c) => c.name) ?? null, start: s.suite?.suite.start ?? null, end: s.suite?.suite.end ?? null, problem: s.problem ?? null, lastResult: s.lastResult ?? null })));
+          return 0;
+        }
+        const { dim, nextLine } = await import("./format.ts");
+        if (!suites.length) {
+          console.log("No benchmark suites yet: a suite is <factory>/benchmarks/<suite>/suite.yaml.");
+          console.log(nextLine("see docs.greenware.sh/cookbook/model-and-effort-tuning", "the suite format and a first bench"));
+          return 0;
+        }
+        console.log(renderSuites(suites.map((s) => ({ name: s.name, ...(s.suite ? { plays: s.suite.plays.length, configurations: s.suite.configurations.length, range: `${s.suite.suite.start} → ${s.suite.suite.end}` } : {}), ...(s.problem ? { problem: s.problem } : {}), ...(s.lastResult ? { lastResult: s.lastResult } : {}) }))));
+        const first = suites.find((s) => s.suite);
+        if (first) console.log(nextLine(`gw bench run ${first.name}`, "replay it on the twin"));
+        else console.log(dim("Fix the invalid suite's suite.yaml, then gw bench run <suite>."));
+        return 0;
+      }
+      if (p.command !== "bench run") throw unknownSubcommand("bench", p.command.split(" ")[1]);
+      const { runBench } = await import("../core/bench.ts");
+      const { renderBench } = await import("./bench-view.ts");
+      const { dim, green, red } = await import("./format.ts");
+      const { relative } = await import("node:path");
+      const suite = need(p.positional[0], "suite");
+      const { results, file } = await runBench(f, suite, {
+        trials: p.int("trials"),
+        yes: p.bool("yes"),
+        keep: p.bool("keep"),
+        onStart: ({ runner, trials, agentRuns }) => {
+          if (runner === "headless") console.log(dim(`This runs about ${agentRuns} stage agents on your Claude login (${trials} trial${trials === 1 ? "" : "s"} per play and configuration; retries and build loops add more).`));
+        },
+        onTrial: (configuration, t) => console.log(`${t.result === "completed" ? green("✓") : red("✗")} ${configuration} · ${t.play} #${t.trial}: ${t.result === "completed" ? "completed" : t.result === "setup_failed" ? "setup failed" : `${t.finalStatus} at ${t.finalStage}`}`),
+      });
+      const shown = relative(f.root, file);
+      if (io.json) io.emit({ file: shown, results });
+      else {
+        console.log("");
+        console.log(renderBench(results, shown));
+      }
+      // A failed trial is a result; a recording that wouldn't replay is a broken suite, so the exit says so (after the results are written).
+      return results.configurations.some((c) => c.setupFailed) ? 1 : 0;
+    }
     case "blueprints": {
       const { factoryBlueprintsDir, resolveBlueprints } = await import("../core/blueprints.ts");
       const { blueprintUseCounts } = await import("../core/blueprint-usage.ts");
@@ -1372,8 +1430,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       const from = stageArg(p.str("from"));
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on.
-      const interrupted = before.status === "ready" && before.attempts.at(-1)?.outcome === "interrupted";
+      // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
+      // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
+      const interrupted = before.status === "ready" && (before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
       try {
         if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {
@@ -1920,11 +1979,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       return 1;
     }
     const saved = saveSuppressionList(f, cid, list);
-    console.log(`✓ ${saved.csv}\n  Build turns it into a [GREENWARE] suppress: ${list.name} code node (${saved.code}).`);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
-    for (const x of releasePlaysWaitingOnLists(f, cid)) {
-      console.log(x.stage === "plan" ? `  ${refString(x)} still waits: ${x.statusMessage}` : `  ${refString(x)} had every list it needs: ${x.statusMessage}`);
-    }
+    const { renderListSaved } = await import("./suppression-save.ts");
+    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid)));
     return 0;
   }
   throw unknownSubcommand("client", sub);

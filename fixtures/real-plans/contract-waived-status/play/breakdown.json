@@ -1,0 +1,17 @@
+{
+  "requestType": "workflow",
+  "blueprint": "lookalikes",
+  "blueprintConfidence": "high",
+  "job": "Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach",
+  "trigger": "Weekly schedule over the closed-won-last-45-days segment",
+  "destinations": [
+    "Audiences: pending_ae_review",
+    "Rep task to seed AE"
+  ],
+  "unknowns": [
+    "AE owner field",
+    "Hard ICP filters",
+    "Competitor variant",
+    "Customer names in copy"
+  ]
+}

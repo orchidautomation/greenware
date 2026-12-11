@@ -7,7 +7,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
-import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
+import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
@@ -34,6 +34,24 @@ export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
   A: ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json?", "golive.md?", "requirements.json?"],
   B: ["verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json"],
 };
+
+/**
+ * What Gate A's approval re-checks in the artifacts the person reviewed: the Spec checks, and for a workflow the Plan
+ * checks too, with `atGate` so statuses Verify may have written are allowed. Approving refuses while this is non-empty.
+ * The real-plan corpus (fixtures/real-plans, test/real-plans.test.ts) runs this same function over every entry.
+ */
+export function gateAArtifactErrors(dir: string, config: FactoryConfig, play: string, deliverable: Deliverable): string[] {
+  const { spec, plan } = gateAStageErrors(dir, config, play, deliverable);
+  return [...spec, ...plan];
+}
+
+/** gateAArtifactErrors split by stage, so gateAArtifactProblem can say which stage a rejection must go back to. */
+function gateAStageErrors(dir: string, config: FactoryConfig, play: string, deliverable: Deliverable): { spec: string[]; plan: string[] } {
+  return {
+    spec: validateStage("spec", dir, config, play, deliverable, true),
+    plan: deliverable === "workflow" ? validateStage("plan", dir, config, play, deliverable, true) : [],
+  };
+}
 
 export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
   if (kind === "segment" && gate === "A") return ["spec.md", "segment.json", "segment-count.json"];
@@ -455,8 +473,7 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
     const keys = changedDecisions.map((k) => `\`${k}\``).join(", ");
     return { message: `Client decisions changed since the ${revise} was written: ${keys}. Reject Gate A and revise the ${revise}.`, checks: [`client decisions changed: ${keys}`], to: revise };
   }
-  const specErrors = validateStage("spec", dir, f.config, refString(ref), state.deliverable, true);
-  const planErrors = workflow ? validateStage("plan", dir, f.config, refString(ref), state.deliverable, true) : [];
+  const { spec: specErrors, plan: planErrors } = gateAStageErrors(dir, f.config, refString(ref), state.deliverable);
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
   return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "), checks: errors, to: specErrors.length ? "spec" : "plan" };

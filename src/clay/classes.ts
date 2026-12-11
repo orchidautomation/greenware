@@ -29,6 +29,11 @@ const NEVER: string[][] = [
   ["api-keys"],
   ["credits", "top-up"],
   ["workspaces", "switch"], // isolation is per CLAY_CONFIG_HOME, never by switching
+  // Clay CLI 1.32 (ORCHID 572). Greenware never starts or restarts a sequence's sends, and never changes what the
+  // client's Clay CLI/MCP calls may run without asking: its own gating must not depend on that tier.
+  ["sequences", "launch"],
+  ["sequences", "resume"],
+  ["approvals", "tier", "set"],
 ];
 
 const GATED: string[][] = [
@@ -62,6 +67,14 @@ const GATED: string[][] = [
   ["tables", "update"],
   ["routines", "create"],
   ["routines", "update"],
+  // Clay CLI 1.32 (ORCHID 572), explicit so a later read verb can't reclassify them. Pausing a sequence is a person's
+  // call; a records write changes the client's Audiences; the exports pull up to 100k audience records, or every
+  // email event with its body and replies (--include-content), into a file outside the play (--output). (The older
+  // `workflows runs export start` is still read: an export of the play's own runs.)
+  ["sequences", "pause"],
+  ["audiences", "records", "write"],
+  ["audiences", "export", "start"],
+  ["sequences", "events", "export", "start"],
 ];
 
 /** Read-only commands whose last word isn't a generic read verb (from `clay --help` descriptions). */
@@ -85,6 +98,10 @@ const READ_EXPLICIT: string[][] = [
   ["audiences", "fields", "segments"],
   ["app-accounts", "resources"],
   ["ad-syncs", "get-by-source"],
+  // Clay CLI 1.32 (ORCHID 572).
+  ["sequences", "usage"], // the workspace's Flex enrollment usage this billing month
+  ["workflows", "get-outputs"], // a function draft's output schema and bindings
+  ["workflows", "usage"], // a workflow's run usage against its plan's run limit
 ];
 
 /** Costs credits or executes steps for real (a test run performs outside writes too). */
@@ -142,6 +159,10 @@ const BUILD: string[][] = [
   ["workflows", "test-data", "delete"],
   ["workflows", "snapshots", "restore"],
   ["workflows", "views"],
+  // Clay CLI 1.32 (ORCHID 572): a function draft's outputs. Draft only (no publish, inputs unchanged); clayx scopes
+  // them to a workflow the play owns like every build command.
+  ["workflows", "set-outputs"],
+  ["workflows", "upsert-outputs"],
 ];
 
 /**
@@ -211,23 +232,23 @@ function inlineInputs(args: string[]): Record<string, unknown>[] {
  * search query ("salesforce") are therefore never mistaken for subcommands.
  * Unknown commands fall back to all leading lowercase words, and fail closed in classify().
  */
-export function commandPath(args: string[]): string[] {
+export function commandPath(args: string[], catalog: ReadonlySet<string> = KNOWN): string[] {
   const words = commandWords(args);
   for (let n = words.length; n > 0; n--) {
-    if (KNOWN.has(words.slice(0, n).join(" "))) return words.slice(0, n);
+    if (catalog.has(words.slice(0, n).join(" "))) return words.slice(0, n);
   }
   return words;
 }
 
-export function isKnownCommand(path: string[]): boolean {
-  return KNOWN.has(path.join(" "));
+export function isKnownCommand(path: string[], catalog: ReadonlySet<string> = KNOWN): boolean {
+  return catalog.has(path.join(" "));
 }
 
 /** The direct subcommands of a command group (empty for a leaf or an unknown path). */
-export function subcommandsOf(path: string[]): string[] {
+export function subcommandsOf(path: string[], catalog: ReadonlySet<string> = KNOWN): string[] {
   const prefix = path.length ? `${path.join(" ")} ` : "";
   const out = new Set<string>();
-  for (const c of KNOWN) {
+  for (const c of catalog) {
     if (!c.startsWith(prefix) || c === path.join(" ")) continue;
     const next = c.slice(prefix.length).split(" ")[0];
     if (next) out.add(next);
@@ -249,11 +270,11 @@ function commandWords(args: string[]): string[] {
  * A word right after a known command group that is not one of its subcommands (`workflows lst`): the
  * group would otherwise look like a real command to the classifier.
  */
-function straySubcommand(args: string[], path: string[]): string | null {
+function straySubcommand(args: string[], path: string[], catalog: ReadonlySet<string> = KNOWN): string | null {
   if (!path.length) return null;
   const next = args[path.length];
   if (next === undefined || !/^[a-z][a-z-]*$/.test(next)) return null;
-  const subs = subcommandsOf(path);
+  const subs = subcommandsOf(path, catalog);
   return subs.length && !subs.includes(next) ? next : null;
 }
 
@@ -290,8 +311,12 @@ export function suggestCommands(args: string[]): string[] {
   return [];
 }
 
-export function classify(args: string[]): Classified {
-  const path = commandPath(args);
+/**
+ * `catalog` is the command catalog to classify against: the pinned one (src/clay/commands.json) unless a test passes
+ * another release's, to check the classes before the pin moves.
+ */
+export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): Classified {
+  const path = commandPath(args, catalog);
   // A bare "--" ends option parsing in the Clay CLI, but the words after it are still dispatched as
   // subcommands, so it can hide the real command from the path (`workflows groups -- publish-as-function`).
   if (args.includes("--")) return { cls: args.includes("searches") ? "never" : "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
@@ -300,19 +325,19 @@ export function classify(args: string[]): Classified {
   if (path.length === 0 && args[0] !== "help") return { cls: "read", path, reason: "help/version", help: true };
   // `clay help <command…>` is the same request as `clay <command…> --help`.
   if (args[0] === "help") {
-    const p = commandPath(args.slice(1));
-    const unknown = (p.length > 0 && !isKnownCommand(p)) || straySubcommand(args.slice(1), p) !== null;
+    const p = commandPath(args.slice(1), catalog);
+    const unknown = (p.length > 0 && !isKnownCommand(p, catalog)) || straySubcommand(args.slice(1), p, catalog) !== null;
     return { cls: "read", path: p, reason: "help", help: true, ...(unknown ? { unknown } : {}) };
   }
-  const stray = straySubcommand(args, path);
+  const stray = straySubcommand(args, path, catalog);
   if (args.includes("--help") || args.includes("-h")) {
-    const unknown = !isKnownCommand(path) || stray !== null;
+    const unknown = !isKnownCommand(path, catalog) || stray !== null;
     return { cls: "read", path, reason: "help", help: true, ...(unknown ? { unknown } : {}) };
   }
   const match = (table: string[][]) => table.find((p) => startsWith(path, p));
   let m = match(NEVER);
   if (m) return { cls: "never", path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
-  if (!isKnownCommand(path)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
+  if (!isKnownCommand(path, catalog)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
   if (stray) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);
@@ -358,6 +383,6 @@ export function classify(args: string[]): Classified {
   if (path.length === 1 && path[0] === "whoami") return { cls: "read", path, reason: "identity" };
   if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
   // A bare group (`clay workflows`) names no command to run.
-  if (subcommandsOf(path).length) return { cls: "gated", path, reason: `clay ${path.join(" ")} needs a subcommand (fail closed)`, unknown: true };
+  if (subcommandsOf(path, catalog).length) return { cls: "gated", path, reason: `clay ${path.join(" ")} needs a subcommand (fail closed)`, unknown: true };
   return { cls: "gated", path, reason: "unclassified clay command (fail closed)" };
 }

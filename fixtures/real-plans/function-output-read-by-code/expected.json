@@ -1,0 +1,24 @@
+{
+  "summary": "A Tool node calls the client function \"Work Email\" (t_synth0002), whose only output is also named Work Email; a Code QA gate and a later Tool node read `$.result.Work Email`. Reading a function's output is not calling the function, so Plan and Gate A accept it. The shape of the real PLG signup-router plan of 2026-12-11.",
+  "origin": "synthetic",
+  "issue": "ORCHID 563",
+  "captured": {
+    "plan": "fail",
+    "gateA": "fail"
+  },
+  "verdictChanges": [
+    {
+      "from": {
+        "plan": "fail",
+        "gateA": "fail"
+      },
+      "to": {
+        "plan": "pass",
+        "gateA": "pass"
+      },
+      "reason": "ORCHID 563 (PR #259): only a node that can call a function and cites it is held to its published $.result outputs; nodes reading $.result.Work Email are readers."
+    }
+  ],
+  "plan": [],
+  "gateA": []
+}

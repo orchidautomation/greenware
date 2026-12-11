@@ -1,0 +1,72 @@
+{
+  "round": 1,
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "Which hard ICP filters must every lookalike pass (geography, headcount band)?",
+      "why": "Hard filters run before any paid step and decide most of the cost.",
+      "default": "{{Q1}}",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U2"
+      ],
+      "answer": "{{Q1}}",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q2",
+      "question": "Should the workflow also add the seed account's direct competitors as candidates?",
+      "why": "Adds a Claygent step per seed and changes the candidate mix.",
+      "default": "{{Q2}}",
+      "source": "human",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U3"
+      ],
+      "answer": "{{Q2}}",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q3",
+      "question": "What marks an opportunity as closed-won?",
+      "why": "Seeds the whole workflow.",
+      "default": "{{Q3}}",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "answer": "{{Q3}}",
+      "answeredBy": "agent"
+    },
+    {
+      "id": "Q4",
+      "question": "Who approves a lookalike?",
+      "why": "Routes the review task.",
+      "default": "{{Q4}}",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "unknowns": [
+        "U1"
+      ],
+      "answer": "{{Q4}}",
+      "answeredBy": "agent"
+    },
+    {
+      "id": "Q5",
+      "question": "May customer names appear in the outreach copy?",
+      "why": "Naming a customer in copy needs their consent; the review card and task text are drafted from this.",
+      "default": "{{Q5}}",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U4"
+      ],
+      "answer": "{{Q5}}",
+      "answeredBy": "default"
+    }
+  ]
+}

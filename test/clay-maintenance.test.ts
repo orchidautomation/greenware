@@ -38,7 +38,13 @@ esac
     const unmanaged = "#!/bin/sh\necho 1.20.0\n";
     writeFileSync(launcher, unmanaged);
     expect(() => installClayCli(undefined, bun)).toThrow("Not replacing the unmanaged Clay launcher");
+    // It names what it found and the one move that fixes it (a standalone 1.23.0 binary on Brandon's machine).
+    expect(() => installClayCli(undefined, bun)).toThrow(`it reports Clay CLI 1.20.0; Greenware needs @clay-run/cli@${reviewed.version}`);
+    expect(() => installClayCli(undefined, bun)).toThrow(`mv '${launcher}' '${launcher}-1.20.0.bak' && gw doctor --fix`);
     expect(readFileSync(launcher, "utf8")).toBe(unmanaged);
+    writeFileSync(launcher, "#!/bin/sh\nexit 3\n");
+    expect(() => installClayCli(undefined, bun)).toThrow(`it reports an unknown version; Greenware needs @clay-run/cli@${reviewed.version}. Move it aside and install the pinned CLI: mv '${launcher}' '${launcher}.bak'`);
+    expect(readFileSync(launcher, "utf8")).toBe("#!/bin/sh\nexit 3\n");
   } finally {
     if (env.dir === undefined) delete process.env.GREENWARE_STATE_DIR;
     else process.env.GREENWARE_STATE_DIR = env.dir;
@@ -76,7 +82,7 @@ console.log(ensureClayCli((l) => console.error(l)));`;
   const env = { ...process.env, GREENWARE_STATE_DIR: state, GREENWARE_BIN: bin, PATH: `${bin}:${process.env.PATH}` } as Record<string, string>;
   delete env.GW_CLAY_BIN;
   const r = Bun.spawnSync([process.execPath, "-e", script], { env, cwd: root });
-  return { status: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString(), state, bin, launcher: join(bin, "clay"), entry: join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js") };
+  return { status: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString(), state, bin, launcher: join(state, "clay-cli/bin/clay"), entry: join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js") };
 }
 
 /** What Greenware wrote before ORCHID-448. */
@@ -94,9 +100,9 @@ test("ensureClayCli re-pins an unpinned managed launcher without reinstalling", 
   const wrapper = wrapperBun(reviewed.version, addLog);
   const state = join(root, "state");
   const bin = join(root, "bin");
-  const launcher = join(bin, "clay");
+  const launcher = join(state, "clay-cli/bin/clay");
   const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
-  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(launcher, ".."), { recursive: true });
   writeEntry(entry, reviewed.version);
   writeFileSync(launcher, oldLauncher(wrapper, entry), { mode: 0o755 });
   const r = runEnsure();
@@ -119,7 +125,7 @@ test("ensureClayCli restores a pinned launcher's missing config without reinstal
   const wrapper = wrapperBun(reviewed.version, addLog);
   const state = join(root, "state");
   const bin = join(root, "bin");
-  const launcher = join(bin, "clay");
+  const launcher = join(state, "clay-cli/bin/clay");
   const config = join(state, "clay-cli/runtime.bunfig.toml");
   const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
   writeEntry(entry, reviewed.version);
@@ -161,9 +167,9 @@ test("ensureClayCli reinstalls when the installed entry is wrong, and keeps the 
   const addLog = join(root, "add-log");
   const state = join(root, "state");
   const bin = join(root, "bin");
-  const launcher = join(bin, "clay");
+  const launcher = join(state, "clay-cli/bin/clay");
   const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
-  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(launcher, ".."), { recursive: true });
   writeEntry(entry, "0.0.1");
   const failing = wrapperBun(reviewed.version, addLog, true);
   const old = oldLauncher(failing, entry);
@@ -284,4 +290,64 @@ test("refresh downloads only a pinned official archive and rejects different byt
   await expect(refreshOfficialClaySkills(reviewed.version, root, download)).rejects.toThrow("pinned checksum");
   expect(requested).toMatch(/^https:\/\/codeload\.github\.com\/clay-run\/agent-plugins\/tar\.gz\/[0-9a-f]{40}$/);
   expect(existsSync(old)).toBe(true);
+});
+
+test("ensureClayCli runs Greenware's own copy, removes only the clay launcher an older release put on PATH, and ignores the person's clay (ORCHID 591)", () => {
+  const addLog = join(root, "add-log");
+  const wrapper = wrapperBun(reviewed.version, addLog);
+  const state = join(root, "state");
+  const bin = join(root, "bin");
+  const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
+  const legacy = join(bin, "clay");
+  const launcher = join(state, "clay-cli/bin/clay");
+  mkdirSync(bin, { recursive: true });
+  writeEntry(entry, reviewed.version);
+  // An older release: the pinned install in the state folder, its launcher on PATH.
+  writeFileSync(legacy, oldLauncher(wrapper, entry), { mode: 0o755 });
+  const r = runEnsure(wrapper);
+  expect(r.status).toBe(0);
+  expect(r.out).toBe(launcher);
+  expect(existsSync(legacy)).toBe(false);
+  expect(r.err).toContain(`Removed Greenware's old clay launcher from ${legacy}`);
+  expect(existsSync(addLog)).toBe(false); // the existing install is reused: no network
+  expect(clayVersion(launcher)).toBe(reviewed.version);
+
+  // The person's own Clay CLI, any version, first on PATH: never touched, never mentioned, never used.
+  const theirs = "#!/bin/sh\necho 1.23.0+standalone\n";
+  writeFileSync(legacy, theirs, { mode: 0o755 });
+  const again = runEnsure(wrapper);
+  expect(again.status).toBe(0);
+  expect(again.out).toBe(launcher);
+  expect(again.err).toBe("");
+  expect(readFileSync(legacy, "utf8")).toBe(theirs);
+});
+
+test("every Greenware Clay call resolves to its own copy unless GW_CLAY_BIN is set (ORCHID 591)", async () => {
+  const { clayBin, privateClayLauncher } = await import("../src/clay/bin.ts");
+  const { clayPinProblem } = await import("../src/clay/clayx.ts");
+  const env = { dir: process.env.GREENWARE_STATE_DIR, over: process.env.GW_CLAY_BIN, path: process.env.PATH };
+  const state = join(root, "state");
+  const own = join(state, "clay-cli/bin/clay");
+  const onPath = join(root, "path");
+  mkdirSync(join(own, ".."), { recursive: true });
+  mkdirSync(onPath, { recursive: true });
+  writeFileSync(own, `#!/bin/sh\necho ${reviewed.version}\n`, { mode: 0o755 });
+  writeFileSync(join(onPath, "clay"), "#!/bin/sh\necho 1.23.0\n", { mode: 0o755 });
+  process.env.GREENWARE_STATE_DIR = state;
+  process.env.PATH = `${onPath}:${env.path}`;
+  delete process.env.GW_CLAY_BIN;
+  try {
+    expect(privateClayLauncher()).toBe(own);
+    expect(clayBin()).toBe(own);
+    expect(clayVersion()).toBe(reviewed.version);
+    expect(clayPinProblem()).toBeNull(); // the 1.23.0 on PATH doesn't count
+    process.env.GW_CLAY_BIN = join(onPath, "clay");
+    expect(clayBin()).toBe(join(onPath, "clay"));
+    expect(clayPinProblem()).toContain("Clay CLI 1.23.0 is installed");
+  } finally {
+    for (const [k, v] of [["GREENWARE_STATE_DIR", env.dir], ["GW_CLAY_BIN", env.over], ["PATH", env.path]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

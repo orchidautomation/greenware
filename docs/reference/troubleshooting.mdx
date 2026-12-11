@@ -25,13 +25,51 @@ A key has the wrong type or an unknown value. Compare it with the [configuration
 
 `gw doctor --fix` installs it with Bun into `~/.greenware/clay-cli`, no Node or sudo needed.
 
+### `clay_version_mismatch`, or `gw doctor` says the Clay CLI must be 1.32.0
+
+Greenware pins one exact Clay CLI release: the one its command catalog (`src/clay/commands.json`) and its command classes were reviewed against. The pin is 1.32.0 now, so a machine still on 1.23.0 fails the `clay` line of `gw doctor`:
+
+```txt
+  ✗ clay (official Clay CLI)   1.23.0; commands.json requires exactly 1.32.0
+                               next: gw doctor --fix installs the pinned Clay CLI
+```
+
+In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.32.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
+
+### Your own `clay` is a different version from Greenware's
+
+That's fine. Greenware runs its own pinned Clay CLI from `~/.greenware/clay-cli/bin/clay` and never uses, reads or replaces the `clay` on your PATH, so Clay's own installer and `clay update` can keep yours on any version. `gw doctor`'s `clay` row checks Greenware's copy. To make Greenware use a different binary on purpose, set `GW_CLAY_BIN` to it (it must report the pinned version for anything but reads).
+
+When `gw update` or `gw doctor --fix` finds the launcher an older release wrote to your PATH, it removes it once:
+
+```txt
+✓ Removed Greenware's old clay launcher from /Users/you/.local/bin/clay: Greenware now runs its own Clay CLI from /Users/you/.greenware/clay-cli/bin/clay, and any `clay` on your PATH is yours
+```
+
+If you used that launcher as your everyday `clay`, install Clay's CLI yourself. Your logins aren't affected: each client's lives in its own `clients/<id>/.clay/`.
+
+### "Not replacing the unmanaged Clay launcher"
+
+Greenware found a file it didn't write at its own launcher path, `~/.greenware/clay-cli/bin/clay`, and left it alone. The message names the version it reports and the command that moves it aside so `gw doctor --fix` can install the pinned CLI there.
+
+### `gw update` says "Greenware … is installed, but its Clay setup didn't finish"
+
+The update did install the new release; only the installer's last step, setting up the Clay CLI, stopped. The message above that line says why (for example no network for the Clay CLI download):
+
+```txt
+gw update: Greenware 0.19.0 is installed, but its Clay setup didn't finish (the message above says why)
+next: gw doctor --fix   # finishes the Clay setup
+```
+
+`gw update` still re-checks the plays in flight (`gw recheck`) and exits 1, because setup isn't finished. Fix the cause, then run `gw doctor --fix`. Plays in twin mode don't need the Clay CLI and keep running in the meantime. If instead it says "couldn't reinstall … Nothing changed", the download failed and the installed release is the one you had.
+
 ### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
 
 The `clay` launcher Greenware writes points Bun at an empty `runtime.bunfig.toml` in `~/.greenware/clay-cli`, and Bun exits when that file is missing (for example after you deleted the folder's contents). `gw doctor --fix` (or `gw update`) writes the file again without the network when the Clay CLI in that folder is otherwise intact, and reinstalls the CLI (which needs the network) when it isn't. If you set `GREENWARE_STATE_DIR` for the install, set it the same way when you run it.
 
 ```txt
 $ gw doctor --fix
-✓ Clay launcher pinned to Greenware's Bun config → ~/.local/bin/clay
+✓ Clay launcher pinned to Greenware's Bun config → ~/.greenware/clay-cli/bin/clay
 ```
 
 ### The Claude Code skills don't show up
@@ -364,6 +402,14 @@ contract.json: A4 starts with cap:telepathy, which isn't a capability Greenware 
 
 A contract assertion's statement starts with `cap:<id>` when it needs something only some node types can do. The known ids are `run_id`, `network`, `filesystem` and `table_write`; the message lists them. Fix the id, or drop the tag if the assertion doesn't need a capability. Plan also adds an error when the tag has no `pathNode`.
 
+### Plan fails: "contract.json: assertions.N.status: Invalid option"
+
+```txt
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending and say in needs-ruling.md that it needs a waiver
+```
+
+The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold "<reason>"`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
+
 ### Plan fails: "needs capability … at node …"
 
 ```txt
@@ -398,9 +444,11 @@ On a workspace without Audiences, the planner named a suppression list the clien
 gw client suppression acme customers --csv customers.csv
 ```
 
+The save prints which plays still need which lists, so with several plays waiting you can save them one after another. An older note told you to approve with `--ack-todo suppression.save`: that to-do is done once its lists are saved, so `gw approve` now refuses the flag as "isn't a pending to-do". Drop it.
+
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
+The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`) or ran more than it can price (`nodes test --from-here` runs the node's whole downstream path; test that path with `test-data run --rows` instead); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
 
 ### `approval_requires_person` (exit 77)
 
@@ -584,6 +632,10 @@ Greenware reopens play tabs at Herdr start-up only in the session you ran `gw he
 
 `gw idea` prints "Herdr isn't running" when it can't reach the server; the play waits and opens when Herdr starts. `gw run` (or `gw herdr open <client>/<play>`) reopens tabs. `gw herdr doctor` shows the server, the plugin and each play's tab.
 
+### A play's board pane shows a shell prompt, or "The driver for … stopped"
+
+The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane. When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone; close what's running there first. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
+
 ### A client's first tab is named `1` and shows `gw status --watch`
 
 The workspace was created by Greenware 0.13 or earlier, and Greenware reuses a client's workspace while it exists. Close the `gw:<client>` workspace in Herdr; the next time one of the client's plays opens (or `gw herdr open <client>/<play>`), Greenware creates it again with a first tab named `board` running `gw board --client <client>`.
@@ -611,6 +663,18 @@ If a popup starts with "`<client>/<play>` isn't in this factory any more, so thi
 ### A play says `running` but nothing is running
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw show <client>/<play>` reports the run as interrupted. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+
+### A play is `blocked` with "stopped on an engine error"
+
+```txt
+Plan stopped on an engine error: …/contract.json doesn't match its schema (assertions.9.status: Invalid option …). gw logs acme/inbound-01 has the details; fix the cause, then gw retry acme/inbound-01
+```
+
+Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
+
+### A play says `ready · Interrupted: …` and `gw retry` refused it
+
+An older Greenware left plays here after a crash between two stages: the last stage had finished, so there was no interrupted attempt for `gw retry` to resume. `gw retry <client>/<play>` now runs it on from where it stopped.
 
 ### "busy" (exit 4)
 
@@ -837,7 +901,7 @@ The plan's credits per run (one run for one input record), times the real rows V
 plan.md "## Cost estimate": "News signal: 12 credits per result, ~40 results/month." states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "Signal: News — price per result unknown until the signal is created" on its own line, and keep signal charges out of the Estimate line
 ```
 
-The Clay CLI (1.23.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
+The Clay CLI (1.32.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
 
 ### Gate A says a signal's "price per result unknown until the signal is created"
 
@@ -900,6 +964,54 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 
 When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
+
+## Benchmarks
+
+`gw bench` ([reference](/reference/cli#gw-bench-run), [guide](/cookbook/model-and-effort-tuning#compare-configurations-with-gw-bench)) replays recorded plays on the twin. Its errors all appear before a trial starts, so nothing has been created or spent when you see one.
+
+### "gw bench never touches a live Clay workspace"
+
+```txt
+gw: gw bench never touches a live Clay workspace, and this factory runs Clay live (clay: live in factory.yaml, or GW_CLAY=live). … GW_CLAY=twin gw bench run lookalikes-bench
+```
+
+A bench only runs on the twin, and it refuses a factory whose effective `clay` mode is `live` (the `clay:` key in `factory.yaml`, or `GW_CLAY=live`). Every trial runs in a throwaway twin factory whatever your factory says, so you don't need to edit `factory.yaml`: run `GW_CLAY=twin gw bench run <suite>`. If `GW_CLAY=live` is set in your shell, unset it or override it the same way.
+
+### "gw bench runs the measured stages with the headless or scripted runner"
+
+`GW_RUNNER=herdr` (or `runner: herdr` in the suite) was asked for. A Herdr stage waits for a person in a pane, so a bench would never finish. Unset `GW_RUNNER`, or set it to `headless` (real `claude -p` runs) or `scripted` (recorded, free). The suite's own `runner:` takes `headless` or `scripted` only.
+
+### A benchmark suite is rejected before anything runs
+
+```txt
+gw: …/benchmarks/lookalikes-bench/suite.yaml doesn't match its schema (configurations.plan-mid.models.plann: unknown key "plann"; use strong or mid, a stage (decompose, …) or onboarding, shortlist, maestro). Fix it by hand; …
+gw: plays[0] (lookalikes): recording "builtin:nope" isn't bundled with Greenware (bundled: builtin:lookalikes).
+gw: start: "build" isn't a stage of plays[0] (seg)'s segment pipeline (its agent stages: decompose, spec).
+```
+
+The bench checks the whole suite before it starts an agent, and the message names the bad entry:
+
+- **`configurations.<name>.models.<key>` or `….agents.effort.<key>`:** the key isn't a tier or an agent, the same rule as `factory.yaml` (`gw models` lists the valid ones). An effort value is `low`, `medium`, `high`, `xhigh` or `max`.
+- **`start` or `end`:** an agent stage (`decompose` … `document`; gates and Publish run no agent) that exists in the pipeline of every play's recording (a segment has only `decompose` and `spec`), with `end` at or after `start`.
+- **`plays[N] (<name>)`:** its `recording:` is `builtin:<name>` (bundled with Greenware) or a folder inside the suite's own folder that holds a `recording.yaml`; a path that leaves the suite folder is refused. Play and configuration names are lowercase letters, digits and dashes, and unique.
+- **"the recording has no `<stage>` folder":** a stage before `start` has to replay, so the recording needs a folder for it, or a `scenario:` in `recording.yaml` that supplies it (`fixtures/scripted/<scenario>`). With `runner: scripted`, the measured stages need folders too.
+- **"No benchmark suite `<name>`":** the suite is `<factory>/benchmarks/<name>/suite.yaml`; the message lists the ones that exist (`gw bench list`).
+
+### "This bench would start about N stage agents on your Claude login"
+
+A headless bench starts one `claude -p` agent per measured stage, per play, per configuration, per trial (a retry or a build loop starts another), all under your own Claude login. Above 10 it won't start without `--yes`. Lower `--trials`, narrow `start` and `end`, or add `--yes` once the estimate is what you want to spend. The scripted runner spends nothing and never asks.
+
+### A bench trial says "setup failed"
+
+```text
+✗ default · bad-plan #1: setup failed: the recording didn't replay up to build: Plan + Cost failed validation 2 times: …
+```
+
+The stages before `start` replay through the engine from the recording, and one of them didn't pass its own checks (the recording's plan is invalid, a recorded stage is missing, or its decisions were refused). That's the recording's fault, not the configuration's: the trial is `setup_failed`, it says why, the other trials still run, and `gw bench run` exits `1` after writing the results. Fix the recording, or run the same stages with `gw run` in a twin factory to see the full error. `--keep` leaves the trial's factory so you can read its `events.jsonl`.
+
+### A bench trial says "step limit"
+
+A trial took 100 engine steps without finishing (for example a stage that keeps asking Clarify's questions). The bench stops it and reports `error` at the stage it was on, never retrying around it. Look at that play with `--keep`.
 
 ## Your factory in git
 

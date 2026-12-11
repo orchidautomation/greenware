@@ -139,10 +139,29 @@ function readCatalog(dir: string): CatalogFunction[] {
 
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function namesFunction(text: string, fn: CatalogFunction): boolean {
-  const id = new RegExp(`(?<![A-Za-z0-9_])(?:function:|workflow:)?${escapeRe(fn.id)}(?![A-Za-z0-9_])`);
-  if (id.test(text)) return true;
-  return fn.name.trim().length >= 3 && new RegExp(`(?<![A-Za-z0-9_])${escapeRe(fn.name)}(?![A-Za-z0-9_])`, "i").test(text);
+/** Does `text` cite the function's id (`t_…`, `function:t_…`, `workflow:t_…`)? */
+function citesFunctionId(text: string, fn: CatalogFunction): boolean {
+  return new RegExp(`(?<![A-Za-z0-9_])(?:function:|workflow:)?${escapeRe(fn.id)}(?![A-Za-z0-9_])`).test(text);
+}
+
+/** Does `text` name the function outside a backticked JSONPath? `$.result.Work Email` reads an output; it doesn't call "Work Email". */
+function namesFunctionByName(text: string, fn: CatalogFunction): boolean {
+  if (fn.name.trim().length < 3) return false;
+  const prose = text.replace(/`\$[^`\n]*`/g, " ");
+  return new RegExp(`(?<![A-Za-z0-9_])${escapeRe(fn.name)}(?![A-Za-z0-9_])`, "i").test(prose);
+}
+
+/** Node kinds that can never call a workflow function: they read its outputs at most (ORCHID-563). */
+const CANNOT_CALL: ReadonlySet<NodeKind> = new Set(["trigger", "code", "conditional", "delay", "message", "rep_task", "audiences"]);
+
+/**
+ * The catalog functions a node calls. A node whose kind can't call one calls none. When any node in the plan
+ * cites a function's id, the id decides: a node that only mentions its name is reading its output. Otherwise
+ * (plans that name functions only by name) a name outside a `$…` path counts.
+ */
+function calledFunctions(text: string, kind: NodeKind, catalog: CatalogFunction[], citedIds: ReadonlySet<string>): CatalogFunction[] {
+  if (CANNOT_CALL.has(kind)) return [];
+  return catalog.filter((fn) => citesFunctionId(text, fn) || (!citedIds.has(fn.id) && namesFunctionByName(text, fn)));
 }
 
 /** The type phrase `prompts/stages/plan.md` requires each `## Primitives` item to start with. */
@@ -192,9 +211,11 @@ function produces(out: string, ref: string): boolean {
 
 function analyze(dir: string, planText: string): AnalyzedNode[] {
   const catalog = readCatalog(dir);
-  return primitiveNodes(planText).map((node, index) => {
+  const planNodes = primitiveNodes(planText);
+  const citedIds = new Set(catalog.filter((fn) => planNodes.some((node) => citesFunctionId(node.text, fn))).map((fn) => fn.id));
+  return planNodes.map((node, index) => {
     const kind = nodeKind(node.text);
-    const functions = catalog.filter((fn) => namesFunction(node.text, fn));
+    const functions = calledFunctions(node.text, kind, catalog, citedIds);
     const clauses = pathClauses(node.text);
     const published = functions.flatMap((fn) => fn.outputs.map((o) => `$.result.${o}`));
     // A trigger defines the paths its run starts with; every other node produces its declared outputs and

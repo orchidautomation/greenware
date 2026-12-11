@@ -15,6 +15,7 @@ import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
+import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { ClayTwin } from "./twin.ts";
@@ -342,7 +343,7 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     const err = rec.stderr === undefined ? "" : `${JSON.stringify(rec.stderr)}\n`;
     return { exitCode: code, stdout: out, stderr: err };
   }
-  const bin = process.env.GW_CLAY_BIN ?? "clay";
+  const bin = clayBin();
   const r = spawnSync(bin, args, {
     cwd: callDir(o),
     encoding: "utf8",
@@ -833,6 +834,8 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     case "workflows runs resume":
       return { runs: 1 };
     case "workflows nodes test":
+      // Clay CLI 1.32: --from-here runs the node and its whole downstream path, which a single-node estimate doesn't price.
+      if (has("--from-here")) return unbounded("runs the node's whole downstream path (--from-here), which the node's estimate doesn't price");
       return nodeId ? { runs: 1, node: nodeId } : unbounded("names no node");
     case "workflows code test":
     case "workflows test-data seed":
@@ -864,7 +867,7 @@ function installedClayVersion(bin: string): string | null {
  * would stop at its first write after spending an attempt (GitHub #190). Null when the pin matches, the CLI is
  * absent (its own error is clearer), or it reports no version.
  */
-export function clayPinProblem(bin = process.env.GW_CLAY_BIN ?? "clay"): string | null {
+export function clayPinProblem(bin = clayBin()): string | null {
   const found = installedClayVersion(bin);
   return found && found !== known.version
     ? `Clay CLI ${found} is installed; Greenware's reviewed commands are for ${known.version}. A person runs \`gw doctor --fix\`, then \`gw retry\`.`
@@ -1129,7 +1132,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   // clayx's classes, sizing guards and output parsing come from the reviewed command tree of the pinned CLI;
   // another version's writes were never reviewed, so only reads run against it.
   if (o.mode === "live" && classified.cls !== "read") {
-    const bin = process.env.GW_CLAY_BIN ?? "clay";
+    const bin = clayBin();
     const found = installedClayVersion(bin);
     if (found !== known.version) {
       return deny(EXIT_DENIED, "clay_version_mismatch", `\`${bin}\` is ${found ? `Clay CLI ${found}` : "not a Clay CLI that reports its version"}; Greenware's reviewed commands are for ${known.version}, so it only runs reads against it`, {
@@ -1253,7 +1256,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
             published.sourceWorkflowId === snap.workflowId && JSON.stringify(args) === JSON.stringify(expectedArgs);
         }
       } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
-        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format"].includes(key);
+        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format", "workflows set-outputs", "workflows upsert-outputs"].includes(key);
         const { flags, positionals } = argParts(args, classified.path.length);
         const boundedRows = flags.get("--rows")?.split(",");
         const boundedTest = key === "workflows test-data run" && positionals.length === 1 && boundedRows && boundedRows.length <= 10 &&
@@ -1769,7 +1772,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
 
 function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   if (o.mode === "twin") return Promise.resolve(exec(args, o));
-  const bin = process.env.GW_CLAY_BIN ?? "clay";
+  const bin = clayBin();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
   return new Promise((finish) => {
     let settled = false;
