@@ -776,7 +776,9 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     if (req.action === "workflows.run" && input && typeof input.startingNodeId === "string" &&
       Object.keys(input).every((k) => ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"].includes(k))) {
       nodeId = input.startingNodeId;
-    } else if (req.action === "workflows.nodes.test" && typeof input?.nodeId === "string") {
+    } else if (req.action === "workflows.nodes.test" && input && typeof input.nodeId === "string" &&
+      Object.keys(input).every((k) => ["nodeId", "inputs", "sourceRunId"].includes(k))) {
+      // Only a single-node test's keys: a held downstream test (Clay CLI 1.32 --from-here) is not one node's run.
       nodeId = input.nodeId;
     }
     if (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId)) return "Build may approve only a pending single-node test";

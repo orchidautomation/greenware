@@ -350,6 +350,12 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
     return { cls: "gated", path, reason: "publishes a function" };
   }
+  // Clay CLI 1.32: `workflows create --preset` builds a whole draft in one call (a source trigger, enrichments and, for
+  // people-onboarding, a save to Audiences; or a hosted form), past Build's node-by-node path and the gated Audiences
+  // writeback. A person decides that; a plain `workflows create` stays a draft edit.
+  if (path.join(" ") === "workflows create" && args.slice(path.length).some((a) => a === "--preset" || a.startsWith("--preset="))) {
+    return { cls: "gated", path, reason: "clay workflows create --preset builds a whole draft from a preset (trigger, enrichments, an Audiences save) in one call; Build creates an empty draft and adds nodes" };
+  }
   if (path.join(" ") === "workflows update") {
     const other = args.slice(path.length).filter((a) => a.startsWith("-")).map((a) => a.split("=")[0]!).find((flag) => !STAGE_UPDATE_FLAGS.has(flag));
     if (other) return { cls: "gated", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
