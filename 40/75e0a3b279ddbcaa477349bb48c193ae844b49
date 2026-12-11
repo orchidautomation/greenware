@@ -1,0 +1,9 @@
+docs/reference/troubleshooting.mdx
+  ai_agent 568-579
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "4075e0a3b279ddbcaa477349bb48c193ae844b49",
+  "prompts": {}
+}
