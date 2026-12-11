@@ -1253,7 +1253,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
             published.sourceWorkflowId === snap.workflowId && JSON.stringify(args) === JSON.stringify(expectedArgs);
         }
       } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
-        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format"].includes(key);
+        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format", "workflows set-outputs", "workflows upsert-outputs"].includes(key);
         const { flags, positionals } = argParts(args, classified.path.length);
         const boundedRows = flags.get("--rows")?.split(",");
         const boundedTest = key === "workflows test-data run" && positionals.length === 1 && boundedRows && boundedRows.length <= 10 &&
