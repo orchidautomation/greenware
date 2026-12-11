@@ -6,6 +6,7 @@ import { loadCutCounts, missingAudiences } from "./cuts.ts";
 import { planFansOut } from "./credits.ts";
 import { gateBCoverage, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
+import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -36,6 +37,8 @@ export interface Next {
   /** Files in the play folder to review before deciding. */
   review?: string[];
   alternatives?: Next[];
+  /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
+  replan?: true;
 }
 
 export type NextAction =
@@ -206,6 +209,21 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
+      // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
+      // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
+      const replan = gateReplan(f, play);
+      if (replan) {
+        const shown = replan.checks.slice(0, 3).map((c) => cut(c, 200)).join("; ");
+        const more = replan.checks.length > 3 ? ` (and ${replan.checks.length - 3} more: gw show ${ref})` : "";
+        return {
+          action: "reject_gate",
+          command: replan.command,
+          needsHuman: true,
+          replan: true,
+          reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
+          review: gateReviewFiles(f, play, replan.gate),
+        };
+      }
       if (play.deliverable !== "workflow") {
         const fn = buildsFunction(play.deliverable);
         const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];

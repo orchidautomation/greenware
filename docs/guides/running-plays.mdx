@@ -287,6 +287,19 @@ Verify tests each of those assertions against your answer as you gave it, and Ga
 
 Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
 
+### After you update Greenware
+
+A play waiting at Gate A was planned under the `gw` that ran its Plan. If you update while it waits and the new release's checks refuse its plan, the board says so instead of asking for a review:
+
+```txt
+PLAY                STAGES        STATUS
+acme/lookalikes-01  ✓✓✓✓✓⛨······  at Gate A · replan needed (planned under 0.16.2)
+
+next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
+```
+
+`gw show` lists the failing checks and the `gw reject … --to plan` command that replans it under the new `gw`; put any rulings you'd already made in its `--comment`. A play that passes today's checks reads `review and decide` as before. Nothing is changed for you: checking a play never writes to it. See [replan needed](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed).
+
 ### Rejecting
 
 Reject with what to change and the play goes back to Plan by default. `--to` picks the stage the correction belongs to, and every stage from there runs again on your feedback:

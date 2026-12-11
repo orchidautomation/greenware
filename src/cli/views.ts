@@ -2,6 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
+import { type GateReplan, gateReplan, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -116,12 +117,18 @@ function lastAttemptJson(play: PlayState) {
   return a ? { stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null, errors: a.errors, startedAt: a.startedAt, endedAt: a.endedAt ?? null } : null;
 }
 
+/** A gate its approval would refuse on the artifacts alone, for `--json`: null when it can be decided as it stands. */
+function replanJson(f: Factory, play: PlayState) {
+  const r = gateReplan(f, play);
+  return r ? { checks: r.checks, to: r.to, plannedUnder: r.plannedUnder, command: r.command } : null;
+}
+
 /** `gw show --json`. */
 export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
     gateJson = {
@@ -134,6 +141,7 @@ export function showJson(f: Factory, play: PlayState) {
       review: gateReviewFiles(f, play, gate),
       summary: gateReviewLines(f, play, gate).map((l) => l.text),
       ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
+      replan: replanJson(f, play),
     };
   }
   return {
@@ -276,13 +284,14 @@ export function statusLabel(play: PlayState): string {
  * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
  * reason); the full text is in `gw show`.
  */
-export function statusSummary(play: PlayState): string {
+export function statusSummary(play: PlayState, replan?: GateReplan | null): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
   if (failed) return `${failed[1]} failed validation`;
   switch (play.status) {
     case "gate":
-      return "review and decide";
+      // A gate its approval would refuse (gateReplan): it isn't ready for review, it needs a replan.
+      return replan ? replanSummary(replan) : "review and decide";
     case "running":
       return stageDef(play.stage, play.deliverable).title;
     case "ready":
@@ -300,8 +309,8 @@ export function statusSummary(play: PlayState): string {
 }
 
 /** `manual · Plan failed validation`: the board's status cell. */
-export function statusCell(play: PlayState): string {
-  const s = statusSummary(play);
+export function statusCell(play: PlayState, replan?: GateReplan | null): string {
+  const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
@@ -328,7 +337,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   if (!n.command) return null;
   const ref = refString(play);
   const gate = stageDef(play.stage).gate;
-  if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
+  if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
   const hint: Record<string, string> = {
     run: "starts it in the background",
     wait: "it's running",
@@ -342,7 +351,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
     reword: "the idea needs rewording",
     logs: "the stage's events",
     approve_gate: gate ? `approve Gate ${gate} once you've reviewed it` : "approve once you've reviewed it",
-    reject_gate: "send it back with your changes",
+    reject_gate: n.replan ? "replan it under this gw, with any rulings you've made" : "send it back with your changes",
     rule: "rule on what the planner asked",
     accept_or_reopen: "accept the findings or send them back",
     fix_findings: "have Build fix the findings",
@@ -358,9 +367,9 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth()): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null): string {
   const ref = refString(play);
-  const s = statusSummary(play);
+  const s = statusSummary(play, replan);
   const title = stageDef(play.stage, play.deliverable).title;
   const text: Record<PlayState["status"], string> = {
     manual: `${ref} needs you: ${s || `${title} stopped`}`,

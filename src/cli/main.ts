@@ -26,6 +26,7 @@ import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../cor
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
+import { gateReplan } from "../core/gate-replan.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
@@ -486,7 +487,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const block = (text: string, indent = "  ") => wrap(text, width, indent).join("\n");
   const run = inspectRun(f, play);
   const next = nextStep(f, play, run);
-  say(bold(showHeadline(play, width)));
+  const replan = gateReplan(f, play);
+  say(bold(showHeadline(play, width, replan)));
   say("");
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
@@ -511,6 +513,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
   const interrupted = interruptedWarning(play.client, interruptedClayCalls(f, play));
   if (interrupted) say(`\n${yellow(block(interrupted, ""))}`);
+  if (replan) {
+    // Before anything to review: approving this gate is refused until it's replanned (ORCHID-565).
+    const under = replan.plannedUnder ? ` It was planned under gw ${replan.plannedUnder}; this is ${VERSION}.` : replan.olderUnknown ? " It was planned under an older gw." : "";
+    say(`\n${red(block(`Gate ${replan.gate} can't be approved: it fails today's checks, so only a replan fixes it.${under}`, ""))}`);
+    for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
+    say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
+  }
   const reading = loadReading(f, ref);
   if (reading) {
     const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
@@ -530,7 +539,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const hash = recordGatePreview(f, ref, "A");
     if (hash) {
       say(dim(`gate A hash ${hash}`));
-      say(dim(`approve with: gw approve ${refString(ref)} --gate A --expect ${hash}`));
+      // Approving is refused until it's replanned: don't offer a command that can only fail.
+      if (!replan) say(dim(`approve with: gw approve ${refString(ref)} --gate A --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
@@ -553,7 +563,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const hash = recordGatePreview(f, ref, "B");
     if (hash) {
       say(dim(`gate B hash ${hash}`));
-      say(dim(`approve with: gw approve ${refString(ref)} --gate B --expect ${hash}`));
+      if (!replan) say(dim(`approve with: gw approve ${refString(ref)} --gate B --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   }
@@ -1394,11 +1404,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.bool("plain") || !process.stdout.isTTY) {
         const plays = listPlays(f, client);
         if (client === undefined) {
-          console.log(renderBoard(plays));
+          console.log(renderBoard(plays, { factory: f }));
           return 0;
         }
         const { clientLines } = await import("../tui/now.ts");
-        console.log(plays.length ? renderBoard(plays) : `No plays for ${client} yet.`);
+        console.log(plays.length ? renderBoard(plays, { factory: f }) : `No plays for ${client} yet.`);
         console.log(`\n${renderPanel(clientLines(f, client))}`);
         return 0;
       }

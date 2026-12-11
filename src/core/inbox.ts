@@ -9,6 +9,7 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
+import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
@@ -60,7 +61,12 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `${title}: ${what}`, next }];
     }
     case "gate":
-      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `Gate ${stageDef(play.stage).gate}: review and decide`, next }];
+    {
+      // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
+      const replan = gateReplan(f, play);
+      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: review and decide`;
+      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
+    }
     case "manual":
     case "blocked":
       return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next }];
