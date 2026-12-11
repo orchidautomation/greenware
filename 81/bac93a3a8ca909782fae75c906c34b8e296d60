@@ -1,0 +1,21 @@
+test/real-plans.test.ts
+  s_511e2ba6d34d58::t_c3127f8a4c5cb2 197-199
+src/core/real-plans.ts
+  s_511e2ba6d34d58::t_c3127f8a4c5cb2 65-68,128,134,335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "81bac93a3a8ca909782fae75c906c34b8e296d60",
+  "prompts": {},
+  "sessions": {
+    "s_511e2ba6d34d58": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c8ab9c-59e7-4f5b-977e-4de7827306a2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
