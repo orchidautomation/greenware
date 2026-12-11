@@ -1,9 +1,11 @@
 /**
  * ORCHID-572: every command Clay CLI 1.32.0 added gets a deliberate class before the pinned catalog moves to 1.32.
- * Classified against the 1.32.0 catalog (fixtures/clay-cli/commands-1.32.0.json, generated from `clay --help`).
+ * Classified against the 1.32.0 catalog (fixtures/clay-cli/commands-1.32.0.json, generated from `clay --help`); what
+ * 1.32.0 added is measured from the 1.23.0 catalog it replaced (fixtures/clay-cli/commands-1.23.0.json).
  */
 import { expect, test } from "bun:test";
 import catalog132 from "../fixtures/clay-cli/commands-1.32.0.json" with { type: "json" };
+import catalog123 from "../fixtures/clay-cli/commands-1.23.0.json" with { type: "json" };
 import pinned from "../src/clay/commands.json" with { type: "json" };
 import { classify } from "../src/clay/classes.ts";
 import type { ClayClass } from "../src/core/pipeline.ts";
@@ -30,7 +32,7 @@ const EXPECTED: Record<string, ClayClass> = {
   "workflows upsert-outputs": "build",
 };
 
-const added = catalog132.commands.filter((c) => !pinned.commands.includes(c));
+const added = catalog132.commands.filter((c) => !catalog123.commands.includes(c));
 const leaves = added.filter((c) => !catalog132.commands.some((o) => o.startsWith(`${c} `)));
 
 test("the test covers every leaf command 1.32.0 added", () => {
@@ -43,9 +45,11 @@ for (const [cmd, cls] of Object.entries(EXPECTED)) {
   });
 }
 
-test("under the pinned catalog the new commands stay unknown, and unknown fails closed", () => {
-  for (const cmd of leaves) {
-    const c = classify(cmd.split(" "));
-    expect(c.cls === "never" || c.unknown === true).toBe(true);
-  }
+test("the pinned catalog is 1.32.0's, and every command in it that runs anything has an explicit class (ORCHID 574)", () => {
+  expect(pinned.version).toBe("1.32.0");
+  expect(pinned.commands).toEqual(catalog132.commands);
+  // A group (`clay workflows`) names no command and stays "needs a subcommand"; every leaf must classify.
+  const runnable = pinned.commands.filter((c) => !pinned.commands.some((o) => o.startsWith(`${c} `)));
+  expect(runnable.filter((c) => classify(c.split(" ")).unknown)).toEqual([]);
+  for (const [cmd, cls] of Object.entries(EXPECTED)) expect([cmd, classify(cmd.split(" ")).cls]).toEqual([cmd, cls]);
 });

@@ -1,13 +1,18 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { classify } from "../src/clay/classes.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { createPlay } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { createPlay, loadPlay, type PlayRef, setStatus } from "../src/core/play.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
-// Clay CLI 1.32.0's new commands and flags on the twin (ORCHID 573). Until the pin moves to 1.32.0 (ORCHID 574) the
-// twin answers them only when built for 1.32.0; expected shapes are each command's "Output (success, exit 0)" in
+// The function-play test runs gw in subprocesses; bun's 5 s default is too tight when the machine is busy.
+setDefaultTimeout(30_000);
+
+// Clay CLI 1.32.0's new commands and flags on the twin (ORCHID 573, pinned by ORCHID 574). A twin answers them only
+// when built for 1.32.0 or later (the pinned default since 574); expected shapes are each command's "Output (success, exit 0)" in
 // 1.32.0's --help, and the refusals live 1.32.0 gives before any request (fixtures/twin/clay-1.32.0.json).
 
 let t: TempFactory;
@@ -179,11 +184,55 @@ test("a 1.32 command the twin still doesn't model returns null, so clayx falls b
   expect(run(["sequences", "pause", "seq_1"]).code).toBeNull();
 });
 
-test("until the pin moves, clayx refuses set-outputs as an unknown command (fail closed)", () => {
-  // ORCHID 574 moves the pin; its PR replaces this with the scope checks (workflow_scope_denied, function Build).
-  expect(classify(["workflows", "set-outputs", "wf_1"]).unknown).toBe(true);
-  const play = createPlay(t.f, "acme", "lookalikes");
-  const r = clayx(["workflows", "set-outputs", "wf_1", "--input", outputs({}, {})], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", mode: "twin", play });
-  expect(r.exitCode).not.toBe(0);
-  expect(r.denied).toBeTruthy();
+// Through clayx, now that the pinned catalog knows the outputs commands (ORCHID 574): they are build commands, scoped
+// to a workflow the play owns, and a function play's Build may edit its own unpublished draft's outputs.
+function gw(...args: string[]) {
+  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+    env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_SCENARIO: "function", GW_NO_UPDATE_CHECK: "1" },
+  });
+  expect(r.exitCode, `${r.stdout.toString()}\n${r.stderr.toString()}`).toBe(0);
+}
+
+test("clayx scopes set-outputs to a workflow the play owns: another play's workflow is workflow_scope_denied", () => {
+  const client = loadClient(t.f, "acme");
+  const mine = createPlay(t.f, "acme", "lookalikes", { id: "mine-01" });
+  const theirs = createPlay(t.f, "acme", "another play", { id: "theirs-01" });
+  const call = (args: string[], play: PlayRef) => clayx(args, { factory: t.f, client, stage: "build", mode: "twin", play });
+  const other = call(["workflows", "create", "--name", "Theirs"], theirs).json as { id: string };
+  expect(classify(["workflows", "set-outputs", other.id]).cls).toBe("build");
+  for (const key of ["set-outputs", "upsert-outputs"]) {
+    const denied = call(["workflows", key, other.id, "--input", outputs({}, {})], mine);
+    expect([key, denied.exitCode, JSON.parse(denied.stderr).error.code]).toEqual([key, 77, "workflow_scope_denied"]);
+  }
+  // Nothing reached the other play's draft.
+  expect(call(["workflows", "get-outputs", other.id], mine).json).toMatchObject({ outputSchema: { properties: {} } });
+});
+
+test("a function play's Build may set its own unpublished draft's outputs through clayx", () => {
+  t.cleanup();
+  t = tempFactory({ gold: true });
+  writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
+  const ref = createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "function-01" });
+  gw("run", "acme/function-01");
+  gw("approve", "acme/function-01", "--gate", "A", "--no-run");
+  // Build is the running stage, as when the engine runs its agent; the agent's calls go through clayx.
+  const play = loadPlay(t.f, ref);
+  expect(play).toMatchObject({ deliverable: "function", stage: "build" });
+  setStatus(t.f, play, "running");
+  const client = loadClient(t.f, "acme");
+  const build = (args: string[]) => clayx(args, { factory: t.f, client, stage: "build", mode: "twin", play: ref });
+  const draftId = (build(["workflows", "create", "--name", "Normalize domains"]).json as { id: string }).id;
+  const trigger = build(["workflows", "triggers", "create", draftId, "--input", '{"triggerType":"manual"}']).json as { workflowNodeId: string };
+  const node = build(["workflows", "nodes", "create", draftId, "--input", JSON.stringify({
+    nodeType: "tool", name: "Normalize", tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay" }], incomingEdges: [{ sourceNode: trigger.workflowNodeId }],
+  })]).json as { nodeId: string };
+  const input = outputs({ domain: { type: "string" } }, { domain: { sourceNodeId: node.nodeId, path: "$.domain" } });
+  for (const key of ["set-outputs", "upsert-outputs"]) {
+    const r = build(["workflows", key, draftId, "--input", input]);
+    expect([key, r.exitCode, r.stderr]).toEqual([key, 0, ""]);
+  }
+  expect((build(["workflows", "get-outputs", draftId]).json as { outputRefs: object }).outputRefs).toEqual({ domain: { sourceNodeId: node.nodeId, path: "$.domain" } });
+  // A function play's Build edits only its own draft: the client's other workflows stay out of reach.
+  const other = clayx(["workflows", "create", "--name", "Someone else's"], { factory: t.f, client, stage: "build", mode: "twin", play: createPlay(t.f, "acme", "other", { id: "other-01" }) }).json as { id: string };
+  expect(build(["workflows", "set-outputs", other.id, "--input", outputs({}, {})]).exitCode).toBe(77);
 });

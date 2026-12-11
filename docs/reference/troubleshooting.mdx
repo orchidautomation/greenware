@@ -25,6 +25,17 @@ A key has the wrong type or an unknown value. Compare it with the [configuration
 
 `gw doctor --fix` installs it with Bun into `~/.greenware/clay-cli`, no Node or sudo needed.
 
+### `clay_version_mismatch`, or `gw doctor` says the Clay CLI must be 1.32.0
+
+Greenware pins one exact Clay CLI release: the one its command catalog (`src/clay/commands.json`) and its command classes were reviewed against. The pin is 1.32.0 now, so a machine still on 1.23.0 fails the `clay` line of `gw doctor`:
+
+```txt
+  ✗ clay (official Clay CLI)   1.23.0; commands.json requires exactly 1.32.0
+                               next: gw doctor --fix installs the pinned Clay CLI
+```
+
+In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.32.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
+
 ### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
 
 The `clay` launcher Greenware writes points Bun at an empty `runtime.bunfig.toml` in `~/.greenware/clay-cli`, and Bun exits when that file is missing (for example after you deleted the folder's contents). `gw doctor --fix` (or `gw update`) writes the file again without the network when the Clay CLI in that folder is otherwise intact, and reinstalls the CLI (which needs the network) when it isn't. If you set `GREENWARE_STATE_DIR` for the install, set it the same way when you run it.
@@ -790,7 +801,7 @@ The plan's credits per run (one run for one input record), times the real rows V
 plan.md "## Cost estimate": "News signal: 12 credits per result, ~40 results/month." states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "Signal: News — price per result unknown until the signal is created" on its own line, and keep signal charges out of the Estimate line
 ```
 
-The Clay CLI (1.23.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
+The Clay CLI (1.32.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
 
 ### Gate A says a signal's "price per result unknown until the signal is created"
 

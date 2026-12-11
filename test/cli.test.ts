@@ -223,6 +223,12 @@ test("gw doctor requires an exact Clay version and won't replace GW_CLAY_BIN", (
   expect(wrong.code).toBe(1);
   expect(wrong.out).toContain(`1.20.0; commands.json requires exactly ${catalog.version}`);
   expect(wrong.out).toContain("gw doctor --fix");
+  // The release the pin moved from (ORCHID 574): a machine still on it fails until gw doctor --fix installs 1.32.0.
+  expect(catalog.version).toBe("1.32.0");
+  const previous = check("1.23.0");
+  expect(previous.code).toBe(1);
+  expect(previous.out).toContain("1.23.0; commands.json requires exactly 1.32.0");
+  expect(previous.out).toContain("gw doctor --fix");
   expect(check(`${catalog.version}-dev`).code).toBe(1);
   // --fix can't replace GW_CLAY_BIN: it says why, and still prints every check rather than crashing.
   const fix = check("1.20.0", true);

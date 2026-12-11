@@ -148,14 +148,14 @@ gw doctor
 ```txt
 ✓ bun                        1.3.14
 ✓ claude (Claude Code)       2.1.332 (Claude Code)
-✓ clay (official Clay CLI)   1.23.0 (matches commands.json)
+✓ clay (official Clay CLI)   1.32.0 (matches commands.json)
 ✓ herdr                      herdr 0.9.5 · server running
 ✓ factory                    /home/you/twin-factory · runner=scripted · clay=twin
 ✓ claude trusts the factory  /home/you/twin-factory is trusted (stage panes start without the trust prompt)
 ✓ client acme                twin mode (no Clay login needed)
 ```
 
-`gw doctor` requires the exact Clay CLI version recorded in [the command catalog](https://github.com/orchidautomation/greenware/blob/main/src/clay/commands.json) for live work. `gw doctor --fix` installs that version alongside Greenware when the CLI is missing or different. If you set `GW_CLAY_BIN`, it leaves that binary alone: point it at the matching CLI or unset it and rerun the fix. The fix also trusts the factory folder in Claude Code when stages run in Herdr panes. `gw doctor` also fails `factory stage settings` when a killed run left a stage's settings file (it can hold your Claude Code key) on disk, and `gw doctor --fix` deletes it; see [Troubleshooting](/reference/troubleshooting#factory-stage-settings-gw-doctor-says-n-leftover-stage-settings-files). It also fails `factory secret` when a factory copied through git has no `.greenware/secret` (see [Your factory in git](/guides/factory-in-git)).
+`gw doctor` requires the exact Clay CLI version recorded in [the command catalog](https://github.com/orchidautomation/greenware/blob/main/src/clay/commands.json) for live work (1.32.0 today). `gw doctor --fix` installs that version alongside Greenware when the CLI is missing or different. After an upgrade that moves the pin (from 1.23.0 to 1.32.0, for example), `gw doctor` fails on the old CLI until you run the fix, and live Clay calls other than reads are refused with `clay_version_mismatch`. If you set `GW_CLAY_BIN`, it leaves that binary alone: point it at the matching CLI or unset it and rerun the fix. The fix also trusts the factory folder in Claude Code when stages run in Herdr panes. `gw doctor` also fails `factory stage settings` when a killed run left a stage's settings file (it can hold your Claude Code key) on disk, and `gw doctor --fix` deletes it; see [Troubleshooting](/reference/troubleshooting#factory-stage-settings-gw-doctor-says-n-leftover-stage-settings-files). It also fails `factory secret` when a factory copied through git has no `.greenware/secret` (see [Your factory in git](/guides/factory-in-git)).
 
 The installer and `gw upgrade` rebuild the local command catalog and help reference from the installed CLI. They compare the result with the reviewed catalog before accepting it and fetch the pinned Clay plugin's skill files. Stage agents can read those files but can't edit or activate the plugin. Offline twin installs can skip this step with `GREENWARE_SKIP_CLAY=1`; agents can still use the bundled synthesis.
 
