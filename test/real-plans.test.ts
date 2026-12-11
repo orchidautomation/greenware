@@ -194,7 +194,9 @@ describe("adding an entry from a play folder", () => {
     const root = temp();
     mkdirSync(join(root, "taken"));
     expect(draftEntry(dir, { entry: "taken", summary: "s", root }).refusals.join("\n")).toContain("already exists");
-    expect(draftEntry(dir, { entry: "Bad Name", summary: "s", root }).refusals.join("\n")).toContain("lowercase letters, digits and dashes");
+    // A name is a path segment: it is refused before anything is written, even to a temp folder.
+    for (const entry of ["Bad Name", "../escape", "a/b"]) expect(() => draftEntry(dir, { entry, summary: "s", root })).toThrow("lowercase letters, digits and dashes");
+    expect(() => evaluateEntry("../baseline-lookalikes")).toThrow("lowercase letters, digits and dashes");
     writeFileSync(join(dir, "state.json"), JSON.stringify({ id: "tam-01", client: "globex", deliverable: "segment" }));
     rmSync(join(dir, "plan.md"));
     const refusals = draftEntry(dir, { entry: "tam", summary: "s", root }).refusals.join("\n");

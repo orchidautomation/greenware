@@ -62,6 +62,10 @@ const SYNTH_ID = /^[a-z]+_synth\d{4}$/;
 const EXTRA_ID_RE = /(?<![A-Za-z0-9_])(audf|sig|td|usr|r|aa|at)_[A-Za-z0-9][A-Za-z0-9_-]*/g;
 
 const ENTRY_NAME = /^[a-z0-9][a-z0-9-]*$/;
+/** An entry name is a path segment under fixtures/real-plans and the scrubbed play's id: refuse anything else first. */
+function assertEntryName(entry: string): void {
+  if (!ENTRY_NAME.test(entry)) throw new Error(`entry names are lowercase letters, digits and dashes; got "${entry}"`);
+}
 
 const Verdict = z.enum(["pass", "fail"]);
 type Verdict = z.infer<typeof Verdict>;
@@ -121,11 +125,13 @@ export function listEntries(root = CORPUS_DIR): string[] {
 }
 
 export function loadExpected(entry: string, root = CORPUS_DIR): Expected {
+  assertEntryName(entry);
   return Expected.parse(JSON.parse(readFileSync(join(root, entry, "expected.json"), "utf8")));
 }
 
 /** Lay an entry out as a play folder in a temp directory and evaluate it there; the fixture is never written. */
 export function evaluateEntry(entry: string, root = CORPUS_DIR): Result {
+  assertEntryName(entry);
   const tmp = mkdtempSync(join(tmpdir(), "gw-real-plan-"));
   try {
     const dir = join(tmp, entry);
@@ -326,8 +332,8 @@ export interface Draft {
  */
 export function draftEntry(dir: string, opts: { entry: string; summary: string; issue?: string; extra?: string[]; keepAnswers?: string[]; root?: string }): Draft {
   const root = opts.root ?? CORPUS_DIR;
+  assertEntryName(opts.entry);
   const refusals: string[] = [];
-  if (!ENTRY_NAME.test(opts.entry)) refusals.push(`entry names are lowercase letters, digits and dashes; got "${opts.entry}"`);
   if (existsSync(join(root, opts.entry))) refusals.push(`fixtures/real-plans/${opts.entry} already exists; pick another name`);
   if (!existsSync(join(dir, "state.json"))) throw new Error(`${dir} is not a play folder (no state.json)`);
   const state = StateJson.parse(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")));
