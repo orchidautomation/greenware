@@ -420,7 +420,7 @@ acme/lookalikes-01  ✓✓✓✓✓⛨······  at Gate A · replan needed (
 next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
 ```
 
-`gw show` lists every failing check and the command, and `gw inbox` and `gw doctor` carry the same line:
+`gw show` lists every failing check and the command, and `gw inbox`, `gw doctor` and `gw recheck` (which `gw update` runs after updating) carry the same line:
 
 ```text
 Gate A can't be approved: it fails today's checks, so only a replan fixes it. It was planned under

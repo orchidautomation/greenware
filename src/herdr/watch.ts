@@ -1,6 +1,7 @@
 import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
+import { gateReplan } from "../core/gate-replan.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
@@ -184,8 +185,10 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const legend = STRIP_LEGEND.join("  ");
   if (legend.length <= width) top.push(`${c.dim}${legend}${c.reset}`);
   const glyph = STATUS_GLYPH[play.status];
-  const tone = ["waiting_human", "gate"].includes(play.status) ? c.yellow : ["manual", "blocked"].includes(play.status) ? c.red : c.green;
-  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play)}`)}${c.reset}`);
+  // A gate its approval would refuse reads "replan needed", in red: there's nothing to review (ORCHID-565/569).
+  const replan = gateReplan(f, play);
+  const tone = replan || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const spent = Math.round(play.spend.actualCredits * 10) / 10;
   const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not priced yet", `${spent} credit${spent === 1 ? "" : "s"} spent`].filter(Boolean).join(" · ");

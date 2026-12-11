@@ -4,6 +4,8 @@ import { VERSION } from "../version.ts";
 import type { Factory } from "./factory.ts";
 import { gateAArtifactProblem } from "./gates.ts";
 import { goLiveEdits } from "./golive.ts";
+import { stageDef } from "./pipeline.ts";
+import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
 
@@ -52,11 +54,15 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
 }
 
 /**
- * The gw version the artifacts were written under: the latest start of the stage the replan goes back to, or a later
- * one (Plan rewrites what Spec wrote). Each `stage.started` event carries `engine` since v0.16.0; older ones don't.
+ * The gw version the artifacts were written under: the latest attempt of the stage the replan goes back to, or a later
+ * one (Plan rewrites what Spec wrote). Attempts record `engine` since ORCHID-569; before that the `stage.started`
+ * event carries it (since v0.16.0); older plays have neither.
  */
 function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnder: string | null; olderUnknown: boolean } {
   const stages = new Set<StageId>(from === "spec" ? ["spec", "plan"] : ["plan"]);
+  // The signed attempt record names it since ORCHID-569; older attempts fall back to their stage.started event.
+  const attempt = play.attempts.filter((a) => stages.has(a.stage)).at(-1);
+  if (attempt?.engine) return { plannedUnder: attempt.engine === VERSION ? null : attempt.engine, olderUnknown: false };
   let events;
   try {
     events = readEvents(f, play);
@@ -73,4 +79,44 @@ function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnde
 /** `replan needed (planned under 0.16.2)`: the status words for a play at a gate that needs a replan. */
 export function replanSummary(r: GateReplan): string {
   return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
+}
+
+/** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */
+export interface InFlightReplan {
+  ref: string;
+  /** Where it is, in the board's words: `at Gate A`, `blocked at Verify`. */
+  where: string;
+  /** `replan needed (planned under 0.16.2)`. */
+  summary: string;
+  /** The checks it fails, as the refusal words them. */
+  checks: string[];
+  command: string;
+}
+
+/**
+ * Every play this gw would refuse to take forward on its artifacts alone: a gate its approval refuses (gateReplan),
+ * or a play past Gate A whose contract or golive.md predates what Verify and Publish need (upgrade.ts). What
+ * `gw recheck` reports, and what `gw update` runs from the new code once it has replaced the old (ORCHID-569).
+ * Read-only: it never migrates or rewrites a play.
+ */
+export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[] {
+  const out: InFlightReplan[] = [];
+  for (const play of plays) {
+    if (play.status === "done" || play.status === "retired") continue;
+    const ref = refString(play);
+    const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
+    const gate = gateReplan(f, play);
+    if (gate) {
+      out.push({ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command });
+      continue;
+    }
+    const noPathNode = assertionsWithoutPathNode(f, play);
+    if (noPathNode) {
+      out.push({ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` });
+      continue;
+    }
+    const golive = goLiveNeedsReplan(f, play);
+    if (golive) out.push({ ref, where, summary: "replan needed (planned before v0.15.0)", checks: [golive], command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"` });
+  }
+  return out;
 }

@@ -9,7 +9,7 @@ import { gateReplan } from "../src/core/gate-replan.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { VERSION } from "../src/version.ts";
@@ -35,8 +35,14 @@ const editJson = (path: string, edit: (x: Record<string, unknown>) => void) => {
   writeFileSync(path, JSON.stringify(x, null, 2));
 };
 
-/** Pretend Spec and Plan ran under another gw: rewrite the `engine` their stage.started events recorded. */
+/**
+ * Pretend Spec and Plan ran under another gw: rewrite the `engine` their stage.started events recorded, and drop it
+ * from the attempts (re-signed through savePlay), as on a play recorded before attempts carried it.
+ */
 function plannedUnder(dir: string, version: string | null) {
+  const ref = { client: "acme", id: "old-plan" };
+  const p = loadPlay(t.f, ref);
+  savePlay(t.f, { ...p, attempts: p.attempts.map(({ engine: _, ...a }) => a) });
   const path = join(dir, "events.jsonl");
   const lines = readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => {
     const e = JSON.parse(l);
