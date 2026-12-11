@@ -2,16 +2,17 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
-import { FactoryError } from "./factory.ts";
+import { type Factory, FactoryError } from "./factory.ts";
+import { signRecord } from "./integrity.ts";
 import { writeJson } from "./fsutil.ts";
 import { RequirementsFile } from "./requirements.ts";
-import { AuditRecord, Breakdown, BuildRecord, Contract, Prereqs, QuestionsFile, Verification } from "./schemas.ts";
+import { Approval, AuditRecord, Breakdown, BuildRecord, Contract, PlayState, Prereqs, QuestionsFile, SearchSize, SegmentCount, SetupRecord, SnapshotRecord, Verification } from "./schemas.ts";
 
 /**
  * The one writer for the play artifacts stage agents and the engine share (ORCHID-568). Every file named here is
  * read back with the same schema, so a write that doesn't parse is refused before it reaches the disk: by
  * writeArtifact for the engine's own writes, and at stage end (stageArtifactErrors) for what an agent wrote.
- * The engine's signed records (state.json, setup.json, snapshot.json, approvals) are a later slice.
+ * The engine's signed records go through writeSignedRecord, below.
  */
 export const SHARED_ARTIFACTS = ["breakdown.json", "questions.json", "requirements.json", "contract.json", "prereqs.json", "build.json", "verification.json", "audit.json"] as const;
 export type SharedArtifact = (typeof SHARED_ARTIFACTS)[number];
@@ -99,4 +100,45 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
     for (const p of artifactSchemaProblems(name, value)) errors.push(`${p} (written by this stage: fix it, every reader parses it with this schema)`);
   }
   return errors;
+}
+
+/**
+ * The records only the engine writes, signed with the factory secret. Each is read back by verifying the signature and
+ * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval").
+ */
+export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json"] as const;
+export type SignedRecord = (typeof SIGNED_RECORDS)[number];
+
+function signedSchemaFor(kind: SignedRecord): z.ZodType {
+  switch (kind) {
+    case "state.json":
+      return PlayState;
+    case "setup.json":
+      return SetupRecord;
+    case "snapshot.json":
+      return SnapshotRecord;
+    case "approval":
+      return Approval;
+    case "segment-count.json":
+      return SegmentCount;
+    case "search-size.json":
+      return SearchSize;
+  }
+}
+
+/**
+ * Sign `record` and write it to `path`, refusing a record its readers would reject. The signed object, mac included, is
+ * what readers parse, so that is what's checked; the bytes written are exactly the signed object, never the parse
+ * output, so a signature always covers what's on disk. Nothing is written on refusal: the caller's gate decision, to-do
+ * or count isn't recorded, and the file keeps what it held. Returns the signed record.
+ */
+export function writeSignedRecord<T extends Record<string, unknown>>(f: Factory, path: string, kind: SignedRecord, record: T): T & { mac: string } {
+  const signed = signRecord(f.root, record);
+  const r = signedSchemaFor(kind).safeParse(signed);
+  if (!r.success) {
+    const issues = r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(top level)"}: ${i.message}`).join("; ");
+    throw new FactoryError(`Refusing to write ${path}: the engine built a ${kind === "approval" ? "gate approval" : kind} its readers would reject (${issues}). This is a Greenware bug: report it with this message; nothing was recorded.`);
+  }
+  writeJson(path, signed);
+  return signed;
 }

@@ -1,3 +1,4 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -5,7 +6,7 @@ import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clay
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { badFileError, nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
-import { hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
@@ -78,7 +79,7 @@ export function sizeSearch(f: Factory, ref: PlayRef): string[] {
     const r = clayx(["searches", "preview", "create", "--entity-type", contract.entityType, "--query", contract.query], options);
     if (r.exitCode !== 0 && errorCode(r.stderr) === "validation_error") return ["Clay rejected the search query; fix search.json against gw clay searches query-mode reference."];
     const totalCount = r.exitCode === 0 ? z.object({ preview: z.object({ totalCount: z.number().int().nonnegative() }) }).parse(r.json).preview.totalCount : null;
-    writeJson(path, signRecord(f.root, { ...binding, sizedAt: nowIso(), totalCount, ...(totalCount === null ? { unknownReason: errorCode(r.stderr) } : {}) }));
+    writeSignedRecord(f, path, "search-size.json", { ...binding, sizedAt: nowIso(), totalCount, ...(totalCount === null ? { unknownReason: errorCode(r.stderr) } : {}) });
     return [];
   } catch (e) {
     return [`Search size: ${(e as Error).message}`];

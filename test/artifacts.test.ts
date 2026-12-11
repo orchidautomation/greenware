@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SHARED_ARTIFACTS, sharedArtifactStamps, stageArtifactErrors, writeArtifact } from "../src/core/artifacts.ts";
+import { SHARED_ARTIFACTS, sharedArtifactStamps, stageArtifactErrors, writeArtifact, writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance } from "../src/core/engine.ts";
+import { approvalPath, decideGate, loadApproval } from "../src/core/gates.ts";
+import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -103,4 +105,51 @@ test("engine code writes the shared artifacts only through the one writer", () =
     .filter((x) => direct.test(x.line))
     .map((x) => `${x.p.slice(ROOT.length + 1)}:${x.i + 1}`);
   expect(offenders).toEqual([]);
+});
+
+test("a signed record its readers would reject is refused before it's signed onto disk; a valid one round-trips", async () => {
+  const ref = await gateA();
+  const f = t!.f;
+  decideGate(f, ref, { gate: "A", decision: "approved", waiveGold: "twin demo has no holdouts" });
+  const path = approvalPath(f, ref, "A");
+  const before = readFileSync(path, "utf8");
+  const { mac: _mac, ...approval } = JSON.parse(before) as Record<string, unknown>;
+  // The approval Gate A wrote reads back: signature verifies and the reader parses it.
+  expect(verifyRecord(f.root, JSON.parse(before))).toBe(true);
+  expect(loadApproval(f, ref, "A")).not.toBeNull();
+  // Without a field its schema requires, it's refused, and the approval on disk is untouched.
+  const { decision: _d, ...missing } = approval;
+  expect(() => writeSignedRecord(f, path, "approval", missing)).toThrow(/Refusing to write .*approvals\/A\.json: .*decision/);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  // A strict record with a key its readers don't know is refused the same way.
+  const count = join(playDir(f, ref), "segment-count.json");
+  expect(() =>
+    writeSignedRecord(f, count, "segment-count.json", { play: "acme/p1", workspace: "ws_demo", mode: "twin", specRun: "r", contractHash: "h", countedAt: "now", count: 3, golden: [], extra: 1 }),
+  ).toThrow(/segment-count\.json.*extra/);
+  expect(existsSync(count)).toBe(false);
+  // Re-writing the valid approval gives the same record, still verified.
+  writeSignedRecord(f, path, "approval", approval);
+  expect(verifyRecord(f.root, JSON.parse(readFileSync(path, "utf8")))).toBe(true);
+  expect(loadApproval(f, ref, "A")).toEqual(JSON.parse(before));
+});
+
+test("engine code signs records only through the one writer", () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((n) => {
+      const p = join(dir, n);
+      return statSync(p).isDirectory() ? files(p) : p.endsWith(".ts") ? [p] : [];
+    });
+  const offenders = [...files(join(ROOT, "src", "core")), ...files(join(ROOT, "src", "cli"))]
+    .filter((p) => !p.endsWith(join("core", "artifacts.ts")))
+    .flatMap((p) => readFileSync(p, "utf8").split("\n").map((line, i) => ({ p, i, line })))
+    .filter((x) => /\b(writeJson|writeAtomic|writeFileSync)\(/.test(x.line) && /\bsignRecord\(/.test(x.line))
+    .map((x) => `${x.p.slice(ROOT.length + 1)}:${x.i + 1}`);
+  // The two signed files with no reader schema yet, .clay-recheck.json (engine.ts) and segment-saved.json (segments.ts):
+  // each line is checked by what it writes, so a new signed write anywhere else fails here.
+  const lines = offenders.map((o) => {
+    const [file, n] = o.split(":");
+    return { o, line: readFileSync(join(ROOT, file!), "utf8").split("\n")[Number(n) - 1]! };
+  });
+  expect(lines.filter((x) => !/RECHECK_FILE|"segment-saved\.json"/.test(x.line)).map((x) => x.o)).toEqual([]);
+  expect(lines.length).toBe(2);
 });

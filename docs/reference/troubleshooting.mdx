@@ -356,6 +356,14 @@ A file the stage didn't touch isn't judged, so a play planned under an older `gw
 
 When the play is in `manual`, fix the field the message names, then run `gw retry <client>/<play>`, or reject the gate with the fix in `--comment`.
 
+### "Refusing to write …: the engine built a … its readers would reject"
+
+```txt
+Refusing to write plays/acme/lookalikes-01/approvals/A.json: the engine built a gate approval its readers would reject (decision: Invalid option: expected one of "approved"|"rejected"). This is a Greenware bug: report it with this message; nothing was recorded.
+```
+
+Greenware checks each record it signs (`state.json`, `setup.json`, `snapshot.json`, gate approvals, `segment-count.json`, `search-size.json`) against the schema its readers use before writing it. This error means the engine itself built a record that doesn't match. Nothing was written: the gate decision, to-do or count isn't recorded, and the file keeps what it held. Run `gw version`, then report the message along with the command you ran. Don't edit the file by hand: it's signed, and an edited copy no longer counts.
+
 ### Plan fails: `triggers is missing`
 
 ```txt
