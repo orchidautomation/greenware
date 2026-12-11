@@ -130,7 +130,7 @@ export function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef): boolean {
   return true;
 }
 
-const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "login"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu"]);
 
 /**
  * Is a play's viewer (`gw watch <ref> --drive`) running in its pane? `gone`: no pane. `dead`: the pane holds only a
@@ -144,7 +144,11 @@ export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy"
   if (!fg) return "live";
   const ref = refString(play);
   if (fg.some((p) => p.argv.some((a, i) => a === "watch" && p.argv[i + 1] === ref))) return "live";
-  const shell = (p: { name: string; argv: string[] }) => SHELLS.has((p.name || p.argv[0] || "").replace(/^-/, "").split("/").pop()!);
+  // An interactive shell at its prompt: a shell binary with only option flags. `bash deploy.sh` or `sh -c …` is a
+  // program that may be reading its input, so the pane counts as busy and nothing is typed into it.
+  const shell = (p: { name: string; argv: string[] }) =>
+    SHELLS.has((p.name || p.argv[0] || "").replace(/^-/, "").split("/").pop()!) &&
+    p.argv.slice(1).every((a) => a.startsWith("-") && a !== "-c" && !a.startsWith("-c"));
   return fg.every(shell) ? "dead" : "busy";
 }
 

@@ -43,7 +43,7 @@ function openTab() {
 
 test("a viewer pane left at a shell gets gw watch --drive again, in the same pane and tab", () => {
   const { ref, pane, herdr, script, calls } = openTab();
-  script({ foreground: { [pane]: [["-zsh"]] } });
+  script({ foreground: { [pane]: [["-zsh"], ["zsh", "-l"]] } });
   const before = calls().length;
   expect(viewerState(herdr, loadPlay(t.f, ref))).toBe("dead");
   const play = ensurePlayTab(t.f, herdr, ref);
@@ -60,6 +60,9 @@ test("a live viewer, a pane running something else, and a Herdr that can't say a
   for (const [s, state] of [
     [{ foreground: { [pane]: [["bun", "/x/main.ts", "watch", refString(ref), "--drive"]] } }, "live"],
     [{ foreground: { [pane]: [["vim", "notes.md"]] } }, "busy"],
+    [{ foreground: { [pane]: [["bash", "deploy.sh"]] } }, "busy"], // a script that may be reading its input
+    [{ foreground: { [pane]: [["sh", "-c", "read answer"]] } }, "busy"],
+    [{ foreground: { [pane]: [["login", "-p"]] } }, "busy"], // a password prompt is never typed into
     [{}, "live"], // older Herdr: no process-info
   ] as const) {
     script(s);
