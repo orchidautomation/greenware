@@ -247,6 +247,13 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
     "busy",
     "Gate A needs gold data",
     "a newer research proposal is waiting",
+    "gw bench never touches a live Clay workspace, and this factory runs Clay live (clay: live in factory.yaml, or GW_CLAY=live).",
+    'gw bench runs the measured stages with the headless or scripted runner, not "herdr": a Herdr pane waits for a person.',
+    "This bench would start about 16 stage agents on your Claude login (2 plays), above the 10 that run without asking. Rerun with --yes.",
+    "/tmp/f/benchmarks/x/suite.yaml doesn't match its schema (start: Invalid option). Fix it by hand.",
+    'plays[0] (lookalikes): recording "builtin:nope" isn\'t bundled with Greenware.',
+    'start: "build" isn\'t a stage of plays[0] (seg)\'s segment pipeline.',
+    'No benchmark suite "nope": /tmp/f/benchmarks/nope/suite.yaml doesn\'t exist.',
   ];
   for (const message of messages) {
     const url = docsFor(message);

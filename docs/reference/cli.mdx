@@ -681,6 +681,35 @@ gw watch <client>/<play> [--drive]
 
 Renders one play live (it needs a terminal; without one it exits `2` and names the alternative). `--drive` also runs its engine, holding the play's run lease like any driver; it's what the Herdr viewer pane runs.
 
+## Benchmarks
+
+### gw bench run
+
+```bash
+gw bench run <suite> [--trials <n>] [--json] [--yes] [--keep]
+```
+
+Replays recorded plays on the Clay twin, once for each model and effort configuration a suite names, and prints one table to compare them: per configuration and stage, how many trials passed the stage's checks on the first attempt (`1ST PASS`), the mean `ATTEMPTS`, Build `LOOPS`, Verify's contract verdicts (`P/F/U`: passed, failed, unverified), the `CREDITS` a run is estimated to cost (Plan's own estimate, and Clay's price of the built draft at Build), the agent `COST` in dollars and the wall `TIME`. `STOPPED` counts the trials that ended at that stage as `manual`, `blocked` or `error`. A suite is `<factory>/benchmarks/<suite>/suite.yaml`: the plays to replay, the stages to measure and the configurations to compare ([the suite format](/cookbook/model-and-effort-tuning#compare-configurations-with-gw-bench)).
+
+Every trial runs in its own throwaway twin factory in the OS temp folder, built from your `factory.yaml` with the configuration's `models` and `agents.effort` laid on top. The stages before the first measured one replay from the recording through the engine, so every state change is a real, signed transition; the measured stages run with the suite's `runner` (`headless`, the default, or `scripted`) or `GW_RUNNER` when set. Your plays, clients, ledger and `factory.yaml` are never touched; the only files `gw bench` writes in your factory are `benchmarks/<suite>/results/<UTC time>.json`.
+
+- `--trials <n>`: runs per play and configuration. It replaces the suite's `trials`.
+- `--json`: prints `{file, results}` instead of the table. `results` is the file's contents: per configuration, a row per stage (`trials`, `reached`, `firstAttemptPass`, `firstAttemptPassRate`, `attempts`, `meanAttempts`, `ended`, `costUsd`, `wallMs`, and for the stages that have them `buildLoops`, `verdicts` and `credits`) and every trial (`result`: `completed`, `failed` or `setup_failed`, where it stopped and why).
+- `--yes`: confirm a headless bench of more than 10 stage agents (plays × configurations × trials × measured stages; retries and build loops start more). Each one is a `claude -p` run under your Claude login, so the command prints its estimate first and refuses to start above 10 without `--yes`. The scripted runner spends nothing and is never asked.
+- `--keep`: leave each trial's factory on disk and record its path as `keptAt` in the results, to open a trial's plan or events.
+
+It refuses to start, before it creates anything, when the factory runs Clay live (`clay: live` in `factory.yaml`, or `GW_CLAY=live`): run it as `GW_CLAY=twin gw bench run <suite>`, which leaves `factory.yaml` alone, since every trial uses the twin whatever the factory says. It also refuses `GW_RUNNER=herdr` and a suite that doesn't validate (an unknown `models` or `agents.effort` key, a stage the recording's pipeline lacks, a recording that can't replay a stage before `start`), naming the entry. A trial that ends `manual` or `blocked` is a result, counted as a failed trial, and the rest still run.
+
+Exit `0` when every trial ran, failed ones included. Exit `1` when the bench was refused or the suite is invalid, and when a recording didn't replay up to `start` (`setup_failed`; the results are written first). Exit `2` for a usage error. With the scripted runner, two runs of a suite give the same results file apart from `startedAt`, `finishedAt` and `wallMs`.
+
+### gw bench list
+
+```bash
+gw bench list [--json]
+```
+
+The suites in `<factory>/benchmarks/`, one line each: plays, configurations, the stage range and the newest results file. A suite that doesn't validate shows `invalid` with its problem under the table. `--json`: `[{name, plays, configurations, start, end, problem, lastResult}]`.
+
 ## Clay
 
 ### gw clay
