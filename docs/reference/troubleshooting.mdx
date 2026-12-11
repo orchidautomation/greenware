@@ -378,6 +378,8 @@ On a workspace without Audiences, the planner named a suppression list the clien
 gw client suppression acme customers --csv customers.csv
 ```
 
+The save prints which plays still need which lists, so with several plays waiting you can save them one after another. An older note told you to approve with `--ack-todo suppression.save`: that to-do is done once its lists are saved, so `gw approve` now refuses the flag as "isn't a pending to-do". Drop it.
+
 ### `budget_exhausted` (exit 79)
 
 The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.

@@ -100,9 +100,8 @@ acme/csv-01  Plan · waiting_human · The plan needs 1 suppression list acme has
 Save the list and the play moves on to Gate A by itself, with no replan:
 
 ```text
-✓ clients/acme/suppression/customers.csv
-  Build turns it into a [GREENWARE] suppress: customers code node (clients/acme/suppression/customers.py).
-  acme/csv-01 had every list it needs: Gate A: review spec, contract and plan, then approve or reject
+✓ Saved acme "customers" (7 domains) → clients/acme/suppression/customers.csv
+  acme/csv-01  ready for Gate A · next: gw show acme/csv-01
 ```
 
 So the fast path is to save the lists before the idea, as in the setup above.

@@ -15,7 +15,8 @@ import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
-import { planSuppressionLists, RESULT_NODE } from "./validate.ts";
+import { RESULT_NODE } from "./validate.ts";
+import { planListsMissing } from "./suppression.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { SIGNAL_STOP } from "./engine-signals.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
@@ -85,16 +86,6 @@ function cut(text: string, max = 300): string {
 function firstError(play: PlayState): string {
   const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
-}
-
-function missingLists(f: Factory, play: PlayState): string[] {
-  try {
-    const plan = readFileSync(join(playDir(f, play), "plan.md"), "utf8");
-    const saved = join(clientDir(f, play.client), "suppression");
-    return planSuppressionLists(plan).filter((n) => !existsSync(join(saved, `${n}.csv`)));
-  } catch {
-    return [];
-  }
 }
 
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
@@ -171,7 +162,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
     }
     case "waiting_human": {
       if (play.stage === "plan") {
-        const names = missingLists(f, play);
+        const names = planListsMissing(f, play).missing;
         const name = names[0] ?? "<name>";
         return {
           action: "supply_list",
