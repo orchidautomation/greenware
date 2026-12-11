@@ -179,6 +179,22 @@ describe("adding an entry from a play folder", () => {
     expect(kept.refusals).toEqual([]);
   });
 
+  test("a plan waiting on a person's ruling keeps its needs-ruling.md, and its verdict", () => {
+    // Plan validation reads needs-ruling.md: a deviation from a person's answer must be put to them there.
+    const dir = realishPlay();
+    const qPath = join(dir, "questions.json");
+    const q = JSON.parse(readFileSync(qPath, "utf8")) as { questions: Array<{ id: string; answeredBy?: string }> };
+    q.questions.find((x) => x.id === "Q3")!.answeredBy = "human";
+    writeFileSync(qPath, JSON.stringify(q, null, 2));
+    const plan = join(dir, "plan.md");
+    writeFileSync(plan, `${readFileSync(plan, "utf8").trimEnd()}\n\n## Deviations from your answers\n\n- Q3: seeds also include renewals, not only new Closed Won deals.\n`);
+    writeFileSync(join(dir, "needs-ruling.md"), "# Needs your ruling\n\n- Q3: may the seeds include renewals?\n");
+    const d = draftEntry(dir, { entry: "tam", summary: "s", root: temp() });
+    expect(d.refusals).toEqual([]);
+    expect(d.files.get(join("play", "needs-ruling.md"))).toContain("Q3");
+    expect(d.expected.plan.join("\n")).not.toContain("needs-ruling.md must ask");
+  });
+
   test("the script refuses a leak and writes nothing", () => {
     const dir = realishPlay();
     // "client" is itself in what the client's name becomes (client-x), so the residual check still finds it.

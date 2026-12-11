@@ -42,6 +42,7 @@ export const PLAY_FILES = [
   "plan.md",
   "prereqs.json",
   "workflow.mmd",
+  "needs-ruling.md",
   "golive.md",
   "routine.json",
   "audience-counts.json",
@@ -368,7 +369,8 @@ export function draftEntry(dir: string, opts: { entry: string; summary: string; 
   if (!sameResult(copy, scrubbedOriginal)) {
     refusals.push(
       ["the scrub changed what validation reports, so the entry wouldn't test the real plan:", ...listDiff("Plan", scrubbedOriginal.plan, copy.plan), ...listDiff("Gate A", scrubbedOriginal.gateA, copy.gateA)].join("\n") +
-        "\n  An answer validation reads may have been replaced: keep it with --keep-answer <question id> if it holds nothing client-specific.",
+        "\n  An answer validation reads may have been replaced: keep it with --keep-answer <question id> if it holds nothing client-specific." +
+        "\n  If no answer explains it, validation reads a file the entry doesn't copy: add it to PLAY_FILES or CONTEXT_FILES in src/core/real-plans.ts.",
     );
   }
   for (const x of [...copy.plan, ...copy.gateA]) for (const leak of corpusLeaks(x, terms)) refusals.push(`a validation error still has ${leak}`);
