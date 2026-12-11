@@ -281,7 +281,14 @@ gw herdr doctor                 # what Greenware sees in Herdr, and which factor
 gw run                          # make sure every active play has a live tab
 ```
 
-`gw herdr doctor` prints the Herdr binary, session and server state, which factory the popups and keys open, the socket, whether the plugin is linked, and each play's tab and whether its viewer is live.
+`gw herdr doctor` prints the Herdr binary, session and server state, which factory the popups and keys open, the socket, whether the plugin is linked, and each play's tab and the state of its viewer:
+
+```txt
+  acme/lookalikes-01               ready          tab=w2:t3 viewer=live
+  acme/inbound-01                  ready          tab=w2:t5 viewer=dead (gw herdr open acme/inbound-01 restarts it)
+```
+
+`live` is a running `gw watch --drive`; `dead` is a pane left at a shell prompt, which `gw herdr open` (or `gw run`) restarts in place; `busy` is a pane running something else, which Greenware leaves alone; `gone` means the pane no longer exists, and `gw herdr open` rebuilds the tab.
 
 ## Settings
 

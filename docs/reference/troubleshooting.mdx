@@ -344,6 +344,14 @@ contract.json: A4 starts with cap:telepathy, which isn't a capability Greenware 
 
 A contract assertion's statement starts with `cap:<id>` when it needs something only some node types can do. The known ids are `run_id`, `network`, `filesystem` and `table_write`; the message lists them. Fix the id, or drop the tag if the assertion doesn't need a capability. Plan also adds an error when the tag has no `pathNode`.
 
+### Plan fails: "contract.json: assertions.N.status: Invalid option"
+
+```txt
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending and say in needs-ruling.md that it needs a waiver
+```
+
+The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold "<reason>"`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
+
 ### Plan fails: "needs capability … at node …"
 
 ```txt
@@ -536,6 +544,10 @@ That stage failed, and its Claude Code pane stays open so you can see what the a
 Greenware reopens play tabs at Herdr start-up only in the session you ran `gw herdr setup` in. In another session the startup hook prints "Greenware opens its plays in the Herdr session gw herdr setup set up (…), not this one" and does nothing; run `gw herdr setup` there to move it.
 
 `gw idea` prints "Herdr isn't running" when it can't reach the server; the play waits and opens when Herdr starts. `gw run` (or `gw herdr open <client>/<play>`) reopens tabs. `gw herdr doctor` shows the server, the plugin and each play's tab.
+
+### A play's board pane shows a shell prompt, or "The driver for … stopped"
+
+The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane. When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone; close what's running there first. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
 
 ### A client's first tab is named `1` and shows `gw status --watch`
 

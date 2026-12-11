@@ -8,7 +8,7 @@ import { resetForRetry } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
-import { herdrFor } from "../herdr/layout.ts";
+import { herdrFor, viewerState } from "../herdr/layout.ts";
 import { App, type BoardActions } from "./App.tsx";
 
 const f = loadFactory();
@@ -18,7 +18,8 @@ function kick(ref: { client: string; id: string }) {
   const play = loadPlay(f, ref);
   if (usingHerdr(f)) {
     const h = herdrFor(f);
-    if (!play.herdr.viewerPaneId || !h.paneExists(play.herdr.viewerPaneId)) openPlay(f, play);
+    const viewer = viewerState(h, play);
+    if (viewer === "gone" || viewer === "dead") openPlay(f, play);
     return;
   }
   const dir = join(playDir(f, play), ".greenware");

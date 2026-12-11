@@ -130,6 +130,24 @@ export function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef): boolean {
   return true;
 }
 
+const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "login"]);
+
+/**
+ * Is a play's viewer (`gw watch <ref> --drive`) running in its pane? `gone`: no pane. `dead`: the pane holds only a
+ * shell at its prompt. `busy`: something else holds the pane's foreground, so nothing is typed into it. `live`: the
+ * viewer runs, or Herdr can't say (older Herdr), which is how every pane that exists was treated before ORCHID-564.
+ */
+export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy" | "gone" {
+  const pane = play.herdr.viewerPaneId;
+  if (!pane || !h.paneExists(pane)) return "gone";
+  const fg = h.paneForeground(pane);
+  if (!fg) return "live";
+  const ref = refString(play);
+  if (fg.some((p) => p.argv.some((a, i) => a === "watch" && p.argv[i + 1] === ref))) return "live";
+  const shell = (p: { name: string; argv: string[] }) => SHELLS.has((p.name || p.argv[0] || "").replace(/^-/, "").split("/").pop()!);
+  return fg.every(shell) ? "dead" : "busy";
+}
+
 /**
  * Play = Herdr tab, built to PLAY_LAYOUT. Its root pane is the board (viewer/driver); the maestro joins on the
  * left once the driver starts, and stage agents open in the working slot. Reopening a play whose board is
@@ -139,8 +157,15 @@ export function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef): boolean {
 export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef): PlayState {
   let play = loadPlay(f, ref);
   const workspaceId = ensureClientWorkspace(f, h, play.client);
-  if (play.herdr.tabId && play.herdr.viewerPaneId && play.herdr.workspaceId === workspaceId && h.paneExists(play.herdr.viewerPaneId)) {
-    return play;
+  if (play.herdr.tabId && play.herdr.viewerPaneId && play.herdr.workspaceId === workspaceId) {
+    const viewer = viewerState(h, play);
+    if (viewer === "live" || viewer === "busy") return play;
+    // The pane is there but its `gw watch --drive` died and left a shell (ORCHID-564): start the viewer again in
+    // place, so the tab keeps its layout and the play has a driver.
+    if (viewer === "dead") {
+      h.paneRun(play.herdr.viewerPaneId, viewerCommand(f, ref));
+      return play;
+    }
   }
   // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
   if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) h.tabClose(play.herdr.tabId);

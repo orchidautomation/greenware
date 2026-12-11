@@ -8,7 +8,7 @@ import { dim, nextLine } from "../cli/format.ts";
 import { folderTrusted, offerTrust } from "../runner/claude-trust.ts";
 import { HerdrError } from "./cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, herdrVersionLine, parseHerdrVersion } from "./version.ts";
-import { ensurePlayTab, herdrFor } from "./layout.ts";
+import { ensurePlayTab, herdrFor, viewerState } from "./layout.ts";
 import { refFromLink } from "./chrome.ts";
 import { chromeEdit, chromeSnippet, chromeStatus, type ConfigCheck, HerdrConfigError, herdrConfigCheck, herdrConfigPath, writeHerdrConfig, writeTabBarScript } from "./herdr-config.ts";
 import { clientViewParams, factoryViewParams, socketRequest } from "./socket.ts";
@@ -428,8 +428,8 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
         }
       }
       for (const p of listPlays(f)) {
-        const live = up && p.herdr.viewerPaneId ? h.paneExists(p.herdr.viewerPaneId) : false;
-        console.log(`  ${refString(p).padEnd(32)} ${p.status.padEnd(14)} tab=${p.herdr.tabId ?? "-"} viewer=${live ? "live" : "gone"}`);
+        const viewer = up ? viewerState(h, p) : "gone";
+        console.log(`  ${refString(p).padEnd(32)} ${p.status.padEnd(14)} tab=${p.herdr.tabId ?? "-"} viewer=${viewer}${viewer === "dead" ? ` (gw herdr open ${refString(p)} restarts it)` : ""}`);
       }
       if (!existsSync(PLUGIN_DIR)) console.log(`warning: plugin folder missing at ${PLUGIN_DIR}`);
       return 0;
