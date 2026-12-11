@@ -1,0 +1,21 @@
+src/clay/classes.ts
+  s_7b876d194f6848::t_ca8713320764c3 353-358
+test/twin-132.test.ts
+  s_7b876d194f6848::t_ca8713320764c3 6,240-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "d40b04b08fbe7d9a85855c769378d9779f9b7671",
+  "prompts": {},
+  "sessions": {
+    "s_7b876d194f6848": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "336b3c6f-5e08-4f34-b2ab-c4b9cb16cf1c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
