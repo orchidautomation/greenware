@@ -6,7 +6,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
-import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
+import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
@@ -33,6 +33,16 @@ export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
   A: ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json?", "golive.md?", "requirements.json?"],
   B: ["verification.md", "verification.json", "audit.md", "audit.json", "snapshot.json"],
 };
+
+/**
+ * What Gate A's approval re-checks in the artifacts the person reviewed: the Spec checks, and for a workflow the Plan
+ * checks too, with `atGate` so statuses Verify may have written are allowed. Approving refuses while this is non-empty.
+ * The real-plan corpus (fixtures/real-plans, test/real-plans.test.ts) runs this same function over every entry.
+ */
+export function gateAArtifactErrors(dir: string, config: FactoryConfig, play: string, deliverable: Deliverable): string[] {
+  const stages = deliverable === "workflow" ? (["spec", "plan"] as const) : (["spec"] as const);
+  return stages.flatMap((stage) => validateStage(stage, dir, config, play, deliverable, true));
+}
 
 export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
   if (kind === "segment" && gate === "A") return ["spec.md", "segment.json", "segment-count.json"];
@@ -560,7 +570,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (changedDecisions.length) {
       throw new FactoryError(`Client decisions changed since the ${workflow ? "plan" : "spec"} was written: ${changedDecisions.map((k) => `\`${k}\``).join(", ")}. Reject Gate A and revise the ${workflow ? "plan" : "spec"}.`);
     }
-    const errors = (workflow ? (["spec", "plan"] as const) : (["spec"] as const)).flatMap((stage) => validateStage(stage, dir, f.config, refString(ref), state.deliverable, true));
+    const errors = gateAArtifactErrors(dir, f.config, refString(ref), state.deliverable);
     if (errors.length) throw new FactoryError(`Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "));
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
