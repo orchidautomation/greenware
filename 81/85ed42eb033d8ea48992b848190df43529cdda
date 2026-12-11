@@ -1,0 +1,64 @@
+test/gate-replan.test.ts
+  s_2e04e4cd11a3ad::t_478ab7d5de5c4a 1-135
+  s_2e04e4cd11a3ad::t_f6ff807338babd 136-151
+docs/install.mdx
+  s_2e04e4cd11a3ad::t_31fe6f933c8f0d 176
+  s_2e04e4cd11a3ad::t_ad578f3b0d3f01 177
+docs/reference/troubleshooting.mdx
+  s_2e04e4cd11a3ad::t_ad578f3b0d3f01 402-427
+  s_2e04e4cd11a3ad::t_31fe6f933c8f0d 401
+src/cli/doctor.ts
+  s_2e04e4cd11a3ad::t_ca564263905cfc 1-2,238-251,253-258,447
+  s_2e04e4cd11a3ad::t_2a851965bf864d 252
+src/core/inbox.ts
+  s_2e04e4cd11a3ad::t_214565d8f053e0 12,64-69
+docs/reference/cli.mdx
+  s_2e04e4cd11a3ad::t_31fe6f933c8f0d 82,486
+  s_2e04e4cd11a3ad::t_6e0426f9491ff8 507
+src/core/next.ts
+  s_2e04e4cd11a3ad::t_f028b58cf3de81 40-41,222
+  s_2e04e4cd11a3ad::t_1c1055bee95cd2 224
+  s_2e04e4cd11a3ad::t_71dbe5c8081ae2 9,212-221,223,225-226
+src/tui/now.ts
+  s_2e04e4cd11a3ad::t_e6aa4898954a0f 1,166-174,176-178
+  s_2e04e4cd11a3ad::t_eb0bf0f0ae34fd 175
+src/cli/main.ts
+  s_2e04e4cd11a3ad::t_214565d8f053e0 29
+  s_2e04e4cd11a3ad::t_2a851965bf864d 542-543
+  s_2e04e4cd11a3ad::t_b7f5d36bb6d9b9 1407,1411
+  s_2e04e4cd11a3ad::t_20a2d0f9f96544 490-491,516-522
+  s_2e04e4cd11a3ad::t_bdf1a5126950f0 566
+src/core/gates.ts
+  s_2e04e4cd11a3ad::t_a7b8e5ce931438 419-463
+  s_2e04e4cd11a3ad::t_3a6c82dbaa540b 593-595
+src/cli/board.ts
+  s_2e04e4cd11a3ad::t_b7f5d36bb6d9b9 1,79-80,94,129
+src/cli/views.ts
+  s_2e04e4cd11a3ad::t_f028b58cf3de81 340,354
+  s_2e04e4cd11a3ad::t_b7f5d36bb6d9b9 5,120-125,131,144,287,293-294,312-313,370,372
+src/core/gate-replan.ts
+  s_2e04e4cd11a3ad::t_51deafaf2b6f25 56
+  s_2e04e4cd11a3ad::t_170f01c7288e03 3-6,8-37,41-55,57-76
+  s_2e04e4cd11a3ad::t_1c1055bee95cd2 1-2,7,38-40
+claude-plugin/skills/greenware-gates/SKILL.md
+  s_2e04e4cd11a3ad::t_7c15d33b12ad14 15
+docs/guides/running-plays.mdx
+  s_2e04e4cd11a3ad::t_ad578f3b0d3f01 290-300,302
+  s_2e04e4cd11a3ad::t_31fe6f933c8f0d 301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "8185ed42eb033d8ea48992b848190df43529cdda",
+  "prompts": {},
+  "sessions": {
+    "s_2e04e4cd11a3ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "57bb0905-41d2-4635-9d71-e7f6c24a3c61",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
