@@ -526,8 +526,56 @@ test("gw update offline (or for a tag with no release) says it couldn't download
   expect(existsSync(join(root, "state", "updating"))).toBe(false);
   expect(existsSync(join(root, "state"))).toBe(true);
   expect(errors.join("\n")).toContain("couldn't reinstall v9.9.9");
+  expect(errors.join("\n")).not.toContain("is installed");
   expect(errors.join("\n")).not.toContain("set -eu");
   expect(readFileSync(join(app, "keep"), "utf8")).toBe("installed\n");
+});
+
+test("gw update whose installer swapped in the release but stopped at Clay setup says it's installed, re-checks plays, and exits 1", async () => {
+  const { runUpdate } = await import("../src/cli/update.ts");
+  root = mkdtempSync(join(tmpdir(), "gw-upd-partial-"));
+  const app = join(root, "app");
+  const factory = join(root, "factory");
+  mkdirSync(join(app, "src"), { recursive: true });
+  mkdirSync(factory);
+  writeFileSync(join(app, "src", "version.ts"), 'export const VERSION = "0.17.0";\n');
+  writeFileSync(join(factory, "factory.yaml"), "name: t\n");
+  // A fake of what install.sh does: swap in the new app folder, then fail its Clay step. It's handed to runUpdate
+  // as the plan's one step, so this test never downloads or runs a real installer.
+  const installer = join(root, "install.sh");
+  writeFileSync(installer, [
+    "#!/bin/sh",
+    'mkdir -p "$1.new/src"',
+    `printf '%s\\n' 'export const VERSION = "9.9.9";' > "$1.new/src/version.ts"`,
+    'mv "$1" "$1.old" && mv "$1.new" "$1" && rm -rf "$1.old"',
+    'echo "Greenware Clay setup: Not replacing the unmanaged Clay launcher" >&2',
+    "exit 1",
+  ].join("\n") + "\n");
+  const plan = { ok: true as const, how: "reinstall the newest release", reinstall: true as const, steps: [{ argv: ["sh", installer, app], label: "reinstall the newest release (the message above says why)" }] };
+  const env = { GREENWARE_STATE_DIR: process.env.GREENWARE_STATE_DIR, GW_HOME: process.env.GW_HOME };
+  const [log, error] = [console.log, console.error];
+  const out: string[] = [];
+  process.env.GREENWARE_STATE_DIR = join(root, "state");
+  // A throwaway factory, so the re-check never looks for the remembered real one.
+  process.env.GW_HOME = factory;
+  console.log = console.error = (...a: unknown[]) => void out.push(a.join(" "));
+  let code: number;
+  try {
+    code = runUpdate(undefined, app, plan);
+  } finally {
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+    [console.log, console.error] = [log, error];
+  }
+  const text = out.join("\n");
+  expect(code).toBe(1);
+  expect(text).toContain("gw update: Greenware 9.9.9 is installed, but its Clay setup didn't finish (the message above says why)");
+  expect(text).toContain("gw doctor --fix");
+  expect(text).not.toContain("couldn't reinstall");
+  expect(text).not.toContain("Updated Greenware");
+  // The re-check ran (on the new app, which this fake doesn't make runnable, so it warns).
+  expect(text).toContain("couldn't re-check the plays in flight");
+  expect(existsSync(join(root, "state", "updating"))).toBe(false);
 });
 
 test("the factory's gw shim follows the copy of Greenware that runs the factory now", async () => {
