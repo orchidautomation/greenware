@@ -1,0 +1,24 @@
+test/engine-errors.test.ts
+  s_cf66b89111499e::t_34ab2e0f646676 1-5,7-44,46-108
+  s_cf66b89111499e::t_9534220cefba74 6,45
+src/core/engine.ts
+  s_cf66b89111499e::t_3e4c178b265f0a 419-449,905-909,1337-1342
+src/cli/main.ts
+  s_cf66b89111499e::t_3e4c178b265f0a 1340-1342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "ea9430427b0ea45f445eb4959201c63f77df34e1",
+  "prompts": {},
+  "sessions": {
+    "s_cf66b89111499e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f2a200d0-bfc2-41de-9be0-5eddd63aa252",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
