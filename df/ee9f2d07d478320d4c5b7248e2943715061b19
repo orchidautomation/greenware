@@ -1,0 +1,30 @@
+docs/reference/troubleshooting.mdx
+  s_7b876d194f6848::t_f837299389f0fb 394
+src/clay/twin.ts
+  s_7b876d194f6848::t_a586f39d6c7c6d 821-823
+src/clay/classes.ts
+  s_7b876d194f6848::t_f13cf1151da72a 353-358
+docs/reference/security.mdx
+  s_7b876d194f6848::t_f837299389f0fb 75
+  ai_agent 60
+src/clay/clayx.ts
+  s_7b876d194f6848::t_f13cf1151da72a 779-781,838-840
+test/twin-132.test.ts
+  s_7b876d194f6848::t_a586f39d6c7c6d 2,6,240-306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "dfee9f2d07d478320d4c5b7248e2943715061b19",
+  "prompts": {},
+  "sessions": {
+    "s_7b876d194f6848": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "336b3c6f-5e08-4f34-b2ab-c4b9cb16cf1c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Brandon Guerrero <brandon@orchidautomation.com>"
+    }
+  }
+}
