@@ -1,3 +1,4 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -6,8 +7,8 @@ import { ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } 
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
-import { hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { nowIso, readJson, sha256 } from "./fsutil.ts";
+import { hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
@@ -139,7 +140,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
     const external = raw.external.map((x) => (x.key === key ? { ...x, status: "done", value, doneBy: by, doneAt: at } : x));
-    writeJson(p, signRecord(f.root, { ...raw, external }));
+    writeSignedRecord(f, p, "setup.json", { ...raw, external });
     appendEvent(f, ref, "note", { todoDone: done });
   });
   return done;
@@ -446,7 +447,7 @@ export function applySetup(
       // A gate_a to-do is something the person does before approving, so approving Gate A confirms it.
       external: prereqs.external.map((x) => (x.neededBy === "gate_a" ? { ...x, status: "done" as const, value: "confirmed at Gate A" } : { ...x, status: "pending" as const, value: null })),
     });
-    writeJson(join(dir, "setup.json"), signRecord(f.root, setup as unknown as Record<string, unknown>));
+    writeSignedRecord(f, join(dir, "setup.json"), "setup.json", setup as unknown as Record<string, unknown>);
     appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
   } catch (e) {
     if (!created.length) throw e;

@@ -1,3 +1,4 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -110,7 +111,7 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
       const wrong = contract.golden.filter((g) => ids.has(g.recordId) !== (g.membership === "include"));
       if (wrong.length) return wrong.map((g) => `Golden ${g.standard}: expected to ${g.membership} ${contract.entityType} ${g.recordId}, but the counted filter did not.`);
     }
-    writeJson(path, signRecord(f.root, { ...binding, countedAt: nowIso(), count, golden: contract.golden }));
+    writeSignedRecord(f, path, "segment-count.json", { ...binding, countedAt: nowIso(), count, golden: contract.golden });
     return [];
   } catch (e) {
     if (e instanceof ClayUnavailableError) throw e;

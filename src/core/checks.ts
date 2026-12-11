@@ -1,4 +1,4 @@
-import { writeArtifact } from "./artifacts.ts";
+import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
@@ -10,7 +10,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
-import { canonical, signRecord } from "./integrity.ts";
+import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
@@ -196,9 +196,11 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   }
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
-  writeJson(
+  writeSignedRecord(
+    f,
     join(dir, "snapshot.json"),
-    signSnapshot(f, {
+    "snapshot.json",
+    snapshotRecord({
       play: refString(play),
       workflowId: wf,
       snapshotId: latest.id,
@@ -308,7 +310,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
-  writeJson(join(dir, "snapshot.json"), signSnapshot(f, { ...snap, functionTarget: { ...target, tested: { runIds: [...runIds], artifactsHash } } }));
+  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: [...runIds], artifactsHash } } }));
   return [];
 }
 
@@ -415,8 +417,9 @@ export function readAudit(f: Factory, play: PlayState): AuditRecord {
   return readJson(join(playDir(f, play), "audit.json"), AuditRecord);
 }
 
-function signSnapshot(f: Factory, s: Record<string, unknown>) {
-  return signRecord(f.root, SnapshotRecord.parse(s) as unknown as Record<string, unknown>);
+/** The snapshot as written: parsed first, so its defaults are what the signature covers. */
+function snapshotRecord(s: Record<string, unknown>) {
+  return SnapshotRecord.parse(s) as unknown as Record<string, unknown>;
 }
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });

@@ -1,3 +1,4 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
@@ -5,7 +6,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { canonical, hasFactorySecret, signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
@@ -661,7 +662,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     maxFanout: d.maxFanout,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
-  writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, approval as unknown as Record<string, unknown>));
+  writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
@@ -797,7 +798,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
     waiveGold: priorGateAApproval?.waiveGold,
     artifactHash: gateHash(f, ref, d.gate, true),
   });
-  writeJson(approvalPath(f, ref, d.gate), signRecord(f.root, voided as unknown as Record<string, unknown>));
+  writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
   writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
   const back: StageId = legacy ? "spec" : revisionStage(state.deliverable, d.gate);

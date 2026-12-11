@@ -1,9 +1,10 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic, writeJson } from "./fsutil.ts";
+import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -119,7 +120,7 @@ export function assertNotRetired(play: PlayState, doing: string): void {
 
 export function savePlay(f: Factory, state: PlayState): PlayState {
   const next = PlayState.parse({ ...state, updatedAt: nowIso() });
-  writeJson(join(playDir(f, state), "state.json"), signRecord(f.root, next as unknown as Record<string, unknown>));
+  writeSignedRecord(f, join(playDir(f, state), "state.json"), "state.json", next as unknown as Record<string, unknown>);
   return next;
 }
 

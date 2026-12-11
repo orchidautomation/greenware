@@ -1,3 +1,4 @@
+import { writeSignedRecord } from "./artifacts.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
@@ -7,8 +8,6 @@ import { canonical } from "./integrity.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
 import { nodeFacts } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
-import { signRecord } from "./integrity.ts";
-import { writeJson } from "./fsutil.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -181,6 +180,6 @@ export function recordMissingAudienceFilters(f: Factory, ref: PlayRef): string |
     audienceFilters[key] = filter;
   }
   const { mac: _mac, ...record } = setup as typeof setup & { mac?: string };
-  writeJson(join(playDir(f, ref), "setup.json"), signRecord(f.root, { ...record, audienceFilters } as unknown as Record<string, unknown>));
+  writeSignedRecord(f, join(playDir(f, ref), "setup.json"), "setup.json", { ...record, audienceFilters } as unknown as Record<string, unknown>);
   return null;
 }
