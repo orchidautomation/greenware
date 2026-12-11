@@ -109,7 +109,7 @@ Saving the last list a play needs moves it to Gate A without re-planning. The Ga
 next: gw client suppression initech recently-touched --csv <file>
 ```
 
-A to-do in `prereqs.json` `external` about saving the lists (`suppression`, `suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so approving needs no `--ack-todo` for it. `gw show` lists it as done, with the lists that satisfied it. Any other `suppression.…` key, such as `suppression.dnc-sync`, stays yours.
+A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so approving needs no `--ack-todo` for it. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
 
 ## Results
 

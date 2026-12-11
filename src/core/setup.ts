@@ -32,13 +32,16 @@ export function loadPrereqs(dir: string): Prereqs | null {
  */
 export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[] };
 
-/** To-do keys a planner uses for "save the suppression lists": the engine already waits for each list before Gate A. */
-const SAVE_ALL_LISTS = new Set(["suppression", "suppression.save", "suppression.lists"]);
+/**
+ * To-do keys a planner uses for "save the suppression lists": the engine already waits for each list before Gate A.
+ * Not the bare `suppression`: that could name any suppression task (a do-not-contact sync), and a key alone can't tell.
+ */
+const SAVE_ALL_LISTS = new Set(["suppression.save", "suppression.lists"]);
 
 /**
- * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression`,
- * `suppression.save` and `suppression.lists` name every list the plan applies, `suppression.<name>` that one.
- * Anything else (`suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
+ * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression.save`
+ * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one. Anything else
+ * (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
  * saved lists applies none, or a list it names is not saved yet.
  */
 function listsSavedFor(key: string, lists: { needed: string[]; missing: string[] }): string[] | null {

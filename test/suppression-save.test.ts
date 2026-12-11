@@ -135,6 +135,16 @@ test("a to-do that only starts with suppression stays the person's", async () =>
   expect(() => decideGate(t.f, a, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" })).toThrow(/ack-todo|suppression.dnc-sync/);
 });
 
+test("a to-do keyed plain suppression stays the person's even when every list is saved", async () => {
+  const { a } = await twoWaitingPlays();
+  setPrereqs(a, [todo("suppression")]);
+  save("customers");
+  save("own-domains");
+  expect(personTodos(t.f, a)[0]!.done).toBe(false);
+  expect(pendingBuildTodos(t.f, a).map((x) => x.key)).toEqual(["suppression"]);
+  expect(() => decideGate(t.f, a, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" })).toThrow(/ack-todo|suppression/);
+});
+
 test("a plan with no saved lists never completes the to-do", async () => {
   const { a } = await twoWaitingPlays();
   setPrereqs(a, [todo("suppression.save")]);
