@@ -344,6 +344,18 @@ The client has a standard with golden records (`gw client standard … --golden`
 
 If it still fails, the play stops in `manual`: reject the plan with one of those two fixes named. The check reads `prereqs.json` `triggers`, never prose in `plan.md`: each declared trigger's `type` decides. A plan that also declares a segment trigger passes.
 
+### A stage fails: "written by this stage: fix it, every reader parses it with this schema"
+
+```txt
+contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver (written by this stage: fix it, every reader parses it with this schema)
+```
+
+At the end of every stage, Greenware parses each shared artifact the stage created or changed (`breakdown.json`, `questions.json`, `requirements.json`, `contract.json`, `prereqs.json`, `build.json`, `verification.json`, `audit.json`) with the schema its readers use, whichever stage owns the file. A file that doesn't parse makes the attempt `flawed`: the stage retries once with this error, and the retry is judged on that file even if it leaves it untouched. If the retry fails too, the play stops in `manual`. The message names the file, the field and, where one is known, the fix. The `waived` status above is the common one: a waiver is a Gate A decision (`gw approve <play> --gate A --waive-gold "<reason>"`), never a value in `contract.json`.
+
+A file the stage didn't touch isn't judged, so a play planned under an older `gw` keeps running. If its files fail today's checks, `gw recheck` and `gw status` say "replan needed" (see [A play at a gate says "replan needed"](#a-play-at-a-gate-says-replan-needed)).
+
+When the play is in `manual`, fix the field the message names, then run `gw retry <client>/<play>`, or reject the gate with the fix in `--comment`.
+
 ### Plan fails: `triggers is missing`
 
 ```txt

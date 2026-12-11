@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
@@ -37,17 +37,15 @@ async function answeredPlay(runner: Runner) {
   return ref;
 }
 
-test("a throw while leaving Plan for Gate A (a contract Gate A can't read) blocks the play with retry as the next step", async () => {
-  // Plan ends with a contract.json Gate A's gold check can't parse, so moveOn → goldGaps throws. (The 2026-12-11
-  // case, a bad assertion status, is now caught by Plan's own check (ORCHID 564), so this breaks a part of the
-  // contract Plan leaves to Spec: Gate A still reads the whole file.)
+test("a throw while leaving Plan for Gate A (an approval record Gate A can't read) blocks the play with retry as the next step", async () => {
+  // Plan ends with an unreadable approvals/A.json, so moveOn's loadApproval throws on the way to Gate A. (A contract
+  // Gate A can't read no longer gets this far: Plan's own check (ORCHID 564) and the shared-artifact check (ORCHID 568)
+  // refuse it as a flawed attempt. Approvals are engine records outside that check, read as Gate A opens.)
   const runner = new FaultyRunner(async (ctx, ran) => {
     const r = await ran();
     if (ctx.stage === "plan") {
-      const file = join(ctx.dir, "contract.json");
-      const contract = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-      contract.schema = "not-a-schema";
-      writeFileSync(file, JSON.stringify(contract));
+      mkdirSync(join(ctx.dir, "approvals"), { recursive: true });
+      writeFileSync(join(ctx.dir, "approvals", "A.json"), "{ not json");
     }
     return r;
   });
@@ -55,14 +53,15 @@ test("a throw while leaving Plan for Gate A (a contract Gate A can't read) block
   const play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("blocked");
   expect(play.statusMessage).toContain("stopped on an engine error");
-  expect(play.statusMessage).toContain("contract.json");
+  expect(play.statusMessage).toContain("JSON");
   expect(play.statusMessage).toContain(`gw retry ${ref.client}/${ref.id}`);
   expect(play.statusMessage).not.toContain("\n");
   expect(play.attempts.every((a) => a.endedAt)).toBe(true);
   expect(nextStep(t.f, play)).toMatchObject({ action: "retry", command: `gw retry ${ref.client}/${ref.id}` });
   // The stack is kept for gw logs, not shown in the status.
   expect(readEvents(t.f, ref).some((e) => e.type === "note" && typeof e.data.stack === "string")).toBe(true);
-  // A person fixes the contract; retry takes the blocked play on.
+  // A person removes the bad record; retry takes the blocked play on.
+  rmSync(join(playDir(t.f, ref), "approvals", "A.json"), { force: true });
   expect(resetForRetry(t.f, ref).status).not.toBe("blocked");
 });
 
