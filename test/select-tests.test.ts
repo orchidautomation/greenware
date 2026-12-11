@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { NAMED_AS, selectTests, trackedFiles, versionOnly } from "../scripts/ci/select-tests.ts";
+import { ALSO_SELECTS, NAMED_AS, selectTests, trackedFiles, versionOnly } from "../scripts/ci/select-tests.ts";
 
 // A small repository, so expected selections come from reading the files, not from re-running the selector's logic.
 const REPO: Record<string, string> = {
@@ -165,4 +165,36 @@ test("on this repository, the shim mapping still names real files, and pipeline 
   expect(help.tests).toContain("./test/help.test.ts");
   expect(selectTests({ changed: ["src/cli/gw-clay.ts"], files, read }).tests).toContain("./test/pipeline.test.ts");
   expect(selectTests({ changed: ["claude-plugin/skills/greenware/SKILL.md"], files, read }).tests).toContain("./test/skills.test.ts");
+});
+
+// ORCHID 580: the real-plan corpus runs for every change to plan validation, the engine and the gates, including
+// engine.ts, which no import leads from to the corpus test.
+test("a change to plan validation, the engine or the gates always selects the real-plan corpus", () => {
+  const repo: Record<string, string> = {
+    "src/core/engine.ts": `export const run = 1;`,
+    "src/core/validate.ts": `export const validate = 1;`,
+    "src/core/promote.ts": `export const promote = 1;`,
+    "test/engine.test.ts": `import { run } from "../src/core/engine.ts";`,
+    "test/promote.test.ts": `import { promote } from "../src/core/promote.ts";`,
+    "test/real-plans.test.ts": `export {};`,
+  };
+  const pick = (...changed: string[]) => selectTests({ changed, files: Object.keys(repo), read: (f) => repo[f]! }).tests;
+  expect(pick("src/core/engine.ts")).toEqual(["./test/engine.test.ts", "./test/real-plans.test.ts"]);
+  // No test imports validate.ts here: the rule alone selects the corpus, instead of "no test reaches it, run everything".
+  expect(pick("src/core/validate.ts")).toEqual(["./test/real-plans.test.ts"]);
+  // A file outside the rule is selected by its imports only.
+  expect(pick("src/core/promote.ts")).toEqual(["./test/promote.test.ts"]);
+  // A repository without the corpus test selects nothing extra (the rule never names a missing file).
+  const without = selectTests({ changed: ["src/core/engine.ts"], files: Object.keys(repo).filter((f) => f !== "test/real-plans.test.ts"), read: (f) => repo[f]! }).tests;
+  expect(without).toEqual(["./test/engine.test.ts"]);
+});
+
+test("on this repository, every file the corpus rule names exists, and each selects the corpus test", () => {
+  const files = trackedFiles();
+  for (const [file, tests] of Object.entries(ALSO_SELECTS)) {
+    expect(files).toContain(file);
+    for (const t of tests) expect(files).toContain(t);
+    const picked = selectTests({ changed: [file], files, read: (f) => readFileSync(f, "utf8") }).tests;
+    expect(picked === "all" ? "all" : picked).toEqual(expect.arrayContaining(["./test/real-plans.test.ts"]));
+  }
 });

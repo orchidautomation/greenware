@@ -39,6 +39,8 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 `accept` rewrites the entry's expected errors to what the code reports now; when the verdict changes it needs `--reason` and appends it to `verdictChanges`. An entry can carry a `knownFailure` (an issue, a PR and today's errors) for a fix that isn't merged yet: until then either result passes, and once the fix lands the block can go. The folder name is the play id the scrubbed contract names, so don't rename an entry.
 
+**When a check changes.** `scripts/ci/select-tests.ts` (`ALSO_SELECTS`) runs the corpus for every change to `src/core/validate.ts`, `contract-plan.ts`, `gates.ts`, `engine.ts` and `real-plans.ts`, whether or not an import leads there; fixture changes already run everything. A moved verdict fails `validate`, and the log names the entry (`<entry>: VERDICT CHANGED Plan pass, Gate A pass -> Plan fail, …`) with the errors that appeared or went. The PR then records it with `accept --reason`, and its description names each changed entry, why, and the replan path for in-flight plays (AGENTS.md, Conventions).
+
 ## Runners
 
 - `VERIFY_RUNNER` (repository variable, default `jog`): `ci` and `docs`.
