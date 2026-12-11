@@ -1,0 +1,90 @@
+# Release: publish a Greenware release from main on a GitHub-hosted runner, after Brandon approves it.
+#
+#   gh workflow run release.yml -f tag=v0.18.0 [-f notes="$(cat notes.md)"]
+#
+# Started by hand only. `check` (read-only) verifies main is at the commit, src/version.ts matches the tag, the tag
+# doesn't exist yet, and the full suite passes (`bun run check`, the nightly suite). `publish` runs in the `release`
+# environment, which must require Brandon's review: the run waits for his approval in GitHub, and `publish` refuses
+# to run when the environment has no required reviewer, so a missing setting can't publish unreviewed. It then tags
+# the checked commit and uploads the two files the installer and `gw update` use, like scripts/release.sh (which
+# stays the local fallback).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.18.0 (must match src/version.ts on main)"
+        required: true
+        type: string
+      notes:
+        description: "Release notes in markdown (optional; GitHub's generated notes when empty)"
+        required: false
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: verify
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::tag must look like v1.2.3, got '$TAG'"; exit 1;; esac
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::start the release from main, not $GITHUB_REF"; exit 1; }
+          v="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' src/version.ts)"
+          [ "v$v" = "$TAG" ] || { echo "::error::src/version.ts says $v, not ${TAG#v}"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then echo "::error::$TAG already exists"; exit 1; fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse unless the release environment requires a reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' || echo 0)
+          [ "${n:-0}" -gt 0 ] || { echo "::error::the 'release' environment has no required reviewer; add Brandon in Settings → Environments → release before releasing"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Tag and publish
+        env:
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          SHA: ${{ needs.check.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checkout is not the checked commit $SHA"; exit 1; }
+          out="$RUNNER_TEMP/release"; mkdir -p "$out"
+          git archive --prefix=greenware/ -o "$out/greenware.tar.gz" HEAD
+          cp scripts/install.sh "$out/install.sh"
+          if [ -n "$NOTES" ]; then printf '%s\n' "$NOTES" > "$out/notes.md"; notes=(--notes-file "$out/notes.md"); else notes=(--generate-notes); fi
+          gh release create "$TAG" --target "$SHA" --title "Greenware $TAG" --latest "${notes[@]}" \
+            "$out/greenware.tar.gz" "$out/install.sh"

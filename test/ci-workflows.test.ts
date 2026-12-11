@@ -22,9 +22,11 @@ const VERIFY_SAME_REPO =
 const PULLFROG = "${{ vars.PULLFROG_RUNNER || 'jog' }}";
 const SAME_REPO_PR = "github.event.pull_request.head.repo.full_name == github.repository";
 const SAME_REPO_RUN = "github.event.workflow_run.head_repository.full_name == github.repository";
+const RELEASE = ".github/workflows/release.yml";
 
 // This repository is public: a fork's pull request must never default to Jog. (The routing is a default, not a guard;
-// MAINTAINING.md names the settings that are.)
+// MAINTAINING.md names the settings that are.) A release holds a write token, so it always runs on a fresh
+// GitHub-hosted machine, never a Jog machine that may be reused.
 test("every job runs on its runner variable, and a fork's pull request defaults to GitHub-hosted runners or skips the job", () => {
   for (const file of WORKFLOWS) {
     const wf = workflow(file);
@@ -32,6 +34,7 @@ test("every job runs on its runner variable, and a fork's pull request defaults 
     for (const [name, job] of Object.entries<{ "runs-on": string; if?: string }>(wf.jobs)) {
       const runsOn = job["runs-on"];
       if (file.includes("pullfrog")) expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${PULLFROG}`);
+      else if (file === RELEASE) expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ubuntu-latest`);
       else if (forksPossible && runsOn === VERIFY) expect(`${file} ${name}: ${job.if ?? ""}`).toContain(SAME_REPO_PR);
       else expect(`${file} ${name}: ${runsOn}`).toBe(`${file} ${name}: ${VERIFY_SAME_REPO}`);
     }
