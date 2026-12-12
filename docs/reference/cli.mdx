@@ -222,7 +222,7 @@ gw client research <id> [--domain <company.com>] [--model <m>] [--skip-functions
   [--accept-proposal | --discard-proposal] [--branch]
 ```
 
-Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` the first time. When `CLAUDE.md` is already written (by earlier research or a person), it writes `CLAUDE.proposed.md` instead and says whether that is a newer proposal or a hand edit that was kept. `--accept-proposal` replaces `CLAUDE.md` with the waiting proposal (and refuses if `CLAUDE.md` changed after the proposal was written, so a later hand edit is never lost); `--discard-proposal` deletes it without rerunning research. It also writes `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Onboards the client: reads the workspace (read-only), researches the company, and writes `CLAUDE.md` the first time. When `CLAUDE.md` is already written (by earlier research or a person), it writes `CLAUDE.proposed.md` instead and says whether that is a newer proposal or a hand edit that was kept. `--accept-proposal` replaces `CLAUDE.md` with the waiting proposal (and refuses if `CLAUDE.md` changed after the proposal was written, so a later hand edit is never lost); `--discard-proposal` deletes it without rerunning research. When research can tell which of the client's fields hold the common concepts, it also proposes a [field map](#field-map-keys) in `fields.proposed.yaml`, and the same two flags adopt or delete it: accepting adds the proposed entries to `fields.yaml`, read-only, and never changes one you already decided. Accepting a field map needs a person outside a play stage. It also writes `research/brief.md`, `workspace.json`, `standards.proposed.json` and the function shortlist. `--skip-functions` skips the shortlist; `--model` picks the model. It takes 5–10 minutes; progress goes to stderr. It has no `--detach`, so a caller with a short timeout runs it in the background. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client functions
 
@@ -256,7 +256,14 @@ next: gw check acme   # after a re-publish: each caller whose function changed s
 gw client status <id> [--json]
 ```
 
-The onboarding checklist: what's done, what's missing, and the next command for each, then the **workspace rules** every stage of this client's plays gets (for example "This plan has no Audiences: …", "Clay workflows can't write table rows: …"). `--json`: `{client, ready, items:[{key, title, required, state, detail, next:{command, needsHuman, reason}, alternatives:[string]}], next, workspaceRules:[string]}`; `needsHuman` is `false` only for `research`, `refresh` and `functions`, which an agent can run on its own (accepting or discarding a proposal is a person's review). A pending `CLAUDE.proposed.md` or `functions.proposed.md` lists the accept command and the discard/re-run alternatives.
+The onboarding checklist: what's done, what's missing, and the next command for each, then the **workspace rules** every stage of this client's plays gets (for example "This plan has no Audiences: …", "Clay workflows can't write table rows: …"). `--json`: `{client, ready, items:[{key, title, required, state, detail, next:{command, needsHuman, reason}, alternatives:[string]}], next, workspaceRules:[string]}`; `needsHuman` is `false` only for `research`, `refresh` and `functions`, which an agent can run on its own (accepting or discarding a proposal is a person's review). A pending `CLAUDE.proposed.md`, `functions.proposed.md` or `fields.proposed.yaml` lists the accept command and the discard/re-run alternatives. The optional **Field map** row says how many common concepts are mapped, and below the checklist the whole map is printed with the concepts still unmapped and any entry whose field was renamed or deleted in Clay. `--json` carries it as `fieldMap: {mapped, none, unmapped, stale, problem}`.
+
+```txt
+Field map (clients/acme/fields.yaml)
+  icp_score  Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+  owner      Account Owner (companies, f_owner_co, text, writable)
+  unmapped: tier, lifecycle_stage, customer, do_not_contact
+```
 
 ### gw client refresh
 
@@ -333,7 +340,7 @@ Lists the standards in force. The CHECKS column counts each standard's machine-c
 ### gw client decide
 
 ```bash
-gw client decide <id> <key> "<value>" [--note "..."] [--branch]
+gw client decide <id> <key> "<value>" [--note "..."] [--writable] [--entity companies|people|deals] [--branch]
 ```
 
 Records a client decision. The latest per key wins; every stage reads `decisions.md`.
@@ -354,6 +361,30 @@ gw client decide acme constraint.persona-input \
 ```bash
 gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
 ```
+
+#### Field map keys
+
+A key starting with `fields.` records the client's field map: which of their Audiences fields holds a concept. It is written to `clients/<id>/fields.yaml`, not `decisions.md`, and every stage gets a copy.
+
+```bash
+gw client decide acme fields.icp_score "Fit Score (Salesforce)"
+gw client decide acme fields.owner "Account Owner" --entity companies --writable
+gw client decide acme fields.tier none --note "no tiering yet"
+```
+
+```txt
+✓ acme fields.icp_score → Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+```
+
+The value is a field's name or id from the workspace facts (`gw client refresh` collects them), or `none` to record that the client has no such field. The common concepts are `icp_score`, `tier`, `owner`, `lifecycle_stage`, `customer` and `do_not_contact`; any lowercase name works for your own. A field is **read-only** unless you pass `--writable`. `--entity` picks one when a name exists on more than one entity type. Only a person outside a play stage can change the map.
+
+Once a client has a map:
+
+- Plan refuses a new `[GREENWARE]` field that duplicates a mapped one, unless the plan gives a reason and you approve it at Gate A with `--waive-field-map`.
+- Gate A binds the map: a change after the plan was written is refused, and a change after approval voids it.
+- Build and Verify check the draft's Audiences writes: a read-only field is never written, a writable one only behind an approval branch, and no other client field is written at all. `[GREENWARE]` fields are unaffected.
+
+A client with no `fields.yaml` has none of these checks.
 
 `--branch` is for a factory repo whose `main` takes changes only through pull requests (`gw doctor` says so when `gh` can see the rule). It makes a `client/<id>/<change>` branch (`decide-<key>` here; `-2`, `-3` when the name is taken), runs the command there, commits only what it wrote under `clients/<id>/`, and switches you back, so your branch's working tree is as it was. It prints the `git push` and `gh pr create` commands and never runs them. It works the same on `gw client research`, `functions`, `refresh`, `standard`, `standards --accept` and `precedent --forget`. It refuses, changing nothing, on a factory that isn't in git, an unborn or detached HEAD, uncommitted or untracked changes, a git with no name and email, or a `.gitignore` that doesn't keep `clients/<id>/.clay/` out. See [Your factory in git](/guides/factory-in-git#when-main-takes-only-pull-requests).
 
@@ -556,14 +587,16 @@ Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together a
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--no-run | --detach] [--json]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-field-map <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--no-run | --detach] [--json]
 ```
 
 Approves a gate. When the planner asked for rulings (`needs-ruling.md`) or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A and goes to Build. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a `--waive-gold`, `--accept-unverified` or `--accept-failed` reason needs words, not one either (see "Reasons need words" below). Any non-empty Gate A comment is written to `feedback/gate-A-rulings-*.md`, which is how a function or routine plan's open decisions reach Build.
 
-`--expect <gate hash>` binds the approval to the review `gw show` printed. Before anything is written or created, the engine compares the hash with the artifacts now: on a mismatch it refuses with both hashes and the files that changed (or says the client's standards or checked decisions changed), so an edit between reading and approving is never approved by accident. Without the flag the approval still covers the bytes on disk. The Herdr gates popup passes the hash it displayed.
+`--expect <gate hash>` binds the approval to the review `gw show` printed. Before anything is written or created, the engine compares the hash with the artifacts now: on a mismatch it refuses with both hashes and the files that changed (or says the client's standards, checked decisions or field map changed), so an edit between reading and approving is never approved by accident. Without the flag the approval still covers the bytes on disk. The Herdr gates popup passes the hash it displayed.
 
 The normal budget is `maxNewFieldsPerPlay` (default five) new Audiences fields per play, across entity types, counting fields this play already created (an earlier attempt, or an earlier plan) as well as the ones it would create now. The five shared ledger fields do not count, and neither does reusing an existing field; the play's own `[GREENWARE] <play-id>: Status` field does. A reused field must have the data type the plan declares: Plan and Gate A refuse a clash. Gate A also refuses a held, review or output audience that filters on a shared ledger field, because another play's write overwrites it; filter on the play's own status field. If Gate A reports an over-budget request, review the list before supplying the token it prints with `--waive-field-budget`. An ordinary approval or a standing replan approval cannot waive it, and a retry after a failed approval needs the same token again.
+
+When a plan creates a new field that duplicates one in the client's [field map](#field-map-keys), it must say why (`fieldMapRequest` in `prereqs.json`). Gate A shows the reason and refuses a plain approval with the exact `--waive-field-map <token>` command; the token covers that play, workspace, reviewed files and request. It is a person's flag: a stage and a standing replan approval can't use it. It is checked before anything is created in Clay and recorded in the signed decision.
 
 Gate A takes the play's run lease for the whole decision. `gw approve`, `gw reject`, `gw reopen` and `gw accept` exit 4 (`play_busy`) while another process runs the play or decides on it, and change nothing. Before it creates anything, Gate A checks existing tables, named records, field data types and the budget, and compares any audience that already exists under the same name with the reviewed filter, so a refusal leaves Clay as it was. If a create fails partway, the error lists the Clay ids already created; the next approval reuses them. Prerequisite fields take the data types text, number, date, boolean, url or email.
 
@@ -585,7 +618,7 @@ A fan-out graph (a `repeat`, `map` or `fork` node) is priced by Clay only as a p
 
 #### Reasons need words
 
-Every flag that records a person's justification goes through one check: a bare acknowledgement (`ok`, `yes`, `fine`, `looks good`, `n/a`, a stray character) is refused with exit 1 and nothing is recorded; say what you decide, or why. It covers the Gate A ruling, `--waive-gold`, `--accept-unverified`, `--accept-failed`, the `--comment` of `gw reject`, `gw reopen`, `gw accept` (with or without `--fix`) and `gw stop`. It does not cover `gw answer` (a "yes" can be the answer to a yes/no question), `gw client decide --note` (an optional note on a decision value), or `--waive-field-budget`, `--ack-live` and `--ack-todo` (a token, a workflow id and a to-do key, not text).
+Every flag that records a person's justification goes through one check: a bare acknowledgement (`ok`, `yes`, `fine`, `looks good`, `n/a`, a stray character) is refused with exit 1 and nothing is recorded; say what you decide, or why. It covers the Gate A ruling, `--waive-gold`, `--accept-unverified`, `--accept-failed`, the `--comment` of `gw reject`, `gw reopen`, `gw accept` (with or without `--fix`) and `gw stop`. It does not cover `gw answer` (a "yes" can be the answer to a yes/no question), `gw client decide --note` (an optional note on a decision value), or `--waive-field-budget`, `--waive-field-map`, `--ack-live` and `--ack-todo` (tokens, a workflow id and a to-do key, not text).
 
 ### gw reject
 

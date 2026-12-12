@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { decideField, type FieldEntry } from "./fields.ts";
 import { appendJsonl, nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
 import { Precedes, RequiresInput, WriteSwitch } from "./standards.ts";
@@ -14,6 +15,8 @@ import { Precedes, RequiresInput, WriteSwitch } from "./standards.ts";
  * A decision is machine-checked only when its key starts with `constraint.` and its value is a JSON object
  * with `requiresInput`, `precedes` or `writeSwitch` (the same shapes a standard uses). Those are validated at
  * Plan and compared live-vs-snapshot at Gate A; every other decision is context, and decisions.md says so.
+ *
+ * A `fields.<concept>` key is the client's field map (ORCHID-286): it is written to fields.yaml, not logged here.
  */
 
 export interface Decision {
@@ -27,6 +30,9 @@ export interface Decision {
 }
 
 const KEY = /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/;
+
+/** Keys of the client's field map: `fields.<concept>`. */
+const FIELDS_PREFIX = "fields.";
 
 /** Key namespace for decisions the engine can check: `constraint.<slug>`. */
 export const CONSTRAINT_PREFIX = "constraint.";
@@ -117,10 +123,19 @@ export function constraintDecisionsIn(dir: string): { decisions: Decision[]; pro
   return { decisions: [...latest.values()].sort((a, b) => a.key.localeCompare(b.key)), problem: null };
 }
 
-export function decide(f: Factory, clientId: string, d: { key: string; value: string; note?: string; by?: string; play?: string }): Decision {
+export function decide(
+  f: Factory,
+  clientId: string,
+  d: { key: string; value: string; note?: string; by?: string; play?: string; entity?: string; writable?: boolean },
+): Decision & { field?: FieldEntry } {
   loadClient(f, clientId);
   if (!KEY.test(d.key)) throw new FactoryError(`decision key ${JSON.stringify(d.key)} must be dotted lowercase, like outreach.sequencer or reach.company.cooldown`);
   if (!d.value.trim()) throw new FactoryError("a decision needs a value");
+  if (d.key.startsWith(FIELDS_PREFIX)) {
+    const { entry } = decideField(f, clientId, { concept: d.key.slice(FIELDS_PREFIX.length), value: d.value, entity: d.entity, writable: d.writable, note: d.note, by: d.by });
+    return { key: d.key, value: d.value.trim(), by: entry.by!, at: entry.at!, field: entry };
+  }
+  if (d.writable || d.entity !== undefined) throw new FactoryError("--writable and --entity apply only to a fields.<concept> key");
   if (d.key === HOLDOUTS_KEY) checkHoldoutsValue(d.value, clientId);
   if (isConstraintKey(d.key)) {
     // A constraint changes what a plan must satisfy, so it is a person's to record, outside a play stage.

@@ -1,0 +1,5 @@
+{
+  "fields": {
+    "customer": { "entityType": "companies", "id": "audf_customer" }
+  }
+}

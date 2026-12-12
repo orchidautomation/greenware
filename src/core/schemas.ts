@@ -550,8 +550,13 @@ export const PlanTrigger = z.strictObject({
 });
 export type PlanTrigger = z.infer<typeof PlanTrigger>;
 
+/** A concept in a client's field map (clients/<id>/fields.yaml), like icp_score. */
+export const FieldConcept = z.string().regex(/^[a-z][a-z0-9_-]*$/, "a concept is lowercase letters, digits, _ and -, like icp_score");
+
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
+  /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
+  fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),
   existingTables: TableUses.default([]),
   /**
    * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): its plan-level
@@ -565,6 +570,8 @@ export const Prereqs = z.object({
         name: GreenwareName,
         dataType: z.enum(["text", "number", "date", "boolean", "url", "email"]).default("text"),
         purpose: z.string().min(1),
+        /** The field-map concept this field holds, so Plan can catch a duplicate whatever the field is called. */
+        concept: FieldConcept.optional(),
       }),
     )
     .default([]),
@@ -744,6 +751,8 @@ export const Approval = z.object({
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
+  /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
+  fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),
   mac: z.string().optional(),
 });
 export type Approval = z.infer<typeof Approval>;

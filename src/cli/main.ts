@@ -32,7 +32,7 @@ import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
-import { clientLogin, researchClient, resolveProposal, runShortlist } from "./client-setup.ts";
+import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
@@ -132,8 +132,8 @@ Decide
   gw approve <client>/<play> --gate A|B [--comment "..."]
         [--allow-table source:t_ID | destination:t_ID]
         [--update-audience <audseg_ID>]...
-        [--waive-field-budget <token>] [--waive-gold "<reason>" |
-        --reuse-waive-gold |
+        [--waive-field-budget <token>] [--waive-field-map <token>]
+        [--waive-gold "<reason>" | --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
@@ -256,6 +256,9 @@ Clients
       requiresInput, precedes or writeSwitch (the shapes a standard uses)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
+      fields.<concept> "<field name or id>" [--writable] [--entity <type>]:
+      the client's own field for a concept (clients/<id>/fields.yaml);
+      read-only unless --writable. "none" records there is no such field
       --branch (here and on research, functions, refresh, standard,
       standards --accept, precedent --forget): for a factory whose main takes
       only pull requests; commits the change on its own client/<id>/<change>
@@ -1416,6 +1419,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
+          waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
@@ -1731,8 +1735,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const discard = p.bool("discard-proposal");
     if (accept && discard) throw new UsageError(`pass --accept-proposal or --discard-proposal, not both (gw client ${sub} ${cid})`);
     if (accept || discard) {
-      const line = resolveProposal(f, cid, sub === "research" ? "context" : "functions", accept ? "accept" : "discard");
-      console.log(`${green("✓")} ${line}.`);
+      const action = accept ? "accept" : "discard";
+      const lines = sub === "research" ? resolveResearchProposal(f, cid, action) : [resolveProposal(f, cid, "functions", action)];
+      for (const line of lines) console.log(`${green("✓")} ${line}.`);
       console.log(nextCommand(`gw client status ${cid}`));
       return 0;
     }
@@ -1766,10 +1771,19 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const next = first
       ? { command: first.next!, needsHuman: first.needsHuman ?? true, reason: `${first.title}: ${first.detail}` }
       : { command: `gw idea ${cid} "<the user's ask>"`, needsHuman: true, reason: `${cid} is ready for plays; the ask is the user's words` };
+    const { describeEntry, fieldMapStatus } = await import("../core/fields.ts");
+    const fields = fieldMapStatus(f, cid);
     if (io.json) {
       io.emit({
         client: cid,
         ready: r.ready,
+        fieldMap: {
+          mapped: Object.fromEntries(fields.mapped),
+          none: fields.none,
+          unmapped: fields.unmapped,
+          stale: fields.stale,
+          problem: fields.problem,
+        },
         items: r.items.map((i) => ({
           key: i.key,
           title: i.title,
@@ -1804,6 +1818,16 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
           shown.add(alt);
         }
       });
+    }
+    // In full here: the checklist's one-line detail is cut to the terminal's width.
+    if (fields.mapped.length || fields.none.length) {
+      console.log("");
+      console.log(bold("Field map") + dim(` (clients/${cid}/fields.yaml)`));
+      const width = Math.max(...[...fields.mapped.map(([c]) => c), ...fields.none].map((c) => c.length));
+      for (const [concept, m] of fields.mapped) console.log(`  ${concept.padEnd(width)}  ${describeEntry(m)}`);
+      for (const concept of fields.none) console.log(`  ${concept.padEnd(width)}  ${dim("no field")}`);
+      for (const s of fields.stale) console.log(`  ${yellow("~")} fields.${s.concept}: ${s.why}`);
+      if (fields.unmapped.length) for (const [k, l] of wrapHanging(`unmapped: ${fields.unmapped.join(", ")}`, termWidth() - 4).entries()) console.log(`${k ? "    " : "  "}${l}`);
     }
     console.log("");
     console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
@@ -1983,8 +2007,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note") });
-    console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
+    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), entity: p.str("entity"), writable: p.bool("writable") });
+    if (d.field) {
+      const { describeEntry } = await import("../core/fields.ts");
+      console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);
+    } else console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
     return 0;
   }
   if (sub === "resolve-call") {

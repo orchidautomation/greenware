@@ -10,6 +10,7 @@ import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } fr
 import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
+import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./fields.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
@@ -106,8 +107,29 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     loadClient(f, ref.client).clayWorkspaceId ?? "",
     canonical(loadStandards(f, ref.client)),
     canonical(constraintFingerprint(f, ref.client)),
+    ...fieldMapParts(f, ref, deliverable),
   );
   return { hash: sha256(parts), files };
+}
+
+/**
+ * The client's field map binds workflow and function approvals (ORCHID-286). A client without one adds nothing,
+ * so approvals made before maps existed still stand.
+ */
+function fieldMapParts(f: Factory, ref: PlayRef, deliverable: Deliverable): string[] {
+  if (deliverable !== "workflow" && !buildsFunction(deliverable)) return [];
+  const map = fieldMapFingerprint(loadFieldMap(f, ref.client));
+  return map.length ? [`fields.yaml\n${canonical(map)}`] : [];
+}
+
+/** The concepts whose mapping differs between the live map and the one the play's stages saw; a problem when the snapshot can't be read. */
+function fieldMapChanges(f: Factory, ref: PlayRef): { changed: string[]; problem: string | null } {
+  const seen = fieldMapIn(playDir(f, ref));
+  if (seen.problem) return { changed: [], problem: seen.problem };
+  const byConcept = (map: FieldMap) => new Map(fieldMapFingerprint(map).map((e) => [String(e.concept), canonical(e)]));
+  const before = byConcept(seen.map);
+  const after = byConcept(loadFieldMap(f, ref.client));
+  return { changed: [...new Set([...before.keys(), ...after.keys()])].filter((c) => before.get(c) !== after.get(c)).sort(), problem: null };
 }
 
 export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): string {
@@ -257,6 +279,16 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     changed = a.data.artifactHash !== gateHash(f, ref, gate);
   } catch {}
   if (changed) {
+    let fieldMap: string[] = [];
+    try {
+      const kind = loadPlay(f, ref).deliverable;
+      if (gate === "A" && (kind === "workflow" || buildsFunction(kind))) fieldMap = fieldMapChanges(f, ref).changed;
+    } catch (e) {
+      return `${(e as Error).message} Gate ${gate} can't be checked until then.`;
+    }
+    if (fieldMap.length) {
+      return `The client's field map changed since Gate A was approved (${fieldMap.map((c) => `fields.${c}`).join(", ")}), so the approval no longer counts. Reopen it so the plan is written against the new map: gw reopen ${where} --gate A --comment "<what changed>"`;
+    }
     return gate === "A"
       ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
       : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
@@ -285,6 +317,8 @@ export interface GateDecision {
   /** Gate A rejections only: authorize the replan within the ruling's recorded artifact scope. */
   approveReplan?: boolean;
   waiveFieldBudget?: string;
+  /** Gate A workflow approval only: the token for the plan's new fields that duplicate mapped client fields. */
+  waiveFieldMap?: string;
   /** A rejection's destination: Gate A takes decompose, research, spec or plan (workflow; native routes decompose or spec), Gate B plan, build or verify. */
   to?: string;
   /** Gate B workflow rejection only: test-data row ids Verify must re-run (checked against the draft's test dataset). */
@@ -477,10 +511,38 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
     const keys = changedDecisions.map((k) => `\`${k}\``).join(", ");
     return { message: `Client decisions changed since the ${revise} was written: ${keys}. Reject Gate A and revise the ${revise}.`, checks: [`client decisions changed: ${keys}`], to: revise };
   }
+  const fieldMap = fieldMapChanges(f, ref);
+  if (fieldMap.problem) {
+    return { message: `The client's field map can't be checked: ${fieldMap.problem}. Reject Gate A and revise the ${revise} so the context is written again.`, checks: [`the field map can't be checked: ${fieldMap.problem}`], to: revise };
+  }
+  if (fieldMap.changed.length) {
+    const keys = fieldMap.changed.map((c) => `\`fields.${c}\``).join(", ");
+    return { message: `Client field map changed since the ${revise} was written: ${keys}. Reject Gate A and revise the ${revise}.`, checks: [`client field map changed: ${keys}`], to: revise };
+  }
   const { spec: specErrors, plan: planErrors } = gateAStageErrors(dir, f.config, refString(ref), state.deliverable);
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
   return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "), checks: errors, to: specErrors.length ? "spec" : "plan" };
+}
+
+/**
+ * A plan's fieldMapRequest (new fields that duplicate mapped client fields) is a person's to allow: the token
+ * binds their approval to this play, workspace, reviewed artifacts and the exact requests.
+ */
+function fieldMapConsent(f: Factory, ref: PlayRef, artifactHash: string, token: string | undefined): Approval["fieldMapWaiver"] {
+  const requests = loadPrereqs(playDir(f, ref))?.fieldMapRequest ?? [];
+  if (!requests.length) {
+    if (token !== undefined) throw new FactoryError("--waive-field-map: this plan asks for no field-map exception; approve without it.");
+    return undefined;
+  }
+  const fields = requests.map(({ field, concept, reason }) => ({ field, concept, reason }));
+  const expected = sha256([refString(ref), loadClient(f, ref.client).clayWorkspaceId ?? "", artifactHash, JSON.stringify(fields)]);
+  if (token !== expected) {
+    throw new FactoryError(
+      `Gate A: the plan creates fields that duplicate the client's mapped ones: ${fields.map((r) => `"${r.field}" (fields.${r.concept}: ${r.reason})`).join("; ")}. To allow exactly these, approve with --waive-field-map ${expected}; or reject so the plan uses the client's fields.`,
+    );
+  }
+  return { token: expected, fields };
 }
 
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
@@ -514,7 +576,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw new FactoryError("--expect applies only to approving a gate: it names the hash gw show printed, so the approval covers what you read.");
   }
   const evidenceOptions = d.waiveGold !== undefined || d.acceptUnverified !== undefined || d.acceptFailed !== undefined;
-  if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
+  if (state.deliverable !== "workflow" && (d.approveReplan || d.rows !== undefined || d.waiveFieldBudget !== undefined || d.waiveFieldMap !== undefined || (evidenceOptions && !buildsFunction(state.deliverable)))) {
     throw new FactoryError("Native deliverables need an explicit approval or rejection of the reviewed contract or tested draft, without workflow gate options.");
   }
   if (d.waiveFieldBudget !== undefined && (d.gate !== "A" || d.decision !== "approved")) {
@@ -522,6 +584,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   if (d.waiveFieldBudget !== undefined && (process.env.GW_STAGE || process.env.GW_PLAY)) {
     throw new FactoryError("--waive-field-budget requires a person at the terminal, outside a play stage.");
+  }
+  if (d.waiveFieldMap !== undefined && (d.gate !== "A" || d.decision !== "approved")) {
+    throw new FactoryError("--waive-field-map applies only to an explicit Gate A approval.");
+  }
+  if (d.waiveFieldMap !== undefined && (process.env.GW_STAGE || process.env.GW_PLAY)) {
+    throw new FactoryError("--waive-field-map requires a person at the terminal, outside a play stage.");
   }
   if (d.maxFanout !== undefined) {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--max-fanout applies only to approving a workflow at Gate A.");
@@ -606,13 +674,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const what = files.length
       ? `Changed: ${files.join(", ")}.`
       : previewFound
-        ? "No bound file changed: the client's standards or checked decisions changed."
+        ? "No bound file changed: the client's standards, checked decisions or field map changed."
         : "No preview of that hash is recorded, so the changed files can't be named.";
     throw new FactoryError(
       `Gate ${d.gate} changed since you reviewed it: expected ${d.expectedArtifactHash}, now ${current}. ${what} Review it again with gw show ${refString(ref)}, then approve with the hash it prints.`,
     );
   }
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
+  let fieldMapWaiver: Approval["fieldMapWaiver"];
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
   let standingHoldouts: HoldoutsDecision | null = null;
@@ -629,6 +698,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const gaps = goldGaps(f, ref);
     standingHoldouts = gaps.length && !waiveGold ? holdoutsDecision(f, ref.client) : null;
     if (gaps.length && !waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
+    // Before setup writes anything: a duplicate of a mapped field is created only on the person's say.
+    if (state.deliverable === "workflow") fieldMapWaiver = fieldMapConsent(f, ref, artifactHash, d.waiveFieldMap);
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, { updateAudiences: d.updateAudiences, report: d.report }));
   }
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
@@ -679,6 +750,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     comment: d.comment,
     artifactHash,
     fieldBudgetWaiver,
+    fieldMapWaiver,
     waiveGold: waiveGold?.trim() ?? (d.gate === "A" && d.decision === "rejected" ? priorGateAApproval?.waiveGold : undefined),
     holdoutsDecision: standingHoldouts ?? undefined,
     acceptUnverified: d.acceptUnverified?.trim(),
@@ -909,6 +981,7 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   if (gaps.length) return `gold data is missing (${gaps.join("; ")}), which only an explicit approval with --waive-gold can waive`;
   const prereqs = loadPrereqs(playDir(f, ref));
   if (prereqs?.fieldBudgetRequest) return "prereqs.json asks for a field budget waiver, which needs your explicit approval";
+  if (prereqs?.fieldMapRequest?.length) return "prereqs.json asks for a field-map exception, which needs your explicit approval";
   if (prereqs?.existingTables.length) return "prereqs.json uses existing tables, which need your explicit --allow-table consent";
   // Approving a plan with signals has the engine create them in Clay: only the person's own approval of that plan does.
   if (prereqs?.signals.length) return `prereqs.json has the engine create ${prereqs.signals.length === 1 ? "a signal" : `${prereqs.signals.length} signals`} (${prereqs.signals.map((s) => s.key).join(", ")}), paused, which needs your explicit approval`;

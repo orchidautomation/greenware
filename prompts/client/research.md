@@ -80,7 +80,12 @@ The always-on rules every future play for this client must follow. They aren't q
 
 Shape: `{"standards":[{"key":"customer.definition","rule":"…one or two sentences…","implementation":"…the fields, functions or audiences that implement it, by id…"}]}`. Keys are dotted lowercase. Mark inferences **(confirm)** inside the rule. Leave out golden records: a person adds them later with real record ids.
 
+## Output 4 (optional): `{{workDir}}/fields.json` (proposed field map; a person accepts it)
+Which of the client's own Audiences fields already holds a concept, so plays use it instead of creating a duplicate. Read `{{factsDir}}/audience-fields.json` (skip this file if it's missing). The common concepts are `icp_score` (ICP or fit score), `tier` (account tier), `owner` (account owner), `lifecycle_stage`, `customer` (customer flag) and `do_not_contact`; add another only when the client clearly has a field every play should reuse. Propose a field only when its name, or the evidence you read, shows it holds that concept. When unsure, leave the concept out. Never propose a `[GREENWARE]` field.
+
+Shape: `{"fields":{"icp_score":{"entityType":"companies","id":"<the field's id, copied exactly>"}}}`. `entityType` is `companies`, `people` or `deals`. Every proposal is recorded read-only; only a person makes a field writable.
+
 A deterministic validator checks CLAUDE.md and brief.md for these exact headings, at least one URL or `clay ` command under each `## Sources`, no empty sections and no unfilled template lines:
 {{headings}}
 
-When all three files are written and pass your own re-read, stop.
+When the files are written and pass your own re-read, stop.
