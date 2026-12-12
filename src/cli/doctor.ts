@@ -17,7 +17,9 @@ import { Herdr } from "../herdr/cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening, staleStageSettings } from "../runner/headless.ts";
+import { CLAY_KNOWLEDGE } from "../clay/official.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
+import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 
@@ -367,6 +369,25 @@ export function factorySecretCheck(f: Factory): Check | null {
   };
 }
 
+/** Check whether `knowledge/clay-official/cli-reference.md` and `commands.json` exist and match the pinned CLI. */
+export function clayCatalogCheck(dir = CLAY_KNOWLEDGE, required = false): Check {
+  const name = "clay catalog";
+  const reason = clayCatalogStaleReason(dir);
+  if (!reason) return { name, ok: true, detail: `cli-reference.md (${CLAY_VERSION})` };
+  return { name, ok: required ? false : null, detail: reason, fix: "run gw doctor --fix to refresh the Clay catalog and official skills" };
+}
+
+/** Check whether `knowledge/clay-official/agent-plugins` exists and is compatible with the pinned CLI. */
+export function clayOfficialSkillsCheck(dir = CLAY_KNOWLEDGE, required = false): Check {
+  const name = "clay official skills";
+  const reason = clayOfficialSkillsStaleReason(dir);
+  if (!reason) {
+    const min = readFileSync(join(dir, "agent-plugins", "clay", "cli-min-version"), "utf8").trim();
+    return { name, ok: true, detail: `agent-plugins (cli-min-version ${min})` };
+  }
+  return { name, ok: required ? false : null, detail: reason, fix: "run gw doctor --fix to refresh the Clay catalog and official skills" };
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -390,6 +411,9 @@ export function runDoctor(): Check[] {
       : "gw doctor --fix installs the pinned Clay CLI",
   };
   checks.push(clayCheck);
+  const catalogCheck = clayCatalogCheck(CLAY_KNOWLEDGE, clayCheck.ok === true);
+  const skillsCheck = clayOfficialSkillsCheck(CLAY_KNOWLEDGE, clayCheck.ok === true);
+  checks.push(catalogCheck, skillsCheck);
   const h = new Herdr();
   const herdr = version(h.bin);
   const server = herdr ? h.serverStatus() : { running: false, version: null };
@@ -437,7 +461,14 @@ export function runDoctor(): Check[] {
       fix: "restore the record from git, or, if this factory was moved, copy the original .greenware/secret into it (a secure channel, never git); then run gw doctor again",
     });
   }
-  if (f.config.clay === "live" && !clay) clayCheck.ok = false;
+  if (f.config.clay === "live") {
+    if (!clay) clayCheck.ok = false;
+    if (catalogCheck.ok === null) catalogCheck.ok = false;
+    if (skillsCheck.ok === null) skillsCheck.ok = false;
+  } else if (f.config.clay === "twin") {
+    if (catalogCheck.ok === false) catalogCheck.ok = null;
+    if (skillsCheck.ok === false) skillsCheck.ok = null;
+  }
   checks.push(toolCheckout(PACKAGE_ROOT, f.config.clay === "live"));
   checks.push(factoryTrustCheck(f));
   const leftovers = stageSettingsCheck(f);

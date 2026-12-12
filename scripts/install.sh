@@ -117,9 +117,15 @@ if [ -n "${GREENWARE_SKIP_CLAUDE:-}" ]; then :
 elif ! command -v claude >/dev/null 2>&1; then
   note "Claude Code not found: install it (https://code.claude.com), then run this again for the skills."
 else
-  existing="$(claude plugin marketplace list --json 2>/dev/null | bun -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")' 2>/dev/null || true)"
+  existing="$(claude plugin marketplace list --json 2>/dev/null | bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")' 2>/dev/null || true)"
   if [ -n "$existing" ] && [ "$existing" != "$DEST" ]; then
     note "Claude Code already has a 'greenware' marketplace from $existing; left as is. To use this install: claude plugin marketplace remove greenware, then run this again."
+  elif [ "$existing" = "$DEST" ]; then
+    if claude plugin marketplace update greenware >/dev/null 2>&1 && { claude plugin update greenware@greenware >/dev/null 2>&1 || claude plugin install greenware@greenware >/dev/null 2>&1; }; then
+      say "✓ Claude Code skills: greenware@greenware updated (loads from $DEST; restart Claude Code or /reload-plugins)"
+    else
+      note "Couldn't update the Claude Code plugin. Try: claude plugin marketplace update greenware && claude plugin update greenware@greenware"
+    fi
   elif claude plugin marketplace add "$DEST" >/dev/null 2>&1 && claude plugin install greenware@greenware >/dev/null 2>&1; then
     say "✓ Claude Code skills: greenware@greenware (loads from $DEST; restart Claude Code or /reload-plugins)"
   else
@@ -187,7 +193,7 @@ else
 fi
 
 # 5. Run Clay maintenance with the new release's catalog, not the previous release's.
-GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun "$DEST/src/cli/clay-maintenance.ts" ||
+GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts" ||
   die "Clay setup didn't finish. Resolve the error and rerun the installer (or use GREENWARE_SKIP_CLAY=1 for offline twin mode)."
 
 say ""

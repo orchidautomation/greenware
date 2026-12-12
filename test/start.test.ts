@@ -265,3 +265,47 @@ test("gw start: a Herdr older than the minimum is named, and the factory runs he
   expect(setups).toBe(0);
   expect(readFileSync(join(home, "f", "factory.yaml"), "utf8")).toContain("runner: headless");
 });
+
+test("gw start: refreshes Clay catalog and official skills when Clay CLI is ready in a live factory, and skips in twin", async () => {
+  const home = tmp();
+  let synced: string[] = [];
+  await runStart({
+    asker: answers(["n", "n", join(home, "live-f"), ""]),
+    log: () => {},
+    hasClaude: () => true,
+    hasClay: () => false,
+    hasHerdr: () => false,
+    installClay: () => "/x/clay",
+    syncClay: async (bin) => { synced.push(bin); },
+  });
+  // Declined install ("n") -> syncClay not called.
+  expect(synced).toEqual([]);
+
+  // Accepted install ("") -> syncClay called with installed launcher path.
+  rmSync(join(stateDir(), "factory"), { force: true });
+  await runStart({
+    asker: answers(["", "n", join(home, "live-f2"), ""]),
+    log: () => {},
+    hasClaude: () => true,
+    hasClay: () => false,
+    hasHerdr: () => false,
+    installClay: () => "/x/clay",
+    syncClay: async (bin) => { synced.push(bin); },
+  });
+  expect(synced).toEqual(["/x/clay"]);
+
+  // Twin factory -> syncClay skipped.
+  const twinDir = join(home, "twin-f");
+  initFactory(twinDir, { runner: "scripted", clay: "twin" });
+  rememberFactory(twinDir);
+  synced = [];
+  await runStart({
+    asker: answers([""]),
+    log: () => {},
+    hasClaude: () => true,
+    hasClay: () => true,
+    hasHerdr: () => false,
+    syncClay: async (bin) => { synced.push(bin); },
+  });
+  expect(synced).toEqual([]);
+});

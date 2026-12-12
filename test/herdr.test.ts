@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { advance } from "../src/core/engine.ts";
+import { ensureShim, shimExportCommand, shimPath } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, hostName } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
@@ -14,7 +15,7 @@ import { ensurePlayTab } from "../src/herdr/layout.ts";
 import { MIN_HERDR_VERSION } from "../src/herdr/version.ts";
 import { maestroArgs, maestroMessage, maestroName } from "../src/herdr/maestro.ts";
 import { attentionFor, creditsToken, runWatch } from "../src/herdr/watch.ts";
-import { herdrHint, HerdrRunner, PaneToolReporter, paneToolUses, typedLaunchLine } from "../src/runner/herdr.ts";
+import { herdrHint, HerdrRunner, interactiveClaudeArgs, PaneToolReporter, paneToolUses, typedLaunchLine } from "../src/runner/herdr.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { logEventLine } from "../src/cli/views.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -698,4 +699,27 @@ test("a recorded client workspace id that now names someone else's workspace (an
   // …while our own recorded workspace is reused.
   expect(ensurePlayTab(t.f, herdr, play).herdr.workspaceId).toBe(p.herdr.workspaceId);
   expect(calls().filter((x) => x[0] === "workspace" && x[1] === "create").length).toBe(1);
+});
+
+test("Herdr stage launch keeps <factory>/.greenware/bin ahead of ~/.local/bin after login rc files run", async () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const bin = ensureShim(t.f);
+  const localBin = join(process.env.HOME ?? "/tmp", ".local", "bin");
+  const computed = shimPath(t.f, `${localBin}:/usr/bin:${bin}:/bin`);
+  const parts = computed.split(":");
+  expect(parts[0]).toBe(bin);
+  expect(parts.indexOf(bin)).toBeLessThan(parts.indexOf(localBin));
+  expect(parts.filter((p) => p === bin)).toHaveLength(1);
+  expect(shimExportCommand(t.f)).toBe(`export PATH='${bin}':"$PATH"`);
+
+  const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
+  process.env.FAKE_HERDR_CWD = playDir(t.f, play);
+  const { herdr, calls } = fake({ onPrompt: `cp "${decompose}"/* .` });
+  await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+  const c = calls();
+  const pathExportIdx = c.findIndex((x) => x[0] === "pane" && x[1] === "run" && x[3] === shimExportCommand(t.f));
+  const agentStartIdx = c.findIndex((x) => x[0] === "agent" && x[1] === "start");
+  expect(pathExportIdx).toBeGreaterThan(-1);
+  expect(pathExportIdx).toBeLessThan(agentStartIdx);
 });

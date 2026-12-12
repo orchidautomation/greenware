@@ -63,3 +63,18 @@ test("inside a stage agent the hook doesn't run gw", () => {
   expect(r.stdout.toString()).toBe("");
   expect(existsSync(join(dir, "ran"))).toBe(false);
 });
+
+test("finds Greenware's gw in $HOME/.local/bin even when ~/.local/bin is not on PATH", () => {
+  const { dir } = sandbox(null);
+  const localBin = join(dir, "home", ".local", "bin");
+  mkdirSync(localBin, { recursive: true });
+  const gw = join(localBin, "gw");
+  writeFileSync(gw, `#!/bin/sh\nexport GREENWARE_BIN="/x"\necho '${NOTICE}'\n`);
+  chmodSync(gw, 0o755);
+  const r = Bun.spawnSync(["sh", hook], {
+    cwd: dir,
+    env: { PATH: "/usr/bin:/bin", HOME: join(dir, "home"), CLAUDE_PLUGIN_ROOT: join(dir, "plugin", "claude-plugin") },
+  });
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout.toString()).toBe(`${NOTICE}\n`);
+});
