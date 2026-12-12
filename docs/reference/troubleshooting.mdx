@@ -72,6 +72,25 @@ $ gw doctor --fix
 ✓ Clay launcher pinned to Greenware's Bun config → ~/.greenware/clay-cli/bin/clay
 ```
 
+### `clay catalog` or `clay official skills` fails in `gw doctor`
+
+```txt
+  ✗ clay catalog               cli-reference.md is missing or stale
+                               next: run gw doctor --fix to refresh the Clay catalog and official skills
+  ✗ clay official skills       agent-plugins skills are missing or incompatible
+                               next: run gw doctor --fix to refresh the Clay catalog and official skills
+```
+
+Greenware keeps a generated Clay CLI reference (`knowledge/clay-official/cli-reference.md`, `commands.json`) and a pinned snapshot of Clay's official `agent-plugins` skills for stage agents to read. In a live factory, `gw doctor` fails these two rows when either is missing, stale, or incompatible with the pinned Clay CLI; in a twin factory, they show as notes (`·`) instead of failures. Run `gw doctor --fix` to refresh both. `gw start` also syncs the catalog and official skills right after checking or installing the Clay CLI; if that step fails (for example offline), `gw start` prints `! Couldn't refresh Clay catalog/skills (…); run gw doctor --fix to retry.` and continues.
+
+### `gw clay-read` refuses `--output` / `-o` (`output_flag_refused`, exit 77)
+
+```txt
+{"error":{"code":"output_flag_refused","message":"gw clay-read refuses --output / -o because it writes files outside the play folder; read stdout instead"}}
+```
+
+`gw clay-read` runs read-only Clay commands without stage path guards, so it refuses `--output`, `-o`, `--output=<path>` and `-o<path>` before calling Clay. Drop the flag and read the JSON from stdout instead.
+
 ### The Claude Code skills don't show up
 
 Restart Claude Code or run `/reload-plugins`. The installer skips the plugin when Claude Code wasn't installed yet; rerun `curl -fsSL greenware.sh | sh` after installing it. If Claude Code already had a `greenware` marketplace from somewhere else, the installer leaves it and tells you how to replace it.
@@ -122,15 +141,15 @@ The client id you typed can't name a client: ids are lowercase letters, digits a
 
 ### "Claude Code … is older than 2.1.314"
 
-The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw` refuses to run a stage on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
+The two working-directory blocks that keep a stage agent (and client onboarding / function-shortlist agents) inside their own folder exist from Claude Code 2.1.314; older versions ignore those settings, so an agent could read and write outside its folder with no error. `gw` refuses to run a stage or client agent (`The agent did not run: Claude Code <version> is older than 2.1.314, and older versions ignore the settings that keep an agent inside its folder.`) on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
 
-### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
+### "… did not run: Claude Code's settings give … working directories outside …"
 
-Stages load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block a stage: it doesn't load that file.
+Stage agents and client agents (`gw client research`, `gw client functions`) load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so an agent's own empty list cannot keep it inside its folder. `gw` blocks the stage — or stops the client agent with `The agent did not run: Claude Code's settings give it working directories outside its own folder (…)` — instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>` (or re-run the client command). `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block an agent: it doesn't load that file.
 
-### "… did not run: Claude Code's managed settings would let stage agents use tools outside their rules"
+### "… did not run: Claude Code's managed settings would let … use tools outside …"
 
-A stage runs in `dontAsk` mode: what its allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let a stage run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Stages can't opt out of managed settings, so `gw` blocks the stage and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>`. `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
+Stage and client agents run in `dontAsk` mode: what their allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let an agent run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Agents can't opt out of managed settings, so `gw` blocks the stage — or stops the client agent with `The agent did not run: Claude Code's managed settings would let it use tools outside its rules (…)` — and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>` (or re-run the client command). `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages and client agents don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
 
 ### A stage can't sign in to Claude after updating Greenware
 
@@ -319,17 +338,31 @@ The function writes to the client's system of record behind a write switch (a st
 ### Plan fails: no trigger can hold a test dataset
 
 ```txt
-plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
+plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"), every one of them a node test, a code test or, if deterministic, a graph check (tool "gw clay workflows graph get <wf> --mode full"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
 ```
 
 Plan declares each trigger in `prereqs.json` as `{"need": …, "type": …}` and the engine validates the pair against one table: an `on-membership` need is `audience_segment`, a `sweep` is `audience_scheduled`, a `timer` is `scheduled`. A pair that contradicts the table fails first, with `trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment … Use "audience_segment", or change the need`.
 
-The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run. Fix the plan one of two ways:
+The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run unless every assertion can be proven without rows. Fix the plan one of two ways:
 
 - add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
-- make the assertions node tests of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each record's fields as the inputs.
+- make every assertion provable without rows: a node test (`gw clay workflows nodes test <wf> <node> --inputs <file>`), a code test (`gw clay workflows code test …`), or — for `deterministic` assertions only — a graph check (`gw clay workflows graph get <wf> --mode full`).
 
 `audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+
+### Verify fails: "passes without rows, but Verify ran no successful … on this draft"
+
+```txt
+verification.json: A1 passes without rows, but Verify ran no successful `workflows nodes test` of that node on this draft since the latest gate feedback or snapshot. Run it, or mark A1 unverified
+```
+
+On a play whose triggers cannot supply real rows on their own (dataset-less triggers or manual routines), Verify may pass an assertion without test rows only when the assertion's contract `tool` is a node test, a code test, or (for `deterministic` assertions) a graph check, **and** the Clay ledger records a successful matching call on this draft after the latest snapshot or gate feedback:
+
+- Graph check (`deterministic` only): `gw clay workflows graph get <wf> --mode full` or `gw clay workflows nodes get <wf> <nodeId>`.
+- Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
+- Code test: `gw clay workflows code test …`.
+
+Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise).
 
 ### Plan fails on golden records: "can't hold record test samples"
 

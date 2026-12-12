@@ -117,7 +117,7 @@ To find out whether a different setting changes the result, replay recorded play
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools client onboarding may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Leave out connectors that send or write (mail, LinkedIn, CRM). Play stages never load MCP; the old `agents.mcpStages` setting has no effect. |
+| `agents.mcpAllow` | `[mcp__firecrawl]` | MCP tools client onboarding may call, as Claude Code permission rules (`mcp__<server>` allows a whole server). Client agents start with `--strict-mcp-config`, so only matching user-scope servers from `~/.claude.json` are loaded (`claude.ai` connectors and plugin MCP servers are not loaded). Leave out connectors that send or write (mail, LinkedIn, CRM). Play stages never load MCP; the old `agents.mcpStages` setting has no effect. |
 | `agents.stageTimeoutMs` | `2700000` (45 min) | How long a headless stage agent (`claude -p`) may run before the engine stops it and blocks the stage; `gw retry` runs it again. Herdr stages use `herdr.stageTimeoutMs` |
 | `agents.effort` | `{strong: medium, mid: medium}` | Claude Code `--effort` per agent: see [models and effort](#models-and-effort) |
 

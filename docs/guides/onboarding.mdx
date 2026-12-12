@@ -337,11 +337,11 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 
 ## MCP servers for research
 
-Agents load your Claude Code MCP servers, but in `dontAsk` mode a tool only runs if `factory.yaml` allows it. The default is Firecrawl:
+Client onboarding starts Claude Code with `--strict-mcp-config`, so only user-scope MCP servers configured in `~/.claude.json` (`claude mcp add -s user …`) that match `agents.mcpAllow` are loaded; `claude.ai` connectors and plugin MCP servers are not loaded. The default is Firecrawl:
 
 ```yaml
 agents:
-  mcpAllow: [mcp__firecrawl]     # add read-only research servers here; leave out ones that send or write
+  mcpAllow: [mcp__firecrawl]     # add read-only user-scope servers from ~/.claude.json; leave out ones that send or write
 ```
 
 Only client onboarding gets these tools. The play's Research stage uses the onboarding brief for public evidence and read-only Clay commands for workspace evidence, including `audiences fields list-values` and `audiences activities summary`. See the [security model](/reference/security#web-tools-and-record-contents).

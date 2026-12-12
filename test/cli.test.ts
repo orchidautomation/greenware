@@ -103,6 +103,24 @@ test("gw clay-read accepts read commands and refuses writes by classification", 
   expect(JSON.parse(write.err).error.message).toContain("gw clay-read only allows Clay commands classified as read");
 });
 
+test("gw clay-read refuses --output and -o flags so callers cannot write files outside the factory (ORCHID-606)", () => {
+  const ref = twinPlay();
+  const out = join(root, "escaped.json");
+  for (const args of [
+    ["whoami", "--output", out],
+    ["whoami", "-o", out],
+    ["whoami", `--output=${out}`],
+    ["whoami", `-o${out}`],
+  ]) {
+    const r = gw("clay-read", ref, "--", ...args);
+    expect(r.code).toBe(77);
+    const body = JSON.parse(r.err) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("output_flag_refused");
+    expect(body.error.message).toContain("--output / -o");
+    expect(existsSync(out)).toBe(false);
+  }
+});
+
 test("gw show notes unreferenced build and evidence files without failing the play", () => {
   const ref = twinPlay();
   const dir = join(root, "plays", "acme", "p-01");
