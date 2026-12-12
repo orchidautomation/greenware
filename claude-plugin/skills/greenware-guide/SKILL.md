@@ -35,17 +35,17 @@ A call usually leaves asks and decisions. Each ask is one play: `gw idea <id> "<
 Answer questions with `gw questions <client>/<play>` and `gw answer <client>/<play> Q1 "…"` (or the greenware-inbox skill). After each answer gw prints what's still open. `--defaults` accepts every default, but only when the user asks for it.
 
 ## 3. Gate A: the plan (the user decides; they type `/greenware-gates`, which Claude can't start on its own)
-The user reviews the spec, the pass/fail contract, the plan, the audience plan, the function reuse, the requirements graph (`requirements.mmd`) and the cost. Approving makes the engine create the prerequisite fields and audiences and record the verified client-level answers (not a play's seeds or cuts) as precedent. **Blocked requirements always need a ruling.**
+The user reviews the spec, the pass/fail contract, the plan, the audience plan, the function reuse, the requirements graph (`requirements.mmd`) and the cost. Approving makes the engine create the prerequisite fields, audiences, and any declared paused signals. **Blocked requirements always need a ruling.**
 
 ## 4. Build → Verify → Audit (no human unless something needs one)
-Verify tests on real records and the golden companies, and approves its own test runs within the budget. When something needs the user:
+Verify tests on real records and the golden companies within the play's credit ceiling. It never approves Clay `approval_required` holds itself: if Clay holds a test run, a person decides it with `gw test-data <client>/<play> run --approve <aar_id>` (then `gw retry <client>/<play>`). When something needs the user:
 - Accept a finding and keep going: `gw accept <client>/<play> --comment "…"` (the user's words).
 - Send findings back to Build with the user's ruling: `gw accept <client>/<play> --fix all|<ids> --comment "…"` (ids from `gw show`, needs-a-human or Build-fixable; a needs-a-human finding it doesn't name stays unruled and stops the stage again).
 - Give a ruling that changes the plan: `gw reopen <client>/<play> --gate A --comment "…"`. The play replans and stops at Gate A for the user's review. `--approve` is for a one-line `Plan limit: cap 25 -> 10` ruling only; a prose ruling can't approve a plan unseen.
 The tested draft keeps its test values. The plan's `golive.md` edits (such as production mode or a schedule window) wait for Gate B, which shows them as "Will go live as"; Publish applies them after approval and reads each one back.
 
 ## 5. Gate B, publish, switch ON
-The user approves the exact production version. Greenware publishes it (never launching sequences) and writes the deliverables and runbook. Outbound plays go live with the kill switch **OFF**: the first runs hold drafts for review. Turning sending on is a follow-up change described in the runbook.
+The user approves the exact production version. Approving Gate B also records the verified client-level answers and any `--standing` answers (never a play's seeds or cuts) as client precedent. Greenware publishes it (never launching sequences) and writes the deliverables and runbook. Outbound plays go live with the kill switch **OFF**: the first runs hold drafts for review. Turning sending on is a follow-up change described in the runbook.
 
 ## Long runs, and plays that stop
 With the headless runner, `gw idea`, the last `gw answer`, `gw approve`, `gw reject`, `gw accept`, `gw reopen`, `gw retry` and `gw run <client>/<play>` run stages for minutes (Build → Verify → Audit takes 10–40+), longer than a Bash call can wait. Add `--detach`: the command records its change, starts the run in the background and prints `next: gw wait <client>/<play>`. `gw wait <client>/<play>` blocks until the play stops moving and prints its `next` step; it exits 0 when the play is healthy (waiting on a person, at a gate, done), 124 if it timed out (9 minutes by default; run it again), and 3 if the play is blocked, manual or its run was interrupted. A command that would drive a play exits 4 (busy) when another process is already running it: wait on it instead of starting a second run. `gw client research` has no `--detach`: run it in the background.

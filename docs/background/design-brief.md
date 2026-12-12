@@ -22,7 +22,7 @@ The effect is multiplicative. Throughput is roughly `parallel clients × reuse r
 
 ## 2. Why now: Clay shipped the factory floor
 
-Clay's official surface changed a lot in 2026. The npm package `@clay-run/cli` v1.23.0, updated 2026-11-23, and the [clay-run/agent-plugins](https://github.com/clay-run/agent-plugins) repo, with about 40 official skills for Claude Code, Codex and Cursor, map almost one-to-one onto software-factory primitives:
+Clay's official surface changed a lot in 2026. The npm package `@clay-run/cli` (originally drafted against v1.23.0; currently pinned at v1.32.0) and the [clay-run/agent-plugins](https://github.com/clay-run/agent-plugins) repo (currently pinned at v2.47.0), with official skills for Claude Code, Codex and Cursor, map almost one-to-one onto software-factory primitives:
 
 | Factory primitive | What Clay now provides (verified from `clay --help` and the official skills) |
 |---|---|
@@ -152,7 +152,7 @@ Each Clay Function that passes two tests (you'd build it more than once, and onl
 
 ## 6. How you drive it
 
-**Phase 1: Claude Code plugin (start here).** This repo becomes a plugin: skills, agents and hooks, installed next to Clay's official `clay` plugin.
+**Phase 1: Claude Code plugin (start here).** This repo becomes a plugin: skills, agents and hooks. Greenware snapshots Clay's official skill Markdown read-only rather than running alongside `clay@clay-plugins` on Greenware clients: Clay's `approve-cli.sh` hook auto-approves raw `clay` commands (bypassing `gw clay` workspace pinning, ledgers, and gates), and Clay's hosted MCP server authenticates to a single workspace outside `CLAY_CONFIG_HOME` isolation.
 ```
 /factory:idea acme "lookalikes off last 45d closed-won, route to AEs in SFDC"   # stages 1-5, asks you questions
 /factory:approve acme/lookalikes   # Gate A, then Build→Verify→Audit run unattended
@@ -167,7 +167,7 @@ Each Clay Function that passes two tests (you'd build it more than once, and onl
 ## 7. Guardrails (non-negotiable for agency work)
 
 - **The client owns the tools.** Every play runs in the client's Clay workspace (`clay workspaces switch`) and is recorded in the ledger. One client session can never read another client's folder (`permissions.blockReadsOutsideWorkingDirectories`).
-- **A single wrapper for side effects.** `bin/clay-guard` (a PreToolUse hook) auto-allows read-only `clay` calls. It denies `publish`, `credits top-up`, sequence launches, `api-keys` and `webhooks` outside the Publish stage, and it denies raw `curl` to Clay. Clay's own `approve-cli.sh` hook is a good model, and its gated list is already right.
+- **A single wrapper for side effects.** `gw clay` (`clayx`) enforces per-stage permissions, workspace pinning, and credit ceilings, and denies `publish`, `credits top-up`, sequence launches, `api-keys` and `webhooks` outside the approved engine steps. Note: Clay's own `approve-cli.sh` hook in `clay@clay-plugins` auto-approves most raw `clay` calls against `~/.clay`, so never route Greenware client work through raw `clay` or `clay@clay-plugins`.
 - **Estimate before spend, sample before scale.** `estimate-credits` runs before every run. Use about 10 records before any run of more than 100. Stop if actual spend outpaces the estimate.
 - **Snapshots are the undo button.** Record the snapshot ID before every build step and restore on a failed verify.
 - **Never vibe-code into client CRMs.** Clay is the safe execution layer. Claude Code designs, builds, verifies and documents.

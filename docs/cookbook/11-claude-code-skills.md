@@ -23,11 +23,11 @@ The skills call `gw`, so install the CLI too.
 | Skill | Say | Runs without asking |
 |---|---|---|
 | `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
-| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold`, `gw clay *`, `gw doctor`, Read, Edit |
+| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold`, `gw clay *`, `gw doctor`, Read, Edit, Write |
 | `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, `gw blueprints`, `gw blueprint show`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
 | `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
-| `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait` |
+| `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait`, `gw clay *` |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 
@@ -86,9 +86,18 @@ Because everything is a `gw` command, your own skills compose with Greenware. Ke
 3. shows you both lists and changes nothing until you pick;
 4. records the decisions with `gw client decide … --note "call, <date>"` and queues the asks with `gw idea … --no-run`.
 
-It runs `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status` without asking. Its steps queue work but never answer questions or approve gates, and anything else it tried would prompt you. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](09-headless-cron-and-ci.md)).
+It runs `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status` without asking. Its steps queue work but never answer questions or approve gates, and anything else it tried would prompt you. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](/cookbook/headless-cron-and-ci)).
 
 Stage agents never see your skills. Headless stages run with `--disable-slash-commands` and a fixed list of allowed tools, so a personal skill can't leak into a Build or Verify run.
+
+### Coexistence with `clay@clay-plugins` and Clay MCP
+
+If you also install Clay's official `clay@clay-plugins` plugin or enable Clay's hosted MCP server (`api.clay.com/v3/mcp`) in the same interactive Claude Code session, keep them off Greenware clients:
+
+- `clay@clay-plugins` ships a `PreToolUse` hook (`approve-cli.sh`) that auto-approves raw `clay` commands against the active `~/.clay` login, bypassing `gw clay`'s per-client workspace pinning, credit ceiling, ledger, and gates.
+- Clay's hosted MCP server authenticates to a single workspace outside `CLAY_CONFIG_HOME` isolation, which can leak reads or writes across clients in a multi-client factory.
+
+For Greenware clients, route workflows, segments, searches, signals, routines, and logins through `gw` and the `greenware-*` skills, or disable `clay@clay-plugins` and Clay MCP in the factory's project settings.
 
 ## Failure modes
 

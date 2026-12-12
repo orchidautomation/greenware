@@ -1,7 +1,7 @@
 ---
 name: greenware-inbox
 description: Triage what Greenware needs a person for, and answer the questions plays are waiting on. Use when the user asks what needs them, whether anything broke, is off or overspending in Clay, or wants to see or answer a play's clarifying questions ("what needs me", "anything broken overnight", "what does it need from me", "answer the questions", "accept the defaults").
-allowed-tools: Bash(gw inbox), Bash(gw inbox --json), Bash(gw inbox --client *), Bash(gw inbox --all *), Bash(gw check *), Bash(gw status), Bash(gw status *), Bash(gw questions *), Bash(gw answer *), Bash(gw show *), Bash(gw wait *)
+allowed-tools: Bash(gw inbox), Bash(gw inbox --json), Bash(gw inbox --client *), Bash(gw inbox --all *), Bash(gw check *), Bash(gw status), Bash(gw status *), Bash(gw questions *), Bash(gw answer *), Bash(gw show *), Bash(gw wait *), Bash(gw clay *)
 ---
 
 # The triage inbox
