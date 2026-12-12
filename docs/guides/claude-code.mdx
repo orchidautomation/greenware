@@ -27,7 +27,7 @@ Without the installer (skills only):
 | `greenware-guide` | "how do I use gw", "what's next for acme", "what do I do after a call", "how do I run it headless", "how do we reuse our best plays across clients" | read-only `gw status`, `gw client status`, `gw show`, `gw questions`, `gw blueprints`, `gw blueprint show` |
 | `greenware` | "what's waiting on me", "status of the lookalikes play", "show the board" (read-only) | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor` |
 | `greenware-idea` | "lookalikes off last 45 days of closed-won routed to AEs" | `gw idea --detach`, `gw wait` |
-| `greenware-inbox` | "what needs me", "anything broken overnight", "answer the questions" | `gw inbox`, `gw check`, `gw questions`, `gw answer`, `gw wait` |
+| `greenware-inbox` | "what needs me", "anything broken overnight", "answer the questions" | `gw inbox`, `gw check`, `gw questions`, `gw answer`, `gw clay *`, `gw wait` |
 | `greenware-gates` | Review a play at Gate A or Gate B, then record your decision. **Only you invoke it** (`/greenware-gates`); Claude never starts it on its own | `gw show`, `gw wait`; `gw approve`, `gw reject`, `gw accept`, `gw reopen` after Claude Code asks you |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did it stop?", "pause that play" | `gw show`, `gw logs`, `gw wait`; `gw todo done` (once you say the to-do is done and give its value), `gw retry`, `gw run`, `gw stop` after Claude Code asks you |
 
@@ -46,6 +46,17 @@ To try the skills without a Clay account, ask for the demo ("show me Greenware w
 - **Best plays across clients:** "which blueprints do we have?" runs `gw blueprints`, and "how has lookalikes done?" runs `gw blueprint show lookalikes`. "Make acme's lookalikes play a blueprint" shows you the scrubbed draft from `gw blueprint promote <client>/<play>`. You save it yourself with `--accept` in your own terminal, because an agent never saves a blueprint draft. The team practice is in the [agency playbook](/guides/agency-playbook).
 - **A stuck play:** "why did acme/inbound-01 stop?" quotes the status message and the next step, explains it from the logs, and asks before it retries, runs or stops anything.
 - **Gates:** `/greenware-gates` summarizes what you're approving: at Gate A the graph, the audience plan, function reuse, standards, every requirement that's a guess or blocked, each contract assertion and the cost; at Gate B each assertion's verdict, every unverified or failed one, and the exact snapshot that would publish. It approves only on your explicit go-ahead in that conversation, and rulings go in as your words.
+
+## Coexistence with `clay@clay-plugins` and Clay MCP
+
+:::caution[Keep `clay@clay-plugins` and Clay MCP away from Greenware clients]
+Greenware snapshots Clay's official skill Markdown read-only for stage agents (`gw upgrade`) without activating Clay's plugin or hooks. If you also have `clay@clay-plugins` or Clay's hosted MCP server (`api.clay.com/v3/mcp`) enabled in your interactive Claude Code session, two hazards apply:
+
+- **`approve-cli.sh` bypasses `gw clay`:** Clay's plugin installs a `PreToolUse` hook (`approve-cli.sh`) that auto-approves raw `clay` shell commands against whatever workspace is active in `~/.clay`. Any raw `clay` call skips Greenware's per-client workspace pinning, credit ceiling, ledger, and Gate A/B approvals.
+- **Clay MCP workspace leakage:** Clay's hosted MCP server authenticates to a single workspace outside `CLAY_CONFIG_HOME` isolation. In a multi-client session, routing a client request to Clay MCP tools can read or mutate the wrong client's workspace with no Greenware ledger entry or gate.
+
+For any client managed by Greenware (`gw client list`), always route workflows, workflow functions, saved segments, searches, signals, routines, and Clay logins through `gw` and the `greenware-*` skills — or disable `clay@clay-plugins` and Clay MCP in your factory project settings. Play stage agents already isolate themselves (`--disable-slash-commands`, disabled MCP servers, raw `clay` denied); this risk is in interactive sessions.
+:::
 
 ## Stage agents don't load your skills
 

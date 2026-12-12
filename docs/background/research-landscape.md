@@ -7,7 +7,7 @@ Compiled 2026-11-26 from web research, Clay's official repos and docs, and the i
 
 ## 1. Clay's official developer surface (verified)
 
-- **CLI.** `@clay-run/cli` v1.23.0 on npm (2026-11-23), or the native binary. Install it inside Claude Code with `/plugin marketplace add clay-run/agent-plugins` and `/plugin install clay@clay-plugins`. Launched 2026-07-09, generally available with the agent plugin on 2026-09-15.
+- **CLI.** `@clay-run/cli` (originally surveyed at v1.23.0; Greenware currently pins v1.32.0 alongside `clay-run/agent-plugins` v2.47.0), or the native binary. Install Clay's own plugin inside Claude Code with `/plugin marketplace add clay-run/agent-plugins` and `/plugin install clay@clay-plugins` (for standalone non-Greenware use — see the coexistence warning in [Claude Code plugin and skills](/guides/claude-code)). Launched 2026-07-09, generally available with the agent plugin on 2026-09-15.
   - Sources: [repo](https://github.com/clay-run/agent-plugins), [launch](https://community.clay.com/x/announcements/msg_AOMXLxnE9dgA/introducing-clays-api-and-cli-build-and-run-workfl), [University](https://university.clay.com/docs/clay-api-cli).
 - **Output is built for agents.** Results go to stdout as JSON and errors to stderr as an envelope. Exit codes: 2 validation, 3 auth, 4 rate limit (with `retryAfter`), 5 network, 6 not found. There is no interactive output.
 - **What it can build: Workflows.**
@@ -25,7 +25,7 @@ Compiled 2026-11-26 from web research, Clay's official repos and docs, and the i
     - Verify on a real record before hand-off.
     - Get consent before writes outside Clay.
 - **Public API.** `api.clay.com/public/v0` with the `clay-api-key` header. It runs routines on 1–100 items or in batches, runs searches and queries tables. Limit: 300 requests per minute per workspace. Webhooks fire when a routine finishes, but delivery is not guaranteed, so poll as a fallback.
-- **MCP.** The hosted connector at `api.clay.com/v3/mcp` has 7 tools built for reps. Admins turn Functions on for MCP and set credit caps per rep. The plugin does **not** ship an MCP server.
+- **MCP.** The hosted connector at `api.clay.com/v3/mcp` has 7 tools built for reps. Admins turn Functions on for MCP and set credit caps per rep. The plugin does **not** ship an MCP server. Note for multi-client Greenware factories: Clay MCP authenticates to a single workspace outside `CLAY_CONFIG_HOME` isolation, so keep it disabled for Greenware client sessions to prevent cross-client workspace leakage.
 - **Pricing** (since 2026-03-11): two meters, Actions and Data Credits.
   - Launch: $185/mo, 15k actions, 2.5k data credits.
   - Growth: $495/mo, 40k actions, 6k data credits.
@@ -82,7 +82,7 @@ Compiled 2026-11-26 from web research, Clay's official repos and docs, and the i
 ## 4. Claude Code primitives (from [code.claude.com docs](https://code.claude.com/docs/en/skills.md))
 
 - **Skills** (`SKILL.md`, progressive disclosure, under 500 lines). Use `disable-model-invocation: true` for any skill with side effects, and `context: fork` to run it in a subagent.
-- **Plugins** bundle skills, agents, hooks and `.mcp.json`. They are distributed through a marketplace. Clay's own plugin can be installed alongside.
+- **Plugins** bundle skills, agents, hooks and `.mcp.json`. They are distributed through a marketplace. Greenware snapshots Clay's official skill Markdown read-only instead of relying on `clay@clay-plugins`: Clay's plugin ships `approve-cli.sh`, which auto-approves raw `clay` calls and bypasses `gw clay` workspace pinning, credit ceilings, ledgers, and gates if used on Greenware clients.
 - **Subagents** (`.claude/agents/*.md`). Give QA its own agent with read-only tools, and pick a model per role.
 - **Hooks.** A `PreToolUse` hook on Bash can block a command with exit code 2. Hooks see tool calls but not Clay's HTTP cost, so cost guards go through a wrapper or through Clay's own budgets and approvals.
 - **Headless.**

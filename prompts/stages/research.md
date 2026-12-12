@@ -2,7 +2,7 @@
 
 Ground the plan in facts about this client and this Clay workspace. Read-only.
 
-Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/custom_objects.md` for native custom objects and `{{claySkillsDir}}/audiences/filters.md` for filter DSL, activities, and field values.
+Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/SKILL.md` for Audiences, `{{claySkillsDir}}/audiences/custom_objects.md` for native custom objects, `{{claySkillsDir}}/audiences/filters.md` for filter DSL, activities, and field values, `{{claySkillsDir}}/audiences/frontend-ast-filters.md` for saved segment AST filters, and `{{claySkillsDir}}/signals/SKILL.md` for signals.
 
 1. Read `breakdown.md`, `questions.json` (the answers the person gave this play, `answeredBy: "human"`, are binding: see the order in step 3), the client folder, and the matched blueprint.
 2. Use Clay in Clay's own escalation order. **Audiences first**: reading what the workspace already has is free.

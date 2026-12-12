@@ -2,6 +2,8 @@
 
 Read `breakdown.md`, prior feedback and the client's standards at `{{clientDir}}/standards.md`. Define one saved audience, not a workflow or an export. You may inspect field metadata with `gw clay audiences fields list --entity-type companies|people --include-system`; do not create or update an audience. The engine independently counts the filter, then saves it only if a person approves Gate A.
 
+Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/SKILL.md` for Audiences, `{{claySkillsDir}}/audiences/filters.md` for filter DSL, and `{{claySkillsDir}}/audiences/frontend-ast-filters.md` for saved segment AST filters.
+
 Write `spec.md` with `## Goal`, `## Scope`, `## Acceptance criteria`, `## Out of scope`, `## Assumptions` and `## Standards`. Explain who belongs, who does not, and why the inclusive count range is acceptable **before** the count is tested. Settle each Decompose unknown (`breakdown.json`, U1, U2, … by position) under `## Assumptions` by its id: write `U1:` and the assumption you made or the ruling Gate A needs. A spec that skips one is rejected. Don't loosen bounds to fit a failed count. In Standards, map each client standard in a table (key | filter rule | note); write "n/a" at the start of the filter-rule cell, followed by why, only when it can't apply. For applied standards, explain how the filter should treat each golden record of the segment's entity type. Preserve the person's expectations, not what you expect the current filter to return.
 
 Write `segment.json` with these keys:

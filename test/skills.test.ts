@@ -127,9 +127,19 @@ test("skill descriptions stay within the Agent Skills limit", () => {
 // inbound leads", and its setup skill runs a raw `clay login`; for a Greenware client both skip the factory
 // (no pinned workspace, no ledger, no gates), so the Greenware descriptions say when they win.
 test("the Greenware descriptions claim a client's workflows and Clay sign-in over Clay's own skills", () => {
-  expect(description("greenware-idea")).toContain("instead of Clay's own workflow-building skills");
+  const idea = description("greenware-idea");
+  expect(idea).toContain("instead of Clay's own workflow-building skills");
+  for (const surface of ["segment", "search", "signal", "routine"]) expect(idea.toLowerCase()).toContain(surface);
   expect(description("greenware-client")).toContain("not Clay's own CLI sign-in");
   expect(description("greenware-client")).toContain("With no factory yet, use greenware-setup");
+});
+
+test("skills carry the tool permissions and Verify/Gate B wording they need", () => {
+  expect(allowedTools("greenware-client")).toContain("Write");
+  expect(allowedTools("greenware-inbox")).toContain("Bash(gw clay *)");
+  const guide = readFileSync(join(SKILLS, "greenware-guide", "SKILL.md"), "utf8");
+  expect(guide).not.toContain("approves its own test runs");
+  expect(guide).toContain("gw test-data <client>/<play> run --approve <aar_id>");
 });
 
 // A play on a client without Audiences waits (status waiting_human) on a suppression list, not on answers. Routing
