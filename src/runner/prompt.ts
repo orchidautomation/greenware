@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts";
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
+import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
@@ -127,6 +128,12 @@ export function renderStagePrompt(
     const unsaved = unsavedStandardsLists(f, play.client, dirs.client);
     if (unsaved.length) {
       prompt += `\n\n## Suppression lists the standards name that aren't saved yet\n\nThis client's standards require ${unsaved.map((n) => `\`suppression/${n}\``).join(", ")}, and its Clay plan has no Audiences, so Plan can only apply lists saved with \`gw client suppression ${play.client} <name> --csv <file>\`. None of these is saved. Ask one P0 human question that names them and asks the person to save each now (the command is above) or say which to leave out, so Plan doesn't stop on them later. Don't assume them.\n`;
+    }
+  }
+  if (stage === "verify") {
+    const rows = [...signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay)];
+    if (rows.length) {
+      prompt += `\n\n## Signal events a person added\n\nThese test rows are real signal events a person added with \`gw test-data add --signal-event\`: ${rows.join(", ")}. \`test-data list\` shows them as \`manual\`; unlike other manual rows, count them as real rows (\`realRecordsTested\` and passing verdicts), and run each one that is still in the dataset. Never add rows of your own for that trigger.\n`;
     }
   }
   const rulings = currentRulings(f, play);

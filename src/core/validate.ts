@@ -5,7 +5,7 @@ import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
 import { checkStandardConstraints } from "./standard-constraints.ts";
 import { checkDecisionConstraints } from "./decision-constraints.ts";
-import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, triggerTypesIn } from "../clay/triggers.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, triggerTypesIn } from "../clay/triggers.ts";
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
@@ -647,15 +647,16 @@ function contractAssertions(dir: string): Array<{ id: string; tool: string; kind
 
 /**
  * Golden records against the plan's triggers (GitHub #161, ORCHID-431). Verify loads a standard's golden records as
- * record rows (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on an `audience_signal`
- * (or a webhook, a CSV, a schedule) Clay refuses them and Verify ends with no real rows. So when no trigger the plan
- * declares can hold record samples, each applied standard with golden records needs its `std:` assertion to test the
+ * record rows (`test-data add --rows '[{"recordId":…}]'`), which only segment triggers take: on a webhook, a CSV or a
+ * schedule Clay refuses them and Verify ends with no real rows. A signal trigger refuses them too, but a person loads
+ * each golden record there as a signal event (`gw test-data add --signal-event`, GitHub #196). So when no trigger the
+ * plan declares can hold either, each applied standard with golden records needs its `std:` assertion to test the
  * gate logic directly (`nodes test` or `code test` with the record's fields as inputs). The plan's machine-readable
  * triggers decide; prose in plan.md is never read here. A plan that declares no trigger is refused by
  * {@link realRowTriggerErrors}.
  */
 export function checkGoldenTrigger(dir: string, triggers: readonly PlanTrigger[]): string[] {
-  if (!triggers.length || triggers.some((t) => holdsRecordSamples(t.type))) return [];
+  if (!triggers.length || triggers.some((t) => holdsRecordSamples(t.type) || t.type === SIGNAL_EVENT_TRIGGER)) return [];
   const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const errors: string[] = [];
   for (const s of standardsIn(dir)) {

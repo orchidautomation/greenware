@@ -28,6 +28,16 @@ export const RECORD_SAMPLE_TRIGGERS: readonly string[] = ["audience_segment", "a
 /** Clay's refusal of a record row on a trigger that can't hold one. */
 export const RECORD_SAMPLE_REFUSAL = "Only audience triggers hold record test samples";
 
+/**
+ * A signal trigger's test dataset has no source of its own: its rows are signal events a person supplies by value
+ * (`gw test-data <play> add --signal-event <file>`), which Clay lists as `manual` (GitHub #196).
+ */
+export const SIGNAL_EVENT_TRIGGER = "audience_signal";
+
+export function signalEventCommand(ref: string): string {
+  return `gw test-data ${ref} add --signal-event <file>`;
+}
+
 export function holdsRecordSamples(triggerType: string): boolean {
   return RECORD_SAMPLE_TRIGGERS.includes(triggerType);
 }

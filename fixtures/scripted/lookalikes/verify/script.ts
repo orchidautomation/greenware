@@ -59,6 +59,14 @@ writeFileSync(
           : { id: "A2", status: "unverified", evidence: "insufficient matching gold/closed_won.csv rows for the temporal backtest" },
         { id: "A3", status: "passed", nodeId: path("A3"), rowIds, evidence: `${runs.length} real-origin rows ran; no customer or open-opp domains surfaced` },
         { id: "A4", status: "passed", nodeId: path("A4"), rowIds, evidence: "graph get: no CRM write, enrollment or send node in the draft" },
+        // Golden-record assertions the `signal` scenario adds: passed only when a tested row carries each record.
+        ...contract.assertions.filter((a) => a.statement.startsWith("std:")).map((a) => {
+          const ran = new Set(dataset.filter((r) => rowIds.includes(r.id)).map((r) => r.inputs.fields?.recordId));
+          const named = [...a.statement.matchAll(/(?:companies|people) (\d+)/g)].map((m) => Number(m[1]));
+          return named.every((id) => ran.has(id))
+            ? { id: a.id, status: "passed", nodeId: path(a.id), rowIds, evidence: `golden records ${named.join(", ")} ran` }
+            : { id: a.id, status: "unverified", evidence: `no test row carries golden records ${named.join(", ")}` };
+        }),
       ],
     },
     null,

@@ -410,6 +410,13 @@ const AudiencePrereq = z.object({
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
 });
+const NonEmptyObject = z.record(z.string(), z.unknown()).refine((o) => Object.keys(o).length > 0, "must hold at least one key");
+
+/** One real signal event for `gw test-data add --signal-event`: the watched record's fields and the event Clay would hand the run. */
+export const SignalEvent = z.strictObject({ fields: NonEmptyObject, signal: NonEmptyObject, label: z.string().min(1).optional() });
+/** A file holds one event or up to 50, Clay's cap on a test dataset. */
+export const SignalEvents = z.union([SignalEvent.transform((e) => [e]), z.array(SignalEvent).min(1).max(50)]);
+
 /** The signal types `clay signals create --type` takes (clay 1.23.0 `signals create --help`). */
 export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
 /** The cadences `signals create --schedule` takes (intent types take weekly to quarterly; Clay refuses the rest). */

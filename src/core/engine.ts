@@ -58,7 +58,7 @@ import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { missingSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -1093,6 +1093,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       attempts[attempts.length - 1] = { ...attempts.at(-1)!, testDataRows };
       play = savePlay(f, { ...play, attempts, verifiedReportHash: undefined });
       ctx.play = play;
+      const missing = missingSignalEvents(f, play, testDataRows.map((r) => r.id));
+      if (missing) {
+        play = finishAttempt(f, ref, run, key, "blocked", [missing]);
+        return setStatus(f, play, "blocked", missing);
+      }
     } catch (e) {
       const message = (e as Error).message;
       play = finishAttempt(f, ref, run, key, "blocked", [message]);

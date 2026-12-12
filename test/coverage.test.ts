@@ -115,12 +115,14 @@ test("each pass must cite distinct trusted real rows on its own path; unsupporte
 test("a plan's declared trigger origins decide whether a real-records assertion is satisfiable (ORCHID-431)", () => {
   const rows = [{ id: "A1", tool: "gw clay workflows test-data run" }];
   expect(realRowTriggerErrors([{ name: "seg", type: "audience_segment", recordOrigin: "record" }], rows, { minRows: 3 })).toEqual([]);
-  const ai = realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], rows, { minRows: 3 });
+  // A signal trigger's rows are events a person adds, which count whatever origin the plan names (GitHub #196).
+  expect(realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], rows, { minRows: 3 })).toEqual([]);
+  const ai = realRowTriggerErrors([{ name: "form", type: "webhook", recordOrigin: "ai" }], rows, { minRows: 3 });
   expect(ai).toHaveLength(1);
-  expect(ai[0]).toContain("sig (audience_signal, ai)");
+  expect(ai[0]).toContain("form (webhook, ai)");
   expect(ai[0]).toContain("3 distinct rows");
   expect(ai[0]).toContain("A1");
-  expect(realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], [{ id: "A1", tool: "gw clay workflows nodes test <wf> <n> --inputs f" }])).toEqual([]);
+  expect(realRowTriggerErrors([{ name: "form", type: "webhook", recordOrigin: "ai" }], [{ id: "A1", tool: "gw clay workflows nodes test <wf> <n> --inputs f" }])).toEqual([]);
   expect(realRowTriggerErrors(null, rows)[0]).toStartWith("prereqs.json: triggers is missing");
   expect(realRowTriggerErrors([], rows)[0]).toStartWith("prereqs.json: triggers is missing");
 });

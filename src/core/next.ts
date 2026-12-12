@@ -20,6 +20,7 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { SIGNAL_STOP } from "./engine-signals.ts";
+import { SIGNAL_EVENTS_STOP } from "./verify-evidence.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
 /**
@@ -437,6 +438,10 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
           };
         }
         return retry;
+      }
+      // Verify stopped before its agent ran: the draft listens to a signal, and only a person has its real events.
+      if (play.status === "blocked" && play.stage === "verify" && msg.startsWith(SIGNAL_EVENTS_STOP)) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_EVENTS_STOP.length), 400)}. Only the user adds them, from events that really happened`, review: existing(f, play, ["prereqs.json", "contract.json"]) };
       }
       // The engine couldn't confirm a signal Gate A approved as created paused: the person settles it in Clay. A retry
       // only re-reads (a create that may have reached Clay is never sent again), so lead with recording it.

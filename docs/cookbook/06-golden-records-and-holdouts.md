@@ -53,7 +53,7 @@ And for every standard the plan applies that has golden records, `contract.json`
 
 Verify runs those records through the draft. A golden record that comes out wrong fails the assertion, however good the rest looks.
 
-Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is an `audience_signal`, a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs:
+Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs. A plan with an `audience_signal` trigger passes without either, because you [add each golden record as a signal event](/guides/running-plays#a-signal-trigger-needs-events-you-add) after Build. For the node test:
 
 ```json
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "tool": "gw clay workflows nodes test <wf> <suppression node> --inputs gold/golden.json", "status": "pending" }
@@ -79,7 +79,7 @@ That is the check working. The validator is code, not an LLM's opinion. An inval
 - `plan.md is missing the heading "## Standards" (the client has standards every play must map)`
 - `contract.json: the std:customer.definition assertion must name every golden record it runs (companies 1042, companies 2077)`
 - ``plan.md "## Standards": `geo.default` is n/a with no reason; say why it doesn't apply to this play``
-- `plan.md: the trigger (audience_signal) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 1042, companies 2077); …` (see [troubleshooting](/reference/troubleshooting))
+- `plan.md: the trigger (webhook) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 1042, companies 2077); …` (see [troubleshooting](/reference/troubleshooting))
 
 A **one-off search** has no contract or Verify, so nothing can run its golden records. Its Standards row for an applied standard quotes, in backticks, the exact part of `search.json`'s query that applies it and says where each golden record falls; a person checks those at Gate A. Write `n/a` and why when the query can't apply it. A saved segment's golden records are checked by the engine from `segment.json`.
 
