@@ -3,7 +3,17 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clayx, clayxReads } from "../clay/clayx.ts";
-import { runClaude } from "../runner/headless.ts";
+import {
+  claudeVersionBelowMinimum,
+  claudeVersionLine,
+  inheritedAdditionalDirectories,
+  managedSettingsWidening,
+  MIN_CLAUDE_CODE_VERSION,
+  RESTRICTED_SETTINGS,
+  runClaude,
+  STAGE_FILESYSTEM_SETTINGS,
+  writeAgentSettings,
+} from "../runner/headless.ts";
 import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext, StageRunResult } from "../runner/types.ts";
@@ -367,8 +377,9 @@ export function claudeUserConfigPath(): string {
 }
 
 /**
- * Restricted mode skips user-scope MCP servers (it still loads claude.ai connectors and --mcp-config), so
- * the allowed ones are handed back through --mcp-config. Servers not on the allow list are not passed.
+ * A client agent starts with --strict-mcp-config, so only the servers in --mcp-config exist: the allowed
+ * user-scope servers are handed over there. claude.ai connectors, plugin servers and servers not on the allow
+ * list are not loaded.
  */
 export function allowedMcpConfig(allow: string[], configPath = claudeUserConfigPath()): string | null {
   if (!existsSync(configPath)) return null;
@@ -396,32 +407,111 @@ export function writeResearchMcpConfig(f: Factory, userConfigPath?: string): { p
   return { path, cleanup: () => rmSync(path, { force: true }) };
 }
 
-export function researchArgs(f: Factory, model: string, mcpConfigFile?: string): string[] {
+/** Where one client agent's `--settings` file goes: the factory's private folder, which the agent can't read. */
+export function clientAgentSettingsPath(f: Factory, agent: "research" | "shortlist"): string {
+  return join(f.root, ".greenware", "tmp", `${agent}-${process.pid}-${Date.now()}.settings.json`);
+}
+
+export interface ClientAgent {
+  model: string;
+  effort: string;
+  /** The built-in tools `--restricted` strips that this agent re-enables. */
+  tools: readonly string[];
+  /** What it may use without asking: its tools, plus any allowed MCP servers. */
+  allow: readonly string[];
+  settingsFile: string;
+  mcpConfigFile?: string;
+}
+
+/** A client agent's rules: no shell, and never the factory's client folders, private folder, config or plays. */
+function clientAgentRules(f: Factory, allow: readonly string[]): { allow: string[]; deny: string[] } {
   const abs = (p: string) => `/${p}`; // Claude Code's "//abs/path" form
   const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
-  const args = [
+  return { allow: [...allow], deny: ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])] };
+}
+
+/**
+ * How the agents that work on a client outside a play (research, function shortlist) are launched: the same
+ * isolation a stage agent gets (ORCHID-447). `--restricted` loads no user, project or local settings, the
+ * `--settings` file carries only the sign-in settings, hooks off and the folder boundary, and only the MCP servers
+ * handed to `--mcp-config` exist.
+ */
+export function clientAgentArgs(f: Factory, agent: ClientAgent): string[] {
+  const rules = clientAgentRules(f, agent.allow);
+  return [
     "-p",
     "--output-format",
     "stream-json",
     "--verbose",
     "--model",
-    model,
+    agent.model,
     "--effort",
-    agentSettings(f, "onboarding").effort.value,
+    agent.effort,
     "--permission-mode",
     "dontAsk",
-    // Restricted: only these built-in tools, no user/project settings or hooks, file tools confined to the
-    // work folder. Your MCP servers load, but dontAsk runs only the allowed ones (Firecrawl by default):
-    // the agent reads untrusted pages, so connectors that send or write stay out of reach.
-    "--restricted",
+    ...RESTRICTED_SETTINGS,
     "--tools",
-    RESEARCH_ALLOWED_TOOLS.join(","),
+    agent.tools.join(","),
+    "--settings",
+    agent.settingsFile,
+    "--disable-slash-commands",
+    "--strict-mcp-config",
     "--allowedTools",
-    [...RESEARCH_ALLOWED_TOOLS, ...f.config.agents.mcpAllow].join(","),
+    rules.allow.join(","),
     "--disallowedTools",
-    ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])].join(","),
+    rules.deny.join(","),
+    ...(agent.mcpConfigFile ? ["--mcp-config", agent.mcpConfigFile] : []),
   ];
-  return mcpConfigFile ? [...args, "--mcp-config", mcpConfigFile] : args;
+}
+
+/** Refuses to start a client agent where Claude Code's settings or version would widen it, as a stage is refused. */
+export function assertClientAgentIsolated(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+  const where = (found: Array<{ file: string; entries: string[] }>) => found.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
+  const dirs = inheritedAdditionalDirectories(env, platform);
+  if (dirs.length) {
+    throw new FactoryError(`The agent did not run: Claude Code's settings give it working directories outside its own folder (${where(dirs)}). Remove permissions.additionalDirectories from ${dirs.length === 1 ? "that file" : "those files"}, then run the command again.`);
+  }
+  const managed = managedSettingsWidening(env, platform);
+  if (managed.length) {
+    throw new FactoryError(`The agent did not run: Claude Code's managed settings would let it use tools outside its rules (${where(managed)}). Ask whoever manages Claude Code on this machine to remove those permissions.allow rules or that defaultMode, then run the command again.`);
+  }
+  const old = claudeVersionBelowMinimum(claudeVersionLine(env.GW_CLAUDE_BIN ?? "claude"));
+  if (old) {
+    throw new FactoryError(`The agent did not run: Claude Code ${old} is older than ${MIN_CLAUDE_CODE_VERSION}, and older versions ignore the settings that keep an agent inside its folder. Update Claude Code (run \`claude update\`), then run the command again.`);
+  }
+}
+
+/** Write one client agent's settings, run it, and remove the files that may hold keys, however it ends. */
+export async function runClientAgent(
+  f: Factory,
+  agent: ClientAgent,
+  run: { cwd: string; prompt: string; onEvent?: StageContext["onEvent"] },
+): Promise<StageRunResult> {
+  const files = [agent.settingsFile, ...(agent.mcpConfigFile ? [agent.mcpConfigFile] : [])];
+  try {
+    mkdirSync(join(f.root, ".greenware", "tmp"), { recursive: true, mode: 0o700 });
+    writeAgentSettings(agent.settingsFile, { permissions: { ...STAGE_FILESYSTEM_SETTINGS, ...clientAgentRules(f, agent.allow) } });
+    return await runClaude({ args: clientAgentArgs(f, agent), env: {}, transientFiles: files, ...run });
+  } finally {
+    rmSync(agent.settingsFile, { force: true });
+  }
+}
+
+/** The research agent: files and the web, plus the MCP servers the factory allows. */
+function researchAgent(f: Factory, model: string, mcpConfigFile?: string, settingsFile = clientAgentSettingsPath(f, "research")): ClientAgent {
+  return {
+    model,
+    effort: agentSettings(f, "onboarding").effort.value,
+    tools: RESEARCH_ALLOWED_TOOLS,
+    // dontAsk runs only these: the agent reads untrusted pages, so tools that send or write stay out of reach.
+    allow: [...RESEARCH_ALLOWED_TOOLS, ...f.config.agents.mcpAllow],
+    settingsFile,
+    mcpConfigFile,
+  };
+}
+
+export function researchArgs(f: Factory, model: string, mcpConfigFile?: string): string[] {
+  return clientAgentArgs(f, researchAgent(f, model, mcpConfigFile));
 }
 
 async function runWithMcp<T>(f: Factory, run: (mcpConfigFile?: string) => Promise<T>): Promise<T> {
@@ -454,6 +544,9 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   if (!domain) throw new FactoryError(`${clientId} has no domain. Run \`gw client research ${clientId} --domain <company.com>\`.`);
   if (domain !== client.domain) client = saveClient(f, { ...client, domain });
 
+  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
+  // Before any Clay read or web research: a machine that can't isolate the agent gets nothing started.
+  if (runner !== "scripted") assertClientAgentIsolated();
   log(`Checking the Clay login for ${clientId}…`);
   const pinnedBefore = client.clayWorkspaceId;
   const { client: pinned, workspace } = pinWorkspace(f, clientId);
@@ -497,7 +590,6 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
     headings: headingsBlock(),
   });
 
-  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
   const model = opts.model ?? agentSettings(f, "onboarding").model.value;
   let errors: string[] = [];
   let costUsd = 0;
@@ -509,7 +601,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
     const r =
       runner === "scripted"
         ? runScripted(workDir)
-        : await runWithMcp(f, (file) => runClaude({ args: researchArgs(f, model, file), cwd: workDir, env: {}, prompt, onEvent: opts.onEvent }));
+        : await runWithMcp(f, (file) => runClientAgent(f, researchAgent(f, model, file), { cwd: workDir, prompt, onEvent: opts.onEvent }));
     costUsd += r.costUsd ?? 0;
     if (!r.ok) throw new FactoryError(`The research agent failed: ${r.error ?? "unknown error"} (work folder: ${workDir})`);
     errors = validateOnboarding(workDir);

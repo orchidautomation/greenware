@@ -86,6 +86,34 @@ export const TRIGGER_BY_NEED: Record<TriggerNeed, TriggerRule> = {
   "manual-audience": { type: "audience_manual", dataset: false, cost: "one run per manual audience run" },
 };
 
+/** An assertion whose tool tests a node or code directly with inputs, so it needs no test row to pass. */
+export const NODE_TEST_TOOL = /\b(?:nodes|code) test\b/;
+/** A read of the draft's own structure or settings: the deterministic graph check. */
+const GRAPH_CHECK_TOOL = /\bworkflows (?:graph|nodes) get\b/;
+/** A tool that also names a run is proven by rows, whatever else it names. */
+const ROW_RUN_TOOL = /\btest-data run\b|\bworkflows runs\b/;
+
+export type RowlessCheck = "node-test" | "code-test" | "graph";
+
+/**
+ * How an assertion can be proven without a test row, or null when only rows prove it. A node test and a code test
+ * carry their own inputs; a graph check reads the draft, so it proves only a `deterministic` assertion, never a
+ * holdout score or a judgment.
+ */
+export function rowlessCheck(assertion: { tool: string; kind?: string }): RowlessCheck | null {
+  if (ROW_RUN_TOOL.test(assertion.tool)) return null;
+  const test = NODE_TEST_TOOL.exec(assertion.tool)?.[0];
+  if (test) return test === "code test" ? "code-test" : "node-test";
+  return assertion.kind === "deterministic" && GRAPH_CHECK_TOOL.test(assertion.tool) ? "graph" : null;
+}
+
+/**
+ * The trigger types whose test rows Clay does not take from a real source on their own: no dataset at all, or one that
+ * holds typed or generated rows until a real payload or run exists. Only a play built from these may prove an
+ * assertion without rows, and only when no declared trigger claims a real origin.
+ */
+export const ROWLESS_TRIGGERS: readonly string[] = ["audience_signal", "webhook", "manual", ...NO_TEST_DATASET_TRIGGERS];
+
 /** The segment entry points Verify can load record samples on. */
 export const SEGMENT_ENTRY_POINTS: readonly string[] = ["audience_segment", "audience_scheduled"];
 
@@ -94,13 +122,14 @@ const quote = (values: readonly string[]) => values.map((v) => `"${v}"`).join(",
 /**
  * Plan-side trigger rules (ORCHID-422):
  * - a declared `need` must produce the `type` the table gives it;
- * - a plan whose declared triggers all lack a test dataset is refused, naming both remedies;
+ * - a plan whose declared triggers all lack a test dataset is refused, naming both remedies, unless every assertion is
+ *   proven without rows ({@link rowlessCheck}, ORCHID-604);
  * - `audience_manual` is refused unless a segment entry point exists (other dataset triggers bring their own rows);
  * - a no-Audiences plan whose data arrives by CSV or webhook keeps ORCHID-252's accepted path: not refused here.
  */
 export function triggerPlanErrors(
   triggers: ReadonlyArray<{ need: TriggerNeed; type: string }>,
-  opts: { dataPlan: boolean; sourceOrigins: readonly string[] },
+  opts: { dataPlan: boolean; sourceOrigins: readonly string[]; assertions?: ReadonlyArray<{ tool: string; kind?: string }> },
 ): string[] {
   const errors: string[] = [];
   for (const [i, t] of triggers.entries()) {
@@ -123,10 +152,13 @@ export function triggerPlanErrors(
   }
   if (!triggers.length || types.some(holdsTestDataset)) return errors;
   if (opts.dataPlan && opts.sourceOrigins.some((o) => o === "csv" || o === "webhook")) return errors;
+  // Nothing to load is fine when nothing needs loading: every assertion is proven by a node test, code test or graph check.
+  if (opts.assertions?.length && opts.assertions.every((a) => rowlessCheck(a))) return errors;
   errors.push(
     `plan.md: none of this plan's triggers (${types.join(", ")}) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. ` +
       `Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; ${SEGMENT_ENTRY_POINTS.join(" or ")} take record samples), ` +
-      `or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"). A trigger that holds a dataset is one of ${quote(TEST_DATASET_TRIGGERS)}`,
+      `or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"), every one of them a ` +
+      `node test, a code test or, if deterministic, a graph check (tool "gw clay workflows graph get <wf> --mode full"). A trigger that holds a dataset is one of ${quote(TEST_DATASET_TRIGGERS)}`,
   );
   return errors;
 }

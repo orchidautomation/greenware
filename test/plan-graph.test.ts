@@ -128,3 +128,35 @@ test("a built type the plan cannot name is a retype, never a silent match", () =
   expect(graphDifferences({ nodes: [{ name: "Email", type: "message" }], edges: [] }, { nodes: [{ name: "Email", type: "tool" }], edges: [] })).toEqual([]);
   expect(graphDifferences({ nodes: [{ name: "Task", type: "rep task" }], edges: [] }, { nodes: [{ name: "Task", type: "tool" }], edges: [] })).toEqual([]);
 });
+
+test("manual and scheduled-search entries and waterfall nodes are planned as what the draft calls them (ORCHID-604)", () => {
+  const retyped = (plannedType: string, builtType: string) =>
+    graphDifferences({ nodes: [{ name: "n", type: plannedType }], edges: [] }, { nodes: [{ name: "n", type: builtType }], edges: [] }).length > 0;
+  // The draft names an entry by its trigger type, so these planned cells all mean "the trigger".
+  for (const cell of ["manual", "manual run", "action_source_scheduled"]) expect(retyped(cell, "trigger")).toBe(false);
+  for (const cell of ["waterfall", "native waterfall node"]) expect(retyped(cell, "waterfall")).toBe(false);
+  expect(retyped("waterfall", "tool")).toBe(true);
+  // A tool that works on signals or webhooks is a tool, not an entry point; a rep's manual review is neither.
+  for (const cell of ["signal enrichment tool", "webhook tool"]) {
+    expect(retyped(cell, "tool")).toBe(false);
+    expect(retyped(cell, "trigger")).toBe(true);
+  }
+  expect(retyped("manual review", "trigger")).toBe(true);
+  for (const cell of ["signal", "webhook", "schedule"]) expect(retyped(cell, "trigger")).toBe(false);
+});
+
+test("a node name with a comma is one edge target, not two (ORCHID-604)", () => {
+  const graph = parsePlanNodeTable(`## Graph
+
+| Node | Type | Goes to |
+|---|---|---|
+| Start | trigger | Score, rank and route; Log |
+| Score, rank and route | code | Log |
+| Log | code | — |
+`)!;
+  expect(graph.edges).toEqual([
+    { from: "Start", to: "Score, rank and route" },
+    { from: "Start", to: "Log" },
+    { from: "Score, rank and route", to: "Log" },
+  ]);
+});

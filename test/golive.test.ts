@@ -9,7 +9,7 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, nodeFacts, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
+import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -624,4 +624,22 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("a boolean go-live edit is claimed only by a line that assigns it, not one that merely says true (ORCHID-604)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gw-claims-"));
+  try {
+    const edits = [{ target: { kind: "node", name: "Write to CRM" }, path: ["inputs", "dryRun", "value"], from: true, to: false }] as unknown as Parameters<typeof goLiveClaims>[1];
+    const claims = (line: string) => {
+      writeFileSync(join(dir, "verification.md"), `${line}\n`);
+      return goLiveClaims(dir, edits);
+    };
+    expect(claims("Write to CRM: dry run confirmed true, the returned value is false for suppressed rows")).toEqual([]);
+    expect(claims("The Write to CRM dryRun check returned value false as expected")).toEqual([]);
+    expect(claims("Write to CRM dryRun: false")).toHaveLength(1);
+    expect(claims("dryRun is set to `false` on Write to CRM")).toHaveLength(1);
+    expect(claims("Write to CRM dryRun: true")).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

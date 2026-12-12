@@ -1,14 +1,50 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
-import { snapshotOf } from "./checks.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256 } from "./fsutil.ts";
-import { readLedger } from "./ledger.ts";
+import { type LedgerCall, readLedger } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
-import { Contract, type PlayState, Verification } from "./schemas.ts";
-import { holdoutGoldGaps, isRealOrigin, passingRowErrors } from "./coverage.ts";
-import { lacksTestDataset } from "./trigger-plan.ts";
+import { type Assertion, Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
+import { loadPrereqs } from "./setup.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { lacksTestDataset, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
+
+/** The trigger types on the tested draft, from the engine-signed snapshot. */
+export function draftTriggerTypes(snap: SnapshotRecord): string[] {
+  return Object.values(snap.triggerSettings ?? {}).map((t) => String(t.triggerType ?? ""));
+}
+
+/** Verify's answered, successful Clay calls for this play since `since`, from the ledger the agent can't write. */
+export function verifyCalls(f: Factory, play: PlayState, since: number): LedgerCall[] {
+  return readLedger(f, play.client).calls.filter((e) =>
+    e.play === refString(play) && e.stage === "verify" && e.mode === f.config.clay && e.exitCode === 0 && !e.denied &&
+    !e.args.includes("--help") && !e.args.includes("-h") && Date.parse(e.ts) >= since);
+}
+
+export const isCommand = (e: LedgerCall, ...words: string[]) => words.every((w, i) => e.args[i] === w);
+
+const CHECK_WORDS: Record<RowlessCheck, string> = {
+  "node-test": "`workflows nodes test` of that node",
+  "code-test": "`workflows code test`",
+  graph: "`workflows graph get --mode full` (or `workflows nodes get` of that node)",
+};
+
+/**
+ * Why a passed verdict proven without rows (ORCHID-604) doesn't hold: the ledger must show Verify ran the
+ * assertion's own kind of check on this draft. The engine's own graph reads never ask for `--mode full`.
+ */
+export function rowlessPassErrors(id: string, check: RowlessCheck, nodeId: string, workflowId: string, calls: readonly LedgerCall[]): string[] {
+  const ran = calls.some((e) => {
+    if (check === "code-test") return isCommand(e, "workflows", "code", "test");
+    if (!e.args.includes(workflowId)) return false;
+    if (check === "node-test") return isCommand(e, "workflows", "nodes", "test") && e.args.includes(nodeId);
+    return (isCommand(e, "workflows", "nodes", "get") && e.args.includes(nodeId)) ||
+      (isCommand(e, "workflows", "graph", "get") && (e.args.includes("--mode=full") || e.args[e.args.indexOf("--mode") + 1] === "full"));
+  });
+  return ran ? [] : [`verification.json: ${id} passes without rows, but Verify ran no successful ${CHECK_WORDS[check]} on this draft since the latest gate feedback or snapshot. Run it, or mark ${id} unverified`];
+}
 
 export function reportHash(f: Factory, ref: PlayRef): string {
   return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
@@ -138,12 +174,30 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   for (const id of feedback?.rowIds ?? []) if (!covered.has(id)) errors.push(`Gate feedback requires a fresh test run on row ${id}`);
   if (v.realRecordsTested !== real.size) errors.push(`verification.json: realRecordsTested must equal the ${real.size} distinct real rows tested`);
   const contract = readJson(join(playDir(f, play), "contract.json"), Contract);
+  // A play no trigger of which can supply real rows proves its node-test, code-test and graph-check assertions by the
+  // check itself; every other assertion, and every other play, still needs its real rows.
+  const prereqs = loadPrereqs(playDir(f, play));
+  const rowless = !!prereqs && rowlessPlay(draftTriggerTypes(snap), prereqs.triggers);
+  const calls = rowless ? verifyCalls(f, play, latest) : [];
+  const withoutRows = new Set<string>();
   for (const assertion of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === assertion.id);
     if (verdict?.status !== "passed") continue;
-    if (!assertion.pathNode || nodeNames.get(verdict.nodeId ?? "") !== assertion.pathNode) errors.push(`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`);
     errors.push(...holdoutGoldGaps(clientDir(f, play.client), [assertion]));
+    const check = rowless ? rowlessCheck(assertion) : null;
+    if (!check) {
+      if (!assertion.pathNode || nodeNames.get(verdict.nodeId ?? "") !== assertion.pathNode) errors.push(`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`);
+      continue;
+    }
+    withoutRows.add(assertion.id);
+    errors.push(...pathNodeErrors(assertion, verdict.nodeId, snap), ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls));
   }
-  errors.push(...passingRowErrors(v.verdicts, byNode, f.config.minRealRowsPerAssertion));
+  errors.push(...passingRowErrors(v.verdicts.filter((x) => !withoutRows.has(x.id)), byNode, f.config.minRealRowsPerAssertion));
   return errors;
+}
+
+/** A verdict without rows still names the contract's pathNode, by the signed snapshot's own node names. */
+function pathNodeErrors(assertion: Assertion, nodeId: string | undefined, snap: SnapshotRecord): string[] {
+  if (assertion.pathNode && snap.draftNodes?.[nodeId ?? ""]?.name === assertion.pathNode) return [];
+  return [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`];
 }

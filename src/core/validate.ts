@@ -122,6 +122,19 @@ function contextWorkspace(dir: string): string {
 }
 
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
+/** A mention that asks for no table: a negation, the table this replaces, or one the data comes from. */
+const UNASKED_TABLE = /\b(?:not|no|never|without|instead of|rather than|unlike|from|replac(?:es?|ing))\s+(?:(?:an?|any|the|their|our|existing|old|current)\s+){0,2}clay tables?\b/gi;
+
+/**
+ * True when a destination asks for a Clay table. Prose that only mentions one is not a destination (ORCHID-604), and
+ * after "Run export:" a named table is where a person may put the file; writing or creating one is still caught.
+ */
+function asksForTable(destination: string): boolean {
+  let text = destination.replace(UNASKED_TABLE, " ");
+  if (/^\s*run export\b/i.test(text)) text = text.replace(/\bclay (tables?)\b/gi, "$1");
+  return TABLE_DESTINATION.test(text);
+}
+
 const MANUAL_TABLE_IMPORT = /^Existing Clay table (t_[A-Za-z0-9]+) \(manual import\)$/;
 /** The export every play on a plan without Audiences writes its results to (knowledge 01, "Without Audiences"). */
 export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
@@ -130,7 +143,7 @@ export const RESULT_NODE = "[GREENWARE] result";
 
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
-    if (TABLE_DESTINATION.test(d) && !MANUAL_TABLE_IMPORT.test(d)) {
+    if (asksForTable(d) && !MANUAL_TABLE_IMPORT.test(d)) {
       errors.push(`breakdown.json: destination "${d.slice(0, 60)}" is a Clay table, and workflows can't create tables or write their rows (tables are inventory only). Write "${RESULTS_EXPORT}" instead, and say under ## Unknowns that a person creates the table and imports the CSV; if the table already exists, write "Existing Clay table t_ID (manual import)" with its real id.`);
     }
   }
@@ -151,7 +164,7 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
     const breakdown = checkJson(dir, "breakdown.json", Breakdown, errors);
     const unnamed: string[] = [];
     for (const destination of breakdown?.destinations ?? []) {
-      if (!TABLE_DESTINATION.test(destination)) continue;
+      if (!asksForTable(destination)) continue;
       const id = MANUAL_TABLE_IMPORT.exec(destination)?.[1];
       if (id) {
         if (!uses.includes(`destination:${id}`)) errors.push(`prereqs.json: "${destination}" needs a named manual import and a matching destination:t_ID in existingTables: add "destination:${id}" (the person approves it at Gate A with --allow-table destination:${id})`);
@@ -219,6 +232,9 @@ export const AUDIENCE_ROLES = ["source", "suppression", "staging", "held", "outp
 /** How an audience comes to exist (prompts/stages/plan.md): reuse it, filter CRM data into it, or Clay Search. */
 export const AUDIENCE_ORIGINS = ["existing", "new", "net-new"] as const;
 
+/** Origins whose records arrive with the run itself, so they sit beside saved audiences in any workspace. */
+const DELIVERED_ORIGINS: readonly string[] = ["csv", "webhook", "schedule"];
+
 /** The origin kind an Origin cell leads with, ignoring markdown emphasis; null when it names none. */
 export function audienceOrigin(cell: string): (typeof AUDIENCE_ORIGINS)[number] | null {
   const m = /^[\s`*_]*(net[\s-]?new|existing|new)\b/i.exec(cell);
@@ -270,20 +286,21 @@ function hasSavedSegments(dir: string): boolean {
 
 /**
  * True when the play's `## Audiences` table describes its data (csv, webhook, schedule, search, list, export or
- * table origins, knowledge 01 §1.3a) rather than Audiences: always when the client's plan lacks Audiences, and,
- * when the workspace has no saved segment (or no snapshot), whenever every row leads with a data origin and not
- * every one is a `table:` source (valid on either plan). A client
- * with saved segments keeps the Audiences vocabulary.
+ * table origins, knowledge 01 §1.3a) rather than Audiences: always when the client's plan lacks Audiences, and
+ * otherwise whenever every row leads with a data origin and not every one is a `table:` source (valid on either
+ * plan). A client with saved segments keeps the Audiences vocabulary unless a source is delivered with the run
+ * (csv, webhook or schedule) and a row is the run export, which only a data table has (ORCHID-604).
  */
 export function planDescribesData(dir: string): boolean {
   if (audiencesUnavailable(dir)) return true;
-  if (hasSavedSegments(dir)) return false;
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return false;
   const rows = audienceRows(section(readFileSync(plan, "utf8"), "## Audiences"));
   const kinds = rows.map((r) => dataOrigin(audienceCells(r)[2] ?? ""));
   // A `table: t_ID` source is valid on either plan, so it never decides the vocabulary on its own.
-  return kinds.every((k) => k !== null) && kinds.some((k) => k !== "table");
+  if (!kinds.every((k) => k !== null) || !kinds.some((k) => k !== "table")) return false;
+  if (!hasSavedSegments(dir)) return true;
+  return kinds.includes("export") && rows.some((r, i) => (audienceCells(r)[0] ?? "").toLowerCase() === "source" && DELIVERED_ORIGINS.includes(kinds[i]!));
 }
 
 /** The origin kinds (csv, webhook, schedule, …) of a data plan's source rows; empty when it isn't a data plan. */
@@ -342,6 +359,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     }
     // The Origin cell leads with its kind; the rest is free prose ("saved in Research", "no Clay Search needed").
     if (/^table\b/i.test(origin)) continue;
+    // A webhook, CSV or schedule source sits beside saved and new audiences (ORCHID-604): it is no audience itself.
+    if (role === "source" && !ids.length && DELIVERED_ORIGINS.includes(dataOrigin(origin) ?? "")) continue;
     const kind = audienceOrigin(origin);
     // With no saved segment the table may describe data instead, but only as a whole: say so.
     const alternative = segments ? "" : `; with no saved segment in this workspace, the table may instead describe the play's data, with every row's origin starting ${NO_AUDIENCE_ORIGINS.join(", ")}`;
@@ -368,7 +387,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
  */
 function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
   // Why the table can't name audiences: the client's Clay plan lacks them, or the play chose to describe its data.
-  const why = audiencesUnavailable(dir) ? "this client's Clay plan doesn't include" : "this plan's data table (no saved segment in the workspace) doesn't use";
+  const why = audiencesUnavailable(dir) ? "this client's Clay plan doesn't include" : "this plan's data table (every row names where data comes from or goes, not an audience) doesn't use";
   let source = false;
   let exported = false;
   for (const row of rows) {
@@ -617,12 +636,12 @@ function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigg
 }
 
 /** The contract's assertion ids and tools; an unreadable contract is Spec's error, so it adds none here. */
-function contractAssertions(dir: string): Array<{ id: string; tool: string }> {
+function contractAssertions(dir: string): Array<{ id: string; tool: string; kind: Assertion["kind"] }> {
   const raw = readOptionalJson(join(dir, "contract.json"));
   if (!raw || !Array.isArray(raw.assertions)) return [];
   return raw.assertions.flatMap((a) => {
     const parsed = Assertion.safeParse(a);
-    return parsed.success ? [{ id: parsed.data.id, tool: parsed.data.tool }] : [];
+    return parsed.success ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
   });
 }
 
@@ -767,7 +786,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
       if (prereqs) {
         // ORCHID-422: the trigger each role need produces, and a design whose triggers all lack a test dataset.
-        errors.push(...triggerPlanErrors(prereqs.triggers, { dataPlan: planDescribesData(dir), sourceOrigins: planDataSourceOrigins(dir) }));
+        errors.push(...triggerPlanErrors(prereqs.triggers, { dataPlan: planDescribesData(dir), sourceOrigins: planDataSourceOrigins(dir), assertions: contractAssertions(dir) }));
         // ORCHID-431: triggers are facts in prereqs.json; origins, golden records and named go-live edits read them.
         errors.push(...triggerOriginErrors(prereqs.triggers));
         errors.push(...realRowTriggerErrors(prereqs.triggers, contractAssertions(dir), { minRows: config.minRealRowsPerAssertion, proseTypes: triggerTypesIn(planText) }));

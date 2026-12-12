@@ -70,9 +70,12 @@ test("without Audiences the plan's data table needs a source, the run export and
   expect(plan(dir, [src, "| staging | x | csv | 1 |", out].join("\n"))[0]).toContain('role "staging" needs Audiences');
   const withSegment = '{"triggers":[{"name":"closed-won-csv","need": "file-upload", "type":"csv_upload","recordOrigin":"csv"}],"fields":[],"audiences":[{"entityType":"companies","name":"[GREENWARE] x: y","description":"d","filter":{}}],"records":[],"external":[]}';
   expect(plan(dir, [src, out].join("\n"), withSegment)).toContainEqual(expect.stringContaining("prereqs.json: lists audiences"));
-  // With Audiences, the same export-only table is still an audience plan and fails as one.
+  // With saved segments, a CSV or webhook play with a run export is still a data plan (ORCHID-604)...
   const aud = playFolder(true);
-  expect(plan(aud, [src, out].join("\n"))).toContainEqual(expect.stringContaining("must start with existing, new, net-new"));
+  expect(plan(aud, [src, out].join("\n"))).toEqual([]);
+  expect(plan(aud, ["| source | Demo form | webhook: POST | ~40 |", out].join("\n"), '{"triggers":[{"name":"demo-form","need":"incoming-webhook","type":"webhook","recordOrigin":"run"}],"fields":[],"audiences":[],"records":[],"external":[]}')).toEqual([]);
+  // ...but a source that isn't delivered with the run keeps the Audiences vocabulary.
+  expect(plan(aud, ["| source | Find leads | search: Find leads | ~40 |", out].join("\n"))).toContainEqual(expect.stringContaining("must start with existing, new, net-new"));
 });
 
 test("a plan needing a suppression list nobody saved waits once for a person, then goes to Gate A without re-planning", async () => {
@@ -235,4 +238,33 @@ test("ORCHID-252: a data table's suppression may be delivered with the records; 
   const out = "| output | [GREENWARE] result | export: deliverables/results.csv | 30 |";
   expect(plan(dir, [src, "| suppression | Denials | webhook: `payload.denials` | 0 |", "| suppression | DNC | csv: dnc.csv | 40 |", out].join("\n"))).toEqual([]);
   expect(plan(dir, [src, "| suppression | Denials | search: x | 0 |", out].join("\n"))[0]).toContain("or delivered with the records (origin webhook or csv)");
+});
+
+test("a destination that only mentions a Clay table is not a request for one; writing or creating one still is (ORCHID-604)", () => {
+  const dir = playFolder(true);
+  for (const prose of [
+    "HubSpot: update the company instead of a Clay table",
+    "Salesforce task (not a Clay table)",
+    "Run export: deliverables/results.csv (a person can import it into their Clay table)",
+    "CRM upsert, replacing the old Clay table",
+  ]) {
+    expect(decompose(dir, [prose])).toEqual([]);
+  }
+  for (const asked of [
+    "Clay table [GREENWARE] accounts",
+    "Write rows to a Clay table",
+    "Run export: deliverables/results.csv, then append rows to the table",
+    "Run export: create a new Clay table for AEs",
+    "Not Salesforce: a Clay table of accounts",
+    "t_abc123",
+  ]) {
+    expect(decompose(dir, [asked])[0]).toContain("tables are inventory only");
+  }
+});
+
+test("a webhook or schedule source row is accepted beside saved segments even when the table stays an audience table (ORCHID-604)", () => {
+  const dir = playFolder(true);
+  const rows = ["| source | Demo form | webhook: POST | ~40 |", "| suppression | `audseg_real1` | existing | 40 |", "| output | [GREENWARE] routed | new | ~40 |"].join("\n");
+  const errors = plan(dir, rows, '{"triggers":[{"name":"demo-form","need":"incoming-webhook","type":"webhook","recordOrigin":"run"}],"fields":[],"audiences":[],"records":[],"external":[]}');
+  expect(errors.filter((e) => e.includes("Demo form"))).toEqual([]);
 });
