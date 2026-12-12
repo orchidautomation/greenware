@@ -211,7 +211,8 @@ export interface CutProof {
 }
 
 /**
- * The canonical DSL cut and its savable AST twin must describe the same records: counts at most one apart, and every
+ * The canonical DSL cut and its savable AST twin must describe the same records: equal counts (at most one apart when
+ * the cut is a relative date window, `today()` in the DSL and a `(Not)Within(Last|Next)` node in the AST), and every
  * sampled AST record ID matched by the DSL. An empty side leaves nothing to sample, so then the counts must be equal.
  * `fail` says what to fix and must throw.
  */
@@ -225,9 +226,9 @@ export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown,
   const astCount = count(scope);
   const counts = "DSL count " + dslCount + ", AST count " + astCount;
   const apart = Math.abs(dslCount - astCount);
-  if (apart > BOUNDARY_TOLERANCE || (apart && (!dslCount || !astCount))) {
-    // Documented Clay behaviour: the DSL's today() is midnight UTC, the AST's relative window rolls from the current time.
-    const relative = /today\(\)/i.test(a.query) && /"(?:Not)?Within(?:Last|Next)"/.test(scope[3]!);
+  // Documented Clay behaviour: the DSL's today() is midnight UTC, the AST's relative window rolls from the current time.
+  const relative = /today\(\)/i.test(a.query) && /"(?:Not)?Within(?:Last|Next)"/.test(scope[3]!);
+  if (apart > (relative ? BOUNDARY_TOLERANCE : 0) || (apart && (!dslCount || !astCount))) {
     fail("DSL count " + dslCount + " differs from AST count " + astCount + (relative ? " (the DSL's today() starts at midnight UTC and the AST's relative window at the current time, so records on the boundary day fall on one side only)" : ""));
   }
   if (!astCount) return { count: astCount, tolerance: null };

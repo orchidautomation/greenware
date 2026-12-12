@@ -316,13 +316,13 @@ gw approve acme/lookalikes-01 --gate A --update-audience audseg_123
 
 The update and the approval land together: if the decision can't be recorded, the saved filter is put back. Gate B then compares Clay with the new filter. To keep the old audience as it is, reject Gate A and ask for a new audience name. Only you can pass the flag; a play's agents can't change a saved audience's filter.
 
-Gate A also counts each audience's DSL query against its saved (AST) filter. A relative date can put one record on the boundary day in one count and not the other. When the counts differ by one and the DSL matches every sampled record, Gate A approves and says so:
+Gate A also counts each audience's DSL query against its saved (AST) filter. A relative date window (`today()` in the DSL, `WithinLast` or `WithinNext` in the AST) can put one record on the boundary day in one count and not the other. When such a cut's counts differ by one and the DSL matches every sampled record, Gate A approves and says so:
 
 ```txt
 "[GREENWARE] Won in 730 days": 1 record boundary tolerance: DSL count 1105, AST count 1104, and the DSL matches all 10 sampled AST record IDs
 ```
 
-A difference of two or more, or a sampled record the DSL misses, is refused ([Troubleshooting](/reference/troubleshooting#gate-a-cant-verify-a-saved-audience)).
+A difference of two or more, any difference in a cut without a relative date window, or a sampled record the DSL misses, is refused ([Troubleshooting](/reference/troubleshooting#gate-a-cant-verify-a-saved-audience)).
 
 ### The client's field map
 

@@ -96,6 +96,6 @@ export function missingAudiences(cuts: CutCount[]): CutCount[] {
 }
 
 export function cutLine(c: CutCount): string {
-  const size = c.error ? `count unavailable (${c.error})` : c.origin === "new" && c.dsl !== c.ast ? `DSL ${c.dsl} but AST ${c.ast}${Math.abs(c.dsl! - c.ast!) === 1 && c.dsl && c.ast ? " (within the 1 record boundary tolerance if the sampled ids match)" : ""}` : `${c.dsl} record${c.dsl === 1 ? "" : "s"}`;
+  const size = c.error ? `count unavailable (${c.error})` : c.origin === "new" && c.dsl !== c.ast ? `DSL ${c.dsl} but AST ${c.ast}${Math.abs(c.dsl! - c.ast!) === 1 && c.dsl && c.ast ? " (within the 1 record boundary tolerance if the cut is a relative date window and the sampled ids match)" : ""}` : `${c.dsl} record${c.dsl === 1 ? "" : "s"}`;
   return `${c.role} ${c.name}: ${size}${c.expected ? ` (plan expected ${c.expected})` : ""}${c.missing ? " · NOT FOUND in this workspace" : ""}`;
 }

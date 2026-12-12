@@ -12,7 +12,7 @@ import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Prereqs } from "../src/core/schemas.ts";
-import { loadSetup, verifyDslAstCut } from "../src/core/setup.ts";
+import { type DslAstCut, loadSetup, verifyDslAstCut } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -120,13 +120,12 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     t = tempFactory();
     const id = clientAudience("acme", "Closed won");
     const other = clientAudience("acme", "Do not contact");
-    const ref = await atGateA("acme", "named", [entry(id, "Closed won", SAVED)]);
+    const ref = await atGateA("acme", "named", [{ ...entry(id, "Closed won", SAVED), query: "count from companies where employees > 200" }]);
     expect(() => approve(ref, [other])).toThrow(new RegExp(`--update-audience ${other}: the plan of acme/named names no saved audience with that id`));
     expect(filterOf("acme", other)).toEqual(SAVED);
     const lines: string[] = [];
-    // The DSL (>= 100) reads one record more than the saved filter (> 200): inside the tolerance, and no update.
     approve(ref, [id], lines);
-    expect(lines.join("\n")).toContain("1 record boundary tolerance: DSL count 2, AST count 1");
+    expect(lines.join("\n")).not.toContain("boundary tolerance");
     expect(lines.join("\n")).toContain("already has the reviewed filter; nothing to update");
     expect(updates(ref)).toEqual([]);
   });
@@ -245,7 +244,7 @@ describe("DSL/AST boundary tolerance (ORCHID-444)", () => {
     if (args[3] !== "--query") return { count: ast };
     return { count: args[4]!.includes("id in (") ? sampled : dsl };
   };
-  const prove = (call: (args: string[]) => unknown, over: Partial<typeof cut> = {}) =>
+  const prove = (call: (args: string[]) => unknown, over: Partial<DslAstCut> = {}) =>
     verifyDslAstCut({ ...cut, ...over }, call, (why) => {
       throw new Error(why);
     });
@@ -256,7 +255,7 @@ describe("DSL/AST boundary tolerance (ORCHID-444)", () => {
     expect(prove(clay(1104, 1104))).toEqual({ count: 1104, tolerance: null });
   });
 
-  test("a genuinely narrower filter, a larger difference or an unmatched sample fails with both counts", () => {
+  test("a genuinely narrower filter, a larger difference, an unmatched sample or a fixed cut one record apart fails with both counts", () => {
     expect(() => prove(clay(1105, 40), { filter: window(30) })).toThrow("DSL count 1105 differs from AST count 40");
     expect(() => prove(clay(1106, 1104))).toThrow(/DSL count 1106 differs from AST count 1104 \(the DSL's today\(\) starts at midnight UTC/);
     expect(() => prove(clay(1105, 1104, 9))).toThrow("does not match all sampled AST record IDs (DSL count 1105, AST count 1104)");
@@ -264,6 +263,11 @@ describe("DSL/AST boundary tolerance (ORCHID-444)", () => {
     // With one side empty there is nothing to sample, so nothing proves the two are the same cut.
     expect(() => prove(clay(1, 0))).toThrow("DSL count 1 differs from AST count 0");
     expect(() => prove(clay(0, 1))).toThrow("DSL count 0 differs from AST count 1");
+    // Without a relative date window there is no boundary day, so one record apart is a different cut.
+    const employees = { entityType: "companies" as const, query: "count from companies where employees >= 100", filter: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["account", "field", "employees"], operator: "GreaterThan", value: 200 }] } };
+    expect(() => prove(clay(2, 1), employees)).toThrow(/^DSL count 2 differs from AST count 1$/);
+    expect(() => prove(clay(1, 2), employees)).toThrow(/^DSL count 1 differs from AST count 2$/);
+    expect(() => prove(clay(1105, 1104), { query: "count from companies where close_date >= '2024-12-12'" })).toThrow(/^DSL count 1105 differs from AST count 1104$/);
   });
 
   test("Gate A approves the 730-day pair and prints the tolerance", async () => {
