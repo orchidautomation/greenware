@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { RECORD_SAMPLE_TRIGGERS } from "../clay/triggers.ts";
+import { RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { FactoryError } from "./fsutil.ts";
 import type { Assertion, Verification } from "./schemas.ts";
 import { holdsTestDataset, lacksTestDataset } from "./trigger-plan.ts";
@@ -25,9 +25,12 @@ export interface PlannedTrigger {
   recordOrigin: string;
 }
 
-/** The declared triggers whose test rows count as real records: a trigger that holds a dataset, with a real origin. */
+/**
+ * The declared triggers whose test rows count as real records: a trigger that holds a dataset, with a real origin, or
+ * a signal trigger, whose rows are real events a person adds (`gw test-data add --signal-event`, GitHub #196).
+ */
 export function countableTriggers(triggers: readonly PlannedTrigger[]): PlannedTrigger[] {
-  return triggers.filter((t) => holdsTestDataset(t.type) && isRealOrigin(t.recordOrigin));
+  return triggers.filter((t) => t.type === SIGNAL_EVENT_TRIGGER || (holdsTestDataset(t.type) && isRealOrigin(t.recordOrigin)));
 }
 
 /** An assertion whose tool tests a node or code directly with inputs, so it needs no test row to pass. */

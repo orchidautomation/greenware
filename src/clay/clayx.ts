@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { ledgerPath } from "../core/ledger.ts";
+import { ledgerPath, readLedger } from "../core/ledger.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
@@ -20,6 +20,7 @@ import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
+import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
@@ -119,6 +120,8 @@ interface HumanTestData {
   operation: TestDataOperation;
   actor: string;
   confirmed: boolean;
+  /** `add --signal-event`: the rows this adds are a person's signal events, which the ledger records by row id. */
+  signalEvents?: boolean;
 }
 
 export interface ClayCallResult {
@@ -510,9 +513,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const datasetRun = functionTest && r.exitCode === 0
     ? z.object({ trigger: z.object({ id: z.string() }), data: z.array(z.object({ row: z.object({ id: z.string() }), run: z.object({ id: z.string() }) })), failedRows: z.array(z.unknown()).max(0) }).safeParse(r.json)
     : undefined;
-  const heldTest = functionTest && r.exitCode === 1 ? z.object({
-    error: z.object({ code: z.literal("approval_required"), details: z.object({ actionApprovalRequestId: z.string().regex(/^aar_[A-Za-z0-9]+$/) }) }),
-  }).safeParse(parseJson(r.stderr)) : undefined;
+  const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
+  const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const entry = {
     ts: nowIso(),
     ...(callId ? { callId } : {}),
@@ -527,12 +529,45 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     denied: r.denied ?? null,
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
-    ...(heldTest?.success ? { heldTestId: heldTest.data.error.details.actionApprovalRequestId } : {}),
+    ...(heldTest ? { heldTestId: heldTest } : {}),
+    ...signal,
   };
   appendJsonl(ledgerPath(o.factory, o.client.id), entry);
   if (o.play) {
     appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
+}
+
+/** The approval request id of a call Clay held for approval. */
+function heldApproval(stderr: string): string | undefined {
+  const held = z.object({
+    error: z.object({ code: z.literal("approval_required"), details: z.object({ actionApprovalRequestId: z.string().regex(/^aar_[A-Za-z0-9]+$/) }) }),
+  }).safeParse(parseJson(stderr));
+  return held.success ? held.data.error.details.actionApprovalRequestId : undefined;
+}
+
+const AddedRows = z.object({ data: z.array(z.object({ id: z.string() })) });
+
+/**
+ * What a person's signal-event add leaves in the ledger (GitHub #196): the ids of the rows it added, which Verify
+ * counts as real, or the approval request Clay held it on, so that approving it records the ids then. Only a
+ * `stage: "human"` line carries either, and a stage agent cannot write one.
+ */
+function signalRowEvidence(o: ClayCallOptions, args: string[], r: ClayCallResult, human: HumanTestData): { signalRows?: string[]; heldSignalAdd?: string } {
+  if (r.classified.help || !o.play) return {};
+  const command = r.classified.path.join(" ");
+  if (human.signalEvents && command === "workflows test-data add") {
+    const held = r.exitCode !== 0 ? heldApproval(r.stderr) : undefined;
+    if (held) return { heldSignalAdd: held };
+    const added = r.exitCode === 0 ? AddedRows.safeParse(r.json) : undefined;
+    return added?.success ? { signalRows: added.data.data.map((row) => row.id) } : {};
+  }
+  const id = args[2];
+  if (command !== "approvals approve" || r.exitCode !== 0 || !id) return {};
+  const ref = refString(o.play);
+  if (!readLedger(o.factory, o.client.id).calls.some((c) => c.play === ref && c.stage === "human" && c.heldSignalAdd === id)) return {};
+  const added = z.object({ result: z.object({ body: AddedRows }) }).safeParse(r.json);
+  return added.success ? { signalRows: added.data.result.body.data.map((row) => row.id) } : {};
 }
 
 /** First argument value that is, or resolves to, a path outside `cwd` (inline JSON and plain words pass). */
@@ -1703,6 +1738,10 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
   else if (result.exitCode === 0 && !classified.help) markRetiredByCommand(o, args, classified);
+  if (classified.path.join(" ") === "workflows test-data add" && result.exitCode !== 0 && result.stderr.includes(RECORD_SAMPLE_REFUSAL)) {
+    const command = signalEventCommand(o.play ? refString(o.play) : "<client>/<play>");
+    result = { ...result, stderr: `${result.stderr.trimEnd()}\nA recordId row goes only on an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} trigger. For an ${SIGNAL_EVENT_TRIGGER} trigger, a person adds signal events: ${command}\n` };
+  }
   record(o, args, result, human, receiptJson, callId);
   return result;
 }
@@ -1772,15 +1811,45 @@ export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {
 }
 
 export type TestDataRequest =
-  | { operation: TestDataOperation; rows: string; trigger?: string; confirmed: boolean }
+  | { operation: TestDataOperation; rows: string; trigger?: string; confirmed: boolean; signalEvents?: boolean }
   | { operation: TestDataOperation; approvalId: string; confirmed: boolean };
 
 export function clayxTestData(o: ClayCallOptions & { stage: "human"; play: PlayRef }, req: TestDataRequest, actor: string): ClayCallResult {
   const workflow = workflowScope(o.factory, o.client, o.play).draft;
-  const human = { operation: req.operation, actor, confirmed: req.confirmed };
+  const signalEvents = "rows" in req && req.signalEvents === true;
+  const human = { operation: req.operation, actor, confirmed: req.confirmed, signalEvents };
+  const trigger = signalEvents ? signalTrigger(o, workflow, req.operation, "rows" in req ? req.trigger : undefined) : "rows" in req ? req.trigger : undefined;
   const args = "approvalId" in req ? ["approvals", "approve", req.approvalId]
-    : ["workflows", "test-data", req.operation, ...(workflow ? [workflow] : []), `--rows=${req.rows}`, ...(req.trigger ? [`--trigger=${req.trigger}`] : [])];
+    : ["workflows", "test-data", req.operation, ...(workflow ? [workflow] : []), `--rows=${req.rows}`, ...(trigger ? [`--trigger=${trigger}`] : [])];
   return dispatch(args, o, human);
+}
+
+/**
+ * The draft's `audience_signal` trigger that signal events go on: the only one, or the one named. Any other trigger is
+ * refused, because Verify counts these rows as real.
+ */
+function signalTrigger(o: ClayCallOptions & { play: PlayRef }, workflowId: string | undefined, operation: TestDataOperation, requested?: string): string {
+  const ref = refString(o.play);
+  if (operation !== "add") throw new FactoryError("--signal-event goes with add only");
+  if (!workflowId) throw new FactoryError(`${ref} has no draft workflow yet: Build creates it. Add the signal events after Build`);
+  const read = (args: string[]) => {
+    const r = clayx(args, o);
+    if (r.exitCode !== 0) throw new FactoryError(`Cannot read the draft's triggers: gw clay ${args.join(" ")} (exit ${r.exitCode}): ${r.stderr.trim()}`);
+    return r.json;
+  };
+  const graph = read(["workflows", "graph", "get", workflowId]) as { summary?: { triggers?: { id?: string; triggerType?: string }[] } } | undefined;
+  const signals = (graph?.summary?.triggers ?? []).flatMap(({ id, triggerType }) => {
+    if (!id) return [];
+    const type = triggerType ?? (read(["workflows", "triggers", "get", id]) as { triggerType?: unknown } | undefined)?.triggerType;
+    return type === SIGNAL_EVENT_TRIGGER ? [id] : [];
+  });
+  if (!signals.length) throw new FactoryError(`${ref}'s draft has no ${SIGNAL_EVENT_TRIGGER} trigger; --signal-event adds rows to one. Use --rows for its other triggers`);
+  if (requested) {
+    if (!signals.includes(requested)) throw new FactoryError(`--trigger ${requested} is not an ${SIGNAL_EVENT_TRIGGER} trigger of ${ref}'s draft (${signals.join(", ")})`);
+    return requested;
+  }
+  if (signals.length > 1) throw new FactoryError(`--trigger is required: ${ref}'s draft has ${signals.length} ${SIGNAL_EVENT_TRIGGER} triggers (${signals.join(", ")})`);
+  return signals[0]!;
 }
 
 function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): ClayCallResult {

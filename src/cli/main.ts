@@ -309,6 +309,10 @@ Clay
       delete requires --confirm. Replace --rows/--trigger with --approve
       <aar_id> to approve a pending Clay request (a held test run is approved
       here, never by Verify; it is priced against maxCreditsPerPlay)
+  gw test-data <client>/<play> add --signal-event <file> [--trigger <id>]
+      add real signal events to an audience_signal draft (- reads stdin): one
+      {"fields": {...}, "signal": {...}} or an array of them. Verify counts
+      them as real rows, so add only events that happened
   gw action <client>/<play> --confirm [--acknowledge-unowned <id>]
         -- <clay command and arguments>
       run a gated Clay action as a person
@@ -717,12 +721,25 @@ async function main(argv: string[], io: Io): Promise<number> {
     const approvalId = p.str("approve");
     const trigger = p.str("trigger");
     const rows = p.str("rows");
+    const signalFile = p.str("signal-event");
     const confirmed = p.bool("confirm");
-    if (approvalId !== undefined && (trigger !== undefined || rows !== undefined)) throw new UsageError("use --approve instead of --rows and --trigger");
+    if (approvalId !== undefined && (trigger !== undefined || rows !== undefined || signalFile !== undefined)) throw new UsageError("use --approve instead of --rows, --signal-event and --trigger");
     if (confirmed && operation !== "delete") throw new UsageError("--confirm is only for test-data delete");
-    const { manageTestData } = await import("../core/test-data.ts");
+    if (signalFile !== undefined && (operation !== "add" || rows !== undefined)) throw new UsageError("--signal-event is for test-data add, without --rows");
+    const { manageTestData, signalEventRows } = await import("../core/test-data.ts");
+    let signalRows: string | undefined;
+    if (signalFile !== undefined) {
+      let text: string;
+      try {
+        text = readFileSync(signalFile === "-" ? 0 : signalFile, "utf8");
+      } catch (e) {
+        throw new UsageError(`--signal-event: cannot read ${signalFile === "-" ? "stdin" : signalFile} (${(e as Error).message})`);
+      }
+      signalRows = signalEventRows(text);
+    }
     const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
-      : { operation, rows: need(rows, "--rows"), trigger, confirmed });
+      : signalRows !== undefined ? { operation, rows: signalRows, trigger, confirmed, signalEvents: true }
+      : { operation, rows: need(rows, "--rows or --signal-event"), trigger, confirmed });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     return r.exitCode;

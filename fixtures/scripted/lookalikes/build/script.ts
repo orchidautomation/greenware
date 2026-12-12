@@ -39,7 +39,9 @@ for (const key of ["find-similar-companies", "find-people", "upsert-audiences-re
 gw("functions", "get", "function:t_suppress");
 
 const wf = gw("workflows", "create", "--name", "Closed-won lookalikes").id as string;
-const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "audience_scheduled", inputSchema: { type: "object", properties: {
+// The trigger the plan declares: the sample's schedule, or the `signal` scenario's signal.
+const planned = loadPrereqs(process.cwd())?.triggers[0] ?? { name: "closed-won", type: "audience_scheduled" };
+const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: planned.type, inputSchema: { type: "object", properties: {
   domain: { type: "string" }, run_mode: { type: "string" }, run_id: { type: "string" }, processed_at: { type: "string" },
 } } }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
@@ -96,7 +98,7 @@ writeFileSync(
       workflowId: wf,
       workflowName: "Closed-won lookalikes",
       triggerIds: [trig.resourceId],
-      triggers: [{ name: "closed-won", id: trig.resourceId }],
+      triggers: [{ name: planned.name, id: trig.resourceId }],
       nodes: [
         { id: sim, name: "Find similar companies", nodeType: "tool" },
         { id: sup, name: "Suppression check", nodeType: "tool" },
