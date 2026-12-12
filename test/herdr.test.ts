@@ -379,6 +379,7 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const denied = perms.deny;
     expect(denied).toEqual(expect.arrayContaining(["Edit", "Write", "Bash(gw clay *)", "Bash(clay *)", `Read(/${t.f.root}/.greenware/**)`, `Read(/${t.f.root}/clients/*/.clay/**)`, `Read(/${t.f.root}/clients/*/gold/**)`]));
     expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--disable-slash-commands"); // ORCHID-603
     expect(readFileSync(val("--append-system-prompt-file"), "utf8")).toContain(`maestro for the Greenware play acme/${play.id}`);
     const brief = readFileSync(val("--append-system-prompt-file"), "utf8");
     expect(brief).toContain(`gw approve acme/${play.id} --gate A --comment`); // rulings go in the user's words

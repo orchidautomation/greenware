@@ -60,3 +60,18 @@ test("research on a plan without Audiences finishes, warns once, and still short
   expect(lines.filter((l) => l.includes("Audiences unavailable on this Clay plan"))).toHaveLength(1);
   expect(lines.some((l) => l.startsWith("Function shortlist"))).toBe(true);
 });
+
+test("saved audiences past Clay's first page are collected; a walk that fails leaves that type out rather than cut short (ORCHID-603)", async () => {
+  t = tempFactory();
+  t.f.config.clay = "live";
+  const page = (id: string, cursor?: string) => JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id, name: id }], ...(cursor ? { cursor } : {}) });
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "audiences list") case "$*" in
+      *"people --cursor"*) echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5;;
+      *people*) echo '${page("audseg_p1", "p2")}';;
+      *"--cursor c2"*) echo '${page("audseg_2")}';;
+      *) echo '${page("audseg_1", "c2")}';;
+    esac;;`);
+  const w = await refreshWorkspace(t.f, "acme");
+  expect(w.audiences.companies?.map((a) => a.id)).toEqual(["audseg_1", "audseg_2"]);
+  expect(w.audiences.people).toBeUndefined();
+});

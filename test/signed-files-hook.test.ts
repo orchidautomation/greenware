@@ -47,7 +47,7 @@ test("Write, Edit, MultiEdit and NotebookEdit of an engine file are denied with 
   expect(ledgerMessage).toContain("Only gw clay appends calls to it");
   expect(ledgerMessage).toContain("gw client resolve-call");
   expect(decide({ tool_name: "Write", tool_input: { file_path: join(root, ".greenware", "secret") }, cwd: root })).toContain("signing secret");
-  for (const f of ["snapshot.json", "search-size.json", "segment-count.json", "segment-saved.json", "published.json", ".clay-recheck.json", "events.jsonl", "feedback/gate-A.md"]) {
+  for (const f of ["snapshot.json", "function-contracts.json", "search-size.json", "segment-count.json", "segment-saved.json", "published.json", ".clay-recheck.json", "events.jsonl", "feedback/gate-A.md"]) {
     expect(decide({ tool_name: "Write", tool_input: { file_path: join(play, f) }, cwd: root })).not.toBeNull();
   }
 });
@@ -78,6 +78,8 @@ test("shell writes to an engine file are denied; reads, copies out and gw comman
     [`printf x >> approvals/A.json`, play],
     [`jq '.external[0].value = "sig_abc"' setup.json > /tmp/s && mv /tmp/s setup.json`, play],
     [`sed -i 's/pending/done/' setup.json`, play],
+    [`echo '{}' > function-contracts.json`, play],
+    [`python3 -c "open('function-contracts.json', 'w').write('{}')"`, play],
     [`perl -pi -e 's/pending/done/' setup.json`, play],
     [`cat /tmp/forged.json | tee setup.json`, play],
     [`cd plays/acme/p-01 && cp /tmp/forged.json setup.json`, root],

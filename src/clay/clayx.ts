@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { appendJsonl, nowIso } from "../core/fsutil.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
@@ -23,6 +23,7 @@ import { addPendingResource, addResource, dropPendingResource, type FactoryResou
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
+import { BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/headless.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
@@ -201,7 +202,7 @@ export function clampWait(args: string[]): string[] {
     }
     const next = inline ? a.slice(7) : args[i + 1];
     const bare = !inline && (next === undefined || next.startsWith("-"));
-    const numeric = next !== undefined && /^\d+(\.\d+)?$/.test(next);
+    const numeric = next !== undefined && SECONDS.test(next);
     const value = bare || (numeric && Number(next) > Number(maxWait)) ? maxWait : undefined;
     if (value === undefined) {
       out.push(a);
@@ -220,7 +221,7 @@ export function commandTimeoutMs(args: string[]): number {
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     const v = a === "--wait" ? args[i + 1] : a.startsWith("--wait=") ? a.slice(7) : undefined;
-    if (v !== undefined && /^\d+(\.\d+)?$/.test(v)) wait = Number(v);
+    if (v !== undefined && SECONDS.test(v)) wait = Number(v);
   }
   if (wait === undefined) return DEFAULT_CALL_TIMEOUT_MS;
   return Math.min(MAX_CALL_TIMEOUT_MS, Math.max(DEFAULT_CALL_TIMEOUT_MS, wait * 1000 + WAIT_MARGIN_MS));
@@ -260,16 +261,39 @@ export function factoryAudiences(f: Factory, client: ClientConfig): FactoryResou
   return loadResources(f, client).filter((r) => r.kind === "audience");
 }
 
-/** Split the words after the command path into flag values and positionals (every audiences flag takes a value). */
-function argParts(args: string[], pathLen: number): { flags: Map<string, string>; positionals: string[] } {
+/**
+ * Clay CLI 1.32.0 flags that take no value, from its command definitions (`--json` isn't declared there; it is
+ * listed so it can't swallow a word either). `--bulk` isn't here: `routines runs get` takes it bare, `routines
+ * runs start` takes a file.
+ */
+export const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
+  "--activate", "--all", "--all-preview-rows", "--always-allow", "--archived", "--by-hand", "--check", "--clear",
+  "--clear-filter", "--clear-on-node-failure", "--device", "--discard-draft", "--dry-run", "--entries-only",
+  "--evaluate-current-accounts", "--from-here", "--has-clay-account", "--has-reports", "--help", "-h",
+  "--include-access", "--include-agent-usage", "--include-budgets", "--include-commands", "--include-content",
+  "--include-fill-rates", "--include-groups", "--include-options", "--include-system", "--include-transcript",
+  "--json", "--live", "--needs-review", "--no-launch-sequences", "--nodes", "--omit-payloads", "--open",
+  "--parent-only", "--published", "--replay", "--reset", "--resolve-dynamic", "--resume-paused-runs", "--verbose",
+  "--version", "-v", "--with-analytics",
+]);
+
+const SECONDS = /^\d+(\.\d+)?$/;
+
+/**
+ * Split the words after the command path into flag values and positionals. A flag takes the next word unless it is
+ * boolean, or is `--wait` (its seconds are optional) with no number after it.
+ */
+export function argParts(args: string[], pathLen: number): { flags: Map<string, string>; positionals: string[] } {
   const flags = new Map<string, string>();
   const positionals: string[] = [];
   const rest = args.slice(pathLen);
+  const bareBulk = args.slice(0, pathLen).join(" ") === "routines runs get";
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a.startsWith("--") && a.includes("=")) flags.set(a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1));
-    else if (a.startsWith("-")) flags.set(a, rest[++i] ?? "");
-    else positionals.push(a);
+    else if (!a.startsWith("-")) positionals.push(a);
+    else if (BOOLEAN_FLAGS.has(a) || (a === "--bulk" && bareBulk) || (a === "--wait" && !SECONDS.test(rest[i + 1] ?? ""))) flags.set(a, "");
+    else flags.set(a, rest[++i] ?? "");
   }
   return { flags, positionals };
 }
@@ -297,7 +321,7 @@ function segmentDenial(o: ClayCallOptions, args: string[], path: string[]): stri
     }
     if (name !== undefined && !name.startsWith(SEGMENT_PREFIX)) return `a factory audience keeps its "${SEGMENT_PREFIX}" name prefix`;
     // Gate A approved these cuts and the engine recorded their filters in setup.json: a stage may not replace them.
-    if (o.stage !== "human" && flags.has("--filter") && o.play && Object.values(loadSetup(o.factory, o.play)?.audiences ?? {}).includes(id)) {
+    if (o.stage !== "human" && (flags.has("--filter") || flags.has("--clear-filter")) && o.play && Object.values(loadSetup(o.factory, o.play)?.audiences ?? {}).includes(id)) {
       return `audience ${id} is one of the saved cuts Gate A approved; a stage can't change its filter. Reject Gate A and replan to change a cut`;
     }
   }
@@ -535,7 +559,71 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   }
 }
 
-/** First argument value that is, or resolves to, a path outside `cwd` (inline JSON and plain words pass). */
+/**
+ * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun or Claude Code
+ * load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
+ * same files stageDisallowedTools denies to a stage's Edit tool. Case and compatibility forms are folded, as a
+ * macOS folder folds them (`STATE.JSON` and `bun\uFB01g.toml` name the same files).
+ */
+function protectedInPlay(rel: string): boolean {
+  const path = rel.split(sep).join("/").normalize("NFKC").toLowerCase();
+  const parts = path.split("/");
+  const name = parts.at(-1)!;
+  const under = (pattern: string) => {
+    const p = pattern.toLowerCase();
+    if (!p.endsWith("/**")) return path === p;
+    const dir = p.slice(0, -3);
+    return path === dir || path.startsWith(`${dir}/`);
+  };
+  const planted = BUN_PLANT_FILES.some((pattern) => {
+    const p = pattern.toLowerCase();
+    if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
+    return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;
+  });
+  return planted || [...ENGINE_OWNED_PLAY_FILES, ".greenware/**", ".claude/**", "CLAUDE.md", "CLAUDE.local.md", "questions.json"].some(under) ||
+    /^questions-round-.*\.json$/.test(path);
+}
+
+/** Where writing `value` from `root` would land, following symlinks; null when a link's target can't be resolved. */
+function writeTarget(root: string, value: string): string | null {
+  let at = root;
+  for (const part of relative(root, resolve(root, value)).split(sep)) {
+    at = join(at, part);
+    let link = false;
+    try {
+      link = lstatSync(at).isSymbolicLink();
+    } catch {
+      continue; // not there yet: the write would create it
+    }
+    if (!link) continue;
+    try {
+      at = realpathSync(at);
+    } catch {
+      return null;
+    }
+  }
+  return at;
+}
+
+/** The first `--output` value that would write outside `cwd` or over a protected play file. */
+function protectedOutput(args: string[], cwd: string): string | null {
+  const root = realOrSelf(cwd);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const value = a === "--output" ? args[i + 1] : a.startsWith("--output=") ? a.slice(9) : undefined;
+    if (value === undefined) continue;
+    for (const v of [value, value.trim()]) {
+      const target = writeTarget(root, v);
+      if (target === null || !isInside(root, target) || protectedInPlay(relative(root, target))) return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * First argument value that is, or resolves to, a path outside `cwd` (inline JSON and plain words pass), or an
+ * `--output` that would overwrite a protected play file.
+ */
 export function unsafePathArg(args: string[], cwd: string): string | null {
   const root = realOrSelf(cwd);
   for (const a of args) {
@@ -548,7 +636,7 @@ export function unsafePathArg(args: string[], cwd: string): string | null {
       if (existsSync(p) && !isInside(root, realOrSelf(p))) return v; // e.g. a symlink out of the play folder
     }
   }
-  return null;
+  return protectedOutput(args, cwd);
 }
 
 function realOrSelf(p: string): string {
@@ -665,12 +753,15 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>)
   });
 }
 
+/** The flags a function Verify's bounded `test-data run` may carry: the rows and trigger, and what only shapes the answer. */
+const BOUNDED_TEST_FLAGS = new Set(["--rows", "--trigger", "--wait", "--nodes", "--verbose", "--node-id"]);
+
 const BUILD_TEST_ALLOWANCE = 10;
 const BUILD_TESTS = new Set(["workflows nodes test", "workflows code test"]);
 const PERSON_CONFIRMATION = new Set([
   "workflows nodes delete", "workflows triggers delete", "workflows triggers csv remove",
   "workflows groups delete", "workflows groups remove-nodes", "workflows views delete",
-  "workflows snapshots restore", "workflows test-data delete",
+  "workflows snapshots restore", "workflows test-data delete", "workflows runs bulk stop",
 ]);
 
 type Prepared = { denied: ClayCallResult } | {
@@ -854,6 +945,8 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     if (held && heldRuns !== undefined) return { runs: heldRuns };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
+  // Clay reads everything after `--` as plain words, so a `--limit` or `--dry-run` there bounds nothing.
+  if (args.includes("--")) return unbounded("has `--` in it, so its flags can't be read for a price");
   if (has("--all")) return unbounded("runs every row (--all)");
   if (has("--record-ids")) return unbounded("takes up to 10000 records (--record-ids)");
   switch (command) {
@@ -873,6 +966,11 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
       if (has("--limit")) return Number.isInteger(limit) && limit > 0 ? { runs: limit } : unbounded("has an invalid --limit");
       if ((has("--inputs") || has("--input")) && !has("--audience-segment")) return { runs: 1 };
       return unbounded("has no --limit or --inputs");
+    }
+    case "workflows triggers csv run": {
+      // One run per row of the trigger's linked file; only --limit bounds it.
+      const limit = flags.get("--limit") ?? "";
+      return /^[1-9]\d*$/.test(limit) ? { runs: Number(limit) } : unbounded("runs every row of the trigger's file; pass --limit N");
     }
     case "workflows runs rerun":
       if (has("--dry-run")) return { runs: 0 };
@@ -1030,6 +1128,12 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   if (o.stage !== "human") {
     const bad = unsafePathArg(args, callDir(o));
     if (bad) {
+      if (protectedOutput(args, callDir(o)) === bad) {
+        return deny(EXIT_DENIED, "output_protected", `--output ${JSON.stringify(bad.slice(0, 80))} would write outside the play folder or over a file the engine or the stage's tools own`, {
+          retryable: true,
+          hint: "write to a new file inside the play folder, e.g. --output build/runs.csv",
+        });
+      }
       return deny(EXIT_DENIED, "path_outside_play", `argument ${JSON.stringify(bad.slice(0, 80))} points outside the play folder; use a relative path inside it`, {
         retryable: true,
         hint: "write the file inside the play folder and pass its relative path (e.g. build/node.json), or pass inline JSON",
@@ -1172,6 +1276,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (!creates && !o.play) return scopeDenied("workflow edits and tests need a play");
     if (!creates && !sandbox && !triggerTarget) {
       if (classified.path[0] !== "workflows" || command === "workflows actions test" || !target || !scope?.ids.has(target) || !/^wf_[A-Za-z0-9_-]+$/.test(target)) {
+        // Clay 1.32 takes both ids, and a run id says nothing about who owns its workflow.
+        if ((command === "workflows runs pause" || command === "workflows runs resume") && target?.startsWith("wfr_")) {
+          return scopeDenied(`\`clay ${command}\` takes <workflowId> <runId>: put the play's workflow id before the run id`);
+        }
         return scopeDenied("this command must target a workflow owned by this play");
       }
       workflowId = target;
@@ -1271,7 +1379,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         : command === "workflows test-data delete" || human ? "a person runs gw test-data <client>/<play> delete --rows <ids> --confirm" : "ask a person to review and perform this operation in Clay",
     });
   }
-  if ((human || (buildTest && !approval) || (o.personConfirmed && command === "workflows nodes delete")) && workflowId && !isUnpublished(o, workflowId)) {
+  // A trigger's file run is priced by the draft's estimate, so it is allowed only while there is no published version.
+  const fileRun = !classified.help && command === "workflows triggers csv run";
+  if ((human || (buildTest && !approval) || fileRun || (o.personConfirmed && command === "workflows nodes delete")) && workflowId && !isUnpublished(o, workflowId)) {
     return scopeDenied(`workflow ${workflowId} is published or its unpublished status could not be verified`);
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
@@ -1279,11 +1389,15 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
 
   if (functionPlay) {
     const key = classified.path.join(" ");
-    const wf = args[classified.path.length];
+    // A trigger command names the trigger: its workflow is the one the scope check above resolved.
+    const wf = triggerTarget ? workflowId : args[classified.path.length];
     let permitted = false;
     if (o.client.id === functionPlay.client && isGateApproved(o.factory, functionPlay, "A")) {
       if (o.stage === "build" && key === "workflows create") permitted = true;
-      else if (o.stage === "publish") {
+      else if (o.stage === "build" && key === "workflows code test") {
+        // A sandbox with no workflow id. Build tests bypass the stage's class list, so check the play is in Build here.
+        permitted = writingPlay?.stage === "build" && (writingPlay.status === "running" || writingPlay.status === "gate");
+      } else if (o.stage === "publish") {
         const snap = snapshotOf(o.factory, functionPlay);
         const target = snap?.functionTarget;
         if (key === "workflows groups publish-as-function" && args.length === 5 && snap && target?.tested && target.mode === o.mode && target.workspaceId === expected &&
@@ -1308,15 +1422,20 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
             published.sourceWorkflowId === snap.workflowId && JSON.stringify(args) === JSON.stringify(expectedArgs);
         }
       } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
-        const build = o.stage === "build" && ["workflows nodes create", "workflows nodes insert", "workflows nodes update", "workflows triggers create", "workflows groups create", "workflows graph format", "workflows set-outputs", "workflows upsert-outputs"].includes(key);
+        const build = o.stage === "build" && [
+          "workflows update", "workflows nodes create", "workflows nodes insert", "workflows nodes update",
+          "workflows triggers create", "workflows triggers update", "workflows triggers csv upload",
+          "workflows groups create", "workflows groups add-nodes", "workflows groups remove-nodes",
+          "workflows graph format", "workflows set-outputs", "workflows upsert-outputs",
+        ].includes(key);
         const { flags, positionals } = argParts(args, classified.path.length);
         const boundedRows = flags.get("--rows")?.split(",");
         const boundedTest = key === "workflows test-data run" && positionals.length === 1 && boundedRows && boundedRows.length <= 10 &&
-          boundedRows.every((r) => /^wfts_[A-Za-z0-9]+$/.test(r)) && [...flags.keys()].every((k) => k === "--rows" || k === "--trigger") &&
+          boundedRows.every((r) => /^wfts_[A-Za-z0-9]+$/.test(r)) && [...flags.keys()].every((k) => BOUNDED_TEST_FLAGS.has(k)) &&
           args.slice(4).filter((a) => a.startsWith("-")).length === flags.size;
         const snap = o.stage === "verify" ? snapshotOf(o.factory, functionPlay) : null;
         const verify = snap?.functionTarget?.play === refString(functionPlay) && snap.functionTarget.mode === o.mode &&
-          snap.functionTarget.workspaceId === expected && snap.workflowId === wf && (key === "workflows test-data seed" || boundedTest);
+          snap.functionTarget.workspaceId === expected && snap.workflowId === wf && (key === "workflows test-data seed" || key === "workflows test-data add" || boundedTest);
         if (build || verify) {
           const draft = exec(["workflows", "get", wf], o);
           const current = parseJson(draft.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;
@@ -1589,6 +1708,32 @@ function readbackArgs(r: FactoryResource): string[] | null {
   }
 }
 
+/** A walk this long is not finishing: Clay's pages hold 50 rows or more. */
+const MAX_LIST_PAGES = 1000;
+
+/**
+ * Every row of a cursor-paged Clay list. `read` runs one call with the cursor arguments and returns its JSON
+ * (undefined when it failed). Null when the walk can't finish (a page that isn't a list, a repeated cursor):
+ * part of a list is never returned as the whole.
+ */
+export function allPages<T>(read: (cursor: string[]) => unknown): T[] | null {
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string[] = [];
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const body = read(cursor);
+    const data = Array.isArray(body) ? body : (body as { data?: unknown } | undefined)?.data;
+    if (!Array.isArray(data)) return null;
+    rows.push(...(data as T[]));
+    const next = Array.isArray(body) ? undefined : (body as { cursor?: unknown }).cursor;
+    if (typeof next !== "string" || !next) return rows;
+    if (seen.has(next)) return null;
+    seen.add(next);
+    cursor = ["--cursor", next];
+  }
+  return null;
+}
+
 /**
  * Settle a pending create by reading Clay back for the exact name: exactly one match that the registry
  * doesn't already own is adopted (the pending entry becomes a real one), none means Clay never made it
@@ -1602,18 +1747,14 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
   if (shared) return { state: "refused", result: shared };
   if (!pending.name || !list) return { state: "unreadable", reason: `${pending.kind} "${pending.name}" can't be looked up by name` };
   const owned = new Set(loadResources(o.factory, o.client).filter((r) => !r.pending).map((r) => `${r.kind}:${r.id}`));
-  const found: Array<{ id: string; name?: string; entityType?: string; dataType?: string }> = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
-    const r = exec([...list, ...(cursor ? ["--cursor", cursor] : [])], o);
-    const body = parseJson(r.stdout) as { data?: unknown; cursor?: string } | unknown[] | undefined;
-    const rows = Array.isArray(body) ? body : (body as { data?: unknown } | undefined)?.data;
-    if (r.exitCode !== 0 || !Array.isArray(rows)) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a list (exit ${r.exitCode})` };
-    for (const row of rows) if (row?.name === pending.name && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`)) found.push(row);
-    const next = Array.isArray(body) ? undefined : (body as { cursor?: unknown } | undefined)?.cursor;
-    if (typeof next !== "string" || !next || next === cursor) break;
-    cursor = next;
-  }
+  let exitCode = 0;
+  const rows = allPages<{ id: string; name?: string; entityType?: string; dataType?: string }>((cursor) => {
+    const r = exec([...list, ...cursor], o);
+    exitCode = r.exitCode;
+    return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
+  });
+  if (!rows) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list (exit ${exitCode})` };
+  const found = rows.filter((row) => row?.name === pending.name && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
   if (found.length > 1) return { state: "ambiguous", ids: found.map((x) => x.id) };
   if (!found.length) {
     dropPendingResource(o.factory, o.client, pending);

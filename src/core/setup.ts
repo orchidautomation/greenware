@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
+import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -304,7 +304,8 @@ export function applySetup(
   for (const entityType of ["people", "companies"] as const) {
     const wantedAudiences = prereqs.audiences.filter((a) => a.entityType === entityType);
     if (!wantedAudiences.length) continue;
-    const existing = (call(["audiences", "list", "--entity-type", entityType]) as { data?: Array<{ id: string; name: string }> }).data ?? [];
+    const existing = allPages<{ id: string; name: string }>((cursor) => call(["audiences", "list", "--entity-type", entityType, ...cursor]));
+    if (!existing) throw new FactoryError(`Cannot list every ${entityType} audience; no prerequisites were created.`);
     for (const a of wantedAudiences) {
       verifyAudienceCut(a, call);
       const symbolic = symbolicFilter(a);
