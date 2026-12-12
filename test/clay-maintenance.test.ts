@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import reviewed from "../src/clay/commands.json" with { type: "json" };
-import { refreshOfficialClaySkills } from "../src/clay/official.ts";
+import { PLUGIN_CLI, refreshOfficialClaySkills } from "../src/clay/official.ts";
 import { refreshClayCatalog } from "../src/cli/clay-maintenance.ts";
 import { clayVersion, ensureClayCli, installClayCli } from "../src/cli/claycli.ts";
 
@@ -276,6 +276,12 @@ test("a saved catalog that differs from the reviewed one is refused and nothing 
   await expect(refreshClayCatalog(bin, out, cache)).rejects.toThrow("refusing to use it");
   expect(existsSync(join(out, "commands.json"))).toBe(false);
 }, 30_000);
+
+test("the pinned Clay plugin archive declares the pinned Clay CLI, so setup doesn't refuse it", () => {
+  // v0.19.0 moved commands.json to 1.32.0 and left the plugin at v2.41.0 (CLI 1.23.0): every install stopped at
+  // "Pinned Clay plugin expects CLI 1.23.0, not 1.32.0".
+  expect(PLUGIN_CLI).toBe(reviewed.version);
+});
 
 test("refresh downloads only a pinned official archive and rejects different bytes before writing", async () => {
   const cache = join(root, "agent-plugins");
