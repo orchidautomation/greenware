@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
-import { COMMON_CONCEPTS, fieldMapStatus, suggestedField } from "./fields.ts";
+import { COMMON_CONCEPTS, fieldMapStatus, quotedName, suggestedField } from "./fields.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
@@ -118,7 +118,7 @@ function fieldMapItem(f: Factory, clientId: string, proposed: boolean): Readines
   const concept = s.stale[0]?.concept ?? s.unmapped[0];
   if (!concept) return { ...item, state: "done", detail };
   const suggestion = suggestedField(f, clientId, concept) ?? "<field name or none>";
-  return { ...item, state: s.stale.length ? "pending" : "missing", detail, next: `gw client decide ${clientId} fields.${concept} "${suggestion}"` };
+  return { ...item, state: s.stale.length ? "pending" : "missing", detail, next: `gw client decide ${clientId} fields.${concept} ${suggestion.startsWith("<") ? `"${suggestion}"` : quotedName(suggestion)}` };
 }
 
 function ageDays(path: string): number {

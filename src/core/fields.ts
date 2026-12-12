@@ -167,6 +167,14 @@ export function decideField(f: Factory, clientId: string, d: FieldDecision): { c
   return save({ entityType: field.entityType, id: field.id, name: field.name, dataType: field.dataType, writable: Boolean(d.writable), ...stamp });
 }
 
+/**
+ * A field name as a shell argument in a command gw suggests. Names come from the client's workspace or an agent's
+ * draft, so anything the shell would expand inside double quotes goes in single quotes.
+ */
+export function quotedName(name: string): string {
+  return /^[\p{L}\p{N}_ .,:;?()[\]{}<>|*/&+#%@=~^'-]*$/u.test(name) ? `"${name}"` : `'${name.replaceAll("'", `'\\''`)}'`;
+}
+
 /** One line for a mapping, as `gw client decide` and `status` print it. */
 export function describeEntry(e: FieldEntry): string {
   return isMapped(e) ? `${e.name} (${e.entityType}, ${e.id}, ${e.dataType}, ${e.writable ? "writable" : "read-only"})` : `none (${e.none})`;
@@ -460,6 +468,10 @@ function reachableWithoutApproval(nodes: DraftNode[], edges: RouteEdge[], switch
   const open = new Set(nodes.filter((n) => !edges.some((e) => e.to === n.id)).map((n) => n.id));
   // An edge from something that isn't a node (a trigger) starts a path too.
   for (const e of edges) if (!byId.has(e.from)) open.add(e.to);
+  // A node no entry leads to (a loop with no way in listed) counts as open too.
+  const reached = new Set(open);
+  for (const id of reached) for (const e of edges) if (e.from === id) reached.add(e.to);
+  for (const n of nodes) if (!reached.has(n.id)) open.add(n.id);
   for (const id of open) for (const e of edges) if (e.from === id && !approves(e)) open.add(e.to);
   return open;
 }
@@ -494,7 +506,7 @@ export function fieldWriteErrors({ client, map, nodes, summaryEdges, switches, o
         const readOnly = mapped.find(([, m]) => !m.writable);
         if (readOnly) {
           const [concept, m] = readOnly;
-          errors.push(`${label} writes "${m.name}" (fields.${concept}), which ${client}'s field map marks read-only. Remove that write, or a person allows it: gw client decide ${client} fields.${concept} "${m.name}" --writable`);
+          errors.push(`${label} writes "${m.name}" (fields.${concept}), which ${client}'s field map marks read-only. Remove that write, or a person allows it: gw client decide ${client} fields.${concept} ${quotedName(m.name)} --writable`);
         } else if (mapped.length) {
           const [concept, m] = mapped[0]!;
           if (open.has(node.id)) {
@@ -502,7 +514,7 @@ export function fieldWriteErrors({ client, map, nodes, summaryEdges, switches, o
           }
         } else if (!own.has(key) && !key.startsWith("[GREENWARE] ")) {
           const name = names.get(key) ?? key;
-          errors.push(`${label} writes "${name}"${name === key ? "" : ` (${key})`}, a client field that isn't in ${client}'s field map. Write a [GREENWARE] field instead, or a person maps it: gw client decide ${client} fields.<concept> "${name}" --writable`);
+          errors.push(`${label} writes "${name}"${name === key ? "" : ` (${key})`}, a client field that isn't in ${client}'s field map. Write a [GREENWARE] field instead, or a person maps it: gw client decide ${client} fields.<concept> ${quotedName(name)} --writable`);
         }
       }
     }

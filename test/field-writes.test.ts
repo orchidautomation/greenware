@@ -76,6 +76,21 @@ test("a way into a write that only the graph summary lists still counts", () => 
   expect(run([{ sourceNodeId: "n_side", targetNodeId: "n_write", routingCriteria: "default" }])).toEqual([expect.stringContaining("without an approval branch")]);
 });
 
+test("a suggested command can't run what a field name holds", () => {
+  const map: FieldMap = { tier: field("f_tier", "Tier $(touch x) `y`", false) };
+  expect(check(draft(writes("f_tier")), map).join()).toContain("gw client decide acme fields.tier 'Tier $(touch x) `y`' --writable");
+  expect(check(draft({ "recordFields|$(id) owner's": lit("v") }), MAP).join()).toContain(`fields.<concept> '$(id) owner'\\''s' --writable`);
+  expect(check(draft({ "recordFields|Owner's Email": lit("v") }), MAP).join()).toContain(`fields.<concept> "Owner's Email" --writable`);
+});
+
+test("a write inside a loop with no way in listed isn't treated as approved", () => {
+  const nodes: DraftNode[] = [
+    { id: "n_a", name: "A", body: { nodeType: "code", incomingEdges: [{ sourceNode: "n_write" }] } },
+    { id: "n_write", name: "Write tier", body: { nodeType: "tool", tools: upsert(writes("f_tier")), incomingEdges: [{ sourceNode: "n_a" }] } },
+  ];
+  expect(check(nodes)).toEqual([expect.stringContaining("without an approval branch")]);
+});
+
 test("once a map exists, a client field that isn't in it isn't written; Greenware's own fields are", () => {
   expect(check(draft(writes("f_owner")))).toEqual([expect.stringContaining('writes "Account Owner" (f_owner), a client field that isn\'t in acme\'s field map')]);
   expect(check(draft({ ...writes("f_gw"), "recordFields|[GREENWARE] Play": lit("p") }))).toEqual([]);
