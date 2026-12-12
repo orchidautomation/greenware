@@ -71,7 +71,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(", ");
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
-  lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}`).join(", ")}` : ""}` });
+  lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   if (prereqs.existingTables.length) {
     lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });

@@ -114,6 +114,13 @@ export interface ClayCallOptions {
    * Never --activate, and no other signal verb. In-process only: `gw clay` never sets it.
    */
   engineSignalCreate?: { key: string; nonce: string };
+  /**
+   * A person's consented Gate A audience update (`gw approve --gate A --update-audience <id>`), and putting the saved
+   * filter back when the approval can't be recorded: only `audiences update <id> --filter <filter>` with exactly
+   * these, for a workflow play waiting at Gate A, outside any stage. It is the one way to change an audience the
+   * factory didn't create. In-process only: `gw clay` never sets it.
+   */
+  consentedAudienceUpdate?: { id: string; filter: string };
 }
 
 export type TestDataOperation = "add" | "delete" | "run";
@@ -524,7 +531,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
   const approvalRuns = rowRuns(extractTestRuns(receiptJson));
   const receiptRuns = approvalRuns.length ? approvalRuns : rowRuns(extractTestRuns(r.json));
-  const confirmation = o.personConfirmed ? {
+  const confirmation = o.consentedAudienceUpdate ? { confirmedBy: userInfo().username, targetId: o.consentedAudienceUpdate.id } : o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
@@ -1195,6 +1202,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
   if (triggerStatus) classified = { ...classified, cls: "gated", reason: "changes a trigger's status: a person decides when a client's automation pauses or resumes" };
 
+  if (o.consentedAudienceUpdate) {
+    const why = audienceUpdateDenial(o, args, classified.help === true);
+    if (why) return deny(EXIT_DENIED, "audience_update_denied", why, { retryable: false, hint: "A person approves it at Gate A: gw approve <client>/<play> --gate A --update-audience <id>." });
+  }
   if (o.engineSignalCreate) {
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
@@ -1397,7 +1408,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     }
   }
 
-  if (classified.cls === "segment" || classified.cls === "schema") {
+  // A consented Gate A update passed its own checks above, and may change an audience the factory didn't create.
+  if ((classified.cls === "segment" || classified.cls === "schema") && !o.consentedAudienceUpdate) {
     const why = segmentDenial(o, args, classified.path);
     if (why) {
       return deny(EXIT_DENIED, "segment_denied", why, {
@@ -1955,6 +1967,18 @@ function engineSignalDenial(o: ClayCallOptions, command: string, args: string[],
   if (!claim || claim.nonce !== req.nonce || claim.sent || claim.triggerId || claim.argsHash !== signalArgsHash(args)) return `${req.key} has no fresh engine claim for this create; a signal is created once`;
   writeFileSync(signalClaimPath(o.factory, o.play, req.key), JSON.stringify({ ...claim, sent: true }));
   return null;
+}
+
+/** Why a consented audience update is refused: it is a person's Gate A decision, never a stage's. */
+function audienceUpdateDenial(o: ClayCallOptions, args: string[], help: boolean): string | null {
+  const consent = o.consentedAudienceUpdate!;
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) return "an audience update is a person's consent: it can't come from inside a play stage";
+  if (help || o.personConfirmed || o.engineGoLive || o.engineSubmission || o.engineSegmentSave || o.engineSearchId || o.engineSignalCreate) return "an audience update carries no other allowance";
+  if (o.stage !== "gate_a" || !o.play || o.play.client !== o.client.id) return "an audience is updated only while its own client's play is approved at Gate A";
+  const play = loadPlay(o.factory, o.play);
+  if (play.deliverable !== "workflow" || play.client !== o.client.id || play.stage !== "gate_a" || play.status !== "gate") return "an audience is updated only for a workflow play waiting at Gate A";
+  const expected = ["audiences", "update", consent.id, "--filter", consent.filter];
+  return args.length === expected.length && args.every((a, i) => a === expected[i]) ? null : "a consented update changes only the named audience's filter";
 }
 
 export function clayx(args: string[], o: ClayCallOptions): ClayCallResult {

@@ -236,7 +236,7 @@ test("GREE-13 #5: an audience that exists under the same name is reused only whe
   const changed = structuredClone(original);
   changed.audiences[0].filter = changed.audiences[0].filter.replace(/=.*$/, `=${ref.id}:held:needs_review`);
   writePrereqs(ref, changed);
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/can't reuse .*saved filter differs/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/won't change a saved audience[\s\S]*saved filter differs[\s\S]*--update-audience audseg_/);
   expect(creates()).toHaveLength(created);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 

@@ -391,9 +391,16 @@ export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
  */
 const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[GREENWARE] \"");
 export const AUDIENCE_COUNT_QUERY = /^count\s+from\s+(people|companies)(?:\s+where\s+(\S[\s\S]*))?$/i;
+/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
+export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
 const AudiencePrereq = z.object({
+  /**
+   * A saved audience this plan reuses and reviews a filter for, whoever created it: `name` is then its current name
+   * in Clay, and Gate A never creates it. A filter that differs is applied only with `--update-audience <id>`.
+   */
+  id: z.string().regex(SAVED_AUDIENCE_ID).optional(),
   entityType: z.enum(["people", "companies"]),
-  name: GreenwareName,
+  name: z.string().min(1),
   description: z.string().min(1),
   role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
   expectedCount: z.string().optional(),
@@ -409,6 +416,12 @@ const AudiencePrereq = z.object({
 ])).refine((a) => !a.query || AUDIENCE_COUNT_QUERY.exec(a.query)?.[1]?.toLowerCase() === a.entityType, {
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
+}).refine((a) => a.id !== undefined || GreenwareName.safeParse(a.name).success, {
+  message: 'must start with "[GREENWARE] " (only an entry with the "id" of an existing audience keeps another name)',
+  path: ["name"],
+}).refine((a) => a.id === undefined || a.query !== undefined, {
+  message: 'an existing audience (with "id") needs a DSL "query" and its "filter" AST',
+  path: ["query"],
 });
 const NonEmptyObject = z.record(z.string(), z.unknown()).refine((o) => Object.keys(o).length > 0, "must hold at least one key");
 
@@ -423,8 +436,6 @@ export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "Ne
 export const SIGNAL_SCHEDULES = ["daily", "weekly", "biweekly", "monthly", "quarterly"] as const;
 /** A watched audience Gate A creates, named in an engine signal's `segmentIds` before it has an id: `audience:<its prereqs.json name>`. */
 export const SIGNAL_AUDIENCE_REF = /^audience:(.+)$/;
-/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
-export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
 /**
  * A signal the engine creates paused after Gate A approves the plan (prereqs.json `signals`): exactly the
  * `clay signals create --type <type> --name <name> --input <input> [--schedule] [--filter]` it runs, never with
@@ -581,6 +592,7 @@ export const Prereqs = z.object({
     fields.set(k, f.dataType);
   }
   for (const [i, a] of p.audiences.entries()) {
+    if (a.id !== undefined && p.audiences.findIndex((x) => x.id === a.id) !== i) ctx.addIssue({ code: "custom", path: ["audiences", i, "id"], message: `two entries name the audience ${a.id}; it has one reviewed filter` });
     if (typeof a.filter !== "string") continue;
     const fieldName = /^field:(.+?)=/.exec(a.filter)?.[1];
     if (!fieldName || !fields.has(fieldKey(a.entityType, fieldName))) {

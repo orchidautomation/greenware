@@ -1,16 +1,16 @@
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
+import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256 } from "./fsutil.ts";
-import { hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
-import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { planListsMissing } from "./suppression.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
@@ -194,6 +194,8 @@ const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }
 };
 
 const CUT_SAMPLE_SIZE = 10;
+/** A relative date's boundary day can put one record in the DSL cut and not the saved one, or the reverse (ORCHID-444). */
+const BOUNDARY_TOLERANCE = 1;
 
 export interface DslAstCut {
   entityType: "people" | "companies";
@@ -201,11 +203,19 @@ export interface DslAstCut {
   filter: Record<string, unknown>;
 }
 
+export interface CutProof {
+  /** The AST filter's count: what the saved audience holds. */
+  count: number;
+  /** Says the tolerance was used, with both counts; null when the counts are equal. */
+  tolerance: string | null;
+}
+
 /**
- * The canonical DSL cut and its savable AST twin must describe the same records: equal counts, and every
- * sampled AST record ID matched by the DSL. Returns the count; `fail` says what to fix and must throw.
+ * The canonical DSL cut and its savable AST twin must describe the same records: counts at most one apart, and every
+ * sampled AST record ID matched by the DSL. An empty side leaves nothing to sample, so then the counts must be equal.
+ * `fail` says what to fix and must throw.
  */
-export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown, fail: (why: string) => never): number {
+export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown, fail: (why: string) => never): CutProof {
   const scope = ["--entity-type", a.entityType, "--filter", JSON.stringify(a.filter)];
   const count = (args: string[]) => {
     const n = (call(["audiences", "records", "search-count", ...args]) as { count?: unknown } | undefined)?.count;
@@ -213,8 +223,14 @@ export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown,
   };
   const dslCount = count(["--query", a.query]);
   const astCount = count(scope);
-  if (dslCount !== astCount) fail("DSL count " + dslCount + " differs from AST count " + astCount);
-  if (!astCount) return astCount;
+  const counts = "DSL count " + dslCount + ", AST count " + astCount;
+  const apart = Math.abs(dslCount - astCount);
+  if (apart > BOUNDARY_TOLERANCE || (apart && (!dslCount || !astCount))) {
+    // Documented Clay behaviour: the DSL's today() is midnight UTC, the AST's relative window rolls from the current time.
+    const relative = /today\(\)/i.test(a.query) && /"(?:Not)?Within(?:Last|Next)"/.test(scope[3]!);
+    fail("DSL count " + dslCount + " differs from AST count " + astCount + (relative ? " (the DSL's today() starts at midnight UTC and the AST's relative window at the current time, so records on the boundary day fall on one side only)" : ""));
+  }
+  if (!astCount) return { count: astCount, tolerance: null };
 
   const limit = Math.min(astCount, CUT_SAMPLE_SIZE);
   const sample = ClayRecordIds.safeParse(call(["audiences", "records", "search-ids", ...scope, "--limit", String(limit)]));
@@ -223,15 +239,15 @@ export function verifyDslAstCut(a: DslAstCut, call: (args: string[]) => unknown,
   const [, , predicate] = AUDIENCE_COUNT_QUERY.exec(a.query) ?? [];
   const samplePredicate = "id in (" + ids.join(", ") + ")";
   const sampleQuery = "count from " + a.entityType + " where " + (predicate ? "(\n" + predicate + "\n) and " : "") + samplePredicate;
-  if (count(["--query", sampleQuery]) !== ids.length) fail("the DSL does not match all sampled AST record IDs despite equal counts");
-  return astCount;
+  if (count(["--query", sampleQuery]) !== ids.length) fail("the DSL does not match all sampled AST record IDs (" + counts + ")");
+  return { count: astCount, tolerance: apart ? "1 record boundary tolerance: " + counts + ", and the DSL matches all " + ids.length + " sampled AST record IDs" : null };
 }
 
-function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[]) => unknown) {
-  if (!a.query) return;
-  verifyDslAstCut({ entityType: a.entityType, query: a.query, filter: a.filter }, call, (why) => {
+function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[]) => unknown): string | null {
+  if (!a.query) return null;
+  return verifyDslAstCut({ entityType: a.entityType, query: a.query, filter: a.filter as Record<string, unknown> }, call, (why) => {
     throw new FactoryError("Gate A can't approve " + JSON.stringify(a.name) + ": " + why + ". Fix the DSL/AST pair in Plan, then approve again.");
-  });
+  }).tolerance;
 }
 
 const FieldId = z.string().regex(/\S/);
@@ -242,9 +258,46 @@ const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), ent
 
 export class FieldBudgetError extends FactoryError {}
 
+/** A saved audience whose filter differs from the one the play's plan reviewed. */
+interface AudienceChange {
+  id: string;
+  name: string;
+  entityType: "people" | "companies";
+  saved: unknown;
+  reviewed: unknown;
+}
+
+/** Other plays of the client that run on an audience: changing its filter changes theirs too. */
+function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
+  const made = loadResources(f, loadClient(f, ref.client)).find((r) => r.kind === "audience" && r.id === id)?.play;
+  const using = playDirs(f, ref.client).filter((other) => {
+    if (!existsSync(join(playDir(f, other), "setup.json"))) return false;
+    const setup = loadSetup(f, other);
+    return !!setup && [...Object.values(setup.audiences), ...setup.existingAudiences].includes(id);
+  }).map(refString);
+  return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();
+}
+
+export interface AudienceConsent {
+  /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
+  updateAudiences?: string[];
+  /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
+  report?: (line: string) => void;
+}
+
+export interface Setup {
+  fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
+  tableConsent: Approval["tableConsent"];
+  /**
+   * Puts back every saved filter this setup replaced, for a caller that can't record the approval: the update and the
+   * decision land together or neither does. Returns what a person must restore by hand, or null.
+   */
+  undoAudienceUpdates: () => string | null;
+}
+
 export function applySetup(
-  f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string, allowTables: string[] = [],
-): { fieldBudgetWaiver: Approval["fieldBudgetWaiver"]; tableConsent: Approval["tableConsent"] } {
+  f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string, allowTables: string[] = [], consent: AudienceConsent = {},
+): Setup {
   const dir = playDir(f, ref);
   const prereqs = loadPrereqs(dir);
   if (!prereqs) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
@@ -294,33 +347,44 @@ export function applySetup(
     };
   };
 
-  // Audiences: every DSL/AST pair is proved, and an audience that already exists under its name must carry
-  // exactly the reviewed filter, before anything is created. A symbolic filter is built from its field's id, so
+  // Audiences: every DSL/AST pair is proved, and a saved audience this play reuses (by its "id", or by name) is
+  // compared with the reviewed filter, before anything is created. A symbolic filter is built from its field's id, so
   // it is compared once the fields are known.
   const saved = new Map<string, string>();
   const symbolicReuse: Array<{ a: Prereqs["audiences"][number]; id: string }> = [];
-  const mismatch = (a: Prereqs["audiences"][number], why: string) =>
-    new FactoryError("Gate A can't reuse " + JSON.stringify(a.name) + ": " + why + " Choose a new audience name in Plan. No prerequisites were created.");
+  const reused: AudienceChange[] = [];
+  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown) => {
+    if (!live || typeof live !== "object") throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: Clay returned no filter for audience ${id}. No prerequisites were created.`);
+    if (reused.some((r) => r.id === id && !sameFilter(r.reviewed, reviewed))) throw new FactoryError(`prereqs.json: two entries give audience ${id} different filters; it has one. No prerequisites were created.`);
+    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed });
+    saved.set(a.entityType + ":" + a.name, id);
+  };
   for (const entityType of ["people", "companies"] as const) {
     const wantedAudiences = prereqs.audiences.filter((a) => a.entityType === entityType);
     if (!wantedAudiences.length) continue;
     const existing = allPages<{ id: string; name: string }>((cursor) => call(["audiences", "list", "--entity-type", entityType, ...cursor]));
     if (!existing) throw new FactoryError(`Cannot list every ${entityType} audience; no prerequisites were created.`);
     for (const a of wantedAudiences) {
-      verifyAudienceCut(a, call);
+      const tolerance = verifyAudienceCut(a, call);
+      if (tolerance) {
+        consent.report?.(`${JSON.stringify(a.name)}: ${tolerance}`);
+        appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
+      }
       const symbolic = symbolicFilter(a);
       if (symbolic && !wanted.has(fieldKey(entityType, symbolic.field))) {
         throw new FactoryError(`prereqs.json: audience "${a.name}" filters on field "${symbolic.field}", which isn't one of this play's fields. No prerequisites were created.`);
       }
-      const match = existing.find((candidate) => candidate.name === a.name);
+      const match = a.id ? { id: a.id } : existing.find((candidate) => candidate.name === a.name);
       if (!match) continue;
       if (symbolic) {
         symbolicReuse.push({ a, id: match.id });
         continue;
       }
-      const result = call(["audiences", "get", match.id]) as { filter?: unknown } | undefined;
-      if (!isDeepStrictEqual(result?.filter, a.filter)) throw mismatch(a, "the saved filter differs from the reviewed AST. Use the saved AST if it matches the DSL, or");
-      saved.set(entityType + ":" + a.name, match.id);
+      const result = call(["audiences", "get", match.id]) as { name?: unknown; entityType?: unknown; filter?: unknown } | undefined;
+      if (a.id && (result?.name !== a.name || result.entityType !== entityType)) {
+        throw new FactoryError(`prereqs.json: audience ${a.id} is ${JSON.stringify(result?.name)} (${String(result?.entityType)}) in Clay, not ${JSON.stringify(a.name)} (${entityType}). No prerequisites were created.`);
+      }
+      reuse(a, match.id, result?.filter, a.filter);
     }
   }
 
@@ -370,10 +434,38 @@ export function applySetup(
   for (const { a, id } of symbolicReuse) {
     const symbolic = symbolicFilter(a)!;
     const fieldId = ids.get(fieldKey(a.entityType, symbolic.field));
-    if (!fieldId) throw mismatch(a, `it already exists, but this play hasn't created the field "${symbolic.field}" it filters on.`);
-    const result = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
-    if (!isDeepStrictEqual(result?.filter, filterFor(a, fieldId))) throw mismatch(a, `the saved filter differs from the reviewed one (${a.filter as string}).`);
-    saved.set(a.entityType + ":" + a.name, id);
+    // No field id means no filter to compare or update to.
+    if (!fieldId) throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: it already exists, but this play hasn't created the field "${symbolic.field}" it filters on. Choose a new audience name in Plan. No prerequisites were created.`);
+    reuse(a, id, (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter, filterFor(a, fieldId));
+  }
+
+  // A saved audience changes only when the person names it: show what would be replaced, and both sizes, first.
+  const consented = new Set(consent.updateAudiences ?? []);
+  const unnamed = [...consented].filter((id) => !reused.some((r) => r.id === id));
+  if (unnamed.length) {
+    throw new FactoryError(`--update-audience ${unnamed.join(", ")}: the plan of ${refString(ref)} names no saved audience with that id and a reviewed filter (prereqs.json "audiences", by "id" or by name). ${reused.length ? `It reuses: ${reused.map((r) => `${r.id} ${JSON.stringify(r.name)}`).join(", ")}.` : "It reuses none."} No prerequisites were created.`);
+  }
+  for (const r of reused) {
+    if (consented.has(r.id) && sameFilter(r.saved, r.reviewed)) consent.report?.(`audience ${JSON.stringify(r.name)} (${r.id}) already has the reviewed filter; nothing to update`);
+  }
+  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map((c) => {
+    const size = (scope: string[]) => {
+      const n = (call(["audiences", "records", "search-count", "--entity-type", c.entityType, ...scope]) as { count?: unknown } | undefined)?.count;
+      if (typeof n !== "number") throw new FactoryError(`Gate A can't count audience ${c.id} (${c.name}), so it can't show what the change does. No prerequisites were created.`);
+      return n;
+    };
+    const savedCount = size(["--audience-id", c.id]);
+    const reviewedCount = size(["--filter", JSON.stringify(c.reviewed)]);
+    const others = otherPlaysUsing(f, ref, c.id);
+    const lines = [
+      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      ...filterDiff(c.saved, c.reviewed),
+      ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
+    ];
+    return { ...c, savedCount, reviewedCount, lines };
+  });
+  if (changes.some((c) => !consented.has(c.id))) {
+    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
   }
 
   // Existing tables.
@@ -402,7 +494,34 @@ export function applySetup(
     records[r.key] = r.recordId;
   }
 
-  // Writes. A failure here leaves what was already created in the client's Clay, so name it.
+  for (const line of changes.flatMap((c) => c.lines)) consent.report?.(line);
+
+  // Writes. A failure here leaves what was already created in the client's Clay, so name it; a replaced filter is put back.
+  const updated: typeof changes = [];
+  const updateFilter = (id: string, filter: unknown) => {
+    const json = JSON.stringify(filter);
+    const args = ["audiences", "update", id, "--filter", json];
+    return { args, result: clayx(args, { ...o, consentedAudienceUpdate: { id, filter: json } }) };
+  };
+  const readFilter = (id: string) => {
+    const r = clayx(["audiences", "get", id], o);
+    return r.exitCode === 0 ? (r.json as { filter?: unknown } | undefined)?.filter : undefined;
+  };
+  const undoAudienceUpdates = (): string | null => {
+    const stuck = updated.splice(0).filter((c) => {
+      // An update that failed may still have landed, and one Clay refused changed nothing: read before writing back.
+      let live = readFilter(c.id);
+      if (live === undefined || canonical(live) !== canonical(c.saved)) {
+        updateFilter(c.id, c.saved);
+        live = readFilter(c.id);
+      }
+      const restored = live !== undefined && sameFilter(live, c.saved);
+      appendEvent(f, ref, "note", { audienceUpdateUndone: { id: c.id, restored } }, "gate_a");
+      return !restored;
+    });
+    if (!stuck.length) return null;
+    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${JSON.stringify(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
+  };
   const created: string[] = [];
   const fields: Record<string, string> = {};
   const audiences: Record<string, string> = {};
@@ -445,6 +564,17 @@ export function applySetup(
       audiences[audienceKey(a)] = saved.get(savedKey)!;
     }
 
+    // Consented updates come after every create, so the least can fail once a saved filter has changed.
+    for (const c of changes) {
+      // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
+      appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: c.saved, to: c.reviewed, savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
+      updated.push(c);
+      const { args, result } = updateFilter(c.id, c.reviewed);
+      if (result.exitCode !== 0) failed(args, result);
+      const live = readFilter(c.id);
+      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${JSON.stringify(live ?? null)}. Gate A is not approved.`);
+    }
+
     // The real size of each audience, next to what Plan expected (counts are free reads).
     for (const a of prereqs.audiences) {
       const id = audiences[audienceKey(a)];
@@ -473,10 +603,12 @@ export function applySetup(
     writeSignedRecord(f, join(dir, "setup.json"), "setup.json", setup as unknown as Record<string, unknown>);
     appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
   } catch (e) {
-    if (!created.length) throw e;
+    const stuck = undoAudienceUpdates();
+    if (!created.length && !stuck) throw e;
     const why = e instanceof Error ? e.message : String(e);
-    appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
-    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why} Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.`);
+    if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
+    const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
+    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why}${left}${stuck ? ` ${stuck}` : ""}`);
   }
-  return { fieldBudgetWaiver: waiver, tableConsent };
+  return { fieldBudgetWaiver: waiver, tableConsent, undoAudienceUpdates };
 }

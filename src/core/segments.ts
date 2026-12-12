@@ -90,7 +90,7 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
     const path = join(dir, "segment-count.json");
     rmSync(path, { force: true });
     const filter = ["--entity-type", contract.entityType, "--filter", JSON.stringify(contract.filter)];
-    const count = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+    const { count } = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
       throw new FactoryError(why + ". Fix the DSL query or its AST filter in segment.json so both describe the same records");
     });
     if (count < contract.count.min || count > contract.count.max) {
@@ -161,7 +161,7 @@ function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: Segme
 const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()) });
 const Claim = z.object({ intent: z.string(), id: z.string().min(1).optional() });
 
-export function saveSegment(f: Factory, ref: PlayRef): string {
+export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void): string {
   const { dir, contract, binding, options } = inputs(f, ref, "gate_a");
   const countFile = join(dir, "segment-count.json");
   if (!existsSync(countFile)) throw new FactoryError("No signed segment-count.json; run Spec again.");
@@ -170,9 +170,10 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
     evidence.count < contract.count.min || evidence.count > contract.count.max || canonical(evidence.golden) !== canonical(contract.golden)) {
     throw new FactoryError("The signed segment count does not match this play, workspace, spec or contract. Run Spec again.");
   }
-  const live = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+  const { count: live, tolerance } = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
     throw new FactoryError(`Gate A can't save "${contract.name}": ${why}. Nothing was saved; reject Gate A to revise the DSL/AST pair.`);
   });
+  if (tolerance) report?.(`${JSON.stringify(contract.name)}: ${tolerance}`);
   if (live < contract.count.min || live > contract.count.max) {
     throw new FactoryError(`Gate A can't save "${contract.name}": the filter now matches ${live} records, outside the contract bounds ${contract.count.min}–${contract.count.max}. Nothing was saved; reject Gate A to revise.`);
   }

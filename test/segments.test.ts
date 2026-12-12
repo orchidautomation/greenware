@@ -156,8 +156,8 @@ test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, an
 test("a DSL/AST count or sample mismatch fails the count, and blocks the Gate A save before anything is listed or created", () => {
   const path = join(dir, "segment-count.json");
   const astOnly = `if [[ "$3" == search-ids ]]; then echo '{"data":[101,102,103]}'; else echo '{"count":3}'; fi`;
-  fake(`"audiences records") if [[ "$4" == --query ]]; then echo '{"count":4}'; else ${astOnly}; fi;;`);
-  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("DSL count 4 differs from AST count 3");
+  fake(`"audiences records") if [[ "$4" == --query ]]; then echo '{"count":5}'; else ${astOnly}; fi;;`);
+  expect(checkSegmentCount(t.f, ref).join(" ")).toContain("DSL count 5 differs from AST count 3");
   expect(existsSync(path)).toBe(false);
   fake(`"audiences records") if [[ "$4" == --query && "$5" == *"id in (101, 102, 103)"* ]]; then echo '{"count":2}'; else ${astOnly}; fi;;`);
   expect(checkSegmentCount(t.f, ref).join(" ")).toContain("does not match all sampled AST record IDs");
