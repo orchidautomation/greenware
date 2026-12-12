@@ -1,6 +1,6 @@
 id = "greenware"
 name = "Greenware"
-version = "0.19.0"
+version = "0.19.1"
 # The same minimum as MIN_HERDR_VERSION in src/herdr/version.ts (a test keeps them equal; the installer reads it here).
 min_herdr_version = "0.9.4"
 description = "From raw idea to verified Clay workflow: plays as tabs, stages as live Claude Code panes, questions and gates in popups."
