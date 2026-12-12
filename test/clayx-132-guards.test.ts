@@ -102,6 +102,7 @@ describe("spend and confirmation", () => {
     expect(none.stderr).toContain("pass --limit N");
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "0").stderr).toContain("pass --limit N");
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "100000000").denied).toBeTruthy();
+    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--", "--limit", "2").denied).toBeTruthy(); // not a flag there
     const bounded = call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "2");
     expect(bounded.denied).toBeUndefined(); // past every guard; the twin doesn't model the run itself
   });
@@ -146,7 +147,7 @@ describe("--output cannot overwrite what the engine or the stage's tools own", (
   test("engine records, Bun plant files, context and agent settings are refused, however they are spelled", () => {
     const dir = setup();
     const refused = [
-      "state.json", "./build/../state.json", "STATE.JSON", "events.jsonl", "snapshot.json", "published.json", "function-contracts.json",
+      "state.json", "./build/../state.json", "STATE.JSON", "\u017Ftate.json", "bun\uFB01g.toml", "events.jsonl", "snapshot.json", "published.json", "function-contracts.json",
       "approvals/gate-a.json", "feedback/x.md", ".clay-recheck.json", "search-size.json", "segment-count.json", "segment-saved.json", "setup.json ",
       "bunfig.toml", ".env", ".env.local", "package.json", "build/package.json", "node_modules/x/index.js", "build/node_modules/x.js",
       ".greenware/context/client.json", ".greenware/anything", ".claude/settings.json", "CLAUDE.md", "questions.json", "questions-round-2.json",
@@ -172,7 +173,7 @@ describe("--output cannot overwrite what the engine or the stage's tools own", (
     const play = createPlay(t.f, "acme", "lookalikes");
     const state = join(playDir(t.f, play), "state.json");
     const before = readFileSync(state, "utf8");
-    const r = call(play, "verify", "audiences", "export", "get", "exp_1", "--output", "state.json");
+    const r = call(play, "verify", "workflows", "runs", "export", "get", "exp_1", "--wait", "--output", "state.json");
     expect([r.exitCode, code(r)]).toEqual([EXIT_DENIED, "output_protected"]);
     expect(readFileSync(state, "utf8")).toBe(before);
   });

@@ -562,10 +562,11 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
 /**
  * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun or Claude Code
  * load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
- * same files stageDisallowedTools denies to a stage's Edit tool. Case is ignored (macOS folders usually do).
+ * same files stageDisallowedTools denies to a stage's Edit tool. Case and compatibility forms are folded, as a
+ * macOS folder folds them (`STATE.JSON` and `bun\uFB01g.toml` name the same files).
  */
 function protectedInPlay(rel: string): boolean {
-  const path = rel.split(sep).join("/").toLowerCase();
+  const path = rel.split(sep).join("/").normalize("NFKC").toLowerCase();
   const parts = path.split("/");
   const name = parts.at(-1)!;
   const under = (pattern: string) => {
@@ -944,6 +945,8 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
     if (held && heldRuns !== undefined) return { runs: heldRuns };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
+  // Clay reads everything after `--` as plain words, so a `--limit` or `--dry-run` there bounds nothing.
+  if (args.includes("--")) return unbounded("has `--` in it, so its flags can't be read for a price");
   if (has("--all")) return unbounded("runs every row (--all)");
   if (has("--record-ids")) return unbounded("takes up to 10000 records (--record-ids)");
   switch (command) {
