@@ -7,10 +7,10 @@ import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { type Assertion, Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
-import { countableTriggers, holdoutGoldGaps, isRealOrigin, NODE_TEST_TOOL, passingRowErrors, rowlessPlay } from "./coverage.ts";
+import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { lacksTestDataset, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
+import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
 /** The trigger types on the tested draft, from the engine-signed snapshot. */
 export function draftTriggerTypes(snap: SnapshotRecord): string[] {

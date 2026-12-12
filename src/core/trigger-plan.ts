@@ -112,7 +112,7 @@ export function rowlessCheck(assertion: { tool: string; kind?: string }): Rowles
  * holds typed or generated rows until a real payload or run exists. Only a play built from these may prove an
  * assertion without rows, and only when no declared trigger claims a real origin.
  */
-export const ROWLESS_TRIGGERS: readonly string[] = ["audience_signal", "webhook", "manual", ...NO_TEST_DATASET_TRIGGERS];
+export const ROWLESS_TRIGGERS: readonly string[] = ["webhook", "manual", ...NO_TEST_DATASET_TRIGGERS];
 
 /** The segment entry points Verify can load record samples on. */
 export const SEGMENT_ENTRY_POINTS: readonly string[] = ["audience_segment", "audience_scheduled"];

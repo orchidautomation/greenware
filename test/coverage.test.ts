@@ -146,11 +146,11 @@ test("a trigger with no test dataset cannot claim a countable origin (Pullfrog o
 });
 
 test("only a play that can't hold real rows may prove an assertion without them (ORCHID-604)", () => {
-  const signal = { name: "sig", type: "audience_signal", recordOrigin: "ai" };
-  expect(rowlessPlay(["audience_signal", "manual", "webhook", "scheduled"], [signal])).toBe(true);
-  expect(rowlessPlay([], [signal])).toBe(false); // a draft whose triggers are unknown keeps the row rule
-  for (const backed of ["audience_segment", "audience_scheduled", "csv_upload", "action_source_scheduled"]) {
-    expect(rowlessPlay(["manual", backed], [signal])).toBe(false);
+  const hook = { name: "hook", type: "webhook", recordOrigin: "ai" };
+  expect(rowlessPlay(["manual", "webhook", "scheduled"], [hook])).toBe(true);
+  expect(rowlessPlay([], [hook])).toBe(false); // a draft whose triggers are unknown keeps the row rule
+  for (const backed of ["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "action_source_scheduled"]) {
+    expect(rowlessPlay(["manual", backed], [hook])).toBe(false);
   }
   // A declared real source outranks whatever the draft carries: a CSV play still needs its CSV rows.
   expect(rowlessPlay(["manual"], [{ name: "up", type: "csv_upload", recordOrigin: "csv" }])).toBe(false);
@@ -158,9 +158,9 @@ test("only a play that can't hold real rows may prove an assertion without them 
 
 test("a graph check counts at Gate A only for a deterministic assertion on a play with no real source", () => {
   const graph = [{ id: "A1", kind: "deterministic" as const, tool: "gw clay workflows graph get <wf> --mode full" }];
-  const signal = [{ name: "sig", type: "audience_signal", recordOrigin: "ai" }];
-  expect(realRowTriggerErrors(signal, graph)).toEqual([]);
-  expect(realRowTriggerErrors(signal, [{ ...graph[0]!, kind: "holdout" as const }])).toHaveLength(1);
+  const hook = [{ name: "hook", type: "webhook", recordOrigin: "ai" }];
+  expect(realRowTriggerErrors(hook, graph)).toEqual([]);
+  expect(realRowTriggerErrors(hook, [{ ...graph[0]!, kind: "holdout" as const }])).toHaveLength(1);
   // A trigger type that can hold real rows, declared without a real origin, still has to say where rows come from.
   expect(realRowTriggerErrors([{ name: "seg", type: "audience_segment", recordOrigin: "ai" }], graph)).toHaveLength(1);
 });
