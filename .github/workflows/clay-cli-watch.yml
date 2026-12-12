@@ -79,7 +79,6 @@ jobs:
           if [ -n "$PLUGIN_COMMIT" ]; then
             printf '%s' "$PLUGIN_COMMIT" | grep -Eq '^[0-9a-fA-F]{40}$' || { echo "::error::unexpected plugin_commit '$PLUGIN_COMMIT'"; exit 1; }
           fi
-
           # An issue body holds at most 65536 characters; a longer report is cut, and the run keeps the whole one.
           if [ "$(wc -c < report.md)" -gt 60000 ]; then
             { head -c 60000 report.md; printf '\n\n…cut here. The whole report is the clay-cli-report artifact of %s\n' "$RUN_URL"; } > body.md
