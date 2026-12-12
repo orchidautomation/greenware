@@ -22,7 +22,7 @@ When you start Greenware work in a session, run `gw version --check --json` once
 2. `gw client research <id>` writes CLAUDE.md, the research brief, workspace facts, the function shortlist and *proposed* standards. It takes 5–10 minutes, so run it in the background.
 3. `gw client standards <id> --accept` adopts the proposed standards after the user reviews them. If research proposed none (`gw client status` then names a `gw client standard <id> <key> --rule "…"` next), set the missing core ones that way, with the user's wording. These are always-on rules: what a customer is (including sub-brands), who's off-limits, default personas, ICP, the sequencer, the budget.
 4. Golden records: real companies every play must handle right. `gw client standard <id> customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"`.
-5. Decisions, one line each: `gw client decide <id> outreach.sequencer instantly`, plus `budget.credits`, `slack.connection` and `workflow.read_back`.
+5. Decisions, one line each: `gw client decide <id> outreach.sequencer instantly`, plus `budget.credits`, `slack.connection` and `workflow.read_back`. And the field map, so plays use the client's own fields: `gw client status <id>` lists the common concepts still unmapped; ask the user which field holds each, then `gw client decide <id> fields.<concept> "<field name>"` (or `none`). Fields are read-only unless the user says plays may write one (`--writable`); never add that flag, or accept research's `fields.proposed.yaml`, without their say.
 6. Optional holdouts for backtests: save the cut as a `[GREENWARE]` audience, then `gw client gold <id> <name> --audience <id>`. On a Clay plan without Audiences (`gw client status` says so), use a CRM CSV: `gw client gold <id> <name> --csv <file>`; suppression lists are saved by the user in their own terminal with `gw client suppression <id> <name> --csv <file>`.
 Repeat `gw client status <id>` until it says **ready for plays**. Never edit CLAUDE.md for the user: engine state lives in workspace.json, resources.json, decisions and standards.
 
@@ -69,6 +69,7 @@ Client files are written for agents, so read them and summarize in plain words: 
 | Who the client is, its ICP, personas, systems, sequencer | `clients/<id>/CLAUDE.md` |
 | Always-on rules: who counts as a customer, who's never contacted, ICP bounds, budget, naming, outreach hand-off | `clients/<id>/standards.md`, or `gw client standards <id>` (each rule's "Rule:" line is the plain version) |
 | Decisions in force (sequencer, read-backs, alert channel) | `gw client decisions <id>` |
+| Which of the client's fields holds their ICP score, tier, owner or another concept, and whether plays may write it | `clients/<id>/fields.yaml`, or `gw client status <id>` |
 | What earlier plays settled for this client | `gw client precedent <id>` |
 | Which Clay functions to reuse, when, when not, and their cost | `clients/<id>/functions.md` ("Use when", "Not when") |
 | What's in their Clay workspace, and what Greenware created there | `clients/<id>/workspace.json`, `clients/<id>/resources.json` |

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts";
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
+import { COMMON_CONCEPTS, fieldMapStatus, suggestedField } from "./fields.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
@@ -93,6 +94,33 @@ export function holdoutsOffer(f: Factory, clientId: string): string[] {
   ];
 }
 
+/** The client's own fields by concept: optional, but without it each play infers them from workspace.json. */
+function fieldMapItem(f: Factory, clientId: string, proposed: boolean): ReadinessItem {
+  const item = { key: "fields", label: "Field map", title: "Field map (the client's own field for each concept)", required: false };
+  const s = fieldMapStatus(f, clientId);
+  if (s.problem) return { ...item, state: "pending", detail: `clients/${clientId}/fields.yaml can't be read: ${s.problem}` };
+  if (proposed) {
+    return { ...item, state: "pending", detail: "onboarding proposed field mappings (fields.proposed.yaml); review them", next: `gw client research ${clientId} --accept-proposal`, alternatives: [`gw client research ${clientId} --discard-proposal`] };
+  }
+  const ws = join(clientDir(f, clientId), "workspace.json");
+  const noAudiences = existsSync(ws) && Boolean(workspaceNote(ws));
+  if (noAudiences && !s.mapped.length && !s.none.length) return { ...item, state: "done", detail: "not needed: no Audiences fields on this Clay plan" };
+  const total = COMMON_CONCEPTS.length;
+  const common = new Set(COMMON_CONCEPTS.map((c) => c.key));
+  const mapped = s.mapped.filter(([c]) => common.has(c)).length;
+  const absent = s.none.filter((c) => common.has(c)).length;
+  const others = s.mapped.length - mapped;
+  const detail = [
+    `${mapped} of ${total} common concepts mapped${absent ? `, ${absent} with no field` : ""}${others ? `, ${others} more of your own` : ""}`,
+    ...(s.unmapped.length ? [`unmapped: ${s.unmapped.join(", ")}`] : []),
+    ...s.stale.map((x) => `fields.${x.concept}: ${x.why}`),
+  ].join(" · ");
+  const concept = s.stale[0]?.concept ?? s.unmapped[0];
+  if (!concept) return { ...item, state: "done", detail };
+  const suggestion = suggestedField(f, clientId, concept) ?? "<field name or none>";
+  return { ...item, state: s.stale.length ? "pending" : "missing", detail, next: `gw client decide ${clientId} fields.${concept} "${suggestion}"` };
+}
+
 function ageDays(path: string): number {
   return Math.floor((Date.now() - statSync(path).mtimeMs) / 86_400_000);
 }
@@ -144,6 +172,7 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     detail: has("workspace.json") ? (wsProblem ? `can't be used: ${wsProblem}` : `${ageDays(join(dir, "workspace.json"))} days old${note ? `; ${note}` : ""}`) : "none",
     next: wsProblem ? `gw client refresh ${clientId}` : !has("workspace.json") || ageDays(join(dir, "workspace.json")) > 14 ? (first ?? `gw client refresh ${clientId}`) : undefined,
   });
+  add(fieldMapItem(f, clientId, has("fields.proposed.yaml")));
   const proposedFunctions = has("functions.proposed.md");
   add({
     key: "functions",

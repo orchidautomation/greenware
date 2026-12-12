@@ -20,6 +20,7 @@ import {
 import { agentSettings } from "./agents.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
+import { FIELD_ENTITIES, proposeFieldMap } from "./fields.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { ProposedStandards } from "./standards.ts";
@@ -87,6 +88,8 @@ export interface OnboardOptions {
 export type ContextReason = "template" | "proposal" | "edited";
 
 export interface OnboardResult {
+  /** Field mappings written to fields.proposed.yaml for a person to review, as "concept → field" lines. */
+  proposedFields: string[];
   workDir: string;
   installed: "CLAUDE.md" | "CLAUDE.proposed.md";
   /** `template`: installed CLAUDE.md; `proposal`: the last research's own context (or a waiting proposal) is newer; `edited`: a person wrote CLAUDE.md. */
@@ -324,6 +327,18 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     );
   } else record("clay audiences list / records search-count", false, "Audiences not readable in this workspace");
 
+  // The client's own fields, for the field map onboarding proposes (ORCHID-286).
+  const fields: Record<string, Array<{ id: string; name: string; dataType: string }>> = {};
+  for (const type of FIELD_ENTITIES) {
+    const r = clay(f, client, ["audiences", "fields", "list", "--entity-type", type, "--include-system"]);
+    const data = (r.json as { data?: Array<{ id: string; name: string; dataType?: string }> } | undefined)?.data;
+    if (r.exitCode === 0 && data) fields[type] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
+  }
+  if (Object.keys(fields).length) {
+    writeJson(join(factsDir, "audience-fields.json"), { fields });
+    record("clay audiences fields list", true, Object.entries(fields).map(([t, x]) => `${t} ${x.length}`).join(", "));
+  } else record("clay audiences fields list", false, "Audiences fields not readable in this workspace");
+
   const budgets = clay(f, client, ["budgets", "list"]);
   if (budgets.exitCode === 0) {
     const n = (budgets.json as { data?: unknown[] } | undefined)?.data?.length ?? 0;
@@ -535,6 +550,8 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
       log(`  (standards.json from the research agent was not valid and was skipped: ${(e as Error).message.slice(0, 160)})`);
     }
   }
+  // Proposed field map (optional output): a person adopts it with `gw client research <id> --accept-proposal`.
+  const proposedFields = proposeFieldMap(f, client.id, join(workDir, "fields.json"), join(factsDir, "audience-fields.json"), log);
   const briefPath = join(cdir, "research", "brief.md");
   mkdirSync(join(cdir, "research"), { recursive: true });
   cpSync(join(workDir, "brief.md"), briefPath);
@@ -551,5 +568,5 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
     facts,
     costUsd: costUsd || null,
   });
-  return { workDir, installed, contextReason, briefPath, facts, workspacePinned, costUsd: costUsd || undefined };
+  return { workDir, installed, contextReason, briefPath, facts, workspacePinned, proposedFields, costUsd: costUsd || undefined };
 }

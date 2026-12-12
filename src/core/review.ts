@@ -74,6 +74,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     for (const use of prereqs.existingTables) lines.push({ text: `    ${use}: ${use.startsWith("source:") ? "reads rows from it" : "a CSV the person imports by hand"}`, tone: "warn" });
   }
   if (prereqs.fieldBudgetRequest) lines.push({ text: `  asks for a field-budget exception: ${cut(prereqs.fieldBudgetRequest)}`, tone: "warn" });
+  for (const r of prereqs.fieldMapRequest ?? []) lines.push({ text: `  asks for a field-map exception: ${r.field} duplicates fields.${r.concept}: ${cut(r.reason)}`, tone: "warn" });
   // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
   // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
   const todos = personTodos(f, play);

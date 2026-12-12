@@ -222,6 +222,39 @@ The contract carries a `switch:wf_crmsave01` assertion: Verify runs that path in
 
 Plan fails an edit that sets a switch input to text, such as `"true"`. The first bounded live run (a few named records once it's published) is yours.
 
+### Map the client's fields
+
+Clients usually have their own fit score, tier or owner field. Tell Greenware once which field is which, so plays use it instead of guessing from the field list or creating a `[GREENWARE]` copy next to it.
+
+Research proposes what it can tell from the field names, in `clients/acme/fields.proposed.yaml`. Read it, then adopt or discard it:
+
+```bash
+gw client research acme --accept-proposal     # or --discard-proposal
+```
+
+Map the rest, or fix a proposal, yourself:
+
+```bash
+gw client decide acme fields.icp_score "Fit Score (Salesforce)"
+gw client decide acme fields.owner "Account Owner" --entity companies --writable
+gw client decide acme fields.tier none
+gw client status acme
+```
+
+```txt
+✓ acme fields.icp_score → Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+```
+
+```txt
+Field map (clients/acme/fields.yaml)
+  icp_score  Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+  owner      Account Owner (companies, f_owner_co, text, writable)
+  tier       no field
+  unmapped: lifecycle_stage, customer, do_not_contact
+```
+
+Fields are read-only unless you say `--writable`. A play writes a writable one only on its live branch, after your Gate A approval. Once a client has a map, a play writes no other field of theirs. Only Audiences fields are mapped, not Clay table columns. The map is optional: without one, nothing changes. See [`gw client decide`](/reference/cli#gw-client-decide) for every rule.
+
 ## 5. Optional extras
 
 `gw client status` marks these optional, but each one makes plays better.
@@ -332,6 +365,7 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 | `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding); gw only, never by hand |
 | `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
+| `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |
 

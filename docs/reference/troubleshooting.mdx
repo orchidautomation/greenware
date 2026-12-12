@@ -236,6 +236,41 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### `gw client decide … fields.<concept>` is refused
+
+- `<client>'s workspace has no field "…"`: the name or id isn't in `workspace.json`. Pick one of the close matches it lists, or run `gw client refresh <client>` if the field is new.
+- `"…" is a field of companies and people`: add `--entity companies` or `--entity people`.
+- `"…" is already mapped as fields.<concept>`: a field holds one concept. Set the other entry to `none` first.
+- `"…" is a field Greenware created`: the map records the client's own fields only.
+- `needs a person at the terminal, outside a play stage`: the map can't be changed from inside a play.
+
+### `clients/<id>/fields.yaml can't be read`
+
+The file was edited by hand into something gw doesn't read; the message names the entry. Fix it, or delete the file and map the fields again with `gw client decide`. gw never treats an unreadable map as an empty one.
+
+### Plan fails: `duplicates the client's own field`
+
+The plan declares a new `[GREENWARE]` field for a concept the client's [field map](/guides/onboarding#map-the-clients-fields) already holds. The retry normally uses the mapped field. If the play needs both, the plan adds `fieldMapRequest` and you decide at Gate A. `fieldMapRequest names "…", but no new field … duplicates that mapping` means the plan asked for an exception it doesn't need.
+
+### Gate A: `Client field map changed since the plan was written`
+
+`fields.yaml` changed after Plan read it. Reject Gate A so the plan is written against the new map. If it changed after you approved, the play is `blocked` with `The client's field map changed since Gate A was approved`: run `gw reopen <client>/<play> --gate A --comment "<what changed>"`.
+
+### Gate A: `the plan creates fields that duplicate the client's mapped ones`
+
+The plan asks for an exception and says why. If you accept it, run the command the message prints, with `--waive-field-map <token>`. If not, reject. `--waive-field-map: this plan asks for no field-map exception` means the token is from an older plan: approve without it.
+
+### Build or Verify fails on the client's field map
+
+The draft writes an Audiences field the [field map](/guides/onboarding#map-the-clients-fields) doesn't allow:
+
+- `which <client>'s field map marks read-only`: the write has to go. To allow it instead, run the `gw client decide … --writable` command it prints.
+- `without an approval branch`: the write node must be reachable only through a rules conditional's non-default route that tests `run_mode` `Equal` `live`, or a declared write switch at its writes-on value.
+- `a client field that isn't in <client>'s field map`: write a `[GREENWARE]` field, or map the field with `gw client decide`.
+- `without a fixed list of fields`: the node must name each field in a fixed `recordFields|selectedRecordFields` list.
+
+Build retries on its own. After changing the map, run `gw reopen <client>/<play> --gate A --comment "<what changed>"`, because the change voids Gate A. When Verify reports it, fix the cause and run `gw retry <client>/<play> --from build`.
+
 ### Plan fails: "plan.md must cite Q1, which the person answered"
 
 A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `needs-ruling.md`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.

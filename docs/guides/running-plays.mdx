@@ -248,6 +248,20 @@ Gate A checks that every holdout the contract names has data under the client's 
 
 On approval the engine creates the fields and audiences in `prereqs.json` (never an agent) and records their ids in `setup.json`. Then Build → Verify → Audit run, and the play stops at Gate B.
 
+### The client's field map
+
+When the client has a [field map](/guides/onboarding#map-the-clients-fields), the plan reads their mapped fields and creates no `[GREENWARE]` copy of one. Gate A binds the map: if `fields.yaml` changed after the plan was written, approval is refused with `Client field map changed since the plan was written: …`, and you reject so the plan is written again. A change after approval voids it, and the play stops as `blocked` until you `gw reopen <client>/<play> --gate A`.
+
+A plan that needs a duplicate anyway says why, and Gate A shows it:
+
+```txt
+  asks for a field-map exception: [GREENWARE] Account Tier duplicates fields.tier: AEs must not overwrite the CRM tier with a play's guess
+```
+
+A plain `gw approve` is then refused and prints the exact command: `--waive-field-map <token>`. Run it only if you accept the duplicate; otherwise reject and tell the planner to use your field.
+
+After Build, and again at Verify, the engine reads the draft and checks what each node writes to Audiences: never a read-only mapped field, a writable one only behind a rules route that tests `run_mode` = `live` (or a declared write switch), and no other client field.
+
 ### When the planner needs a ruling
 
 If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment, in words a later stage can act on: "ok", "yes" or "fine" is refused, and so is a `--waive-gold` reason like that. Every Gate A approval comment, ruling or not, goes to Build in `feedback/`, so on a function or routine plan it is where you answer the spec's open decisions. The rulings go to Build:
