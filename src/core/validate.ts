@@ -296,6 +296,42 @@ function planDataSourceOrigins(dir: string): string[] {
     .filter((k): k is (typeof NO_AUDIENCE_ORIGINS)[number] => k !== null);
 }
 
+/** The words that name a saved cut, and not the records or fields in one. */
+const CUT_NOUN = String.raw`(?:audiences?|segments?|filters?|cuts?|(?:aud)?seg_\w+)\b(?!\s+(?:records?|fields?|members?|rows?|values?))`;
+const CHANGE_VERB = String.raw`(?:updat|edit|chang|modif|rewrit|overwrit)\w*`;
+const IN_PLACE_UPDATE = [
+  String.raw`\b${CHANGE_VERB}(?:\s+(?!(?:records?|fields?|rows?|nodes?)\b)\S+){0,4}?\s+${CUT_NOUN}.{0,60}?\bin[- ]place\b`,
+  String.raw`\b${CUT_NOUN}.{0,60}?\b${CHANGE_VERB}(?:\s+(?:it|them))?\s+in[- ]place\b`,
+  String.raw`\bin[- ]place\s+${CHANGE_VERB}\s+(?:of|to)\s+(?:\S+\s+){0,2}?${CUT_NOUN}`,
+  String.raw`\bin[- ]place\s+${CUT_NOUN}\s+${CHANGE_VERB}`,
+].map((source) => new RegExp(source, "i"));
+const NEGATED = /\b(?:not|never|cannot|can't|won't|don't|doesn't|isn't|no|without|instead of|rather than)\b/i;
+
+/**
+ * Nothing changes a saved audience's filter except the person's `--update-audience` at Gate A, so a plan that says it
+ * will be updated in place promises a step no stage and no approval takes (ORCHID-420). The sentence is allowed only
+ * when it asks for that consent, on an audience prereqs.json reviews a filter for by "id".
+ */
+function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | null): void {
+  const reviewed = new Set((prereqs?.audiences ?? []).map((a) => a.id));
+  const texts: Array<[string, string]> = ["plan.md", "needs-ruling.md"].flatMap((file): Array<[string, string]> =>
+    existsSync(join(dir, file)) ? [[file, readFileSync(join(dir, file), "utf8")]] : []);
+  for (const todo of prereqs?.external ?? []) texts.push([`prereqs.json to-do "${todo.key}"`, todo.what]);
+  for (const [where, text] of texts) {
+    for (const line of text.split("\n")) {
+      const asked = [...line.matchAll(/--update-audience[ =`]+((?:aud)?seg_\w+)/g)].some((m) => reviewed.has(m[1]!));
+      if (asked) continue;
+      const claimed = line.replace(/[`*()]/g, " ").split(/(?<=[.;!?])\s+/).find((sentence) => {
+        const hit = IN_PLACE_UPDATE.map((pattern) => pattern.exec(sentence)).find(Boolean);
+        return !!hit && !NEGATED.test(sentence.slice(0, hit.index + hit[0].length));
+      });
+      if (claimed) {
+        errors.push(`${where} says "${claimed.trim().slice(0, 120)}", but no stage changes a saved audience's filter, and Gate A only does when the person names it. Recreate the cut under a new audience name, or ask for the ruling: give prereqs.json "audiences" an entry with that audience's "id", current name, "query" and "filter", and write "Gate A: --update-audience <id>" on this line`);
+      }
+    }
+  }
+}
+
 /**
  * Plans declare the audiences they run on in `## Audiences`: role, audience, origin, expected count.
  * Existing audiences (audseg_ ids) must exist in the client's workspace snapshot; a net-new origin (Clay
@@ -751,6 +787,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkContractAgainstPlan(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      checkInPlaceUpdates(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play));
       if (prereqs?.fields.length) {
         try {

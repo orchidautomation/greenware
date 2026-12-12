@@ -68,7 +68,7 @@ function planAudiences(f: Factory, ref: PlayRef): Map<string, PlanAudience> {
   }
   for (const [key, id] of Object.entries(setup.audiences)) {
     const planned = prereqs?.audiences.find((a) => a.name === key || `${a.entityType}:${a.name}` === key);
-    out.set(id, { origin: "new", name: planned?.name ?? key, filter: setup.audienceFilters[key] });
+    out.set(id, { origin: planned?.id ? "existing" : "new", name: planned?.name ?? key, filter: setup.audienceFilters[key] });
   }
   for (const id of setup.existingAudiences) if (!out.has(id)) out.set(id, { origin: "existing", name: null });
   return out;

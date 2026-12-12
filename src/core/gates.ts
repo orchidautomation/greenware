@@ -301,6 +301,10 @@ export interface GateDecision {
   maxFanout?: number;
   /** Gate A workflow approval only: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). */
   ackTodos?: string[];
+  /** Gate A workflow approval only: saved audiences the person lets this approval change to the reviewed filter. */
+  updateAudiences?: string[];
+  /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
+  report?: (line: string) => void;
   /** The gate hash the reviewer was shown (`gw show`, the Herdr popup): refuse if the artifacts moved since. */
   expectedArtifactHash?: string;
 }
@@ -553,6 +557,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow at Gate A.");
     if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--ack-todo is the person's word that they've seen their to-do: it requires a person at the terminal, outside a play stage.");
   }
+  if (d.updateAudiences?.length) {
+    if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--update-audience applies only to approving a workflow at Gate A.");
+    if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) throw new FactoryError("--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage.");
+  }
   let rows: string[] = [];
   if (d.rows) {
     // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
@@ -608,19 +616,20 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
   let standingHoldouts: HoldoutsDecision | null = null;
+  let undoAudienceUpdates: (() => string | null) | undefined;
   if (d.gate === "A" && d.decision === "approved") {
     const problem = gateAArtifactProblem(f, ref, state);
     if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
   const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), d.ackTodos ?? [], refString(ref)) : undefined;
-  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref);
+  if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const gaps = goldGaps(f, ref);
     standingHoldouts = gaps.length && !waiveGold ? holdoutsDecision(f, ref.client) : null;
     if (gaps.length && !waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
-    if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested));
+    if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, { updateAudiences: d.updateAudiences, report: d.report }));
   }
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
     // A gw accept --fix rules only on what it names: a needs-a-human finding it left is a person's to rule on before anything publishes.
@@ -662,7 +671,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
         : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
     }
   }
-  const approval = Approval.parse({
+  const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
     by: d.by ?? process.env.USER ?? "human",
@@ -679,7 +688,15 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     maxFanout: d.maxFanout,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
-  writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
+  let approval: Approval;
+  try {
+    approval = recorded();
+    writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
+  } catch (e) {
+    // The update and the decision land together or neither does.
+    const stuck = undoAudienceUpdates?.();
+    throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
+  }
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.

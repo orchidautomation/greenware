@@ -1,7 +1,7 @@
 import { writeSignedRecord } from "./artifacts.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { clayx, factoryAudiences, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
@@ -136,7 +136,9 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
     else if (canonical((live.json as { filter?: unknown } | undefined)?.filter ?? null) !== canonical(approved)) {
       // Build and Verify may not change a Gate A cut (clayx refuses --filter on it), so the remedy is a person's.
       const filter = `'${canonical(approved).replace(/'/g, "'\\''")}'`;
-      errors.push(`the filter of ${key} (${id}) ${CUT_DRIFT}; no stage may change it, so a person restores it with \`gw clay --client ${ref.client} audiences update ${id} --filter ${filter}\`, or reopens Gate A (\`gw reopen ${refString(ref)} --gate A\`) to approve a new cut`);
+      // \`gw clay\` changes only audiences this factory created: any other one a person restores in Clay.
+      const restore = factoryAudiences(f, loadClient(f, ref.client)).some((a) => a.id === id) ? `with \`gw clay --client ${ref.client} audiences update ${id} --filter ${filter}\`` : `in Clay, to ${filter}`;
+      errors.push(`the filter of ${key} (${id}) ${CUT_DRIFT}; no stage may change it, so a person restores it ${restore}, or reopens Gate A (\`gw reopen ${refString(ref)} --gate A\`) to approve a new cut`);
     }
   }
   return errors;

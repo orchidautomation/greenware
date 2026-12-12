@@ -129,7 +129,7 @@ test("a setup failure leaves Gate A unapproved", async () => {
 });
 
 test.each([
-  ["count mismatch", "DSL count 2 differs from AST count 1"],
+  ["count mismatch", "DSL count 2 differs from AST count 4"],
   ["disjoint records", "does not match all sampled AST record IDs"],
   ["malformed count", "did not return a valid count"],
   ["wrong existing filter", "saved filter differs from the reviewed AST"],
@@ -159,10 +159,11 @@ case "$1 $2 $3" in
   "whoami  ") echo '{"workspace":{"id":"ws_demo"}}';;
   "audiences list --entity-type") echo '${scenario === "wrong existing filter" ? '{"data":[{"name":"[GREENWARE] Deal cut","id":"audseg_other"}]}' : '{"data":[]}'}';;
   "audiences get audseg_other") echo '{"filter":{"type":"GroupOp","combinationMode":"Or","items":[]}}';;
+  "audiences fields list") echo '{"data":[]}';;
   "audiences records search-ids") echo '{"data":[103,108]}';;
   "audiences records search-count")
     if [[ "$4" = --entity-type ]]; then
-      echo '${scenario === "count mismatch" ? '{"count":1}' : '{"count":2}'}'
+      echo '${scenario === "count mismatch" ? '{"count":4}' : '{"count":2}'}'
     elif [[ "$5" == *"id in (103, 108)" ]]; then
       echo '${scenario === "disjoint records" ? '{"count":0}' : '{"count":2}'}'
     else
