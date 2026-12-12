@@ -6,8 +6,12 @@ import { writeAtomic } from "../core/fsutil.ts";
 export const CLAY_KNOWLEDGE = join(PACKAGE_ROOT, "knowledge", "clay-official");
 export const CLAY_SKILLS_PATH = "clay-official/agent-plugins/clay/skills";
 export const CLAY_SKILLS = join(PACKAGE_ROOT, "knowledge", CLAY_SKILLS_PATH);
-const PLUGIN_COMMIT = "c5b3a6dc2f9440e8645742a29bc354726d2cab69";
-const PLUGIN_SHA = "079ec74a0d3ea78bba5d3535ff4eed183291580f2a812d88cec0befabfdfe65f";
+// clay-run/agent-plugins release v2.47.0. Move these three with the Clay CLI pin (src/clay/commands.json): setup refuses
+// a plugin whose cli-min-version isn't the pinned CLI, and a test checks PLUGIN_CLI against the catalog.
+const PLUGIN_COMMIT = "603c6f0f044c54720dc76ad60c7da97aec3e9dc1";
+const PLUGIN_SHA = "f6317ba9e00428b96600fba833b4b32a5282ec4dbb1c7d544a6d97c750235856";
+/** The Clay CLI version the pinned plugin archive declares in clay/cli-min-version. */
+export const PLUGIN_CLI = "1.32.0";
 const ARCHIVE_ROOT = `agent-plugins-${PLUGIN_COMMIT}/`;
 
 export async function refreshOfficialClaySkills(expectedCli: string, dir = CLAY_KNOWLEDGE, download = fetch): Promise<void> {
