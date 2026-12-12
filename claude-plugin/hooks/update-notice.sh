@@ -4,7 +4,7 @@
 # or when gw isn't installed. gw caches the answer for a day, so most sessions make no request at all.
 # Never fails the session.
 [ -n "${GW_STAGE:-}${GW_PLAY:-}${GW_NO_UPDATE_CHECK:-}" ] && exit 0
-PATH="$PATH:$HOME/.bun/bin"
+PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin"
 # The plugin loads in place from the install (~/.greenware/app/claude-plugin), so prefer that copy's gw.
 main="${CLAUDE_PLUGIN_ROOT:-.}/../src/cli/main.ts"
 out=""

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import reviewed from "../src/clay/commands.json" with { type: "json" };
-import { PLUGIN_CLI, refreshOfficialClaySkills } from "../src/clay/official.ts";
-import { refreshClayCatalog } from "../src/cli/clay-maintenance.ts";
+import { compareSemver, isCompatibleCliVersion, PLUGIN_CLI, refreshOfficialClaySkills } from "../src/clay/official.ts";
+import { clayCatalogKey, refreshClayCatalog } from "../src/cli/clay-maintenance.ts";
 import { clayVersion, ensureClayCli, installClayCli } from "../src/cli/claycli.ts";
 
 let root: string;
@@ -32,7 +32,7 @@ esac
     expect(readFileSync(launcher, "utf8")).toBe(`#!/bin/sh\nexec '${bun}' '--config=${config}' --no-env-file --bun '${entry}' "$@"\n`);
     expect(readFileSync(config, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))).toEqual([]);
     expect(readFileSync(join(root, "probe"), "utf8")).toBe(`--config=${config}\n--no-env-file\n--bun\n${entry}\n--version\n`);
-    expect(readFileSync(join(root, "state/clay-cli/args"), "utf8")).toBe(`add\n--exact\n@clay-run/cli@${reviewed.version}\n`);
+    expect(readFileSync(join(root, "state/clay-cli/args"), "utf8")).toBe(`add\n--exact\n--ignore-scripts\n@clay-run/cli@${reviewed.version}\n`);
     expect(clayVersion(launcher)).toBe(reviewed.version);
     expect(installClayCli(undefined, bun)).toBe(launcher);
     const unmanaged = "#!/bin/sh\necho 1.20.0\n";
@@ -109,7 +109,14 @@ test("ensureClayCli re-pins an unpinned managed launcher without reinstalling", 
   expect(r.err).toContain("Clay launcher pinned");
   expect(r.status).toBe(0);
   const config = join(state, "clay-cli/runtime.bunfig.toml");
-  expect(readFileSync(launcher, "utf8")).toBe(`#!/bin/sh\nexec '${process.execPath}' '--config=${config}' --no-env-file --bun '${entry}' "$@"\n`);
+  expect(readFileSync(launcher, "utf8")).toBe([
+    "#!/bin/sh",
+    'BUN="$(command -v bun 2>/dev/null || true)"',
+    '[ -n "$BUN" ] || [ ! -x "$HOME/.bun/bin/bun" ] || BUN="$HOME/.bun/bin/bun"',
+    `[ -n "$BUN" ] || BUN='${process.execPath}'`,
+    `exec "$BUN" '--config=${config}' --no-env-file --bun '${entry}' "$@"`,
+    "",
+  ].join("\n"));
   expect(existsSync(config)).toBe(true);
   expect(existsSync(addLog)).toBe(false);
   expect(clayVersion(launcher)).toBe(reviewed.version);
@@ -293,7 +300,7 @@ test("refresh downloads only a pinned official archive and rejects different byt
     requested = String(url);
     return new Response("different archive");
   }, { preconnect: fetch.preconnect });
-  await expect(refreshOfficialClaySkills(reviewed.version, root, download)).rejects.toThrow("pinned checksum");
+  await expect(refreshOfficialClaySkills(reviewed.version, root, download, { cacheRoot: join(root, "skills-cache") })).rejects.toThrow("pinned checksum");
   expect(requested).toMatch(/^https:\/\/codeload\.github\.com\/clay-run\/agent-plugins\/tar\.gz\/[0-9a-f]{40}$/);
   expect(existsSync(old)).toBe(true);
 });
@@ -356,4 +363,125 @@ test("every Greenware Clay call resolves to its own copy unless GW_CLAY_BIN is s
       else process.env[k] = v;
     }
   }
+});
+
+/** Build a real gzipped tarball from a directory tree and return its bytes and SHA-256 hex digest. */
+function makeTarball(stagingDir: string, topDirName: string): { bytes: Uint8Array; sha: string } {
+  const tarPath = join(root, `${topDirName}-${Date.now()}-${Math.random().toString(36).slice(2)}.tar.gz`);
+  const r = Bun.spawnSync(["tar", "-czf", tarPath, "-C", stagingDir, topDirName]);
+  expect(r.exitCode).toBe(0);
+  const bytes = new Uint8Array(readFileSync(tarPath));
+  const sha = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  return { bytes, sha };
+}
+
+test("refreshOfficialClaySkills caches tarballs locally, supports semver patch bumps, preserves non-.md files, and rejects symlinks", async () => {
+  expect(compareSemver("1.32.1", "1.32.0")).toBe(1);
+  expect(compareSemver("1.32.0", "1.32.0")).toBe(0);
+  expect(compareSemver("1.31.9", "1.32.0")).toBe(-1);
+  expect(isCompatibleCliVersion("1.32.1", "1.32.0")).toBe(true);
+  expect(isCompatibleCliVersion("1.31.9", "1.32.0")).toBe(false);
+
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const top = `agent-plugins-${commit}`;
+  const staging = join(root, "stage-ok");
+  mkdirSync(join(staging, top, "clay", "skills", "workflows"), { recursive: true });
+  mkdirSync(join(staging, top, "clay", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(staging, top, "clay", "cli-min-version"), "1.32.0\n");
+  writeFileSync(join(staging, top, "clay", ".claude-plugin", "plugin.json"), '{"name":"clay"}\n');
+  writeFileSync(join(staging, top, "clay", "skills", "workflows", "SKILL.md"), "# Workflows\n");
+  writeFileSync(join(staging, top, "clay", "skills", "workflows", "schema.json"), '{"v":1}\n');
+  const { bytes, sha } = makeTarball(staging, top);
+
+  const outDir = join(root, "knowledge-1");
+  const cacheRoot = join(root, "skills-cache");
+  let downloads = 0;
+  const download: typeof fetch = Object.assign(async () => {
+    downloads++;
+    return new Response(Buffer.from(bytes));
+  }, { preconnect: fetch.preconnect });
+
+  // First call downloads and caches; accepts patch bump 1.32.1 >= 1.32.0 and preserves .json alongside .md.
+  expect(await refreshOfficialClaySkills("1.32.1", outDir, download, { cacheRoot, pin: { commit, sha } })).toBe("downloaded");
+  expect(downloads).toBe(1);
+  expect(readFileSync(join(outDir, "agent-plugins/clay/skills/workflows/SKILL.md"), "utf8")).toBe("# Workflows\n");
+  expect(readFileSync(join(outDir, "agent-plugins/clay/skills/workflows/schema.json"), "utf8")).toBe('{"v":1}\n');
+
+  // Second call (e.g. gw update into a fresh dir) restores from cache without touching the network.
+  const outDir2 = join(root, "knowledge-2");
+  const offlineDownload: typeof fetch = Object.assign(async () => {
+    throw new Error("should not hit network when cached");
+  }, { preconnect: fetch.preconnect });
+  expect(await refreshOfficialClaySkills("1.32.1", outDir2, offlineDownload, { cacheRoot, pin: { commit, sha } })).toBe("reused");
+  expect(readFileSync(join(outDir2, "agent-plugins/clay/skills/workflows/schema.json"), "utf8")).toBe('{"v":1}\n');
+
+  // Incompatible older CLI fails without wiping existing knowledge/clay-official/agent-plugins.
+  await expect(refreshOfficialClaySkills("1.31.9", outDir2, offlineDownload, { cacheRoot, pin: { commit, sha } })).rejects.toThrow("requires CLI >= 1.32.0");
+  expect(existsSync(join(outDir2, "agent-plugins/clay/skills/workflows/SKILL.md"))).toBe(true);
+
+  // Symlink inside archive is rejected before extraction.
+  const symStaging = join(root, "stage-sym");
+  mkdirSync(join(symStaging, top, "clay", "skills"), { recursive: true });
+  writeFileSync(join(symStaging, top, "clay", "cli-min-version"), "1.32.0\n");
+  symlinkSync("/etc/passwd", join(symStaging, top, "clay", "skills", "escape.md"));
+  const sym = makeTarball(symStaging, top);
+  const symDownload: typeof fetch = Object.assign(async () => new Response(Buffer.from(sym.bytes)), { preconnect: fetch.preconnect });
+  await expect(refreshOfficialClaySkills("1.32.0", join(root, "knowledge-sym"), symDownload, {
+    cacheRoot: join(root, "sym-cache"),
+    pin: { commit, sha: sym.sha },
+  })).rejects.toThrow("disallowed link entry");
+});
+
+test("clayCatalogKey hashes node_modules/@clay-run/cli/dist/index.js and package.json instead of the 2-line wrapper", () => {
+  const cliRoot = join(root, "clay-cli");
+  const binDir = join(cliRoot, "bin");
+  const pkgDir = join(cliRoot, "node_modules", "@clay-run", "cli");
+  const distDir = join(pkgDir, "dist");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  const entry = join(distDir, "index.js");
+  const pkg = join(pkgDir, "package.json");
+  const launcher = join(binDir, "clay");
+  writeFileSync(pkg, JSON.stringify({ name: "@clay-run/cli", version: reviewed.version }));
+  writeFileSync(entry, `console.log("${reviewed.version}");\n`);
+  writeFileSync(launcher, `#!/bin/sh\necho '${reviewed.version}'\n# --bun '${entry}'\n`, { mode: 0o755 });
+
+  const key1 = clayCatalogKey(launcher);
+  // Touching only the 2-line wrapper does not change the catalog key.
+  utimesSync(launcher, new Date(), new Date(Date.now() + 60_000));
+  expect(clayCatalogKey(launcher)).toBe(key1);
+
+  // Changing dist/index.js invalidates the catalog key even when the wrapper is untouched.
+  writeFileSync(entry, `console.log("${reviewed.version}"); // changed implementation\n`);
+  const key2 = clayCatalogKey(launcher);
+  expect(key2).not.toBe(key1);
+
+  // Changing package.json version invalidates the catalog key as well.
+  writeFileSync(pkg, JSON.stringify({ name: "@clay-run/cli", version: "1.32.1" }));
+  expect(clayCatalogKey(launcher)).not.toBe(key2);
+});
+
+test("ensureClayCli enforces isManagedLauncher and symlink guards on the reuse path", () => {
+  const state = join(root, "state");
+  const launcher = join(state, "clay-cli/bin/clay");
+  const entry = join(state, "clay-cli/node_modules/@clay-run/cli/dist/index.js");
+  mkdirSync(join(launcher, ".."), { recursive: true });
+  writeEntry(entry, reviewed.version);
+
+  // Unmanaged file at the private launcher path must be refused, never overwritten by the reuse path.
+  const unmanaged = "#!/bin/sh\necho 1.20.0\n";
+  writeFileSync(launcher, unmanaged, { mode: 0o755 });
+  const badUnmanaged = runEnsure();
+  expect(badUnmanaged.status).not.toBe(0);
+  expect(badUnmanaged.err).toContain("Not replacing the unmanaged Clay launcher");
+  expect(readFileSync(launcher, "utf8")).toBe(unmanaged);
+
+  // Symlink at the private launcher path must also be refused.
+  rmSync(launcher);
+  const target = join(root, "elsewhere");
+  writeFileSync(target, unmanaged, { mode: 0o755 });
+  symlinkSync(target, launcher);
+  const badSymlink = runEnsure();
+  expect(badSymlink.status).not.toBe(0);
+  expect(badSymlink.err).toContain("Not replacing the unmanaged Clay launcher");
 });

@@ -732,12 +732,32 @@ async function main(argv: string[], io: Io): Promise<number> {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (p.bool("fix")) {
       const { ensureClayCli } = await import("./claycli.ts");
+      const { clayCatalogStaleReason, clayOfficialSkillsStaleReason, refreshClayCatalog } = await import("./clay-maintenance.ts");
+      const { refreshOfficialClaySkills } = await import("../clay/official.ts");
+      const { CLAY_VERSION } = await import("./claycli.ts");
       // A fix that can't be made (GW_CLAY_BIN pinned to another version, offline) is one more finding: say why,
       // then still print every check, which is what someone running doctor came for.
+      let clayBinPath: string | null = null;
       try {
-        ensureClayCli(console.log);
+        clayBinPath = ensureClayCli(console.log);
       } catch (e) {
         console.error(`✗ Couldn't install the pinned Clay CLI: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (clayBinPath && clayCatalogStaleReason() !== null) {
+        try {
+          const how = await refreshClayCatalog(clayBinPath);
+          console.log(`✓ Clay ${CLAY_VERSION} catalog ${how === "reused" ? "reused from cache" : "checked"}`);
+        } catch (e) {
+          console.error(`✗ Couldn't refresh the Clay catalog: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (clayOfficialSkillsStaleReason() !== null) {
+        try {
+          const how = await refreshOfficialClaySkills(CLAY_VERSION);
+          console.log(`✓ Clay ${CLAY_VERSION} official skills ${how === "reused" ? "restored from cache" : "downloaded"}`);
+        } catch (e) {
+          console.error(`✗ Couldn't refresh the official Clay skills: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
       const root = findFactoryRoot();

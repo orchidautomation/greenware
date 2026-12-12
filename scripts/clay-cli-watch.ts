@@ -11,12 +11,13 @@
  * `.github/workflows/clay-cli-watch.yml` runs it daily and opens one issue per new version.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClayClass } from "../src/core/pipeline.ts";
 import { generateClayCatalog } from "../src/clay/catalog.ts";
 import { classify } from "../src/clay/classes.ts";
+import { PLUGIN_CLI, PLUGIN_COMMIT, PLUGIN_REPO, PLUGIN_SHA, PLUGIN_TAG } from "../src/clay/official.ts";
 
 export const CLAY_PACKAGE = "@clay-run/cli";
 const REGISTRY_LATEST = `https://registry.npmjs.org/${CLAY_PACKAGE}/latest`;
@@ -49,6 +50,23 @@ export interface CatalogDiff {
   added: CommandChange[];
   removed: CommandChange[];
   flags: FlagChange[];
+}
+
+export interface PluginSnapshot {
+  tag: string;
+  commit: string;
+  sha256: string;
+  cliMinVersion: string | null;
+  skills: string[];
+}
+
+export interface PluginDiff {
+  from: PluginSnapshot;
+  to: PluginSnapshot;
+  changed: boolean;
+  addedSkills: string[];
+  removedSkills: string[];
+  cliMinVersionChanged: boolean;
 }
 
 /** Classes a person reviews first: the factory never runs them, runs them only after a gate, or they spend credits. */
@@ -129,8 +147,74 @@ function flagDetail(c: FlagChange): string {
   ].join(", ");
 }
 
+/** Compare two `clay-run/agent-plugins` snapshots (release tag, commit SHA, cli-min-version, skills). */
+export function diffPlugins(prev: PluginSnapshot, next: PluginSnapshot): PluginDiff {
+  const prevSet = new Set(prev.skills);
+  const nextSet = new Set(next.skills);
+  const addedSkills = next.skills.filter((s) => !prevSet.has(s)).sort();
+  const removedSkills = prev.skills.filter((s) => !nextSet.has(s)).sort();
+  const cliMinVersionChanged = prev.cliMinVersion !== next.cliMinVersion;
+  const changed =
+    prev.tag !== next.tag ||
+    prev.commit !== next.commit ||
+    prev.sha256 !== next.sha256 ||
+    cliMinVersionChanged ||
+    addedSkills.length > 0 ||
+    removedSkills.length > 0;
+  return { from: prev, to: next, changed, addedSkills, removedSkills, cliMinVersionChanged };
+}
+
+/** Inspect a `clay-run/agent-plugins` gzipped tarball and return its SHA-256, `cli-min-version`, and skill paths. */
+export async function inspectPluginArchive(
+  bytes: ArrayBuffer | Uint8Array,
+  tag: string,
+  commit: string,
+  repo = PLUGIN_REPO,
+): Promise<PluginSnapshot> {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const sha256 = new Bun.CryptoHasher("sha256").update(buf).digest("hex");
+  const files = await new Bun.Archive(buf).files();
+  const prefix = `${repo.split("/").pop()}-${commit}/`;
+  let cliMinVersion: string | null = null;
+  const skills: string[] = [];
+  for (const [name, file] of files) {
+    if (!name.startsWith(prefix)) continue;
+    const rel = name.slice(prefix.length);
+    if (rel === "clay/cli-min-version") {
+      cliMinVersion = (await file.text()).trim() || null;
+    } else if (rel.startsWith("clay/skills/") && !rel.endsWith("/")) {
+      skills.push(rel.slice("clay/skills/".length));
+    }
+  }
+  skills.sort();
+  return { tag, commit, sha256, cliMinVersion, skills };
+}
+
+/** Markdown section describing a `clay-run/agent-plugins` update. */
+export function renderPluginReport(diff: PluginDiff): string {
+  const out = [
+    `## Clay agent-plugins ${diff.to.tag} (pinned: ${diff.from.tag})`,
+    "",
+    `- Tag: ${code(diff.from.tag)} → ${code(diff.to.tag)}`,
+    `- Commit: ${code(diff.from.commit)} → ${code(diff.to.commit)}`,
+    `- Tarball SHA-256: ${code(diff.to.sha256)}`,
+    `- \`cli-min-version\`: ${code(diff.from.cliMinVersion ?? "unknown")} → ${code(diff.to.cliMinVersion ?? "unknown")}${diff.cliMinVersionChanged ? " **(changed)**" : ""}`,
+    `- Skills: ${diff.addedSkills.length} added, ${diff.removedSkills.length} removed (${diff.to.skills.length} total)`,
+    "",
+  ];
+  if (!diff.addedSkills.length && !diff.removedSkills.length) {
+    out.push("No skill file additions or removals.", "");
+  } else {
+    for (const s of diff.addedSkills) out.push(`- +${code(s)}`);
+    for (const s of diff.removedSkills) out.push(`- -${code(s)}`);
+    out.push("");
+  }
+  out.push("Nothing was changed: `src/clay/official.ts` moves only in a reviewed pull request.", "");
+  return out.join("\n");
+}
+
 /** The report as markdown: every never, gated and spend change first, then the rest, each line labelled with its class. */
-export function renderReport(diff: CatalogDiff): string {
+export function renderReport(diff: CatalogDiff, plugin?: PluginDiff): string {
   type Line = { cls: ClayClass; path: string; text: string };
   const lines: Line[] = [
     ...diff.added.map((c) => ({ ...c, text: `**${c.cls}** added ${command(c.path)}` })),
@@ -153,6 +237,7 @@ export function renderReport(diff: CatalogDiff): string {
   if (!lines.length) out.push("No command or flag changes.", "");
   if (first.length) out.push("## Review first: never, gated, spend", "", ...first.map((l) => `- ${l.text}`), "");
   if (rest.length) out.push("## Everything else", "", ...rest.map((l) => `- ${l.text}`), "");
+  if (plugin?.changed) out.push(renderPluginReport(plugin));
   return out.join("\n");
 }
 
@@ -196,6 +281,63 @@ async function latestVersion(): Promise<string> {
   return version;
 }
 
+function githubHeaders(): Record<string, string> {
+  const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
+  return {
+    accept: "application/vnd.github+json",
+    "user-agent": "greenware-clay-cli-watch",
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+/** Resolve the latest GitHub release tag and peeled commit SHA for `clay-run/agent-plugins`. */
+export async function fetchLatestPluginRelease(
+  repo = PLUGIN_REPO,
+  download: typeof fetch = fetch,
+): Promise<{ tag: string; commit: string }> {
+  const headers = githubHeaders();
+  const relRes = await download(`https://api.github.com/repos/${repo}/releases/latest`, { headers, signal: AbortSignal.timeout(30_000) });
+  if (!relRes.ok) throw new Error(`GitHub latest release for ${repo} answered ${relRes.status}`);
+  const tag = String(((await relRes.json()) as { tag_name?: unknown }).tag_name ?? "").trim();
+  if (!tag) throw new Error(`GitHub latest release for ${repo} had no tag_name`);
+
+  const refRes = await download(`https://api.github.com/repos/${repo}/git/ref/tags/${encodeURIComponent(tag)}`, { headers, signal: AbortSignal.timeout(30_000) });
+  if (!refRes.ok) throw new Error(`GitHub tag ref ${tag} for ${repo} answered ${refRes.status}`);
+  let obj = ((await refRes.json()) as { object?: { type?: string; sha?: string; url?: string } }).object;
+  if (obj?.type === "tag" && obj.url) {
+    const tagRes = await download(obj.url, { headers, signal: AbortSignal.timeout(30_000) });
+    if (!tagRes.ok) throw new Error(`GitHub annotated tag ${tag} for ${repo} answered ${tagRes.status}`);
+    obj = ((await tagRes.json()) as { object?: { type?: string; sha?: string } }).object;
+  }
+  const commit = String(obj?.sha ?? "").trim();
+  if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error(`GitHub tag ${tag} for ${repo} did not resolve to a commit SHA (${JSON.stringify(commit)})`);
+  return { tag, commit };
+}
+
+/** Download and inspect a `clay-run/agent-plugins` release tarball. */
+export async function fetchPluginSnapshot(
+  tag: string,
+  commit: string,
+  repo = PLUGIN_REPO,
+  download: typeof fetch = fetch,
+): Promise<PluginSnapshot> {
+  const res = await download(`https://codeload.github.com/${repo}/tar.gz/${commit}`, { signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`Download of ${repo}@${commit} answered ${res.status}`);
+  return inspectPluginArchive(await res.arrayBuffer(), tag, commit, repo);
+}
+
+/** Read local extracted pinned skills if present, else fetch the pinned tarball to get the baseline snapshot. */
+async function pinnedPluginSnapshot(root: string): Promise<PluginSnapshot> {
+  const skillsDir = join(root, "knowledge", "clay-official", "agent-plugins", "clay", "skills");
+  if (existsSync(skillsDir)) {
+    const skills = (readdirSync(skillsDir, { recursive: true }) as string[])
+      .filter((rel) => lstatSync(join(skillsDir, rel), { throwIfNoEntry: false })?.isFile())
+      .sort();
+    return { tag: PLUGIN_TAG, commit: PLUGIN_COMMIT, sha256: PLUGIN_SHA, cliMinVersion: PLUGIN_CLI, skills };
+  }
+  return fetchPluginSnapshot(PLUGIN_TAG, PLUGIN_COMMIT, PLUGIN_REPO);
+}
+
 async function main(argv: string[]): Promise<number> {
   const at = argv.indexOf("--out");
   const out = at >= 0 ? argv[at + 1] : undefined;
@@ -205,31 +347,61 @@ async function main(argv: string[]): Promise<number> {
   }
   const root = join(import.meta.dir, "..");
   const pinned = JSON.parse(readFileSync(join(root, "src/clay/commands.json"), "utf8")) as Catalog;
-  const latest = await latestVersion();
-  if (!isNewer(latest, pinned.version)) {
-    console.log(`Clay CLI is up to date: Greenware pins ${pinned.version}, npm's latest is ${latest}.`);
+  const [latest, latestPlugin] = await Promise.all([latestVersion(), fetchLatestPluginRelease()]);
+  const cliUpdated = isNewer(latest, pinned.version);
+  const pluginUpdated = latestPlugin.commit !== PLUGIN_COMMIT || latestPlugin.tag !== PLUGIN_TAG;
+
+  if (!cliUpdated && !pluginUpdated) {
+    console.log(
+      `Clay CLI and agent-plugins are up to date: CLI pins ${pinned.version} (npm ${latest}), plugin pins ${PLUGIN_TAG} @ ${PLUGIN_COMMIT.slice(0, 7)} (latest ${latestPlugin.tag} @ ${latestPlugin.commit.slice(0, 7)}).`,
+    );
     return 0;
   }
-  console.log(`Clay CLI ${latest} is out; Greenware pins ${pinned.version}. Reading its --help tree…`);
-  const tmp = mkdtempSync(join(tmpdir(), "clay-cli-watch-"));
-  try {
-    const next = await generateClayCatalog(installClay(latest, join(tmp, latest)));
-    if (next.catalog.version !== latest) throw new Error(`The installed CLI reports ${next.catalog.version}, not ${latest}`);
-    // The reference is gitignored (scripts/gen-clay-commands.ts writes it locally), so use it only when it is the
-    // pinned version's; otherwise build it from the pinned version's own help.
-    const local = join(root, "knowledge/clay-official/cli-reference.md");
-    let reference = existsSync(local) ? readFileSync(local, "utf8") : "";
-    if (!reference.startsWith(`# Clay CLI reference (clay --version: ${pinned.version})`)) {
-      reference = (await generateClayCatalog(installClay(pinned.version, join(tmp, pinned.version)))).reference;
+
+  let pluginDiff: PluginDiff | undefined;
+  if (pluginUpdated) {
+    console.log(`Clay agent-plugins ${latestPlugin.tag} (${latestPlugin.commit.slice(0, 7)}) is out; Greenware pins ${PLUGIN_TAG} (${PLUGIN_COMMIT.slice(0, 7)}).`);
+    const [prevSnap, nextSnap] = await Promise.all([
+      pinnedPluginSnapshot(root),
+      fetchPluginSnapshot(latestPlugin.tag, latestPlugin.commit),
+    ]);
+    pluginDiff = diffPlugins(prevSnap, nextSnap);
+  }
+
+  let report = "";
+  if (cliUpdated) {
+    console.log(`Clay CLI ${latest} is out; Greenware pins ${pinned.version}. Reading its --help tree…`);
+    const tmp = mkdtempSync(join(tmpdir(), "clay-cli-watch-"));
+    try {
+      const next = await generateClayCatalog(installClay(latest, join(tmp, latest)));
+      if (next.catalog.version !== latest) throw new Error(`The installed CLI reports ${next.catalog.version}, not ${latest}`);
+      // The reference is gitignored (scripts/gen-clay-commands.ts writes it locally), so use it only when it is the
+      // pinned version's; otherwise build it from the pinned version's own help.
+      const local = join(root, "knowledge/clay-official/cli-reference.md");
+      let reference = existsSync(local) ? readFileSync(local, "utf8") : "";
+      if (!reference.startsWith(`# Clay CLI reference (clay --version: ${pinned.version})`)) {
+        reference = (await generateClayCatalog(installClay(pinned.version, join(tmp, pinned.version)))).reference;
+      }
+      const diff = diffCatalogs({ ...pinned, reference }, { ...next.catalog, reference: next.reference });
+      report = renderReport(diff, pluginDiff);
+      console.log(`Wrote ${out}: ${diff.added.length} added, ${diff.removed.length} removed, ${diff.flags.length} with changed flags.`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
-    const diff = diffCatalogs({ ...pinned, reference }, { ...next.catalog, reference: next.reference });
-    writeFileSync(out, renderReport(diff));
-    console.log(`Wrote ${out}: ${diff.added.length} added, ${diff.removed.length} removed, ${diff.flags.length} with changed flags.`);
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${latest}\n`);
-    return 0;
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+  } else if (pluginDiff) {
+    report = `# Clay agent-plugins ${latestPlugin.tag}: changes against Greenware's pin (${PLUGIN_TAG})\n\n${renderPluginReport(pluginDiff)}`;
+    console.log(`Wrote ${out}: plugin ${PLUGIN_TAG} → ${latestPlugin.tag} (${pluginDiff.addedSkills.length} added, ${pluginDiff.removedSkills.length} removed).`);
   }
+
+  writeFileSync(out, report);
+  if (process.env.GITHUB_OUTPUT) {
+    if (cliUpdated) appendFileSync(process.env.GITHUB_OUTPUT, `version=${latest}\n`);
+    if (pluginUpdated) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `plugin_tag=${latestPlugin.tag}\n`);
+      appendFileSync(process.env.GITHUB_OUTPUT, `plugin_commit=${latestPlugin.commit}\n`);
+    }
+  }
+  return 0;
 }
 
 if (import.meta.main) {

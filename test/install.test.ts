@@ -275,3 +275,51 @@ exit 0
     rmSync(home, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("install.sh passes --config/--no-env-file to clay-maintenance.ts and uses marketplace/plugin update when already installed", () => {
+  const src = readFileSync(install, "utf8");
+  expect(src).toContain('bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts"');
+
+  const home = mkdtempSync(join(tmpdir(), "gw-install-claude-update-"));
+  try {
+    const bin = join(home, "bin");
+    const dest = join(home, "app");
+    const tarball = join(home, "greenware.tar.gz");
+    const claudeCalls = join(home, "claude.calls");
+    mkdirSync(bin);
+    expect(Bun.spawnSync(["tar", "-czf", tarball, "-C", join(root, ".."), ...["src", "package.json", "bun.lock"].map((file) => join(basename(root), file))]).exitCode).toBe(0);
+    // Fake claude reporting that the `greenware` marketplace is already registered at $DEST.
+    writeFileSync(join(bin, "claude"), `#!/bin/sh
+echo "$*" >> "${claudeCalls}"
+if [ "$*" = "plugin marketplace list --json" ]; then
+  printf '[{"name":"greenware","path":"%s"}]\n' "${dest}"
+  exit 0
+fi
+exit 0
+`, { mode: 0o755 });
+    const env = {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH}`,
+      BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"),
+      GREENWARE_STATE_DIR: join(home, "state"),
+      GREENWARE_TARBALL: tarball,
+      GREENWARE_HOME: dest,
+      GREENWARE_BIN: bin,
+      GREENWARE_NO_PROFILE: "1",
+      GREENWARE_NO_START: "1",
+      GREENWARE_SKIP_HERDR: "1",
+      GREENWARE_SKIP_CLAY: "1",
+      GW_NO_UPDATE_CHECK: "1",
+    };
+    const r = Bun.spawnSync(["sh", install], { cwd: home, env, stdin: "ignore" });
+    const out = r.stdout.toString() + r.stderr.toString();
+    expect(r.exitCode, out).toBe(0);
+    const logged = readFileSync(claudeCalls, "utf8");
+    expect(logged).toContain("plugin marketplace update greenware");
+    expect(logged).toContain("plugin update greenware@greenware");
+    expect(logged).not.toContain("plugin marketplace add");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { shimExportCommand, shimPath } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
@@ -247,10 +248,13 @@ export class HerdrRunner implements Runner {
         previous: play.herdr.stagePaneId,
         withMaestro: Boolean(ctx.factory.config.herdr.maestro && maestroPane(h, ctx.play)),
         cwd: ctx.dir,
-        env: ctx.env,
+        env: { ...ctx.env, PATH: shimPath(ctx.factory, ctx.env?.PATH ?? process.env.PATH ?? "") },
         stage: ctx.stage,
         attempt: ctx.attempt,
       });
+      // Herdr opens an interactive login shell whose ~/.zshrc or ~/.bashrc often prepends ~/.local/bin to PATH.
+      // Re-export <factory>/.greenware/bin at the front after rc files run, before starting Claude Code.
+      h.paneRun(pane, shimExportCommand(ctx.factory));
       // ≤32 chars: "gw-<play prefix>-<stage><attempt>-<4 random>", unique among live agents.
       const name = agentName(["gw", ctx.play.id.slice(0, 14), `${ctx.stage.slice(0, 3)}${ctx.attempt}`, Math.random().toString(36).slice(2, 6)]);
       ctx.updateHerdr?.({ stagePaneId: pane, stageAgent: name });
