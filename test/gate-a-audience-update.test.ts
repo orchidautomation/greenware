@@ -230,6 +230,10 @@ test("relative-date windows compare by length, not spelling, and the diff shows 
     "  - opportunity.field.close_date WithinLast 30 day",
     '  + opportunity.field.close_date WithinLast 30 day entityType="CUSTOM"',
   ]);
+  // An unexpected combination mode or a dataPath that isn't a list shows as itself, never as the usual shape.
+  const group = (combinationMode: string, value: number) => ({ type: "GroupOp", combinationMode, items: [within(value, "day")] });
+  expect(filterDiff(group("And", 30), group("Xor", 60))).toContain("  + Xor of:");
+  expect(filterDiff(within(30, "day"), { ...within(60, "day"), dataPath: "close_date" }).join("\n")).toContain('dataPath="close_date"');
 });
 
 describe("DSL/AST boundary tolerance (ORCHID-444)", () => {

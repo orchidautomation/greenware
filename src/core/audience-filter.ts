@@ -32,14 +32,16 @@ export function filterLines(node: unknown, depth = 0): string[] {
   const { type, combinationMode, items, condition, dataPath, key, operator, value, timeUnit, id: _ui, ...rest } = node as Record<string, unknown>;
   const path = Array.isArray(dataPath) ? dataPath.map(word).join(".") : undefined;
   const parts = [
-    path,
+    // A dataPath that isn't a list is still shown, so it can't change unseen.
+    path ?? (dataPath !== undefined ? `dataPath=${JSON.stringify(dataPath)}` : undefined),
     key !== undefined && !(Array.isArray(dataPath) && key === dataPath.at(-1)) ? `key=${word(key)}` : undefined,
     operator !== undefined ? word(operator) : undefined,
     value !== undefined ? JSON.stringify(value) : undefined,
     timeUnit !== undefined ? word(timeUnit) : undefined,
     ...Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${word(k)}=${JSON.stringify(v)}`),
   ].filter((p): p is string => p !== undefined);
-  const head = type === "GroupOp" ? `${combinationMode === "Or" ? "any" : "all"} of:` : type === "BinOp" ? "" : word(type);
+  const mode = combinationMode === "And" ? "all" : combinationMode === "Or" ? "any" : word(combinationMode);
+  const head = type === "GroupOp" ? `${mode} of:` : type === "BinOp" ? "" : word(type);
   const out = [pad + [head, ...parts].filter(Boolean).join(" ")];
   if (Array.isArray(items)) for (const item of items) out.push(...filterLines(item, depth + 1));
   else if (items !== undefined) out.push(`${pad}  items=${JSON.stringify(items)}`);
