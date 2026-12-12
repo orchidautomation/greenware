@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayxReads } from "../clay/clayx.ts";
+import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
@@ -67,9 +67,12 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     facts.recordCounts[t] = reads[i]!.exitCode === 0 && typeof n === "number" ? n : null;
   });
   lists.forEach((t, i) => {
-    const r = reads[counts.length + i]!;
-    const data = (r.json as { data?: Array<{ id: string; name: string; description?: string | null }> } | undefined)?.data;
-    if (r.exitCode === 0 && data) facts.audiences[t] = data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null }));
+    // Clay pages audiences 50 at a time. A walk that can't finish leaves this type unknown, never cut short.
+    const data = allPages<{ id: string; name: string; description?: string | null }>((cursor) => {
+      const r = cursor.length ? clayx(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
+      return r.exitCode === 0 ? r.json : undefined;
+    });
+    if (data) facts.audiences[t] = data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null }));
   });
   fieldTypes.forEach((t, i) => {
     const r = reads[counts.length + lists.length + i]!;

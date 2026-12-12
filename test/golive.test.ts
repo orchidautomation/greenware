@@ -293,6 +293,22 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(goLiveCalls().map((e) => e.exitCode)).toEqual([0, 0, 0]);
   }, 60_000);
 
+  test("two edits under one key of one node both go live (ORCHID-603)", async () => {
+    t = tempFactory();
+    const two = [
+      "# Go-live",
+      "",
+      '- node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50',
+      '- node "Find similar companies" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}"',
+      "",
+    ].join("\n");
+    const { ref, snap } = await toGateB(two);
+    approveB(ref);
+    const play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
+    expect(play.status).toBe("done");
+    expect(nodeNamed(ref, snap.workflowId, "Find similar companies").tools[0].inputMappingConfig).toMatchObject({ limit: { value: 50 }, domain: { expression: "{{company_domain}}" } });
+  }, 60_000);
+
   test("a go-live edit that makes Clay re-create the node's incoming edge publishes; the edge keeps its endpoints (GitHub #163)", async () => {
     t = tempFactory();
     const { ref, snap } = await toGateB();

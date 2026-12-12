@@ -111,18 +111,23 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   if (typeof draft === "string") return draft;
   const resolved = resolve(draft, edits, triggerNames);
   if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  // One node or trigger may take several edits under one key (tools, scheduleConfig), and Clay replaces the key
+  // whole: each write is built on the edits sent before it, not on the draft as first read.
+  const pending = new Map<string, Record<string, unknown>>();
   for (const r of resolved as Resolved[]) {
     const { edit } = r;
     if (holds(r.body, edit.path, edit.to)) continue;
     if (!holds(r.body, edit.path, edit.from)) {
       return `go-live: ${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither the tested value ${show(edit.from)} nor the go-live value ${show(edit.to)}; the draft changed after Gate B. Nothing was published: ${reopen}, then re-verify and re-approve`;
     }
+    const key = `${r.kind}:${r.id}`;
     let body: Record<string, unknown>;
     try {
-      body = withValueAt(r.body, edit.path, edit.to) as Record<string, unknown>;
+      body = withValueAt(pending.get(key) ?? r.body, edit.path, edit.to) as Record<string, unknown>;
     } catch (e) {
       return `go-live: ${editLabel(edit)}: ${(e as Error).message}. Nothing was published: ${reopen}`;
     }
+    pending.set(key, body);
     const top = edit.path[0]!;
     const input = JSON.stringify({ [top]: body[top] });
     const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);

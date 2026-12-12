@@ -213,15 +213,17 @@ describe("a play from before the freeze is sent through Build once, not dead-end
 describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {
   const everything = '{"type":"GroupOp","combinationMode":"And","items":[]}';
 
-  test("a stage can't replace the filter of a setup audience, but may still rename it", async () => {
+  test("a stage can't replace or clear the filter of a setup audience, but may still rename it", async () => {
     t = tempFactory();
     const ref = await toGateA();
     const id = Object.values(loadSetup(t.f, ref)!.audiences)[0]!;
     for (const stage of ["build", "verify"] as const) {
-      const r = clayx(["audiences", "update", id, "--filter", everything], opts(ref, stage));
-      expect(r.exitCode).toBe(EXIT_DENIED);
-      expect(errorCode(r.stderr)).toBe("segment_denied");
-      expect(r.stderr).toContain("Gate A approved");
+      for (const change of [["--filter", everything], ["--clear-filter"]]) {
+        const r = clayx(["audiences", "update", id, ...change], opts(ref, stage));
+        expect(r.exitCode).toBe(EXIT_DENIED);
+        expect(errorCode(r.stderr)).toBe("segment_denied");
+        expect(r.stderr).toContain("Gate A approved");
+      }
     }
   }, 60_000);
 
