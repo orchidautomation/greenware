@@ -60,6 +60,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
+  "client audience list": { boolean: ["json"], positionals: ["<id>"] },
   "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
   "client decide": { value: ["note"], boolean: ["branch"], positionals: ["<id>", "<key>", "<value>"], rest: true },
@@ -280,10 +281,22 @@ function extraPositionals(command: string, spec: CommandSpec, extras: string[]):
  */
 export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (sub: string | undefined) => UsageError): Parsed {
   if (SUBCOMMANDS.includes(cmd)) {
-    const [sub, ...rest] = argv;
+    const [sub, sub2, ...rest2] = argv;
+    if (sub !== undefined && sub2 !== undefined) {
+      const nested = SPECS[`${cmd} ${sub} ${sub2}`];
+      if (nested) return parseArgs(`${cmd} ${sub} ${sub2}`, nested, rest2);
+    }
+    const prefix = sub === undefined ? "" : `${cmd} ${sub} `;
+    const nestedSubs = sub === undefined ? [] : Object.keys(SPECS).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+    if (nestedSubs.length > 0) {
+      const msg = sub2
+        ? `unknown subcommand "${sub2}" for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`
+        : `missing subcommand for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`;
+      throw new UsageError(msg);
+    }
     const spec = sub === undefined ? undefined : SPECS[`${cmd} ${sub}`];
     if (!spec) throw unknownSub(sub);
-    return parseArgs(`${cmd} ${sub}`, spec, rest);
+    return parseArgs(`${cmd} ${sub}`, spec, argv.slice(1));
   }
   const spec = SPECS[cmd];
   if (!spec) throw new Error(`gw ${cmd} has no flag spec (src/cli/args.ts)`);

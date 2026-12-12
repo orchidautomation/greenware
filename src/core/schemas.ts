@@ -860,6 +860,23 @@ export const FactoryConfig = configObject({
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 
+export const WorkspaceAudienceSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    filter: z.unknown().optional(),
+    count: z.number().int().nonnegative().nullable().optional(),
+    countedAt: z.string().nullable().optional(),
+    countError: z.string().optional(),
+    owner: z.enum(["factory", "client"]).optional(),
+    usedBy: z.array(z.string()).optional(),
+    pinnedBy: z.array(z.string()).optional(),
+    updatedAt: z.string().nullable().optional(),
+  })
+  .strict();
+export type WorkspaceAudience = z.infer<typeof WorkspaceAudienceSchema>;
+
 /**
  * clients/<id>/workspace.json: the facts `gw client refresh` collects from Clay. gw is the only writer.
  * Strict: a file with an unknown key (a hand-written `note`) or a wrong type fails and is re-collected.
@@ -870,10 +887,11 @@ export const WorkspaceFactsSchema = z
     collectedAt: z.string().min(1),
     workspaceId: z.string().nullable(),
     recordCounts: z.record(z.string(), z.number().nullable()),
-    audiences: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), description: z.string().nullable() }).strict())),
+    audiences: z.record(z.string(), z.array(WorkspaceAudienceSchema)),
     fields: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), dataType: z.string() }).strict())),
     audiencesAvailable: z.boolean(),
     audiencesUnavailable: z.string().optional(),
+    warnings: z.array(z.string()).optional(),
     /** Whether the plan has the Find leads trigger. null = unknown: the Clay CLI can't say. */
     findLeadsEnabled: z.boolean().nullable().default(null),
     /** A fixed Clay fact: workflows can't write rows into a table. */

@@ -108,8 +108,14 @@ test("subcommands pick their own spec; unknown ones go to the caller's message",
   expect(() => parseCommand("client", ["frob"], (s) => new UsageError(`sub ${s}`))).toThrow("sub frob");
   expect(() => parseCommand("herdr", [], (s) => new UsageError(`sub ${s}`))).toThrow("sub undefined");
   expect(usage(() => parseCommand("client", ["research", "acme", "--model", "x", "--skip-function"], () => new UsageError("")))).toContain("did you mean --skip-functions?");
-  expect(subcommands("client")).toEqual(expect.arrayContaining(["add", "research", "login", "pin", "functions", "callers", "status", "refresh", "standard", "standards", "decide", "decisions", "resolve-call", "precedent", "gold", "suppression", "list"]));
-  expect(subcommands("client")).toHaveLength(17);
+  expect(subcommands("client")).toEqual(expect.arrayContaining(["add", "research", "login", "pin", "functions", "callers", "status", "refresh", "audience list", "standard", "standards", "decide", "decisions", "resolve-call", "precedent", "gold", "suppression", "list"]));
+  expect(subcommands("client")).toHaveLength(18);
+  const aud = parseCommand("client", ["audience", "list", "acme", "--json"], () => new UsageError("nope"));
+  expect(aud.command).toBe("client audience list");
+  expect(aud.positional).toEqual(["acme"]);
+  expect(aud.bool("json")).toBe(true);
+  expect(() => parseCommand("client", ["audience", "bogus"], () => new UsageError("nope"))).toThrow('unknown subcommand "bogus" for gw client audience (try: list)');
+  expect(() => parseCommand("client", ["audience"], () => new UsageError("nope"))).toThrow("missing subcommand for gw client audience (try: list)");
 });
 
 test("reading a flag the spec doesn't declare is a programming error, not a silent undefined", () => {
