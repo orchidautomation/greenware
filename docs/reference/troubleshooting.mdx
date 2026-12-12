@@ -417,6 +417,7 @@ Clay refused a `{"recordId": …}` row; Greenware added the second line. On a si
 
 | Message | Fix |
 | --- | --- |
+| `Warning: Clay's answer lists none of the events you sent, …` | The rows were added, but Greenware can't tell which they are, so Verify won't count them. Report it with `gw version` |
 | `--signal-event: event 1 is not a signal event; each event is {"fields": {…}, "signal": {…}}, …` | Give each event a non-empty `fields` object and a non-empty `signal` object. Only `label` may sit beside them; a file holds 1 to 50 events |
 | `--signal-event: not valid JSON (…)`, `cannot read <file>`, `the events are over 100 KB` | Fix the file, or split it |
 | `acme/signal-01 has no draft workflow yet: Build creates it. …` | Approve Gate A and let Build finish first |

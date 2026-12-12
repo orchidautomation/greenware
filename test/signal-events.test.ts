@@ -18,7 +18,7 @@ import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -124,6 +124,30 @@ test("an add Clay holds for approval records the rows when the person approves i
   expect([...signalEventRowIds(t.f, "acme", refString(ref), "twin")]).toEqual(draftRows(ref).map((r) => r.id));
   // The ledger keeps row ids, never the events themselves.
   expect(JSON.stringify(readLedger(t.f, "acme").calls)).not.toContain("northbeam.io");
+});
+
+test("an add response that lists the whole dataset counts only the events that were sent", async () => {
+  const { ref, runner } = await built("signal-echo");
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  await advance(t.f, ref, { runner });
+  const sent = (JSON.parse(signalEventRows(JSON.stringify(EVENTS))) as Array<{ inputs: unknown }>).map((r, i) => ({ id: `wfts_new${i + 1}`, inputs: r.inputs }));
+  const data = [{ id: "wfts_typed", inputs: { fields: { recordId: 7 }, signal: { type: "News" } } }, ...sent];
+  // Clay's help doesn't say whether `add` returns only the new rows, so a fake live Clay returns an older one too.
+  const before = process.env.GW_CLAY_BIN;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
+    `"workflows get") echo '{"id":"wf_twin1","publishedSnapshotId":null}';;`,
+    `"workflows graph") echo '{"summary":{"triggers":[{"id":"trg_1","triggerType":"audience_signal"}]}}';;`,
+    `"workflows test-data") echo '${JSON.stringify({ trigger: { id: "trg_1" }, data })}';;`,
+  ].join("\n"));
+  t.f.config.clay = "live";
+  try {
+    const r = add(ref, EVENTS);
+    expect([r.exitCode, r.stderr]).toEqual([0, ""]);
+    expect([...signalEventRowIds(t.f, "acme", refString(ref), "live")]).toEqual(["wfts_new1", "wfts_new2", "wfts_new3"]);
+  } finally {
+    if (before === undefined) delete process.env.GW_CLAY_BIN;
+    else process.env.GW_CLAY_BIN = before;
+  }
 });
 
 test("--signal-event is refused before Build, and for a trigger that isn't a signal one", async () => {

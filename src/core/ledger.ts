@@ -33,8 +33,9 @@ export interface LedgerCall {
   heldTestId?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
-  /** The approval request Clay held a signal-event add on. */
+  /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
+  heldSignalInputs?: string[];
   changedRows?: boolean;
 }
 
