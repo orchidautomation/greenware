@@ -230,6 +230,9 @@ Clients
   gw client refresh <id> [--branch]
       re-read workspace facts into workspace.json
       (audiences, counts, field ids)
+  gw client audience list <id> [--json]
+      list the client's inventoried audiences (filters, counts,
+      owner, plays and signals) from workspace.json
   gw client standard <id> <key> --rule "..." [--impl "..."]
         [--golden "companies:123=excluded as customer;people:456=…"]
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
@@ -1768,6 +1771,100 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(
       `${cid}: ${Object.entries(w.recordCounts).map(([k, v]) => `${k} ${v ?? "?"}`).join(", ")}; ${n(w.audiences)} saved audiences; ${n(w.fields)} fields → ${join(f.root, "clients", cid, "workspace.json")}`,
     );
+    for (const warning of w.warnings ?? []) {
+      for (const [k, l] of wrapHanging(`! ${warning}`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
+    }
+    return 0;
+  }
+  if (sub === "audience list") {
+    const { audiencesNote, summarizeAudienceFilter } = await import("../core/workspace.ts");
+    const { truncate } = await import("./format.ts");
+    const w = readWorkspaceFacts(join(clientDir(f, cid), "workspace.json"));
+    if (!w) {
+      if (io.json) {
+        io.emit({ client: cid, collectedAt: null, workspaceId: null, audiencesAvailable: null, audiences: [], warnings: [] });
+        return 0;
+      }
+      console.log(`${cid} has no workspace inventory yet.`);
+      console.log(nextCommand(`gw client refresh ${cid}`, "collect audiences, filters and counts"));
+      return 0;
+    }
+    if (!w.audiencesAvailable) {
+      if (io.json) {
+        io.emit({
+          client: cid,
+          collectedAt: w.collectedAt,
+          workspaceId: w.workspaceId,
+          audiencesAvailable: false,
+          audiencesUnavailable: w.audiencesUnavailable ?? null,
+          audiences: [],
+          warnings: w.warnings ?? [],
+        });
+        return 0;
+      }
+      console.log(`${cid}: ${audiencesNote(w)}`);
+      return 0;
+    }
+    const rows = Object.entries(w.audiences).flatMap(([entityType, list]) =>
+      list.map((a) => ({
+        entityType,
+        id: a.id,
+        name: a.name,
+        description: a.description,
+        filter: a.filter ?? null,
+        filterSummary: summarizeAudienceFilter(a.filter),
+        count: a.count ?? null,
+        countedAt: a.countedAt ?? null,
+        ...(a.countError ? { countError: a.countError } : {}),
+        owner: a.owner ?? ("client" as const),
+        usedBy: a.usedBy ?? [],
+        pinnedBy: a.pinnedBy ?? [],
+        updatedAt: a.updatedAt ?? null,
+      })),
+    );
+    if (io.json) {
+      io.emit({
+        client: cid,
+        collectedAt: w.collectedAt,
+        workspaceId: w.workspaceId,
+        audiencesAvailable: true,
+        audiences: rows,
+        warnings: w.warnings ?? [],
+      });
+      return 0;
+    }
+    if (!rows.length) {
+      console.log(`${cid} has no saved audiences (refreshed ${w.collectedAt.slice(0, 10)}).`);
+      console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
+      return 0;
+    }
+    console.log(`${cid} has ${rows.length} saved ${rows.length === 1 ? "audience" : "audiences"} (refreshed ${w.collectedAt.slice(0, 10)}).`);
+    console.log("");
+    const compact = termWidth() <= 100;
+    const cap = (s: string, max: number) => (compact && s.length > max ? truncate(s, max) : s);
+    const cells = rows.map((a) => [
+      cap(`${a.name} (${a.id})`, 20),
+      a.filterSummary,
+      a.countError ? red("err") : a.count !== null ? String(a.count) : dim("?"),
+      a.countedAt ? dim(a.countedAt.slice(0, 10)) : dim("—"),
+      a.owner,
+      a.usedBy.length ? cap(a.usedBy.join(", "), 12) : dim("none"),
+      a.pinnedBy.length ? cap(a.pinnedBy.join(", "), 10) : dim("none"),
+    ]);
+    console.log(table(["AUDIENCE", "FILTER", "COUNT", "COUNTED", "OWNER", "USED BY", "PINNED BY"], cells, { flex: 1, gap: compact ? 1 : 2 }));
+    const errors = rows.filter((a) => a.countError);
+    if (errors.length) {
+      console.log("");
+      for (const a of errors) note(`${a.name} (${a.id}): ${a.countError}`);
+    }
+    if (w.warnings?.length) {
+      console.log("");
+      for (const warning of w.warnings) {
+        for (const [k, l] of wrapHanging(`! ${warning}`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
+      }
+    }
+    console.log("");
+    console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
     return 0;
   }
   if (sub === "standard") {

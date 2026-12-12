@@ -7,6 +7,8 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ClayTwin } from "../src/clay/twin.ts";
+import { clayConfigHome, loadClient, loadFactory } from "../src/core/factory.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 let root = "";
@@ -165,3 +167,57 @@ test("doctor groups its checks, and every ✗ has its next:", () => {
   // The fix wraps under the row; read together it is the whole command and its note.
   expect(`${ls[client + 1]!.trim()} ${ls[client + 2]!.trim()}`).toBe("next: gw client login acme (checklist: gw client status acme)");
 }, 30_000);
+
+test("client audience list: before refresh, after refresh, --json, and duplicate-predicate warning on refresh", () => {
+  factory();
+  // Before refresh: points at gw client refresh.
+  const empty = gw("client", "audience", "list", "acme");
+  expect(empty.code).toBe(0);
+  styled(empty.out, "acme has no workspace inventory yet.", "gw client refresh acme   # collect audiences, filters and counts");
+
+  // Refresh seeded workspace, then render human table and --json.
+  const ref = gwEnv({ GW_TWIN_WORKSPACE: "seeded" }, "client", "refresh", "acme");
+  expect(ref.code).toBe(0);
+  const list = gw("client", "audience", "list", "acme");
+  expect(list.code).toBe(0);
+  const ls = styled(list.out, /^acme has 1 saved audience \(refreshed \d{4}-\d\d-\d\d\)\.$/, "gw client refresh acme   # re-read audiences and counts");
+  expect(ls[2]).toMatch(/^AUDIENCE\s+FILTER\s+COUNT\s+COUNTED\s+OWNER\s+USED BY\s+PINNED BY$/);
+  expect(ls[3]).toContain("all records");
+  expect(ls[3]).toContain("3");
+  expect(ls[3]).toContain("client");
+
+  const jsonOut = gw("client", "audience", "list", "acme", "--json");
+  expect(jsonOut.code).toBe(0);
+  const parsed = JSON.parse(jsonOut.out);
+  expect(parsed).toMatchObject({
+    client: "acme",
+    workspaceId: "ws_demo",
+    audiencesAvailable: true,
+    warnings: [],
+  });
+  expect(parsed.audiences).toHaveLength(1);
+  expect(parsed.audiences[0]).toMatchObject({
+    entityType: "companies",
+    id: "audseg_closedwon45d",
+    name: "Closed-won last 45d",
+    filter: { type: "GroupOp", combinationMode: "And", items: [] },
+    filterSummary: "all records",
+    count: 3,
+    owner: "client",
+    usedBy: [],
+    pinnedBy: [],
+  });
+  expect(parsed.audiences[0].countedAt).toBeString();
+
+  // Create two audiences with identical predicates under different names; refresh warns!
+  const dupFilter = '{"type":"GroupOp","combinationMode":"And","items":[{"type":"BinOp","key":"country","operator":"Equal","value":"United States"}]}';
+  const f = loadFactory(root);
+  const acmeTwin = new ClayTwin(root, { configHome: clayConfigHome(f, loadClient(f, "acme")) });
+  expect(acmeTwin.exec(["audiences", "create", "--entity-type", "companies", "--name", "US Accounts A", "--filter", dupFilter], root)!.exitCode).toBe(0);
+  expect(acmeTwin.exec(["audiences", "create", "--entity-type", "companies", "--name", "US Accounts B", "--filter", dupFilter], root)!.exitCode).toBe(0);
+  const dupRefresh = gwEnv({ GW_TWIN_WORKSPACE: "seeded" }, "client", "refresh", "acme");
+  expect(dupRefresh.code).toBe(0);
+  expect(dupRefresh.out).toContain("Duplicate companies audience predicates under different names");
+  expect(dupRefresh.out).toContain("US Accounts A");
+  expect(dupRefresh.out).toContain("US Accounts B");
+}, 60_000);

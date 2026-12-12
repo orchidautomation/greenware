@@ -39,7 +39,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 ## Output for scripts and agents
 
-`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
 
@@ -264,10 +264,27 @@ The onboarding checklist: what's done, what's missing, and the next command for 
 gw client refresh <id> [--branch]
 ```
 
-Re-reads workspace facts (audiences, record counts, field ids, and what the plan allows) into `workspace.json`. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works). `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Re-reads workspace facts (audiences with their filters, member counts, ownership, play usage and signal pins; record counts; field ids; and what the plan allows) into `workspace.json`. Refresh is incremental: an audience whose `updatedAt` has not moved and whose filter and count are already cached is not re-read from Clay. A count failure is recorded per audience (`countError`) without failing the refresh; an entity-type mismatch is refused before counting; and two audiences with identical predicates under different names print a warning. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works). `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```txt
 acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/clients/acme/workspace.json
+```
+
+### gw client audience list
+
+```bash
+gw client audience list <id> [--json]
+```
+
+Lists the client's inventoried audiences from `workspace.json` — name and id, filter summary, member count, counted-at date, owner (`factory` or `client`), plays/workflows that use it (`usedBy`), and signals that pin it (`pinnedBy`). Makes no Clay call; run `gw client refresh <id>` first to update the snapshot. `--json` prints `{client, collectedAt, workspaceId, audiencesAvailable, audiences:[{entityType, id, name, description, filter, filterSummary, count, countedAt, countError?, owner, usedBy, pinnedBy, updatedAt}], warnings}`.
+
+```txt
+acme has 1 saved audience (refreshed 2026-12-12).
+
+AUDIENCE              FILTER       COUNT  COUNTED     OWNER   USED BY  PINNED BY
+Closed-won last 45d…  all records  3      2026-12-12  client  none     none
+
+next: gw client refresh acme   # re-read audiences and counts
 ```
 
 ### gw client standard

@@ -91,8 +91,20 @@ When the facts file is the only thing missing, `gw client status` points at `gw 
 Refresh:
 
 ```bash
-gw client refresh acme      # re-read workspace facts into workspace.json
-gw client functions acme    # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
+gw client refresh acme        # re-read workspace facts into workspace.json
+gw client audience list acme  # inspect saved audiences, filters, counts and usage
+gw client functions acme      # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
+```
+
+`gw client refresh` inventories each saved audience's filter, member count, owner (`factory` or `client`), plays/workflows that use it, and signals that pin it, refreshing only audiences whose `updatedAt` moved and warning if two audiences share the same predicates under different names. Inspect the snapshot locally with `gw client audience list acme` (or `--json` for the full filter AST):
+
+```txt
+acme has 1 saved audience (refreshed 2026-12-12).
+
+AUDIENCE              FILTER       COUNT  COUNTED     OWNER   USED BY  PINNED BY
+Closed-won last 45d…  all records  3      2026-12-12  client  none     none
+
+next: gw client refresh acme   # re-read audiences and counts
 ```
 
 The shortlist covers table functions (`t_…`) and workflow functions (`wf_…`, a workflow converted with `publish-as-function`). Greenware reads a workflow function's inputs and outputs as `clay functions get workflow:wf_…`, since Clay doesn't find one by its bare id. On the twin, `gw client functions acme` prints:
