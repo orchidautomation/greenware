@@ -3,10 +3,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { join } from "node:path";
 import { addClient, clientDir, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
 import { shortlistFunctions } from "../src/core/functions.ts";
-import { allowedMcpConfig, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
+import { allowedMcpConfig, collectClayFacts, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
 import { validateOnboarding } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -15,6 +15,7 @@ afterEach(() => {
   delete process.env.GW_CLAUDE_BIN;
   if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
   else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+  delete process.env.GW_CLAY_BIN;
 });
 
 const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -323,4 +324,24 @@ test("restricted mode skips user MCP servers, so only the allowed ones are hande
   file.cleanup();
   expect(existsSync(file.path)).toBe(false);
   expect(researchArgs(t.f, "opus")).not.toContain("--mcp-config");
+});
+
+test("collectClayFacts paginates audiences list across all pages and omits a type whose walk fails (ORCHID-606)", async () => {
+  t = tempFactory();
+  t.f.config.clay = "live";
+  const page = (id: string, cursor?: string) => JSON.stringify({ workspace: { id: "ws_demo" }, data: [{ id, name: id }], ...(cursor ? { cursor } : {}) });
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `  "audiences list") case "$*" in
+      *"people --cursor"*) echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5;;
+      *people*) echo '${page("audseg_p1", "p2")}';;
+      *"--cursor c3"*) echo '${page("audseg_3")}';;
+      *"--cursor c2"*) echo '${page("audseg_2", "c3")}';;
+      *) echo '${page("audseg_1", "c2")}';;
+    esac;;`);
+  const factsDir = join(t.f.root, "facts-pagination");
+  await collectClayFacts(t.f, loadClient(t.f, "acme"), factsDir);
+  const saved = JSON.parse(readFileSync(join(factsDir, "audiences.json"), "utf8")) as {
+    audiences: Record<string, Array<{ id: string; name: string }>>;
+  };
+  expect(saved.audiences.companies?.map((a) => a.id)).toEqual(["audseg_1", "audseg_2", "audseg_3"]);
+  expect(saved.audiences.people).toBeUndefined();
 });

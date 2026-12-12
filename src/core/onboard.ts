@@ -312,12 +312,29 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
   if (named.length) record("clay workflows diagram <id>", diagrams > 0, `${diagrams} of the ${named.length} most recent named workflows`);
 
   // Audiences: what segments already exist, and how big each record store is (both free reads).
+  // Clay pages audiences 50 at a time; walk every page and omit a type whose walk cannot finish rather than truncate it.
   const audiences: Record<string, Array<{ id: string; name: string; description: string | null }>> = {};
   const counts: Record<string, number | null> = {};
   for (const type of ["companies", "people"]) {
-    const r = clay(f, client, ["audiences", "list", "--entity-type", type]);
-    const data = (r.json as { data?: Array<{ id: string; name: string; description?: string | null }> } | undefined)?.data;
-    if (r.exitCode === 0 && data) audiences[type] = data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null }));
+    const rows: Array<{ id: string; name: string; description: string | null }> = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    let complete = false;
+    for (let page = 0; page < 100; page++) {
+      const r = clay(f, client, ["audiences", "list", "--entity-type", type, ...(cursor ? ["--cursor", cursor] : [])]);
+      const body = r.json as { data?: Array<{ id: string; name: string; description?: string | null }>; cursor?: unknown } | undefined;
+      if (r.exitCode !== 0 || !Array.isArray(body?.data)) break;
+      rows.push(...body.data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null })));
+      const next = typeof body.cursor === "string" && body.cursor ? body.cursor : undefined;
+      if (!next) {
+        complete = true;
+        break;
+      }
+      if (seen.has(next)) break;
+      seen.add(next);
+      cursor = next;
+    }
+    if (complete) audiences[type] = rows;
   }
   for (const type of ["companies", "people", "deals"]) {
     const r = clay(f, client, ["audiences", "records", "search-count", "--entity-type", type]);

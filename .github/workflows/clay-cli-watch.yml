@@ -1,13 +1,15 @@
-# Clay CLI watch: once a day, check npm for a Clay CLI newer than the version Greenware pins (src/clay/commands.json)
-# and report what it changes against the reviewed catalog.
+# Clay CLI & agent-plugins watch: once a day, check npm for a Clay CLI newer than the version Greenware pins
+# (src/clay/commands.json) and GitHub for a clay-run/agent-plugins release newer than src/clay/official.ts,
+# and report what changed against the reviewed catalog / pin.
 #
 #   gh workflow run clay-cli-watch.yml
 #
 # `check` runs scripts/clay-cli-watch.ts with a read-only token: it installs the newer @clay-run/cli into a temporary
-# folder and reads only its --help (no login, no Clay secrets), so it holds no write permission. When there is a newer
-# version it uploads report.md and outputs the version. `report` then opens one issue per version, titled
-# "Clay CLI <version>: changes against Greenware's catalog", unless an issue with that title exists (open or closed).
-# Nothing here changes the repository, the pin or Linear; moving the pin is a reviewed pull request.
+# folder and reads only its --help (no login, no Clay secrets), and queries GitHub's public releases API with
+# GITHUB_TOKEN to avoid unauthenticated rate limits. When there is a newer CLI version and/or agent-plugins release,
+# it uploads report.md and outputs version, plugin_tag, and plugin_commit. `report` then opens one issue per new
+# release unless an issue with that title already exists (open or closed). Nothing here changes the repository, the
+# pin or Linear; moving the pin is a reviewed pull request.
 name: Clay CLI watch
 
 on:
@@ -29,6 +31,8 @@ jobs:
     timeout-minutes: 20
     outputs:
       version: ${{ steps.watch.outputs.version }}
+      plugin_tag: ${{ steps.watch.outputs.plugin_tag }}
+      plugin_commit: ${{ steps.watch.outputs.plugin_commit }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -36,8 +40,10 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - id: watch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bun scripts/clay-cli-watch.ts --out report.md
-      - if: steps.watch.outputs.version != ''
+      - if: steps.watch.outputs.version != '' || steps.watch.outputs.plugin_tag != ''
         uses: actions/upload-artifact@v4
         with:
           name: clay-cli-report
@@ -47,7 +53,7 @@ jobs:
 
   report:
     needs: check
-    if: needs.check.outputs.version != ''
+    if: needs.check.outputs.version != '' || needs.check.outputs.plugin_tag != ''
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.VERIFY_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
@@ -60,16 +66,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.check.outputs.version }}
-          TITLE: "Clay CLI ${{ needs.check.outputs.version }}: changes against Greenware's catalog"
+          PLUGIN_TAG: ${{ needs.check.outputs.plugin_tag }}
+          PLUGIN_COMMIT: ${{ needs.check.outputs.plugin_commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::unexpected version '$VERSION'"; exit 1; }
-          found="$(gh issue list --state all --limit 100 --search "Clay CLI $VERSION in:title" --json title --jq '[.[] | select(.title == env.TITLE)] | length')"
-          if [ "$found" != "0" ]; then echo "An issue titled \"$TITLE\" already exists; not opening another."; exit 0; fi
+          if [ -n "$VERSION" ]; then
+            printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::unexpected version '$VERSION'"; exit 1; }
+          fi
+          if [ -n "$PLUGIN_TAG" ]; then
+            printf '%s' "$PLUGIN_TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || { echo "::error::unexpected plugin_tag '$PLUGIN_TAG'"; exit 1; }
+          fi
+          if [ -n "$PLUGIN_COMMIT" ]; then
+            printf '%s' "$PLUGIN_COMMIT" | grep -Eq '^[0-9a-fA-F]{40}$' || { echo "::error::unexpected plugin_commit '$PLUGIN_COMMIT'"; exit 1; }
+          fi
+
           # An issue body holds at most 65536 characters; a longer report is cut, and the run keeps the whole one.
           if [ "$(wc -c < report.md)" -gt 60000 ]; then
             { head -c 60000 report.md; printf '\n\n…cut here. The whole report is the clay-cli-report artifact of %s\n' "$RUN_URL"; } > body.md
           else
             cp report.md body.md
           fi
-          gh issue create --title "$TITLE" --body-file body.md
+
+          open_or_skip() {
+            local title="$1"
+            local query="$2"
+            local found
+            found="$(TITLE="$title" gh issue list --state all --limit 100 --search "$query in:title" --json title --jq '[.[] | select(.title == env.TITLE)] | length')"
+            if [ "$found" != "0" ]; then
+              echo "An issue titled \"$title\" already exists; not opening another."
+              return 1
+            fi
+            gh issue create --title "$title" --body-file body.md
+            return 0
+          }
+
+          opened_cli=0
+          if [ -n "$VERSION" ]; then
+            if open_or_skip "Clay CLI $VERSION: changes against Greenware's catalog" "Clay CLI $VERSION"; then
+              opened_cli=1
+            fi
+          fi
+          # When only agent-plugins updated (or the CLI issue already existed from an earlier run), open a plugin issue.
+          if [ -n "$PLUGIN_TAG" ] && [ "$opened_cli" -eq 0 ]; then
+            open_or_skip "Clay agent-plugins $PLUGIN_TAG: changes against Greenware's pin" "Clay agent-plugins $PLUGIN_TAG" || true
+          fi

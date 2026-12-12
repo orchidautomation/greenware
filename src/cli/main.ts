@@ -691,6 +691,15 @@ async function main(argv: string[], io: Io): Promise<number> {
     const ref = refArg(rest[0], f);
     const play = loadPlay(f, ref);
     const args = rest.slice(separator + 1);
+    if (args.some((a) => a === "--output" || a.startsWith("--output=") || a === "-o" || /^-[^-]*o/.test(a))) {
+      process.stderr.write(`${JSON.stringify({
+        error: {
+          code: "output_flag_refused",
+          message: "gw clay-read refuses --output / -o because it writes files outside the play folder; read stdout instead",
+        },
+      })}\n`);
+      return 77;
+    }
     const classified = classifyClayCommand(args);
     if (classified.cls !== "read") {
       process.stderr.write(`${JSON.stringify({ error: { code: "read_only_refused", message: `gw clay-read only allows Clay commands classified as read; ${classified.reason ?? JSON.stringify(classified)}` } })}\n`);

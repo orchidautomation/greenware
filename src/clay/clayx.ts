@@ -1421,6 +1421,18 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
           permitted = writingPlay?.deliverable === "routine" && typeof published.functionId === "string" && published.testedSnapshotId === snap.snapshotId &&
             published.sourceWorkflowId === snap.workflowId && JSON.stringify(args) === JSON.stringify(expectedArgs);
         }
+      } else if (o.stage === "verify" && key === "workflows code test") {
+        const snap = snapshotOf(o.factory, functionPlay);
+        const snapWf = snap?.functionTarget?.play === refString(functionPlay) && snap.functionTarget.mode === o.mode &&
+          snap.functionTarget.workspaceId === expected ? snap.workflowId : null;
+        if (snap && snapWf) {
+          const draft = exec(["workflows", "get", snapWf], o);
+          const current = parseJson(draft.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;
+          if (draft.exitCode === 0 && current?.id === snapWf && current.publishedSnapshotId === null) {
+            const latest = exec(["workflows", "snapshots", "list", snapWf], o);
+            permitted = latest.exitCode === 0 && (parseJson(latest.stdout) as { data?: { id?: string }[] } | undefined)?.data?.[0]?.id === snap.snapshotId;
+          }
+        }
       } else if (wf && loadResources(o.factory, o.client).some((r) => r.kind === "workflow" && r.id === wf && r.play === refString(functionPlay) && r.stage === "build")) {
         const build = o.stage === "build" && [
           "workflows update", "workflows nodes create", "workflows nodes insert", "workflows nodes update",
@@ -1435,7 +1447,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
           args.slice(4).filter((a) => a.startsWith("-")).length === flags.size;
         const snap = o.stage === "verify" ? snapshotOf(o.factory, functionPlay) : null;
         const verify = snap?.functionTarget?.play === refString(functionPlay) && snap.functionTarget.mode === o.mode &&
-          snap.functionTarget.workspaceId === expected && snap.workflowId === wf && (key === "workflows test-data seed" || key === "workflows test-data add" || boundedTest);
+          snap.functionTarget.workspaceId === expected && snap.workflowId === wf &&
+          (key === "workflows test-data seed" || key === "workflows test-data add" || key === "workflows nodes test" || boundedTest);
         if (build || verify) {
           const draft = exec(["workflows", "get", wf], o);
           const current = parseJson(draft.stdout) as { id?: string; publishedSnapshotId?: string | null } | undefined;

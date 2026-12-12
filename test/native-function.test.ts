@@ -286,3 +286,64 @@ for (const [name, byHand, flags, nodeId, error] of [
     expect(play.attempts.at(-1)!.errors.join(" ")).toContain(error);
   }, 30_000);
 }
+
+test("function-verify allows workflows nodes test and workflows code test on the reviewed unpublished draft, and refuses drifted or foreign targets (ORCHID-606)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const b = json(ref, "build.json");
+  const snap = json(ref, "snapshot.json");
+  const client = loadClient(t.f, "acme");
+  const nodeId = b.nodes[0].id as string;
+
+  let ran = false;
+  const probe: Runner = {
+    name: "probe",
+    async runStage() {
+      ran = true;
+      const nodeTest = clayx(
+        ["workflows", "nodes", "test", b.workflowId, nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(nodeTest.denied).toBeUndefined();
+      expect(nodeTest.exitCode).toBe(0);
+
+      const codeTest = clayx(
+        ["workflows", "code", "test", "--code", "return { ok: true };", "--input", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(codeTest.denied).toBeUndefined();
+      expect(codeTest.exitCode).not.toBe(77);
+
+      // Foreign workflow is still refused.
+      const foreign = clayx(
+        ["workflows", "nodes", "test", "wf_other", nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(foreign.exitCode).toBe(77);
+      expect(foreign.denied).toBeDefined();
+
+      // Drifting the draft after snapshot causes both nodes test and code test to be refused with function_target_denied.
+      const twin = new ClayTwin(t.f.root);
+      expect(twin.exec(["workflows", "nodes", "update", b.workflowId, nodeId, "--input", '{"name":"Drifted"}'], t.f.root)?.exitCode).toBe(0);
+      expect(snap.snapshotId).toBeTruthy();
+
+      const driftedNode = clayx(
+        ["workflows", "nodes", "test", b.workflowId, nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(driftedNode.exitCode).toBe(77);
+      expect(JSON.parse(driftedNode.stderr).error.code).toBe("function_target_denied");
+
+      const driftedCode = clayx(
+        ["workflows", "code", "test", "--code", "return { ok: true };", "--input", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(driftedCode.exitCode).toBe(77);
+      expect(JSON.parse(driftedCode.stderr).error.code).toBe("function_target_denied");
+      return { ok: false, error: "probe done" };
+    },
+  };
+  await runCurrentStage(t.f, ref, { runner: probe });
+  expect(ran).toBe(true);
+}, 60_000);
