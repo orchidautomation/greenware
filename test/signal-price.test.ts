@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../src/clay/commands.json" with { type: "json" };
-import { planSignals, signalPriceErrors } from "../src/core/credits.ts";
+import { planFansOut, planSignals, signalPriceErrors } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -109,4 +109,29 @@ test("the pinned Clay CLI still has no command that prices a signal (revisit ORC
   const pricing = catalog.commands.filter((c) => /\bsignals?\b/.test(c) && /pric|cost|credit|estimate/.test(c));
   expect(pricing).toEqual([]);
   expect(catalog.commands.filter((c) => /estimate|pric/.test(c))).toEqual(["workflows estimate-credits"]);
+});
+
+test("the price of running a signal-triggered play is not the signal's price (ORCHID-604)", () => {
+  const cost = (line: string) => `## Cost estimate\n${line}\n\n## Risks\n- none\n`;
+  for (const line of ["A signal-triggered run costs 3 credits", "Each signal driven workflow run is 3 credits/result", "signal-based executions: 2 credits each"]) {
+    expect(signalPriceErrors(cost(line))).toEqual([]);
+  }
+  // The signal's own price stays refused, also beside a run figure.
+  expect(signalPriceErrors(cost("The signal costs 6 credits per result"))).toHaveLength(1);
+  expect(signalPriceErrors(cost("Signal-triggered runs cost 3 credits; the News signal is 6 credits/result"))).toHaveLength(1);
+});
+
+test("a plan saying it has no fan-out is not read as fanning out; a bounded fan-out still is (ORCHID-604)", () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "fan-out probe", { id: "fan" });
+  const fans = (text: string) => {
+    writeFileSync(join(playDir(t.f, ref), "plan.md"), `## Graph\n${text}\n`);
+    return planFansOut(t.f, ref);
+  };
+  for (const none of ["No fan-out.", "Fan-out: none", "This graph does not fan out; it has no repeat or map nodes.", "Linear, without fan-out", "no repeat, map, or fork nodes"]) {
+    expect(fans(none)).toBe(false);
+  }
+  for (const some of ["Fan-out over contacts", "No fan-out above 5 contacts", "A repeat node per contact", "nodeType: map", "No fan-out in part one. Then a fan-out over accounts."]) {
+    expect(fans(some)).toBe(true);
+  }
 });

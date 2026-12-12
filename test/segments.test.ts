@@ -88,6 +88,39 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   expect(JSON.parse(readFileSync(join(dir, "segment-saved.json"), "utf8"))).toMatchObject({ id: "audseg_new", name, count: 3, mac: expect.any(String) });
 });
 
+test("Clay's added display fields and entity casing still read back as the counted audience; a changed filter doesn't (ORCHID-604)", () => {
+  const { name, filter } = contract;
+  const leaf = (filter as { items: Array<Record<string, unknown>> }).items[0]!;
+  const readBack = (over: Record<string, unknown> = {}, items: unknown[] = [{ ...leaf, entityType: "account", label: "Source", isValid: true, description: null }]) =>
+    JSON.stringify({ name, id: "audseg_new", entityType: "COMPANIES", filter: { ...(filter as object), id: "grp_1", items }, ...over });
+  writeJson(join(dir, "segment.json"), { ...contract, count: { min: 3, max: 3 } });
+  fake(records(3));
+  expect(checkSegmentCount(t.f, ref)).toEqual([]);
+  gate();
+  const run = (saved: string) => {
+    fake(`
+  ${records(3)}
+  "audiences list") echo '{"data":[]}';;
+  "audiences create") echo '${saved}';;
+  "audiences get") echo '${saved}';;`);
+    // Each variant is a first save: drop the name reservation the last one left.
+    rmSync(join(t.f.root, ".greenware", "segment-saves"), { recursive: true, force: true });
+    return saveSegment(t.f, ref);
+  };
+  for (const changed of [
+    readBack({}, [{ ...leaf, value: String(leaf.value).toUpperCase() + "1" }]),
+    readBack({}, [{ ...leaf, operator: "NotEqual" }]),
+    readBack({}, [{ ...leaf, entityType: "CONTACT" }]),
+    readBack({}, [{ ...leaf, subFieldKey: "city" }]),
+    readBack({}, [leaf, leaf]),
+    readBack({ entityType: "people" }),
+  ]) {
+    expect(() => run(changed)).toThrow("did not confirm the exact counted segment");
+    expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+  }
+  expect(run(readBack())).toBe("audseg_new");
+});
+
 test("waiting at the human gate grants no gw clay write; even the segment save path cannot update an audience", () => {
   expect(checkSegmentCount(t.f, ref)).toEqual([]);
   gate();

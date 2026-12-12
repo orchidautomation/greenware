@@ -18,7 +18,9 @@ import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, graphDifferences, planGraph, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
-import { holdoutGoldGaps, isRealOrigin, passingRowErrors } from "./coverage.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
+import { rowlessCheck } from "./trigger-plan.ts";
+import { draftTriggerTypes, isCommand, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -271,12 +273,17 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     }
     receipts.push(...rowRuns.map((r) => ({ runId: r.runId, rowId: r.rowId, triggerId: held.data.input.input.triggerId })));
   }
-  if (!receipts.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
+  // A routine or function started by hand (ORCHID-604) has no source of real rows: its group must still run, on any
+  // rows, and its graph-check assertions are proven by the check. A dataset-backed trigger keeps the real-row rule.
+  const rowless = rowlessPlay(draftTriggerTypes(snap), []);
+  const checked = rowless ? verifyCalls(f, play, Date.parse(snap.takenAt)) : [];
+  const nodeTests = checked.filter((e) => isCommand(e, "workflows", "nodes", "test") && e.args.includes(wf));
+  if (!receipts.length && !nodeTests.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
-  const exercised = new Set<string>();
+  const exercised = new Set(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))));
   const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
@@ -286,31 +293,47 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
     const sourceRows = new Set(dataset.data.data.filter((row) => isRealOrigin(row.origin)).map((row) => row.id));
     for (const { rowId, runId, triggerId } of receipts) {
-      if (triggerId !== trigger || !validRuns.has(runId) || !sourceRows.has(rowId) || runIds.has(runId)) continue;
+      const real = sourceRows.has(rowId);
+      if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
       const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
       for (const n of run.data.nodes) {
         if (n.status !== "completed") continue;
         exercised.add(n.nodeId);
-        byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
+        if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
       runIds.add(runId);
-      realRows.add(rowId);
+      if (real) realRows.add(rowId);
     }
   }
-  if (!runIds.size || !target.nodeIds.every((id) => exercised.has(id))) return ["No completed real-source test coverage for every function group member on the reviewed snapshot"];
+  // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
+  const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
+  if (!tested.length || !target.nodeIds.every((id) => exercised.has(id))) {
+    return [rowless
+      ? "No completed test run or node test covers every function group member on the reviewed snapshot"
+      : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
+  }
   if (report.realRecordsTested !== realRows.size) return [`verification.json: realRecordsTested must match the ${realRows.size} successfully tested source rows`];
   // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
   const contract = readJson(join(dir, "contract.json"), Contract);
   const passed = contract.assertions.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status === "passed");
-  const evidence = [...passingRowErrors(report.verdicts, byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
+  const withoutRows = new Set<string>();
+  const rowlessErrors = passed.flatMap((a) => {
+    const check = rowless ? rowlessCheck(a) : null;
+    if (!check) return [];
+    withoutRows.add(a.id);
+    const nodeId = report.verdicts.find((v) => v.id === a.id)!.nodeId ?? "";
+    if (!target.nodeIds.includes(nodeId)) return [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
+    return rowlessPassErrors(a.id, check, nodeId, wf, checked);
+  });
+  const evidence = [...rowlessErrors, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
   if (evidence.length) return evidence;
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
-  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: [...runIds], artifactsHash } } }));
+  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));
   return [];
 }
 

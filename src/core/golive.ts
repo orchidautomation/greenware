@@ -552,6 +552,20 @@ export function goLiveLines(v: GoLiveView): string[] {
   return lines;
 }
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether a line states a boolean go-live value of an edit. "true" and "value" are ordinary words in a dry-run
+ * confirmation (ORCHID-604), so the line must assign the value to what the edit sets: `dryRun: false`,
+ * `writeEnabled is true`. A trailing `value` in the path names nothing, so the key before it does.
+ */
+function statesBoolean(line: string, edit: GoLiveEdit, value: string): boolean {
+  const key = [...edit.path].reverse().find((k) => !/^(?:value|\d+)$/i.test(k)) ?? edit.path.at(-1)!;
+  const names = [key, ...(edit.target.kind === "node" ? [edit.target.name] : [])].map((n) => escapeRegExp(n.toLowerCase())).join("|");
+  const assigns = `(?<![\\w])(?:${names})[\`*"'\\]]*(?:\\.value)?(?:\\s+value)?\\s*(?:(?:is|was|as|=|:|→|->|set|to|passes|sends)\\s*){0,3}(?:(?:a|the)\\s+)?(?:(?:real|literal)\\s+)?(?:boolean\\s+)?[\`*"']*${value}(?![\\w])`;
+  return new RegExp(assigns).test(line);
+}
+
 /**
  * Lines in a stage's notes that state a go-live value as if the draft held it. Verify and Audit test the
  * test-mode draft; what goes live is the engine's to say (goLiveView), so such a line is flagged at Gate B.
@@ -566,7 +580,10 @@ export function goLiveClaims(dir: string, edits: GoLiveEdit[]): string[] {
       for (const e of edits) {
         const value = (typeof e.to === "string" ? e.to : JSON.stringify(e.to)).toLowerCase();
         const names = [e.path.at(-1)!, ...(e.target.kind === "node" ? [e.target.name] : [])].map((x) => x.toLowerCase());
-        if (value.length >= 2 && low.includes(value) && names.some((n) => low.includes(n))) {
+        const stated = value === "true" || value === "false"
+          ? statesBoolean(low, e, value)
+          : value.length >= 2 && low.includes(value) && names.some((n) => low.includes(n));
+        if (stated) {
           out.push(`${file} line ${i + 1} states go-live state ("${line.trim().slice(0, 100)}"), but the tested draft holds ${editLabel(e)} = ${show(e.from)}; what goes live is the "Will go live as" block, applied by Publish after approval`);
           break;
         }
