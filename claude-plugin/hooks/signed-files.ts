@@ -166,7 +166,7 @@ function segments(command: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-const PLAY_NAME = /(?:^|[\s'"=(,/])((?:[\w.~$@{}+-]*\/)*(?:setup|state|snapshot|published|search-size|segment-count|segment-saved)\.json|(?:[\w.~$@{}+-]*\/)*approvals\/[\w.-]+|(?:[\w.~$@{}+-]*\/)*feedback\/[\w./-]+|(?:[\w.~$@{}+-]*\/)*(?:events|ledger)\.jsonl|(?:[\w.~$@{}+-]*\/)*\.clay-recheck\.json|(?:[\w.~$@{}+-]*\/)*\.greenware\/secret)(?=$|[\s'"),;])/g;
+const PLAY_NAME = /(?:^|[\s'"=(,/])((?:[\w.~$@{}+-]*\/)*(?:setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved)\.json|(?:[\w.~$@{}+-]*\/)*approvals\/[\w.-]+|(?:[\w.~$@{}+-]*\/)*feedback\/[\w./-]+|(?:[\w.~$@{}+-]*\/)*(?:events|ledger)\.jsonl|(?:[\w.~$@{}+-]*\/)*\.clay-recheck\.json|(?:[\w.~$@{}+-]*\/)*\.greenware\/secret)(?=$|[\s'"),;])/g;
 const INTERPRETERS = new Set(["python", "python3", "node", "bun", "deno", "ruby", "perl", "php", "osascript"]);
 const WRITES_IN_CODE = /\.write|write_text|writeFile|writeSync|dump\(|open\([^)]*['"][wax+]|File\.write|>\s*\$|unlink|rename|rmSync|os\.remove|Bun\.write/;
 
@@ -219,7 +219,7 @@ export function bashTargets(command: string, cwd: string, env: NodeJS.ProcessEnv
   return { paths, unresolved };
 }
 
-const ENGINE_NAME = /(^|\/)((setup|state|snapshot|published|search-size|segment-count|segment-saved)\.json|approvals\/[^/]+|feedback\/.+|events\.jsonl|ledger\.jsonl|\.clay-recheck\.json|\.greenware\/secret)$/;
+const ENGINE_NAME = /(^|\/)((setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved)\.json|approvals\/[^/]+|feedback\/.+|events\.jsonl|ledger\.jsonl|\.clay-recheck\.json|\.greenware\/secret)$/;
 
 // ---- the hook ----------------------------------------------------------------------------------------------------
 

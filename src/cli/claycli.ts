@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
 import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
@@ -53,17 +53,41 @@ function launcherArgv(bun: string, p: ClayPaths): string[] {
 
 function launcherBody(bun: string, p: ClayPaths): string {
   const [exe, config, noEnv, bunFlag, entry] = launcherArgv(bun, p);
+  // Avoid baking an ephemeral process.execPath (like Homebrew Cellar or mise versioned paths) as the primary binary:
+  // resolve `bun` from PATH first, then ~/.bun/bin/bun, falling back to the install-time path only if neither is found.
+  if (basename(exe!) === "bun") {
+    return [
+      "#!/bin/sh",
+      'BUN="$(command -v bun 2>/dev/null || true)"',
+      '[ -n "$BUN" ] || [ ! -x "$HOME/.bun/bin/bun" ] || BUN="$HOME/.bun/bin/bun"',
+      `[ -n "$BUN" ] || BUN=${shellQuote(exe!)}`,
+      `exec "$BUN" ${shellQuote(config!)} ${noEnv} ${bunFlag} ${shellQuote(entry!)} "$@"`,
+      "",
+    ].join("\n");
+  }
   return `#!/bin/sh\nexec ${shellQuote(exe!)} ${shellQuote(config!)} ${noEnv} ${bunFlag} ${shellQuote(entry!)} "$@"\n`;
 }
 
 /** The launcher text Greenware wrote: an `exec` line that ends in `--bun <the Clay entry> "$@"`. */
-function isManagedLauncher(text: string, p: ClayPaths): boolean {
+export function isManagedLauncher(text: string, p: ClayPaths = clayPaths()): boolean {
   return text.split("\n").some((line) => line.startsWith("exec ") &&
     [shellQuote(p.entry), `"${p.entry}"`, `"${p.legacyEntry}"`].some((e) => line.endsWith(` --bun ${e} "$@"`)));
 }
 
 function isPinnedLauncher(text: string, p: ClayPaths): boolean {
   return text.split("\n").some((line) => line.startsWith("exec ") && line.includes(` ${shellQuote(`--config=${p.config}`)} --no-env-file --bun `));
+}
+
+function isDynamicLauncher(text: string): boolean {
+  return text.split("\n").some((line) => line.startsWith('exec "$BUN" '));
+}
+
+/** Refuse to execute or overwrite a launcher that is a symlink or was not written by Greenware. */
+function assertManagedOrAbsent(p: ClayPaths): void {
+  const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || !isManagedLauncher(readFileSync(p.launcher, "utf8"), p))) {
+    throw new Error(unmanagedLauncherMessage(p.launcher, stat.isFile() ? readClayVersion(p.launcher) : null));
+  }
 }
 
 /** Write the empty config, check the entry reports the reviewed version through the pinned argv, then write the launcher. */
@@ -97,33 +121,32 @@ export function unmanagedLauncherMessage(launcher: string, found: string | null)
  */
 export function installClayCli(log: (line: string) => void = () => {}, bun = process.execPath): string {
   const p = clayPaths();
-  const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
-  if (stat && (!stat.isFile() || !isManagedLauncher(readFileSync(p.launcher, "utf8"), p))) {
-    throw new Error(unmanagedLauncherMessage(p.launcher, stat.isFile() ? readClayVersion(p.launcher) : null));
-  }
+  assertManagedOrAbsent(p);
   mkdirSync(p.dir, { recursive: true });
   if (!lstatSync(join(p.dir, "package.json"), { throwIfNoEntry: false })) writeFileSync(join(p.dir, "package.json"), '{ "private": true }\n');
   const pin = `${CLAY_PACKAGE}@${CLAY_VERSION}`;
   log(`Installing the Clay CLI (${pin})…`);
-  const r = spawnSync(bun, ["add", "--exact", pin], { cwd: p.dir, encoding: "utf8", timeout: 300_000 });
+  const r = spawnSync(bun, ["add", "--exact", "--ignore-scripts", pin], { cwd: p.dir, encoding: "utf8", timeout: 300_000, env: process.env });
   if (r.status !== 0) throw new Error(`bun add ${pin} failed: ${(r.stderr || r.stdout || "").trim().split("\n").pop() || r.error?.message || r.status}`);
   writePinnedLauncher(bun, p);
   return p.launcher;
 }
 
 /**
- * A launcher Greenware wrote before ORCHID-448 runs Bun unpinned. Re-pin it in place, without `bun add`, when
- * the installed entry still reports the reviewed version. "failed" means the entry is unusable, so the caller
- * reinstalls; the old launcher is left untouched. A pinned launcher whose config file went missing is re-pinned
- * too (Bun exits 1 without it). Unmanaged launchers, intact pinned ones and ones that point at the legacy entry
- * are left alone.
+ * A launcher Greenware wrote before ORCHID-448 runs Bun unpinned, and one from before ORCHID-602 hardcodes
+ * `process.execPath`. Re-pin it in place, without `bun add`, when the installed entry still reports the reviewed
+ * version. "failed" means the entry is unusable, so the caller reinstalls; the old launcher is left untouched.
+ * A pinned launcher whose config file went missing is re-pinned too (Bun exits 1 without it). Unmanaged launchers,
+ * intact pinned ones and ones that point at the legacy entry are left alone.
  */
 function repinLauncher(log: (line: string) => void, bun = process.execPath): "none" | "repinned" | "failed" {
   const p = clayPaths();
   const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
   if (!stat?.isFile()) return "none";
   const text = readFileSync(p.launcher, "utf8");
-  if (!isManagedLauncher(text, p) || (isPinnedLauncher(text, p) && existsSync(p.config)) || !lstatSync(p.entry, { throwIfNoEntry: false })) return "none";
+  const entryStat = lstatSync(p.entry, { throwIfNoEntry: false });
+  const needsDynamic = basename(bun) === "bun" && !isDynamicLauncher(text);
+  if (!isManagedLauncher(text, p) || (isPinnedLauncher(text, p) && existsSync(p.config) && !needsDynamic) || !entryStat?.isFile()) return "none";
   try {
     writePinnedLauncher(bun, p);
   } catch {
@@ -154,12 +177,15 @@ export function ensureClayCli(log: (line: string) => void): string {
     throw new Error(`GW_CLAY_BIN points to ${bin}; set it to Clay ${CLAY_VERSION} or unset it so Greenware can install the pinned CLI`);
   }
   retireLegacyLauncher(log);
+  const p = clayPaths();
+  // Never execute or overwrite a symlink or an unmanaged file sitting at Greenware's private launcher path.
+  assertManagedOrAbsent(p);
   // Re-pin before the version check: that check runs the launcher itself, so it must already be pinned.
   if (repinLauncher(log) !== "failed" && clayVersion(bin) === CLAY_VERSION) return bin;
   // An earlier release installed the pinned CLI here but wrote its launcher on PATH: write the private launcher,
-  // without the network, when that install still reports the pinned version.
-  const p = clayPaths();
-  if (lstatSync(p.entry, { throwIfNoEntry: false })) {
+  // without the network, when that install is a real file (not a symlink) and still reports the pinned version.
+  const entryStat = lstatSync(p.entry, { throwIfNoEntry: false });
+  if (entryStat?.isFile()) {
     try {
       writePinnedLauncher(process.execPath, p);
       log(`✓ Clay ${CLAY_VERSION} → ${p.launcher}`);

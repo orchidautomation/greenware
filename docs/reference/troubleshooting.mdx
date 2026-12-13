@@ -72,6 +72,25 @@ $ gw doctor --fix
 ✓ Clay launcher pinned to Greenware's Bun config → ~/.greenware/clay-cli/bin/clay
 ```
 
+### `clay catalog` or `clay official skills` fails in `gw doctor`
+
+```txt
+  ✗ clay catalog               cli-reference.md is missing or stale
+                               next: run gw doctor --fix to refresh the Clay catalog and official skills
+  ✗ clay official skills       agent-plugins skills are missing or incompatible
+                               next: run gw doctor --fix to refresh the Clay catalog and official skills
+```
+
+Greenware keeps a generated Clay CLI reference (`knowledge/clay-official/cli-reference.md`, `commands.json`) and a pinned snapshot of Clay's official `agent-plugins` skills for stage agents to read. In a live factory, `gw doctor` fails these two rows when either is missing, stale, or incompatible with the pinned Clay CLI; in a twin factory, they show as notes (`·`) instead of failures. Run `gw doctor --fix` to refresh both. `gw start` also syncs the catalog and official skills right after checking or installing the Clay CLI; if that step fails (for example offline), `gw start` prints `! Couldn't refresh Clay catalog/skills (…); run gw doctor --fix to retry.` and continues.
+
+### `gw clay-read` refuses `--output` / `-o` (`output_flag_refused`, exit 77)
+
+```txt
+{"error":{"code":"output_flag_refused","message":"gw clay-read refuses --output / -o because it writes files outside the play folder; read stdout instead"}}
+```
+
+`gw clay-read` runs read-only Clay commands without stage path guards, so it refuses `--output`, `-o`, `--output=<path>` and `-o<path>` before calling Clay. Drop the flag and read the JSON from stdout instead.
+
 ### The Claude Code skills don't show up
 
 Restart Claude Code or run `/reload-plugins`. The installer skips the plugin when Claude Code wasn't installed yet; rerun `curl -fsSL greenware.sh | sh` after installing it. If Claude Code already had a `greenware` marketplace from somewhere else, the installer leaves it and tells you how to replace it.
@@ -122,15 +141,15 @@ The client id you typed can't name a client: ids are lowercase letters, digits a
 
 ### "Claude Code … is older than 2.1.314"
 
-The two working-directory blocks that keep a stage agent inside its play folder exist from Claude Code 2.1.314; older versions ignore those settings, so a stage could read and write outside its play with no error. `gw` refuses to run a stage on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
+The two working-directory blocks that keep a stage agent (and client onboarding / function-shortlist agents) inside their own folder exist from Claude Code 2.1.314; older versions ignore those settings, so an agent could read and write outside its folder with no error. `gw` refuses to run a stage or client agent (`The agent did not run: Claude Code <version> is older than 2.1.314, and older versions ignore the settings that keep an agent inside its folder.`) on an older Claude Code, and `gw doctor` fails `claude (Claude Code) version` with the fix. Update Claude Code (`claude update`), then run `gw doctor` again.
 
-### "… did not run: Claude Code's settings give stage agents working directories outside their play folder"
+### "… did not run: Claude Code's settings give … working directories outside …"
 
-Stages load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so a stage's own empty list cannot keep it inside its play. `gw` blocks the stage instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>`. `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block a stage: it doesn't load that file.
+Stage agents and client agents (`gw client research`, `gw client functions`) load none of your own Claude Code settings files, but managed settings (`/etc/claude-code/managed-settings.json` and its `managed-settings.d/` drop-ins, or the macOS and Windows equivalents, and server-managed settings cached in `~/.claude/remote-settings.json`) apply to every session, and Claude Code merges their `permissions.additionalDirectories`, so an agent's own empty list cannot keep it inside its folder. `gw` blocks the stage — or stops the client agent with `The agent did not run: Claude Code's settings give it working directories outside its own folder (…)` — instead of running one that can read or write another play's `feedback/`, plan or context. Ask whoever manages Claude Code on the machine to remove `permissions.additionalDirectories` from the named file, then `gw retry <client>/<play>` (or re-run the client command). `gw doctor` lists the same file under `claude settings boundary`. The same directories in your own `~/.claude/settings.json` no longer block an agent: it doesn't load that file.
 
-### "… did not run: Claude Code's managed settings would let stage agents use tools outside their rules"
+### "… did not run: Claude Code's managed settings would let … use tools outside …"
 
-A stage runs in `dontAsk` mode: what its allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let a stage run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Stages can't opt out of managed settings, so `gw` blocks the stage and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>`. `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
+Stage and client agents run in `dontAsk` mode: what their allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let an agent run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Agents can't opt out of managed settings, so `gw` blocks the stage — or stops the client agent with `The agent did not run: Claude Code's managed settings would let it use tools outside its rules (…)` — and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>` (or re-run the client command). `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages and client agents don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
 
 ### A stage can't sign in to Claude after updating Greenware
 
@@ -236,6 +255,41 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### `gw client decide … fields.<concept>` is refused
+
+- `<client>'s workspace has no field "…"`: the name or id isn't in `workspace.json`. Pick one of the close matches it lists, or run `gw client refresh <client>` if the field is new.
+- `"…" is a field of companies and people`: add `--entity companies` or `--entity people`.
+- `"…" is already mapped as fields.<concept>`: a field holds one concept. Set the other entry to `none` first.
+- `"…" is a field Greenware created`: the map records the client's own fields only.
+- `needs a person at the terminal, outside a play stage`: the map can't be changed from inside a play.
+
+### `clients/<id>/fields.yaml can't be read`
+
+The file was edited by hand into something gw doesn't read; the message names the entry. Fix it, or delete the file and map the fields again with `gw client decide`. gw never treats an unreadable map as an empty one.
+
+### Plan fails: `duplicates the client's own field`
+
+The plan declares a new `[GREENWARE]` field for a concept the client's [field map](/guides/onboarding#map-the-clients-fields) already holds. The retry normally uses the mapped field. If the play needs both, the plan adds `fieldMapRequest` and you decide at Gate A. `fieldMapRequest names "…", but no new field … duplicates that mapping` means the plan asked for an exception it doesn't need.
+
+### Gate A: `Client field map changed since the plan was written`
+
+`fields.yaml` changed after Plan read it. Reject Gate A so the plan is written against the new map. If it changed after you approved, the play is `blocked` with `The client's field map changed since Gate A was approved`: run `gw reopen <client>/<play> --gate A --comment "<what changed>"`.
+
+### Gate A: `the plan creates fields that duplicate the client's mapped ones`
+
+The plan asks for an exception and says why. If you accept it, run the command the message prints, with `--waive-field-map <token>`. If not, reject. `--waive-field-map: this plan asks for no field-map exception` means the token is from an older plan: approve without it.
+
+### Build or Verify fails on the client's field map
+
+The draft writes an Audiences field the [field map](/guides/onboarding#map-the-clients-fields) doesn't allow:
+
+- `which <client>'s field map marks read-only`: the write has to go. To allow it instead, run the `gw client decide … --writable` command it prints.
+- `without an approval branch`: the write node must be reachable only through a rules conditional's non-default route that tests `run_mode` `Equal` `live`, or a declared write switch at its writes-on value.
+- `a client field that isn't in <client>'s field map`: write a `[GREENWARE]` field, or map the field with `gw client decide`.
+- `without a fixed list of fields`: the node must name each field in a fixed `recordFields|selectedRecordFields` list.
+
+Build retries on its own. After changing the map, run `gw reopen <client>/<play> --gate A --comment "<what changed>"`, because the change voids Gate A. When Verify reports it, fix the cause and run `gw retry <client>/<play> --from build`.
+
 ### Plan fails: "plan.md must cite Q1, which the person answered"
 
 A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `needs-ruling.md`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
@@ -319,25 +373,39 @@ The function writes to the client's system of record behind a write switch (a st
 ### Plan fails: no trigger can hold a test dataset
 
 ```txt
-plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
+plan.md: none of this plan's triggers (scheduled) can hold a test dataset, so Verify has no rows to test and would stop before its agent runs. Two ways out: add a segment entry point (need "on-membership" -> audience_segment, or "sweep" -> audience_scheduled; audience_segment or audience_scheduled take record samples), or make the assertions node tests (tool "gw clay workflows nodes test <wf> <node> --inputs <file>"), every one of them a node test, a code test or, if deterministic, a graph check (tool "gw clay workflows graph get <wf> --mode full"). A trigger that holds a dataset is one of "audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"
 ```
 
 Plan declares each trigger in `prereqs.json` as `{"need": …, "type": …}` and the engine validates the pair against one table: an `on-membership` need is `audience_segment`, a `sweep` is `audience_scheduled`, a `timer` is `scheduled`. A pair that contradicts the table fails first, with `trigger 1 pairs need "on-membership" with "scheduled", but the table gives audience_segment … Use "audience_segment", or change the need`.
 
-The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run. Fix the plan one of two ways:
+The refusal above is the next check: every declared trigger type holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`), so Verify would have nothing to run unless every assertion can be proven without rows. Fix the plan one of two ways:
 
 - add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
-- make the assertions node tests of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each record's fields as the inputs.
+- make every assertion provable without rows: a node test (`gw clay workflows nodes test <wf> <node> --inputs <file>`), a code test (`gw clay workflows code test …`), or — for `deterministic` assertions only — a graph check (`gw clay workflows graph get <wf> --mode full`).
 
 `audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+
+### Verify fails: "passes without rows, but Verify ran no successful … on this draft"
+
+```txt
+verification.json: A1 passes without rows, but Verify ran no successful `workflows nodes test` of that node on this draft since the latest gate feedback or snapshot. Run it, or mark A1 unverified
+```
+
+On a play whose triggers cannot supply real rows on their own (dataset-less triggers or manual routines), Verify may pass an assertion without test rows only when the assertion's contract `tool` is a node test, a code test, or (for `deterministic` assertions) a graph check, **and** the Clay ledger records a successful matching call on this draft after the latest snapshot or gate feedback:
+
+- Graph check (`deterministic` only): `gw clay workflows graph get <wf> --mode full` or `gw clay workflows nodes get <wf> <nodeId>`.
+- Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
+- Code test: `gw clay workflows code test …`.
+
+Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise).
 
 ### Plan fails on golden records: "can't hold record test samples"
 
 ```txt
-plan.md: the trigger (audience_signal) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 101); Clay refuses them ("Only audience triggers hold record test samples"; only audience_segment and audience_scheduled take them). Add an audience_segment or audience_scheduled entry point Verify can run them on, or test the gate logic instead: make the std:customer.definition assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)
+plan.md: the trigger (webhook) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 101); Clay refuses them ("Only audience triggers hold record test samples"; only audience_segment and audience_scheduled take them). Add an audience_segment or audience_scheduled entry point Verify can run them on, or test the gate logic instead: make the std:customer.definition assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)
 ```
 
-The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: an `audience_signal`, a `webhook`, a `csv_upload`, a schedule. Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
+The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: a `webhook`, a `csv_upload`, a schedule. (An `audience_signal` plan passes: [you add the golden records as signal events](#verify-stops-verify-needs-real-signal-events) after Build.) Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
 
 - Add a segment entry point (an `audience_segment` or `audience_scheduled` trigger) that Verify can load the golden records on.
 - Change the `std:<key>` assertion in `contract.json` to a node test of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each golden record's fields as the inputs.
@@ -375,10 +443,10 @@ The plan must state its triggers as facts, not leave them in `## Primitives` pro
 ### Plan fails: no trigger can produce real test rows
 
 ```txt
-prereqs.json: none of the declared triggers can produce real test rows (job-change (audience_signal, ai)); a passing verdict needs 3 distinct rows whose origin is search, csv, record, run, and A1, A2 would have none. Declare a trigger whose test dataset holds real records, or make each of those assertions a named node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", or "gw clay workflows code test …")
+prereqs.json: none of the declared triggers can produce real test rows (inbound-demo (webhook, ai)); a passing verdict needs 3 distinct rows whose origin is search, csv, record, run, and A1, A2 would have none. Declare a trigger whose test dataset holds real records, or make each of those assertions a named node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", or "gw clay workflows code test …")
 ```
 
-A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
+A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. An `audience_signal` trigger is the exception: [a person adds its events](#verify-stops-verify-needs-real-signal-events), and those count. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
 
 Build records each plan trigger's name and draft id in `build.json`, and the engine checks the type and signs that mapping into `snapshot.json`. Gate B and Publish resolve a named `golive.md` edit only through the signed snapshot: an edit whose name has no signed record stops Gate B, and editing `build.json` after Build does not retarget it.
 
@@ -393,6 +461,36 @@ When the plan declares more than one trigger of a type, a `golive.md` trigger ed
 ### Verify skips a trigger that has no test dataset
 
 Verify reads the draft's test dataset (`workflows test-data list`) for each trigger before its agent runs. Clay holds no test dataset for a `scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence` or `audience_manual` trigger and refuses the whole read for one, so Greenware skips those and keeps the rows of every trigger that holds one: `audience_segment`, `audience_scheduled`, `audience_signal`, `csv_upload`, `manual`, `webhook`, `action_source_scheduled`. A workflow with a weekly `scheduled` trigger and one `audience_segment` entry point verifies normally. A design whose only trigger holds no dataset leaves Verify with no rows to test, so Plan refuses it before Build (see [Plan fails: no trigger can hold a test dataset](#plan-fails-no-trigger-can-hold-a-test-dataset)). A trigger type Greenware doesn't know is still read, so a new Clay type shows up as an error naming the trigger and its type instead of being dropped silently.
+
+### Verify stops: "Verify needs real signal events"
+
+```txt
+Verify needs real signal events: the draft listens to a signal, which has no test rows of its own, and its dataset holds 0 of the 3 a pass needs. A person adds them with gw test-data acme/signal-01 add --signal-event <file>, then gw retry acme/signal-01
+```
+
+The plan's only source of real rows is an `audience_signal` trigger, and you haven't added enough events to it yet. The play is `blocked`, no agent ran and no credits were spent. Put events that really happened in a file, add them, and retry ([the file's shape](/guides/running-plays#a-signal-trigger-needs-events-you-add)). `gw retry` alone stops the same way. The count is `minRealRowsPerAssertion` (3), and only rows added with `--signal-event` count towards it: rows added with `--rows` or in the Clay UI stay `manual`. If Clay held your add for approval, approve it with `gw test-data <client>/<play> add --approve <aar_id>`, so the ledger records the rows.
+
+A golden record is checked only if one of your events carries its record: Gate A lists the ids to include.
+
+### "A recordId row goes only on an audience_segment or audience_scheduled trigger"
+
+```txt
+{"error":{"code":"validation_error","message":"Only audience triggers hold record test samples"}}
+A recordId row goes only on an audience_segment or audience_scheduled trigger. For an audience_signal trigger, a person adds signal events: gw test-data acme/signal-01 add --signal-event <file>
+```
+
+Clay refused a `{"recordId": …}` row; Greenware added the second line. On a signal trigger, send the record as a signal event instead.
+
+### `gw test-data … --signal-event` is refused
+
+| Message | Fix |
+| --- | --- |
+| `Warning: Clay's answer lists none of the events you sent, …` | The rows were added, but Greenware can't tell which they are, so Verify won't count them. Report it with `gw version` |
+| `--signal-event: event 1 is not a signal event; each event is {"fields": {…}, "signal": {…}}, …` | Give each event a non-empty `fields` object and a non-empty `signal` object. Only `label` may sit beside them; a file holds 1 to 50 events |
+| `--signal-event: not valid JSON (…)`, `cannot read <file>`, `the events are over 100 KB` | Fix the file, or split it |
+| `acme/signal-01 has no draft workflow yet: Build creates it. …` | Approve Gate A and let Build finish first |
+| `acme/signal-01's draft has no audience_signal trigger; …` | This draft's triggers take `--rows` |
+| `--trigger is required: …` or `--trigger <id> is not an audience_signal trigger of …` | Pass `--trigger` with one of the ids the message lists |
 
 ### Spec or Plan fails: "isn't a capability Greenware can check"
 
@@ -556,7 +654,29 @@ A stage started `workflows runs export start` for a workflow that isn't this pla
 
 ### Gate A can't verify a saved audience
 
-The DSL and the saved AST must count the same entity type and match on both count and sampled IDs. If Clay rejects either filter, the counts differ or a sampled ID is absent from the DSL cut, Gate A won't approve. Fix the pair in Plan and try again. An older AST-only prerequisite must be replanned with its canonical DSL query.
+The DSL and the saved AST must count the same entity type and describe the same records. Gate A compares both counts and checks that the DSL matches a sample of up to ten record IDs from the AST filter. When the cut is a relative date window (`today()` in the DSL and `WithinLast`/`WithinNext` in the AST), a difference of one record passes when every sampled ID matches, and Gate A prints `1 record boundary tolerance: DSL count 1105, AST count 1104, …`: the boundary day can put one record on one side only. Nothing needs doing.
+
+It refuses a difference of two or more (`DSL count X differs from AST count Y`), any difference in a cut without a relative date window, a difference of one when either side is empty, a sampled ID the DSL doesn't match (`the DSL does not match all sampled AST record IDs`), and a filter Clay rejects. Fix the pair in Plan and try again. When the message adds that the DSL's `today()` starts at midnight UTC, the two windows are anchored differently: the AST's `WithinLast` counts back from the current time. Replan the pair so both cover the same records. An older AST-only prerequisite must be replanned with its canonical DSL query.
+
+### "Gate A won't change a saved audience without your consent"
+
+The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. Either approve again with the `--update-audience <id>` it names, which changes that audience's filter as you approve ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)), or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
+
+### "--update-audience …: the plan of … names no saved audience with that id"
+
+The id isn't one the plan reuses with a reviewed filter: a typo, another client's audience, or an audience the plan would create new. The message lists the ones it does reuse. Nothing was changed. Check the id with `gw show`, or reject Gate A and ask the plan to name the audience in `prereqs.json` with its `id`, `query` and `filter`.
+
+### "prereqs.json: audience … is … in Clay, not …"
+
+An entry with an `id` must carry that audience's current name and entity type. It was renamed, or the id is wrong. Reject Gate A so Plan reads it again.
+
+### "may still hold the reviewed filter although Gate A is not approved"
+
+The audience was updated, the approval then failed, and putting the old filter back failed too. The message gives the audience id and the filter to restore. Restore it in Clay (or approve Gate A again to finish the change), then check it with `gw clay audiences get <id>`.
+
+### Plan fails: "no stage changes a saved audience's filter"
+
+`plan.md`, `needs-ruling.md` or a to-do says an audience will be updated in place without asking for the ruling that allows it. The retry gets this error. Either the cut is recreated under a new name, or `prereqs.json` `audiences` gets an entry with that audience's `id` and the line says `Gate A: --update-audience <id>`.
 
 ### `unknown_command` (exit 77)
 
@@ -704,7 +824,7 @@ Nothing mints a replacement: only a write the engine signs creates a secret, so 
 
 ### Gate A failed partway through its setup
 
-The error names what Clay already holds (for example `field companies:[GREENWARE] Fit Score (audf_…)`). Nothing was approved. Fix the cause and approve again: fields and audiences that exist under the same name are reused, and an audience whose saved filter differs from the reviewed one is refused before anything else is created. Gate A checks everything that only reads (tables, records, data types, field budget, existing audiences) before its first create, so a typo in `prereqs.json` leaves nothing behind.
+The error names what Clay already holds (for example `field companies:[GREENWARE] Fit Score (audf_…)`). Nothing was approved. Fix the cause and approve again: fields and audiences that exist under the same name are reused, and an audience whose saved filter differs from the reviewed one is refused before anything is created, unless you name it with `--update-audience`. Gate A checks everything that only reads (tables, records, data types, field budget, existing audiences) before its first create, so a typo in `prereqs.json` leaves nothing behind.
 
 ### A play is in `manual` at Verify or Audit
 

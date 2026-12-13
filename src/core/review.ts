@@ -11,6 +11,10 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
+import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
+import { signalEventRowIds } from "./ledger.ts";
+import { standardApplies, standardsIn } from "./standards.ts";
+import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
@@ -67,13 +71,14 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(", ");
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
-  lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}`).join(", ")}` : ""}` });
+  lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   if (prereqs.existingTables.length) {
     lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });
     for (const use of prereqs.existingTables) lines.push({ text: `    ${use}: ${use.startsWith("source:") ? "reads rows from it" : "a CSV the person imports by hand"}`, tone: "warn" });
   }
   if (prereqs.fieldBudgetRequest) lines.push({ text: `  asks for a field-budget exception: ${cut(prereqs.fieldBudgetRequest)}`, tone: "warn" });
+  for (const r of prereqs.fieldMapRequest ?? []) lines.push({ text: `  asks for a field-map exception: ${r.field} duplicates fields.${r.concept}: ${cut(r.reason)}`, tone: "warn" });
   // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
   // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
   const todos = personTodos(f, play);
@@ -99,6 +104,41 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build") && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build" && !x.engine);
   for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  return lines;
+}
+
+/**
+ * Gate A: a signal trigger's test dataset has no source of its own (GitHub #196), so say who adds its rows, what a row
+ * looks like and the command, before the person approves a plan whose Verify may stop for them.
+ */
+function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
+  if (play.deliverable !== "workflow") return [];
+  const dir = playDir(f, play);
+  let prereqs: ReturnType<typeof loadPrereqs>;
+  let required = false;
+  try {
+    prereqs = loadPrereqs(dir);
+    if (!prereqs?.triggers.some((t) => t.type === SIGNAL_EVENT_TRIGGER)) return [];
+    required = needsSignalEvents(f, play);
+  } catch {
+    return []; // an unreadable prereqs.json or contract.json is reported by its own gate lines
+  }
+  const ref = `${play.client}/${play.id}`;
+  const type = prereqs.signals[0]?.type ?? "News";
+  const lines: ReviewLine[] = [
+    {
+      text: required
+        ? `This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until you add ${f.config.minRealRowsPerAssertion} or more real signal events:`
+        : "This plan listens to a signal, which has no test rows of its own. After Build you can add real signal events to test that entry point:",
+      tone: required ? "warn" : undefined,
+    },
+    { text: `  ${signalEventCommand(ref)}${required ? `   then: gw retry ${ref}` : ""}` },
+    { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
+  ];
+  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const golden = standardsIn(dir).filter((s) => s.golden.length && standardApplies(planText, s.key))
+    .map((s) => `${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")} (std:${s.key})`);
+  if (required && golden.length) lines.push({ text: `  include an event for each golden record: ${golden.join("; ")}`, tone: "warn" });
   return lines;
 }
 
@@ -188,7 +228,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
   }
   const report = gateBReport(f, play);
   return [target, ...cost, ...gateBLines(report)];
@@ -240,6 +280,8 @@ export interface GateBReport {
   assertions: GateBAssertion[];
   counts: { passed: number; failed: number; unverified: number };
   realRecordsTested: number | null;
+  /** Tested rows that are a person's signal events (`gw test-data add --signal-event`): Clay lists them as manual, and Verify counts them as real. */
+  signalEventRows?: string[];
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
   /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
@@ -321,6 +363,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     });
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
+  const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
+  const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const auditValue = audit.value;
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
@@ -329,6 +373,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     assertions,
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
+    ...(signalEventRows.length ? { signalEventRows } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
@@ -357,6 +402,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
+    if (r.signalEventRows) lines.push({ text: `  ${r.signalEventRows.length} tested row${r.signalEventRows.length === 1 ? " is a signal event" : "s are signal events"} a person added (Clay lists them as manual): ${r.signalEventRows.join(", ")}`, tone: "warn" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED and were accepted (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {

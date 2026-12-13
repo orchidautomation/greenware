@@ -1,13 +1,13 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, clayxReads } from "../clay/clayx.ts";
-import { runClaude } from "../runner/headless.ts";
 import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { assertClientAgentIsolated, type ClientAgent, clientAgentArgs, clientAgentSettingsPath, runClientAgent } from "./onboard.ts";
 import { bareId, type ContractCheck, compareContract, driftSummary, functionRef, isWorkflowFunction, REFRESH_FIX, schemaFields } from "./function-contracts.ts";
 import type { ClientConfig } from "./schemas.ts";
 
@@ -249,30 +249,19 @@ export interface ShortlistResult {
 
 const AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 
-/** Files only: no shell, no web, no MCP. The agent reads Clay facts the engine collected. */
-export function shortlistArgs(f: Factory, model: string): string[] {
-  const abs = (p: string) => `/${p}`;
-  const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
-  return [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--model",
+/** The shortlist agent: files only, no shell, no web, no MCP. It reads Clay facts the engine collected. */
+function shortlistAgent(f: Factory, model: string): ClientAgent {
+  return {
     model,
-    "--effort",
-    agentSettings(f, "shortlist").effort.value,
-    "--permission-mode",
-    "dontAsk",
-    "--restricted",
-    "--strict-mcp-config",
-    "--tools",
-    AGENT_TOOLS.join(","),
-    "--allowedTools",
-    AGENT_TOOLS.join(","),
-    "--disallowedTools",
-    ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])].join(","),
-  ];
+    effort: agentSettings(f, "shortlist").effort.value,
+    tools: AGENT_TOOLS,
+    allow: AGENT_TOOLS,
+    settingsFile: clientAgentSettingsPath(f, "shortlist"),
+  };
+}
+
+export function shortlistArgs(f: Factory, model: string): string[] {
+  return clientAgentArgs(f, shortlistAgent(f, model));
 }
 
 /** Latest onboarding run's workflow diagrams, which show which functions live workflows call. */
@@ -311,6 +300,9 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
     return { workDir, installed: "unchanged", path: current, functions: catalog.functions.length };
   }
 
+  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
+  // After the unchanged check, which starts no agent.
+  if (runner !== "scripted") assertClientAgentIsolated();
   cpSync(join(KNOWLEDGE_DIR), join(contextDir, "knowledge"), { recursive: true });
   const claudeMd = join(cdir, "CLAUDE.md");
   if (existsSync(claudeMd)) cpSync(claudeMd, join(contextDir, "CLAUDE.md"));
@@ -331,7 +323,6 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
     count: String(catalog.functions.length),
   });
 
-  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
   const model = opts.model ?? agentSettings(f, "shortlist").model.value;
   let errors: string[] = [];
   let costUsd = 0;
@@ -343,7 +334,7 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
       if (!existsSync(src)) throw new FactoryError(`no scripted functions fixture at ${src}`);
       cpSync(join(src, "functions.md"), join(workDir, "functions.md"));
     } else {
-      const r = await runClaude({ args: shortlistArgs(f, model), cwd: workDir, env: {}, prompt, onEvent: opts.onEvent });
+      const r = await runClientAgent(f, shortlistAgent(f, model), { cwd: workDir, prompt, onEvent: opts.onEvent });
       costUsd += r.costUsd ?? 0;
       if (!r.ok) throw new FactoryError(`The shortlist agent failed: ${r.error ?? "unknown error"} (work folder: ${workDir})`);
     }

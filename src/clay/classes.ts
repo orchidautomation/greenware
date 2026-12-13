@@ -77,6 +77,9 @@ const GATED: string[][] = [
   ["sequences", "events", "export", "start"],
 ];
 
+/** Gated although the last word reads like a read: it writes a file of another system's data (every email event, with --output). */
+const GATED_DESPITE_VERB = new Set(["sequences events export get"]);
+
 /** Read-only commands whose last word isn't a generic read verb (from `clay --help` descriptions). */
 const READ_EXPLICIT: string[][] = [
   ["searches", "query-mode", "reference"],
@@ -95,7 +98,6 @@ const READ_EXPLICIT: string[][] = [
   ["sequences", "steps", "spam-check"],
   ["workflows", "views", "list"],
   ["workflows", "views", "get"],
-  ["audiences", "fields", "segments"],
   ["app-accounts", "resources"],
   ["ad-syncs", "get-by-source"],
   // Clay CLI 1.32 (ORCHID 572).
@@ -171,8 +173,8 @@ const BUILD: string[][] = [
  */
 const TESTDATA: string[][] = [["workflows", "test-data", "add"]];
 
-/** The `workflows update` flags Build may use. The budget and failure handling are recorded in the signed snapshot and compared at Gate B and Publish; no other stage holds the build class. */
-const STAGE_UPDATE_FLAGS = new Set(["--name", "--description", "--budget-id", "--on-node-failure", "--clear-on-node-failure"]);
+/** The `workflows update` flags Build may use (`--intent` is Clay's global note on why a command runs). The budget and failure handling are recorded in the signed snapshot and compared at Gate B and Publish; no other stage holds the build class. */
+const STAGE_UPDATE_FLAGS = new Set(["--name", "--description", "--budget-id", "--on-node-failure", "--clear-on-node-failure", "--intent"]);
 
 const READ_VERBS = new Set([
   "list",
@@ -339,6 +341,7 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   if (m) return { cls: "never", path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
   if (!isKnownCommand(path, catalog)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
   if (stray) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
+  if (GATED_DESPITE_VERB.has(path.join(" "))) return { cls: "gated", path, reason: `clay ${path.join(" ")} writes an export of sequence email events to a file` };
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);
   if (m) return { cls: "read", path, reason: `read-only clay ${m.join(" ")}` };

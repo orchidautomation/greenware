@@ -278,3 +278,22 @@ export function ensureShim(f: Factory): string {
   return bin;
 }
 
+/**
+ * Build a PATH with `<factory>/.greenware/bin` strictly first (ahead of `~/.local/bin` or any other `gw`),
+ * deduplicating any prior occurrence of the shim dir.
+ */
+export function shimPath(f: Factory, basePath = process.env.PATH ?? ""): string {
+  const bin = ensureShim(f);
+  const rest = basePath.split(":").filter((p) => p && p !== bin);
+  return [bin, ...rest].join(":");
+}
+
+/**
+ * POSIX shell command that puts `<factory>/.greenware/bin` back ahead of `~/.local/bin` inside an
+ * interactive login shell after `~/.zshrc` or `~/.bashrc` has run.
+ */
+export function shimExportCommand(f: Factory): string {
+  const bin = ensureShim(f);
+  return `export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"`;
+}
+

@@ -53,13 +53,22 @@ function isDivider(cells: string[]): boolean {
   return cells.length > 0 && cells.every((c) => !c || /^:?-{2,}:?$/.test(c));
 }
 
-/** The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. */
-function edgeTargets(cell: string): string[] {
-  return cell
+/**
+ * The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. A listed node whose
+ * own name holds a comma or semicolon is lifted out whole before the cell is split (ORCHID-604).
+ */
+function edgeTargets(cell: string, listed: readonly string[]): string[] {
+  const held: string[] = [];
+  let rest = cell;
+  for (const name of listed.filter((n) => /[,;]/.test(n)).sort((a, b) => b.length - a.length)) {
+    const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    rest = rest.replace(new RegExp(`(?<![\\w])${pattern}(?![\\w])`, "gi"), () => `\u0000${held.push(name) - 1}\u0000`);
+  }
+  return rest
     .split(/[,;]/)
     .map((s) => s.trim())
     .filter((s) => s && !/^(none|n\/a|—|-)$/i.test(s))
-    .map((s) => plain(s.replace(/^[^→]*→\s*/, "")))
+    .map((s) => plain(s.replace(/^[^→]*→\s*/, "")).replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]!))
     .filter(Boolean);
 }
 
@@ -80,16 +89,17 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
-  for (let i = headerAt + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.startsWith("|")) break;
-    const cells = tableCells(line);
+  const rows: string[][] = [];
+  for (let i = headerAt + 1; i < lines.length && lines[i]!.startsWith("|"); i++) rows.push(tableCells(lines[i]!));
+  // Every listed name first: an edge may point at a row further down.
+  const listed = rows.filter((cells) => !isDivider(cells)).map((cells) => plain(cells[nodeCol] ?? "")).filter(Boolean);
+  for (const cells of rows) {
     if (isDivider(cells)) continue;
     const name = plain(cells[nodeCol] ?? "");
     if (!name || seen.has(norm(name))) continue;
     seen.add(norm(name));
     nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null });
-    for (const to of edgeTargets(cells[edgeCol] ?? "")) edges.push({ from: name, to });
+    for (const to of edgeTargets(cells[edgeCol] ?? "", listed)) edges.push({ from: name, to });
   }
   // An edge to a name the table doesn't list still plans a node: make it visible to the diff instead of dropping it.
   for (const e of edges) {
@@ -117,7 +127,10 @@ export function planGraph(dir: string): PlanGraph | null {
 export function nodeKind(raw: string | null): string | null {
   if (!raw || !raw.trim()) return null;
   const t = raw.toLowerCase().replace(/[_-]+/g, " ").trim();
-  if (/\btrigger\b|audience scheduled|audience segment|csv upload|webhook|schedul|signal/.test(t)) return "trigger";
+  if (/\btrigger\b|audience scheduled|audience segment|csv upload|^manual(?: run)?$/.test(t)) return "trigger";
+  // A tool that sends to a webhook or reads signals is still a tool (ORCHID-604).
+  if (!/\btool\b/.test(t) && /webhook|schedul|signal/.test(t)) return "trigger";
+  if (/^(?:native |custom )?waterfall(?: node)?$/.test(t)) return "waterfall";
   if (/\bmerge\b/.test(t)) return "merge";
   if (/\b(repeat|loop)\b/.test(t)) return "repeat";
   if (/\bmap\b/.test(t)) return "map";

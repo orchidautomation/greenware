@@ -94,3 +94,33 @@ test("the table covers every Clay trigger type once, and its dataset flag is the
   for (const type of TRIGGER_TYPES) expect(lacksTestDataset(type)).toBe(!holdsTestDataset(type));
   expect([...TEST_DATASET_TRIGGERS].sort() as string[]).toEqual([...TRIGGER_TYPES].filter((type) => !lacksTestDataset(type)).sort());
 });
+
+/** ORCHID-604: a design with no test dataset is provable by assertions that need no row, and only by those. */
+function scheduledWith(assertions: Array<{ id: string; tool: string; kind: string }>): string {
+  t = tempFactory();
+  const dir = join(t.f.root, "play");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plan.md"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8"));
+  writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
+  writeFileSync(join(dir, "contract.json"), JSON.stringify({ assertions: assertions.map((a) => ({ ...a, statement: a.id, threshold: "yes", evidence: "tool output" })) }));
+  const prereqs = JSON.parse(readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json"), "utf8")) as Record<string, unknown>;
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, triggers: [tr("timer", "scheduled")] }));
+  return validateStage("plan", dir, t.f.config).filter((e) => e.includes("can hold a test dataset")).join("\n");
+}
+
+test("node tests, code tests and deterministic graph checks each let a dataset-less design through (ORCHID-604)", () => {
+  expect(scheduledWith([
+    { id: "A1", kind: "judgment", tool: "gw clay workflows nodes test <wf> <node> --inputs <file>" },
+    { id: "A2", kind: "deterministic", tool: "gw clay workflows code test --file rank.py --inputs <file>" },
+    { id: "A3", kind: "deterministic", tool: "gw clay workflows graph get <wf> --mode full" },
+  ])).toBe("");
+});
+
+test("one assertion that only a row can prove, or a graph check of a score, keeps a dataset-less design refused", () => {
+  const nodeTest = { id: "A1", kind: "deterministic", tool: "gw clay workflows nodes test <wf> <node> --inputs <file>" };
+  expect(scheduledWith([nodeTest, { id: "A2", kind: "deterministic", tool: "gw clay workflows test-data run <wf>" }])).toContain("can hold a test dataset");
+  // Naming a graph read beside a run does not make a run provable without rows.
+  expect(scheduledWith([nodeTest, { id: "A2", kind: "deterministic", tool: "test-data run, then workflows graph get" }])).toContain("can hold a test dataset");
+  expect(scheduledWith([nodeTest, { id: "A2", kind: "holdout", tool: "gw clay workflows graph get <wf> --mode full" }])).toContain("can hold a test dataset");
+  expect(scheduledWith([])).toContain("can hold a test dataset");
+});

@@ -81,7 +81,11 @@ if (key === "audiences fields create") {
   result = { id: "audf_" + fields.length, name: flag("name"), entityType, dataType: flag("data-type") };
   fields.push(result); writeFileSync(dir + "/fields.json", JSON.stringify(fields));
 }
-if (args[0] === "audiences" && args[1] === "list") result = { data: audiences.filter((a) => a.entityType === entityType) };
+if (args[0] === "audiences" && args[1] === "list") {
+  const all = audiences.filter((a) => a.entityType === entityType);
+  if (!existsSync(dir + "/page-by-one")) result = { data: all };
+  else { const at = args.includes("--cursor") ? Number(flag("cursor")) : 0; result = { data: all.slice(at, at + 1), ...(at + 1 < all.length ? { cursor: String(at + 1) } : {}) }; }
+}
 if (args[0] === "audiences" && args[1] === "get") result = audiences.find((a) => a.id === args[2]) ?? {};
 if (args[0] === "audiences" && args[1] === "create") {
   if (existsSync(dir + "/fail-audience-create")) { console.error(JSON.stringify({ error: { message: "audience service unavailable" } })); process.exit(1); }
@@ -232,13 +236,33 @@ test("GREE-13 #5: an audience that exists under the same name is reused only whe
   const changed = structuredClone(original);
   changed.audiences[0].filter = changed.audiences[0].filter.replace(/=.*$/, `=${ref.id}:held:needs_review`);
   writePrereqs(ref, changed);
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/can't reuse .*saved filter differs/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/won't change a saved audience[\s\S]*saved filter differs[\s\S]*--update-audience audseg_/);
   expect(creates()).toHaveLength(created);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 
   writePrereqs(ref, original);
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(loadSetup(t.f, ref)!.audiences).toEqual(firstAudiences);
+  expect(creates()).toHaveLength(created);
+});
+
+test("an audience on a later page of Clay's list is reused, not created a second time (ORCHID-603)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("paged");
+  fakeWorkspace();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const first = { ...loadSetup(t.f, ref)!.audiences };
+  const created = creates().length;
+  const store = join(t.f.root, "audiences.json");
+  const audiences = JSON.parse(readFileSync(store, "utf8")) as Array<{ entityType: string }>;
+  expect(audiences.length).toBeGreaterThan(0);
+  const unrelated = ["people", "companies"].map((entityType) => ({ id: `audseg_other_${entityType}`, name: "Someone else's", entityType, filter: {} }));
+  writeFileSync(store, JSON.stringify([...unrelated, ...audiences]));
+  writeFileSync(join(t.f.root, "page-by-one"), "");
+
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(loadSetup(t.f, ref)!.audiences).toEqual(first);
   expect(creates()).toHaveLength(created);
 });
 

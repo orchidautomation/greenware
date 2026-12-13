@@ -47,7 +47,8 @@ export function planSignals(plan: string): string[] {
 }
 
 const SIGNAL_EXAMPLE = "Signal: News \u2014 price per result unknown until the signal is created";
-const NAMES_SIGNAL = /\bsignals?\b/i;
+// "signal-triggered run" names what starts a run, whose price is the workflow's, not the signal's (ORCHID-604).
+const NAMES_SIGNAL = /\bsignals?\b(?![- ](?:triggered|driven|based|initiated)\s+(?:workflow\s+)?(?:runs?|workflows?|executions?|plays?)\b)/i;
 const CREDIT_FIGURE = /\d+(?:\.\d+)?\s*(?:credits?\b|cr\b|(?:\/|per\b|each\b|a\b)\s*(?:result|event|article|record|hit|match)s?\b)/i;
 
 /**
@@ -77,10 +78,13 @@ function signalLine(type: string, cap: number): string {
     `create the signal paused, read its price in Clay, then decide whether to resume it`;
 }
 
+/** A plan saying it has no fan-out. "No fan-out above 5" bounds one, so it still counts as fanning out. */
+const NO_FAN_OUT = /(?:\b(?:no|without|zero|never|avoids?|does not|doesn['\u2019]t|is not|isn['\u2019]t)\s+(?:(?:a|any)\s+)?fan[- ]?out\b|\bfan[- ]?out\s*:\s*(?:none|no)\b|\b(?:no|without)\s+(?:(?:repeat|map|fork)(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\/|or\s+|and\s+|nor\s+)|\s+))+nodes?\b)(?!\s+(?:above|beyond|over|past|larger|greater|wider|higher|more than))/gi;
+
 /** True when plan.md says the graph fans out (fan-out, or a repeat, map or fork node): its estimate is then a per-item floor. */
 export function planFansOut(f: Factory, ref: PlayRef): boolean {
   const path = join(playDir(f, ref), "plan.md");
-  return existsSync(path) && /\bfan[- ]?out\b|\b(?:repeat|map|fork)\s+nodes?\b|\bnodeType\W{1,3}(?:repeat|map|fork)\b/i.test(readFileSync(path, "utf8"));
+  return existsSync(path) && /\bfan[- ]?out\b|\b(?:repeat|map|fork)\s+nodes?\b|\bnodeType\W{1,3}(?:repeat|map|fork)\b/i.test(readFileSync(path, "utf8").replace(NO_FAN_OUT, " "));
 }
 
 export interface CreditEstimate {

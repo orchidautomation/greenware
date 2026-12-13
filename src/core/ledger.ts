@@ -31,6 +31,11 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
+  /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
+  signalRows?: string[];
+  /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
+  heldSignalAdd?: string;
+  heldSignalInputs?: string[];
   changedRows?: boolean;
 }
 
@@ -180,3 +185,13 @@ export function interruptedLine(s: LedgerStart): string {
 
 /** The command a person runs once they have checked Clay (ORCHID-450). */
 export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} happened|did-not-happen`;
+
+/**
+ * The test row ids a person added as signal events for this play (GitHub #196). Clay lists them as `manual`, but they
+ * are events the person says happened, so Verify counts them as real rows.
+ */
+export function signalEventRowIds(f: Factory, clientId: string, play: string, mode: string): Set<string> {
+  return new Set(readLedger(f, clientId).calls
+    .filter((c) => c.play === play && c.stage === "human" && c.mode === mode && c.exitCode === 0)
+    .flatMap((c) => c.signalRows ?? []));
+}

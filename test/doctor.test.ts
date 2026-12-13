@@ -3,9 +3,11 @@
  * and the exit code is non-zero (ORCHID-433).
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { printDoctor, runDoctor } from "../src/cli/doctor.ts";
+import reviewed from "../src/clay/commands.json" with { type: "json" };
+import { clayCatalogCheck, clayOfficialSkillsCheck, doctorGroup, printDoctor, runDoctor } from "../src/cli/doctor.ts";
 import { createPlay, playDir, refString } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -54,4 +56,34 @@ test("a play whose state.json can't be read is a failing check, and gw doctor ex
   expect(r.code).toBe(1);
   expect(r.out).toContain(`play ${refString(play)}`);
   expect(r.out).toContain("can't be read");
+});
+
+test("clayCatalogCheck and clayOfficialSkillsCheck report missing, stale, and valid knowledge/clay-official assets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gw-doctor-clay-"));
+  try {
+    // Missing: failure when required (live), note when optional (twin).
+    expect(clayCatalogCheck(dir, true)).toMatchObject({ name: "clay catalog", ok: false });
+    expect(clayCatalogCheck(dir, false)).toMatchObject({ name: "clay catalog", ok: null });
+    expect(clayOfficialSkillsCheck(dir, true)).toMatchObject({ name: "clay official skills", ok: false });
+    expect(clayOfficialSkillsCheck(dir, false)).toMatchObject({ name: "clay official skills", ok: null });
+    expect(doctorGroup("clay catalog")).toBe("Clay");
+    expect(doctorGroup("clay official skills")).toBe("Clay");
+
+    // Stale cli-reference.md header and incompatible cli-min-version fail.
+    writeFileSync(join(dir, "cli-reference.md"), "# Clay CLI reference (clay --version: 1.0.0)\n");
+    writeFileSync(join(dir, "commands.json"), JSON.stringify(reviewed));
+    expect(clayCatalogCheck(dir, true).ok).toBe(false);
+    mkdirSync(join(dir, "agent-plugins", "clay", "skills", "workflows"), { recursive: true });
+    writeFileSync(join(dir, "agent-plugins", "clay", "skills", "workflows", "SKILL.md"), "# Skill\n");
+    writeFileSync(join(dir, "agent-plugins", "clay", "cli-min-version"), "9.9.9\n");
+    expect(clayOfficialSkillsCheck(dir, true).ok).toBe(false);
+
+    // Matching catalog + compatible cli-min-version pass.
+    writeFileSync(join(dir, "cli-reference.md"), `# Clay CLI reference (clay --version: ${reviewed.version})\n`);
+    writeFileSync(join(dir, "agent-plugins", "clay", "cli-min-version"), `${reviewed.version}\n`);
+    expect(clayCatalogCheck(dir, true)).toMatchObject({ name: "clay catalog", ok: true });
+    expect(clayOfficialSkillsCheck(dir, true)).toMatchObject({ name: "clay official skills", ok: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

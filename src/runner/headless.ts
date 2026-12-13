@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
+import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import type { Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
@@ -302,17 +303,22 @@ export function staleStageSettings(f: Pick<Factory, "root">): string[] {
   return listed.filter((x) => !live.has(x.folder)).map((x) => x.path);
 }
 
-/** Delete the stage settings files nothing is using (see staleStageSettings); returns how many went. */
+/**
+ * Delete the stage settings files nothing is using (see staleStageSettings) and the settings of maestros that are
+ * gone (see staleMaestroSettings); returns how many stage settings files went.
+ */
 export function sweepStageSettings(f: Pick<Factory, "root">): number {
-  let n = 0;
-  for (const path of staleStageSettings(f)) {
+  const drop = (path: string) => {
     try {
       rmSync(path);
-      n++;
+      return 1;
     } catch {
-      /* gone already, or not ours to remove */
+      return 0; // gone already, or not ours to remove
     }
-  }
+  };
+  let n = 0;
+  for (const path of staleStageSettings(f)) n += drop(path);
+  for (const path of staleMaestroSettings(f.root, () => new Set(liveRuns(f).map((r) => r.ref.replace("/", "--"))))) drop(path);
   return n;
 }
 

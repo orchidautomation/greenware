@@ -6,6 +6,7 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -227,4 +228,122 @@ test("held bounded tests require the exact approved rows, completed member steps
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("immediately followed source snapshot");
   expect(existsSync(file(ref, "published.json"))).toBe(false);
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
+}, 60_000);
+
+/** Re-sign Build's snapshot as a routine started by hand: no trigger of it can supply a real row. */
+function startedByHand(ref: PlayRef) {
+  const { mac: _mac, ...snap } = json(ref, "snapshot.json");
+  const [id, settings] = Object.entries(snap.triggerSettings as Record<string, object>)[0]!;
+  writeFileSync(file(ref, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { ...snap, triggerSettings: { [id]: { ...settings, triggerType: "manual" } } })));
+}
+
+/** A Verify that runs one row (too few for a row-based pass) and passes its graph checks; `flags` is how it read the draft. */
+function graphCheckVerify(ref: PlayRef, flags: string[], nodeId?: string): Runner {
+  return { name: "graph checks", async runStage() {
+    const call = (...args: string[]) => {
+      const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref });
+      expect(r.stderr).toBe("");
+      return r.json as { data: Array<{ id: string }> };
+    };
+    const snap = json(ref, "snapshot.json");
+    call("workflows", "graph", "get", snap.workflowId, ...flags);
+    const row = call("workflows", "test-data", "seed", snap.workflowId).data[0]!;
+    call("workflows", "test-data", "run", snap.workflowId, "--rows", row.id);
+    const checked = nodeId ?? snap.functionTarget.nodeIds[0];
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({
+      snapshotId: snap.snapshotId, realRecordsTested: 1, verdicts: [
+        { id: "A1", status: "passed", nodeId: checked, evidence: "graph read-back" },
+        { id: "A2", status: "passed", nodeId: checked, evidence: "graph read-back" },
+        { id: "A3", status: "unverified", evidence: "No holdout" },
+      ],
+    }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } };
+}
+
+test("a routine started by hand passes its graph-check assertions on the check, not on three rows (ORCHID-604)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  startedByHand(ref);
+  expect((await runCurrentStage(t.f, ref, { runner: graphCheckVerify(ref, ["--mode", "full"]) })).stage).toBe("gate_b");
+  expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(1);
+}, 30_000);
+
+for (const [name, byHand, flags, nodeId, error] of [
+  ["a dataset-backed function keeps the three-row rule", false, ["--mode", "full"], undefined, "distinct"],
+  ["a graph pass needs a full read of the draft in Verify", true, [], undefined, "ran no successful"],
+  ["a graph pass names the group member it checked", true, ["--mode", "full"], "nd_elsewhere", "must name the function group member"],
+] as const) {
+  test(`${name} (ORCHID-604)`, async () => {
+    t = tempFactory({ gold: true });
+    const ref = await atBuild();
+    expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+    if (byHand) startedByHand(ref);
+    const play = await runCurrentStage(t.f, ref, { runner: graphCheckVerify(ref, [...flags], nodeId) });
+    expect(play.stage).toBe("verify");
+    expect(play.attempts.at(-1)!.errors.join(" ")).toContain(error);
+  }, 30_000);
+}
+
+test("function-verify allows workflows nodes test and workflows code test on the reviewed unpublished draft, and refuses drifted or foreign targets (ORCHID-606)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const b = json(ref, "build.json");
+  const snap = json(ref, "snapshot.json");
+  const client = loadClient(t.f, "acme");
+  const nodeId = b.nodes[0].id as string;
+
+  let ran = false;
+  const probe: Runner = {
+    name: "probe",
+    async runStage() {
+      ran = true;
+      const nodeTest = clayx(
+        ["workflows", "nodes", "test", b.workflowId, nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(nodeTest.denied).toBeUndefined();
+      expect(nodeTest.exitCode).toBe(0);
+
+      const codeTest = clayx(
+        ["workflows", "code", "test", "--code", "return { ok: true };", "--input", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(codeTest.denied).toBeUndefined();
+      expect(codeTest.exitCode).not.toBe(77);
+
+      // Foreign workflow is still refused.
+      const foreign = clayx(
+        ["workflows", "nodes", "test", "wf_other", nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(foreign.exitCode).toBe(77);
+      expect(foreign.denied).toBeDefined();
+
+      // Drifting the draft after snapshot causes both nodes test and code test to be refused with function_target_denied.
+      const twin = new ClayTwin(t.f.root);
+      expect(twin.exec(["workflows", "nodes", "update", b.workflowId, nodeId, "--input", '{"name":"Drifted"}'], t.f.root)?.exitCode).toBe(0);
+      expect(snap.snapshotId).toBeTruthy();
+
+      const driftedNode = clayx(
+        ["workflows", "nodes", "test", b.workflowId, nodeId, "--inputs", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(driftedNode.exitCode).toBe(77);
+      expect(JSON.parse(driftedNode.stderr).error.code).toBe("function_target_denied");
+
+      const driftedCode = clayx(
+        ["workflows", "code", "test", "--code", "return { ok: true };", "--input", '{"domain":"acme.com"}'],
+        { factory: t.f, client, stage: "verify", play: ref, mode: "twin" },
+      );
+      expect(driftedCode.exitCode).toBe(77);
+      expect(JSON.parse(driftedCode.stderr).error.code).toBe("function_target_denied");
+      return { ok: false, error: "probe done" };
+    },
+  };
+  await runCurrentStage(t.f, ref, { runner: probe });
+  expect(ran).toBe(true);
 }, 60_000);

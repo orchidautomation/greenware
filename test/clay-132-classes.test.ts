@@ -24,7 +24,7 @@ const EXPECTED: Record<string, ClayClass> = {
   "approvals tier get": "read",
   "audiences export get": "read",
   "audiences records search": "read",
-  "sequences events export get": "read",
+  "sequences events export get": "gated", // ORCHID-603: writes every email event to a file
   "sequences usage": "read",
   "workflows get-outputs": "read",
   "workflows usage": "read",

@@ -391,9 +391,16 @@ export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
  */
 const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[GREENWARE] \"");
 export const AUDIENCE_COUNT_QUERY = /^count\s+from\s+(people|companies)(?:\s+where\s+(\S[\s\S]*))?$/i;
+/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
+export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
 const AudiencePrereq = z.object({
+  /**
+   * A saved audience this plan reuses and reviews a filter for, whoever created it: `name` is then its current name
+   * in Clay, and Gate A never creates it. A filter that differs is applied only with `--update-audience <id>`.
+   */
+  id: z.string().regex(SAVED_AUDIENCE_ID).optional(),
   entityType: z.enum(["people", "companies"]),
-  name: GreenwareName,
+  name: z.string().min(1),
   description: z.string().min(1),
   role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
   expectedCount: z.string().optional(),
@@ -409,15 +416,26 @@ const AudiencePrereq = z.object({
 ])).refine((a) => !a.query || AUDIENCE_COUNT_QUERY.exec(a.query)?.[1]?.toLowerCase() === a.entityType, {
   message: "query must count the same entity type as the saved audience",
   path: ["query"],
+}).refine((a) => a.id !== undefined || GreenwareName.safeParse(a.name).success, {
+  message: 'must start with "[GREENWARE] " (only an entry with the "id" of an existing audience keeps another name)',
+  path: ["name"],
+}).refine((a) => a.id === undefined || a.query !== undefined, {
+  message: 'an existing audience (with "id") needs a DSL "query" and its "filter" AST',
+  path: ["query"],
 });
+const NonEmptyObject = z.record(z.string(), z.unknown()).refine((o) => Object.keys(o).length > 0, "must hold at least one key");
+
+/** One real signal event for `gw test-data add --signal-event`: the watched record's fields and the event Clay would hand the run. */
+export const SignalEvent = z.strictObject({ fields: NonEmptyObject, signal: NonEmptyObject, label: z.string().min(1).optional() });
+/** A file holds one event or up to 50, Clay's cap on a test dataset. */
+export const SignalEvents = z.union([SignalEvent.transform((e) => [e]), z.array(SignalEvent).min(1).max(50)]);
+
 /** The signal types `clay signals create --type` takes (clay 1.23.0 `signals create --help`). */
 export const SIGNAL_TYPES = ["JobChange", "Promotion", "NewHire", "JobPost", "News", "PersonTopicIntent", "CompanyTopicIntent"] as const;
 /** The cadences `signals create --schedule` takes (intent types take weekly to quarterly; Clay refuses the rest). */
 export const SIGNAL_SCHEDULES = ["daily", "weekly", "biweekly", "monthly", "quarterly"] as const;
 /** A watched audience Gate A creates, named in an engine signal's `segmentIds` before it has an id: `audience:<its prereqs.json name>`. */
 export const SIGNAL_AUDIENCE_REF = /^audience:(.+)$/;
-/** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
-export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
 /**
  * A signal the engine creates paused after Gate A approves the plan (prereqs.json `signals`): exactly the
  * `clay signals create --type <type> --name <name> --input <input> [--schedule] [--filter]` it runs, never with
@@ -532,8 +550,13 @@ export const PlanTrigger = z.strictObject({
 });
 export type PlanTrigger = z.infer<typeof PlanTrigger>;
 
+/** A concept in a client's field map (clients/<id>/fields.yaml), like icp_score. */
+export const FieldConcept = z.string().regex(/^[a-z][a-z0-9_-]*$/, "a concept is lowercase letters, digits, _ and -, like icp_score");
+
 export const Prereqs = z.object({
   fieldBudgetRequest: z.string().trim().min(1).optional(),
+  /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
+  fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),
   existingTables: TableUses.default([]),
   /**
    * Every trigger Build creates, as a fact Plan states instead of prose the engine sniffs (ORCHID-431): its plan-level
@@ -547,6 +570,8 @@ export const Prereqs = z.object({
         name: GreenwareName,
         dataType: z.enum(["text", "number", "date", "boolean", "url", "email"]).default("text"),
         purpose: z.string().min(1),
+        /** The field-map concept this field holds, so Plan can catch a duplicate whatever the field is called. */
+        concept: FieldConcept.optional(),
       }),
     )
     .default([]),
@@ -574,6 +599,7 @@ export const Prereqs = z.object({
     fields.set(k, f.dataType);
   }
   for (const [i, a] of p.audiences.entries()) {
+    if (a.id !== undefined && p.audiences.findIndex((x) => x.id === a.id) !== i) ctx.addIssue({ code: "custom", path: ["audiences", i, "id"], message: `two entries name the audience ${a.id}; it has one reviewed filter` });
     if (typeof a.filter !== "string") continue;
     const fieldName = /^field:(.+?)=/.exec(a.filter)?.[1];
     if (!fieldName || !fields.has(fieldKey(a.entityType, fieldName))) {
@@ -725,6 +751,8 @@ export const Approval = z.object({
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
+  /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
+  fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),
   mac: z.string().optional(),
 });
 export type Approval = z.infer<typeof Approval>;
@@ -860,6 +888,23 @@ export const FactoryConfig = configObject({
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 
+export const WorkspaceAudienceSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    filter: z.unknown().optional(),
+    count: z.number().int().nonnegative().nullable().optional(),
+    countedAt: z.string().nullable().optional(),
+    countError: z.string().optional(),
+    owner: z.enum(["factory", "client"]).optional(),
+    usedBy: z.array(z.string()).optional(),
+    pinnedBy: z.array(z.string()).optional(),
+    updatedAt: z.string().nullable().optional(),
+  })
+  .strict();
+export type WorkspaceAudience = z.infer<typeof WorkspaceAudienceSchema>;
+
 /**
  * clients/<id>/workspace.json: the facts `gw client refresh` collects from Clay. gw is the only writer.
  * Strict: a file with an unknown key (a hand-written `note`) or a wrong type fails and is re-collected.
@@ -870,10 +915,11 @@ export const WorkspaceFactsSchema = z
     collectedAt: z.string().min(1),
     workspaceId: z.string().nullable(),
     recordCounts: z.record(z.string(), z.number().nullable()),
-    audiences: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), description: z.string().nullable() }).strict())),
+    audiences: z.record(z.string(), z.array(WorkspaceAudienceSchema)),
     fields: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string(), dataType: z.string() }).strict())),
     audiencesAvailable: z.boolean(),
     audiencesUnavailable: z.string().optional(),
+    warnings: z.array(z.string()).optional(),
     /** Whether the plan has the Find leads trigger. null = unknown: the Clay CLI can't say. */
     findLeadsEnabled: z.boolean().nullable().default(null),
     /** A fixed Clay fact: workflows can't write rows into a table. */

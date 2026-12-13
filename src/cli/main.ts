@@ -32,7 +32,7 @@ import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
-import { clientLogin, researchClient, resolveProposal, runShortlist } from "./client-setup.ts";
+import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
@@ -131,14 +131,18 @@ Decide
       deliverable, blueprint and destinations are recomputed
   gw approve <client>/<play> --gate A|B [--comment "..."]
         [--allow-table source:t_ID | destination:t_ID]
-        [--waive-field-budget <token>] [--waive-gold "<reason>" |
-        --reuse-waive-gold |
+        [--update-audience <audseg_ID>]...
+        [--waive-field-budget <token>] [--waive-field-map <token>]
+        [--waive-gold "<reason>" | --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
+      --update-audience <id> (workflow A): change that saved audience, named by
+      the plan, to the reviewed filter as you approve; prints the diff and both
+      counts. Without it, a differing saved filter is shown and refused
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
       (prereqs.json, neededBy build); Gate A refuses until each is named
       --max-fanout <N> (workflow A): the most items one input fans out to;
@@ -230,6 +234,9 @@ Clients
   gw client refresh <id> [--branch]
       re-read workspace facts into workspace.json
       (audiences, counts, field ids)
+  gw client audience list <id> [--json]
+      list the client's inventoried audiences (filters, counts,
+      owner, plays and signals) from workspace.json
   gw client standard <id> <key> --rule "..." [--impl "..."]
         [--golden "companies:123=excluded as customer;people:456=…"]
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
@@ -249,6 +256,9 @@ Clients
       requiresInput, precedes or writeSwitch (the shapes a standard uses)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
+      fields.<concept> "<field name or id>" [--writable] [--entity <type>]:
+      the client's own field for a concept (clients/<id>/fields.yaml);
+      read-only unless --writable. "none" records there is no such field
       --branch (here and on research, functions, refresh, standard,
       standards --accept, precedent --forget): for a factory whose main takes
       only pull requests; commits the change on its own client/<id>/<change>
@@ -309,6 +319,10 @@ Clay
       delete requires --confirm. Replace --rows/--trigger with --approve
       <aar_id> to approve a pending Clay request (a held test run is approved
       here, never by Verify; it is priced against maxCreditsPerPlay)
+  gw test-data <client>/<play> add --signal-event <file> [--trigger <id>]
+      add real signal events to an audience_signal draft (- reads stdin): one
+      {"fields": {...}, "signal": {...}} or an array of them. Verify counts
+      them as real rows, so add only events that happened
   gw action <client>/<play> --confirm [--acknowledge-unowned <id>]
         -- <clay command and arguments>
       run a gated Clay action as a person
@@ -691,6 +705,15 @@ async function main(argv: string[], io: Io): Promise<number> {
     const ref = refArg(rest[0], f);
     const play = loadPlay(f, ref);
     const args = rest.slice(separator + 1);
+    if (args.some((a) => a === "--output" || a.startsWith("--output=") || a === "-o" || /^-[^-]*o/.test(a))) {
+      process.stderr.write(`${JSON.stringify({
+        error: {
+          code: "output_flag_refused",
+          message: "gw clay-read refuses --output / -o because it writes files outside the play folder; read stdout instead",
+        },
+      })}\n`);
+      return 77;
+    }
     const classified = classifyClayCommand(args);
     if (classified.cls !== "read") {
       process.stderr.write(`${JSON.stringify({ error: { code: "read_only_refused", message: `gw clay-read only allows Clay commands classified as read; ${classified.reason ?? JSON.stringify(classified)}` } })}\n`);
@@ -717,12 +740,25 @@ async function main(argv: string[], io: Io): Promise<number> {
     const approvalId = p.str("approve");
     const trigger = p.str("trigger");
     const rows = p.str("rows");
+    const signalFile = p.str("signal-event");
     const confirmed = p.bool("confirm");
-    if (approvalId !== undefined && (trigger !== undefined || rows !== undefined)) throw new UsageError("use --approve instead of --rows and --trigger");
+    if (approvalId !== undefined && (trigger !== undefined || rows !== undefined || signalFile !== undefined)) throw new UsageError("use --approve instead of --rows, --signal-event and --trigger");
     if (confirmed && operation !== "delete") throw new UsageError("--confirm is only for test-data delete");
-    const { manageTestData } = await import("../core/test-data.ts");
+    if (signalFile !== undefined && (operation !== "add" || rows !== undefined)) throw new UsageError("--signal-event is for test-data add, without --rows");
+    const { manageTestData, signalEventRows } = await import("../core/test-data.ts");
+    let signalRows: string | undefined;
+    if (signalFile !== undefined) {
+      let text: string;
+      try {
+        text = readFileSync(signalFile === "-" ? 0 : signalFile, "utf8");
+      } catch (e) {
+        throw new UsageError(`--signal-event: cannot read ${signalFile === "-" ? "stdin" : signalFile} (${(e as Error).message})`);
+      }
+      signalRows = signalEventRows(text);
+    }
     const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
-      : { operation, rows: need(rows, "--rows"), trigger, confirmed });
+      : signalRows !== undefined ? { operation, rows: signalRows, trigger, confirmed, signalEvents: true }
+      : { operation, rows: need(rows, "--rows or --signal-event"), trigger, confirmed });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     return r.exitCode;
@@ -732,12 +768,32 @@ async function main(argv: string[], io: Io): Promise<number> {
     const { runDoctor, printDoctor } = await import("./doctor.ts");
     if (p.bool("fix")) {
       const { ensureClayCli } = await import("./claycli.ts");
+      const { clayCatalogStaleReason, clayOfficialSkillsStaleReason, refreshClayCatalog } = await import("./clay-maintenance.ts");
+      const { refreshOfficialClaySkills } = await import("../clay/official.ts");
+      const { CLAY_VERSION } = await import("./claycli.ts");
       // A fix that can't be made (GW_CLAY_BIN pinned to another version, offline) is one more finding: say why,
       // then still print every check, which is what someone running doctor came for.
+      let clayBinPath: string | null = null;
       try {
-        ensureClayCli(console.log);
+        clayBinPath = ensureClayCli(console.log);
       } catch (e) {
         console.error(`✗ Couldn't install the pinned Clay CLI: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (clayBinPath && clayCatalogStaleReason() !== null) {
+        try {
+          const how = await refreshClayCatalog(clayBinPath);
+          console.log(`✓ Clay ${CLAY_VERSION} catalog ${how === "reused" ? "reused from cache" : "checked"}`);
+        } catch (e) {
+          console.error(`✗ Couldn't refresh the Clay catalog: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (clayOfficialSkillsStaleReason() !== null) {
+        try {
+          const how = await refreshOfficialClaySkills(CLAY_VERSION);
+          console.log(`✓ Clay ${CLAY_VERSION} official skills ${how === "reused" ? "restored from cache" : "downloaded"}`);
+        } catch (e) {
+          console.error(`✗ Couldn't refresh the official Clay skills: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       // Asking for --fix is the consent: trust the factory folder so Herdr stage panes don't stop at the prompt.
       const root = findFactoryRoot();
@@ -1363,6 +1419,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
+          waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
@@ -1372,6 +1429,9 @@ async function main(argv: string[], io: Io): Promise<number> {
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
           ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
+          updateAudiences: cmd === "approve" ? p.list("update-audience") : undefined,
+          // With --json, console.log is stderr, so stdout stays one JSON object.
+          report: (line) => console.log(line),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
         });
@@ -1675,8 +1735,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const discard = p.bool("discard-proposal");
     if (accept && discard) throw new UsageError(`pass --accept-proposal or --discard-proposal, not both (gw client ${sub} ${cid})`);
     if (accept || discard) {
-      const line = resolveProposal(f, cid, sub === "research" ? "context" : "functions", accept ? "accept" : "discard");
-      console.log(`${green("✓")} ${line}.`);
+      const action = accept ? "accept" : "discard";
+      const lines = sub === "research" ? resolveResearchProposal(f, cid, action) : [resolveProposal(f, cid, "functions", action)];
+      for (const line of lines) console.log(`${green("✓")} ${line}.`);
       console.log(nextCommand(`gw client status ${cid}`));
       return 0;
     }
@@ -1710,10 +1771,19 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const next = first
       ? { command: first.next!, needsHuman: first.needsHuman ?? true, reason: `${first.title}: ${first.detail}` }
       : { command: `gw idea ${cid} "<the user's ask>"`, needsHuman: true, reason: `${cid} is ready for plays; the ask is the user's words` };
+    const { describeEntry, fieldMapStatus } = await import("../core/fields.ts");
+    const fields = fieldMapStatus(f, cid);
     if (io.json) {
       io.emit({
         client: cid,
         ready: r.ready,
+        fieldMap: {
+          mapped: Object.fromEntries(fields.mapped),
+          none: fields.none,
+          unmapped: fields.unmapped,
+          stale: fields.stale,
+          problem: fields.problem,
+        },
         items: r.items.map((i) => ({
           key: i.key,
           title: i.title,
@@ -1749,6 +1819,16 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
         }
       });
     }
+    // In full here: the checklist's one-line detail is cut to the terminal's width.
+    if (fields.mapped.length || fields.none.length) {
+      console.log("");
+      console.log(bold("Field map") + dim(` (clients/${cid}/fields.yaml)`));
+      const width = Math.max(...[...fields.mapped.map(([c]) => c), ...fields.none].map((c) => c.length));
+      for (const [concept, m] of fields.mapped) console.log(`  ${concept.padEnd(width)}  ${describeEntry(m)}`);
+      for (const concept of fields.none) console.log(`  ${concept.padEnd(width)}  ${dim("no field")}`);
+      for (const s of fields.stale) console.log(`  ${yellow("~")} fields.${s.concept}: ${s.why}`);
+      if (fields.unmapped.length) for (const [k, l] of wrapHanging(`unmapped: ${fields.unmapped.join(", ")}`, termWidth() - 4).entries()) console.log(`${k ? "    " : "  "}${l}`);
+    }
     console.log("");
     console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
     for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4).entries()) console.log(`${k ? "    " : "  · "}${l}`);
@@ -1768,6 +1848,100 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(
       `${cid}: ${Object.entries(w.recordCounts).map(([k, v]) => `${k} ${v ?? "?"}`).join(", ")}; ${n(w.audiences)} saved audiences; ${n(w.fields)} fields → ${join(f.root, "clients", cid, "workspace.json")}`,
     );
+    for (const warning of w.warnings ?? []) {
+      for (const [k, l] of wrapHanging(`! ${warning}`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
+    }
+    return 0;
+  }
+  if (sub === "audience list") {
+    const { audiencesNote, summarizeAudienceFilter } = await import("../core/workspace.ts");
+    const { truncate } = await import("./format.ts");
+    const w = readWorkspaceFacts(join(clientDir(f, cid), "workspace.json"));
+    if (!w) {
+      if (io.json) {
+        io.emit({ client: cid, collectedAt: null, workspaceId: null, audiencesAvailable: null, audiences: [], warnings: [] });
+        return 0;
+      }
+      console.log(`${cid} has no workspace inventory yet.`);
+      console.log(nextCommand(`gw client refresh ${cid}`, "collect audiences, filters and counts"));
+      return 0;
+    }
+    if (!w.audiencesAvailable) {
+      if (io.json) {
+        io.emit({
+          client: cid,
+          collectedAt: w.collectedAt,
+          workspaceId: w.workspaceId,
+          audiencesAvailable: false,
+          audiencesUnavailable: w.audiencesUnavailable ?? null,
+          audiences: [],
+          warnings: w.warnings ?? [],
+        });
+        return 0;
+      }
+      console.log(`${cid}: ${audiencesNote(w)}`);
+      return 0;
+    }
+    const rows = Object.entries(w.audiences).flatMap(([entityType, list]) =>
+      list.map((a) => ({
+        entityType,
+        id: a.id,
+        name: a.name,
+        description: a.description,
+        filter: a.filter ?? null,
+        filterSummary: summarizeAudienceFilter(a.filter),
+        count: a.count ?? null,
+        countedAt: a.countedAt ?? null,
+        ...(a.countError ? { countError: a.countError } : {}),
+        owner: a.owner ?? ("client" as const),
+        usedBy: a.usedBy ?? [],
+        pinnedBy: a.pinnedBy ?? [],
+        updatedAt: a.updatedAt ?? null,
+      })),
+    );
+    if (io.json) {
+      io.emit({
+        client: cid,
+        collectedAt: w.collectedAt,
+        workspaceId: w.workspaceId,
+        audiencesAvailable: true,
+        audiences: rows,
+        warnings: w.warnings ?? [],
+      });
+      return 0;
+    }
+    if (!rows.length) {
+      console.log(`${cid} has no saved audiences (refreshed ${w.collectedAt.slice(0, 10)}).`);
+      console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
+      return 0;
+    }
+    console.log(`${cid} has ${rows.length} saved ${rows.length === 1 ? "audience" : "audiences"} (refreshed ${w.collectedAt.slice(0, 10)}).`);
+    console.log("");
+    const compact = termWidth() <= 100;
+    const cap = (s: string, max: number) => (compact && s.length > max ? truncate(s, max) : s);
+    const cells = rows.map((a) => [
+      cap(`${a.name} (${a.id})`, 20),
+      a.filterSummary,
+      a.countError ? red("err") : a.count !== null ? String(a.count) : dim("?"),
+      a.countedAt ? dim(a.countedAt.slice(0, 10)) : dim("—"),
+      a.owner,
+      a.usedBy.length ? cap(a.usedBy.join(", "), 12) : dim("none"),
+      a.pinnedBy.length ? cap(a.pinnedBy.join(", "), 10) : dim("none"),
+    ]);
+    console.log(table(["AUDIENCE", "FILTER", "COUNT", "COUNTED", "OWNER", "USED BY", "PINNED BY"], cells, { flex: 1, gap: compact ? 1 : 2 }));
+    const errors = rows.filter((a) => a.countError);
+    if (errors.length) {
+      console.log("");
+      for (const a of errors) note(`${a.name} (${a.id}): ${a.countError}`);
+    }
+    if (w.warnings?.length) {
+      console.log("");
+      for (const warning of w.warnings) {
+        for (const [k, l] of wrapHanging(`! ${warning}`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
+      }
+    }
+    console.log("");
+    console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
     return 0;
   }
   if (sub === "standard") {
@@ -1833,8 +2007,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note") });
-    console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
+    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), entity: p.str("entity"), writable: p.bool("writable") });
+    if (d.field) {
+      const { describeEntry } = await import("../core/fields.ts");
+      console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);
+    } else console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
     return 0;
   }
   if (sub === "resolve-call") {

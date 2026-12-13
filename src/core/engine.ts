@@ -45,7 +45,7 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -58,7 +58,7 @@ import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { missingSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -518,6 +518,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
       warning,
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
+      prereqs?.fieldMapRequest?.length && `field-map exception requested for ${prereqs.fieldMapRequest.map((r) => r.field).join(", ")}. Approve to see the reasons and the exact --waive-field-map command.`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
       lastWaiver && `last reason: ${lastWaiver}`,
@@ -1093,6 +1094,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       attempts[attempts.length - 1] = { ...attempts.at(-1)!, testDataRows };
       play = savePlay(f, { ...play, attempts, verifiedReportHash: undefined });
       ctx.play = play;
+      const missing = missingSignalEvents(f, play, testDataRows.map((r) => r.id));
+      if (missing) {
+        play = finishAttempt(f, ref, run, key, "blocked", [missing]);
+        return setStatus(f, play, "blocked", missing);
+      }
     } catch (e) {
       const message = (e as Error).message;
       play = finishAttempt(f, ref, run, key, "blocked", [message]);
@@ -1202,6 +1208,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
         if (e instanceof ClayUnavailableError) throw e;
         errors = [(e as Error).message];
       }
+    }
+    if (!errors.length && play.stage === "verify" && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
+      const draft = snapshotOf(f, play)?.workflowId;
+      if (draft) errors = fieldMapErrors(f, play, "verify", draft);
     }
   } catch (e) {
     if (!(e instanceof ClayUnavailableError)) throw e;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { holdoutGoldGaps, isRealOrigin, passingRowErrors, realRowTriggerErrors, triggerOriginErrors, unverifiedCoverage } from "../src/core/coverage.ts";
+import { holdoutGoldGaps, isRealOrigin, passingRowErrors, realRowTriggerErrors, rowlessPlay, triggerOriginErrors, unverifiedCoverage } from "../src/core/coverage.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -115,12 +115,14 @@ test("each pass must cite distinct trusted real rows on its own path; unsupporte
 test("a plan's declared trigger origins decide whether a real-records assertion is satisfiable (ORCHID-431)", () => {
   const rows = [{ id: "A1", tool: "gw clay workflows test-data run" }];
   expect(realRowTriggerErrors([{ name: "seg", type: "audience_segment", recordOrigin: "record" }], rows, { minRows: 3 })).toEqual([]);
-  const ai = realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], rows, { minRows: 3 });
+  // A signal trigger's rows are events a person adds, which count whatever origin the plan names (GitHub #196).
+  expect(realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], rows, { minRows: 3 })).toEqual([]);
+  const ai = realRowTriggerErrors([{ name: "form", type: "webhook", recordOrigin: "ai" }], rows, { minRows: 3 });
   expect(ai).toHaveLength(1);
-  expect(ai[0]).toContain("sig (audience_signal, ai)");
+  expect(ai[0]).toContain("form (webhook, ai)");
   expect(ai[0]).toContain("3 distinct rows");
   expect(ai[0]).toContain("A1");
-  expect(realRowTriggerErrors([{ name: "sig", type: "audience_signal", recordOrigin: "ai" }], [{ id: "A1", tool: "gw clay workflows nodes test <wf> <n> --inputs f" }])).toEqual([]);
+  expect(realRowTriggerErrors([{ name: "form", type: "webhook", recordOrigin: "ai" }], [{ id: "A1", tool: "gw clay workflows nodes test <wf> <n> --inputs f" }])).toEqual([]);
   expect(realRowTriggerErrors(null, rows)[0]).toStartWith("prereqs.json: triggers is missing");
   expect(realRowTriggerErrors([], rows)[0]).toStartWith("prereqs.json: triggers is missing");
 });
@@ -141,4 +143,24 @@ test("a trigger with no test dataset cannot claim a countable origin (Pullfrog o
   expect(triggerOriginErrors([{ name: "table", type: "clay_table", recordOrigin: "search" }])[0]).toContain("holds no test dataset");
   // It is not countable, so a plan with only it still fails the real-row rule.
   expect(realRowTriggerErrors([{ name: "nightly", type: "scheduled", recordOrigin: "csv" }], [{ id: "A1", tool: "gw clay workflows test-data run" }])).toHaveLength(1);
+});
+
+test("only a play that can't hold real rows may prove an assertion without them (ORCHID-604)", () => {
+  const hook = { name: "hook", type: "webhook", recordOrigin: "ai" };
+  expect(rowlessPlay(["manual", "webhook", "scheduled"], [hook])).toBe(true);
+  expect(rowlessPlay([], [hook])).toBe(false); // a draft whose triggers are unknown keeps the row rule
+  for (const backed of ["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "action_source_scheduled"]) {
+    expect(rowlessPlay(["manual", backed], [hook])).toBe(false);
+  }
+  // A declared real source outranks whatever the draft carries: a CSV play still needs its CSV rows.
+  expect(rowlessPlay(["manual"], [{ name: "up", type: "csv_upload", recordOrigin: "csv" }])).toBe(false);
+});
+
+test("a graph check counts at Gate A only for a deterministic assertion on a play with no real source", () => {
+  const graph = [{ id: "A1", kind: "deterministic" as const, tool: "gw clay workflows graph get <wf> --mode full" }];
+  const hook = [{ name: "hook", type: "webhook", recordOrigin: "ai" }];
+  expect(realRowTriggerErrors(hook, graph)).toEqual([]);
+  expect(realRowTriggerErrors(hook, [{ ...graph[0]!, kind: "holdout" as const }])).toHaveLength(1);
+  // A trigger type that can hold real rows, declared without a real origin, still has to say where rows come from.
+  expect(realRowTriggerErrors([{ name: "seg", type: "audience_segment", recordOrigin: "ai" }], graph)).toHaveLength(1);
 });

@@ -37,10 +37,12 @@ function play(opts: { triggers?: Trigger[]; planTrigger?: string; standards?: un
   return validateStage("plan", dir, t.f.config);
 }
 
-test("an audience_signal plan whose golden records Verify would load as test rows fails, naming the trigger and a node test", () => {
-  const signal = { name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" };
-  const errors = play({ triggers: [signal] });
-  const golden = errors.filter((e) => e.startsWith("plan.md: the trigger (audience_signal) can't hold record test samples"));
+const SIGNAL = { name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "manual" };
+const WEBHOOK = { name: "form", need: "incoming-webhook", type: "webhook", recordOrigin: "ai" };
+
+test("a webhook plan whose golden records Verify would load as test rows fails, naming the trigger and a node test", () => {
+  const errors = play({ triggers: [WEBHOOK] });
+  const golden = errors.filter((e) => e.startsWith("plan.md: the trigger (webhook) can't hold record test samples"));
   expect(golden).toHaveLength(1);
   expect(golden[0]).toContain("std:customer.definition (companies 101)");
   expect(golden[0]).toContain('"Only audience triggers hold record test samples"');
@@ -48,11 +50,15 @@ test("an audience_signal plan whose golden records Verify would load as test row
   expect(golden[0]).toContain("audience_segment or audience_scheduled entry point");
 });
 
-test("webhook and csv_upload triggers can't hold record samples either", () => {
-  const webhook = play({ triggers: [{ name: "form", need: "incoming-webhook", type: "webhook", recordOrigin: "ai" }] });
-  expect(webhook.find((e) => e.startsWith("plan.md: the trigger (webhook)"))).toBeDefined();
+test("a csv_upload trigger can't hold record samples either", () => {
   const csv = play({ triggers: [{ name: "upload", need: "file-upload", type: "csv_upload", recordOrigin: "csv" }] });
   expect(csv.find((e) => e.startsWith("plan.md: the trigger (csv_upload)"))).toBeDefined();
+});
+
+test("a signal plan loads golden records and real rows as a person's signal events, so it passes (GitHub #196)", () => {
+  expect(play({ triggers: [SIGNAL] })).toEqual([]);
+  // The declared origin doesn't decide for a signal trigger: the engine counts only the events a person adds.
+  expect(play({ triggers: [{ ...SIGNAL, recordOrigin: "ai" }] })).toEqual([]);
 });
 
 test("an audience trigger with golden assertions still passes", () => {
@@ -72,16 +78,16 @@ test("a plan without a machine-readable trigger is refused, and prose is not rea
 });
 
 test("prose that names a trigger never decides: the declared type is the read, and the prose is a hint", () => {
-  // plan.md still says audience_scheduled, but the plan declares an ai-origin signal: the real-row rule fails, and
+  // plan.md still says audience_scheduled, but the plan declares an ai-origin webhook: the real-row rule fails, and
   // the error says the prose is only a suggestion.
-  const errors = play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_TEST_DATA] });
+  const errors = play({ triggers: [WEBHOOK], assertions: [VIA_TEST_DATA] });
   const rows = errors.find((e) => e.startsWith("prereqs.json: none of the declared triggers can produce real test rows"));
   expect(rows).toBeDefined();
   expect(rows).toContain("plan.md's prose mentions audience_scheduled, but that is a suggestion only");
 });
 
-test("a signal plan with no golden assertions passes only when its assertions are named node tests", () => {
-  const signal = { name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" };
+test("a webhook plan with no golden assertions passes only when its assertions are named node tests", () => {
+  const signal = WEBHOOK;
   const standards = "## Standards\n| `geo.default` | 4 | US only |";
   expect(play({ triggers: [signal], standards: [plain], standardsSection: standards, assertions: [NODE_ONLY] })).toEqual([]);
   expect(play({ triggers: [signal], standardsSection: "## Standards\n| `customer.definition` | n/a | contacts only, no customer check |", assertions: [NODE_ONLY] })).toEqual([]);
@@ -89,8 +95,8 @@ test("a signal plan with no golden assertions passes only when its assertions ar
   expect(rows.some((e) => e.startsWith("prereqs.json: none of the declared triggers can produce real test rows"))).toBe(true);
 });
 
-test("a signal plan whose std: assertion tests the gate logic with a node test passes", () => {
-  expect(play({ triggers: [{ name: "job-change", need: "signal-event", type: "audience_signal", recordOrigin: "ai" }], assertions: [VIA_NODE_TEST] })).toEqual([]);
+test("a webhook plan whose std: assertion tests the gate logic with a node test passes", () => {
+  expect(play({ triggers: [WEBHOOK], assertions: [VIA_NODE_TEST] })).toEqual([]);
 });
 
 test("a non-segment trigger that claims record rows is refused", () => {

@@ -90,7 +90,7 @@ export function checkSegmentCount(f: Factory, ref: PlayRef): string[] {
     const path = join(dir, "segment-count.json");
     rmSync(path, { force: true });
     const filter = ["--entity-type", contract.entityType, "--filter", JSON.stringify(contract.filter)];
-    const count = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+    const { count } = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
       throw new FactoryError(why + ". Fix the DSL query or its AST filter in segment.json so both describe the same records");
     });
     if (count < contract.count.min || count > contract.count.max) {
@@ -132,10 +132,36 @@ function audiencesNamed(options: ClayCallOptions, entity: string, nameKey: strin
   return found;
 }
 
+/** The filter keys that decide which records match. Clay may add others (ids and labels for its UI) on create. */
+const FILTER_GRAMMAR = new Set(["type", "combinationMode", "items", "dataPath", "operator", "value", "subFieldKey", "timeUnit", "companyRole", "condition", "expression", "aggregation", "groupByPath"]);
+const FILTER_ENTITY = { companies: "ACCOUNT", people: "CONTACT" } as const;
+
+/**
+ * Whether Clay's saved filter is the counted one, as Clay normalizes it (ORCHID-604): everything counted is there
+ * unchanged (`entityType` in any casing), and whatever Clay added changes no match. An added `entityType` must be
+ * the segment's own.
+ */
+function sameFilter(counted: unknown, saved: unknown, entity: keyof typeof FILTER_ENTITY, key = ""): boolean {
+  if (key === "entityType" && typeof counted === "string") return typeof saved === "string" && saved.toUpperCase() === counted.toUpperCase();
+  // A compared value is data, not grammar: it must be exactly what was counted.
+  if (key === "value" || !counted || typeof counted !== "object") return canonical(counted) === canonical(saved);
+  if (Array.isArray(counted)) return Array.isArray(saved) && saved.length === counted.length && counted.every((c, i) => sameFilter(c, saved[i], entity));
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+  const had = counted as Record<string, unknown>;
+  const has = saved as Record<string, unknown>;
+  return Object.entries(had).every(([k, v]) => sameFilter(v, has[k], entity, k)) &&
+    Object.entries(has).every(([k, v]) => k in had || v === null ||
+      (k === "entityType" ? String(v).toUpperCase() === FILTER_ENTITY[entity] : !FILTER_GRAMMAR.has(k)));
+}
+
+function isCountedAudience(saved: z.infer<typeof SavedAudience>, contract: SegmentContract): boolean {
+  return saved.name === contract.name && saved.entityType.toLowerCase() === contract.entityType && sameFilter(contract.filter, saved.filter, contract.entityType);
+}
+
 const SavedAudience = z.object({ id: z.string().min(1), name: z.string(), entityType: z.string(), filter: z.record(z.string(), z.unknown()) });
 const Claim = z.object({ intent: z.string(), id: z.string().min(1).optional() });
 
-export function saveSegment(f: Factory, ref: PlayRef): string {
+export function saveSegment(f: Factory, ref: PlayRef, report?: (line: string) => void): string {
   const { dir, contract, binding, options } = inputs(f, ref, "gate_a");
   const countFile = join(dir, "segment-count.json");
   if (!existsSync(countFile)) throw new FactoryError("No signed segment-count.json; run Spec again.");
@@ -144,9 +170,10 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
     evidence.count < contract.count.min || evidence.count > contract.count.max || canonical(evidence.golden) !== canonical(contract.golden)) {
     throw new FactoryError("The signed segment count does not match this play, workspace, spec or contract. Run Spec again.");
   }
-  const live = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
+  const { count: live, tolerance } = verifyDslAstCut(contract, (args) => call(options, args), (why) => {
     throw new FactoryError(`Gate A can't save "${contract.name}": ${why}. Nothing was saved; reject Gate A to revise the DSL/AST pair.`);
   });
+  if (tolerance) report?.(`${JSON.stringify(contract.name)}: ${tolerance}`);
   if (live < contract.count.min || live > contract.count.max) {
     throw new FactoryError(`Gate A can't save "${contract.name}": the filter now matches ${live} records, outside the contract bounds ${contract.count.min}–${contract.count.max}. Nothing was saved; reject Gate A to revise.`);
   }
@@ -191,15 +218,14 @@ export function saveSegment(f: Factory, ref: PlayRef): string {
       }
       result = call(options, ["audiences", "get", named[0]!.id]);
       const exact = SavedAudience.safeParse(result);
-      if (!exact.success || exact.data.name !== contract.name || exact.data.entityType !== contract.entityType || canonical(exact.data.filter) !== canonical(contract.filter)) {
+      if (!exact.success || !isCountedAudience(exact.data, contract)) {
         rmSync(path, { force: true });
         throw new FactoryError(`${failed}. An audience named "${contract.name}" (${named[0]!.id}) exists in Clay but isn't the counted segment; it wasn't changed. Choose a new segment name.`);
       }
     }
   }
   const saved = SavedAudience.safeParse(result);
-  if (!saved.success || saved.data.name !== contract.name || saved.data.entityType !== contract.entityType ||
-    (claim?.id && saved.data.id !== claim.id) || canonical(saved.data.filter) !== canonical(contract.filter)) {
+  if (!saved.success || !isCountedAudience(saved.data, contract) || (claim?.id && saved.data.id !== claim.id)) {
     throw new FactoryError("Clay did not confirm the exact counted segment. Reconcile the reserved name in Clay; no update or second create was sent.");
   }
   const id = saved.data.id;

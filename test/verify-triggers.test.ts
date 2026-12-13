@@ -7,7 +7,7 @@ import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
-import { readTriggerType, verifyRows } from "../src/core/verify-evidence.ts";
+import { readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-410: Verify reads test rows only from the triggers Clay gives a test dataset, and skips the rest. */
@@ -75,4 +75,43 @@ test("a graph that doesn't name the type falls back to triggers get (ORCHID-410)
 test("the dataset list is exactly the seven trigger types Clay names", () => {
   expect([...TEST_DATASET_TRIGGERS]).toEqual(["audience_segment", "audience_scheduled", "audience_signal", "csv_upload", "manual", "webhook", "action_source_scheduled"]);
   for (const type of ["scheduled", "clay_table", "ad_lead_form", "reps_sequence", "audience_manual"]) expect(holdsTestDataset(type)).toBe(false);
+});
+
+/**
+ * A play at the end of Verify on a one-node draft with one trigger: A1 passed on a graph check and cites no run,
+ * A2 and A3 unverified. `read` is how Verify read the draft, or null when it never did.
+ */
+async function graphPass(triggerType: string, read: string[] | null, nodeId?: string) {
+  const { f, ref } = draft(triggerType);
+  const o = { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin" as const };
+  const wf = snapshotOf(f, loadPlay(f, ref))!.workflowId;
+  const node = (clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Route", nodeType: "code" })], { ...o, stage: "build" }).json as { nodeId: string }).nodeId;
+  const snapshotId = (clayx(["workflows", "snapshots", "list", wf], { ...o, stage: "build" }).json as { data: Array<{ id: string }> }).data[0]!.id;
+  const dir = playDir(f, ref);
+  writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(f.root, {
+    play: refString(ref), workflowId: wf, snapshotId, takenAt: new Date().toISOString(), estimatedCredits: null,
+    triggerSettings: { trg: { triggerType } }, draftNodes: { [node]: { name: "Route", hash: "h" } },
+  })));
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [{ name: "entry", need: triggerType === "manual" ? "manual-run" : "sweep", type: triggerType, recordOrigin: "manual" }], fields: [], audiences: [], records: [], external: [] }));
+  writeFileSync(join(dir, "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: refString(ref), assertions: [1, 2, 3].map((i) => (
+    { id: `A${i}`, statement: "Routes by owner", kind: "deterministic", evidence: "graph read-back", tool: "gw clay workflows graph get <wf> --mode full", pathNode: "Route" }
+  )) }));
+  writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: 0, runs: [], verdicts: [
+    { id: "A1", status: "passed", nodeId: nodeId ?? node, evidence: "read the handler" },
+    { id: "A2", status: "unverified", evidence: "x" },
+    { id: "A3", status: "unverified", evidence: "x" },
+  ] }));
+  if (read) expect(clayx(["workflows", "graph", "get", wf, ...read], { ...o, stage: "verify" }).exitCode).toBe(0);
+  return (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
+}
+
+test("a play with no real source passes a graph-check assertion once Verify has read the draft in full (ORCHID-604)", async () => {
+  expect(await graphPass("manual", ["--mode", "full"])).toBe("");
+});
+
+test("without that read, on another node, or with a dataset-backed trigger, the same pass is refused", async () => {
+  expect(await graphPass("manual", null)).toContain("A1 passes without rows, but Verify ran no successful");
+  expect(await graphPass("manual", [])).toContain("ran no successful");
+  expect(await graphPass("manual", ["--mode", "full"], "nd_other")).toContain("nodeId must be the contract's pathNode");
+  expect(await graphPass("audience_scheduled", ["--mode", "full"])).toContain("A1 cites 0 distinct verified real rows");
 });

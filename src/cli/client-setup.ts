@@ -5,6 +5,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } fro
 import { functionsProposalBase } from "../core/functions.ts";
 import { sha256 } from "../core/fsutil.ts";
 import { ProposedStandards } from "../core/standards.ts";
+import { resolveFieldProposal } from "../core/fields.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
@@ -169,6 +170,12 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
     log(dim(`    discard it: gw client research ${id} --discard-proposal`));
   }
   if (note) log(`  ${yellow("!")} ${note}`);
+  if (r.proposedFields.length) {
+    log(`  ${yellow("!")} proposed field map: ${shown(join(dir, "fields.proposed.yaml"))}`);
+    for (const line of r.proposedFields) log(`      ${line}`);
+    log(dim(`    accept it: gw client research ${id} --accept-proposal`));
+    log(dim(`    discard it: gw client research ${id} --discard-proposal`));
+  }
   const { holdoutsOffer } = await import("../core/readiness.ts");
   for (const l of holdoutsOffer(f, id)) log(`  ${l}`);
   if (!opts.skipFunctions) {
@@ -224,6 +231,16 @@ export function resolveProposal(f: Factory, id: string, kind: "context" | "funct
   }
   rmSync(path);
   return `discarded ${proposed}; ${target} is unchanged`;
+}
+
+/** `gw client research --accept-proposal|--discard-proposal`: the context proposal, the field-map proposal, or both. */
+export function resolveResearchProposal(f: Factory, id: string, action: "accept" | "discard"): string[] {
+  const has = (file: string) => existsSync(join(clientDir(f, id), file));
+  const fieldsWaiting = has("fields.proposed.yaml");
+  // With nothing waiting at all, the context path says so.
+  const lines = has("CLAUDE.proposed.md") || !fieldsWaiting ? [resolveProposal(f, id, "context", action)] : [];
+  if (fieldsWaiting) lines.push(resolveFieldProposal(f, id, action));
+  return lines;
 }
 
 /** The standards onboarding proposed and a person hasn't accepted yet, as "key: rule" lines. */

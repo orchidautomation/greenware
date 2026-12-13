@@ -191,6 +191,52 @@ Any stage can stop the same way for something only the environment or a person c
 
 Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, and the engine validates the pair against one table: `on-membership` is `audience_segment`, `sweep` is `audience_scheduled`, `timer` is `scheduled`, and so on. A plan whose only trigger holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) never reaches Gate A: Verify would have no rows to test, so Plan is refused with its two fixes, a segment entry point or node tests. A plan without Audiences whose data arrives by CSV or webhook is exempt. Build then reads one existing trigger of the chosen type in your workspace and copies its shape before creating the play's trigger. [Troubleshooting](/reference/troubleshooting#plan-fails-no-trigger-can-hold-a-test-dataset) has the exact message.
 
+### A signal trigger needs events you add
+
+An `audience_signal` trigger runs on a signal event. It has no test rows of its own: Clay holds no `recordId` rows on it, and what gets typed or generated there never counts as real. So the events come from you, after Build. Gate A (`gw show`) says so and shows the shape:
+
+```txt
+  This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until
+  you add 3 or more real signal events:
+  gw test-data acme/signal-01 add --signal-event <file> then: gw retry acme/signal-01
+  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal":
+  {"type": "News", "…": "…"}}]
+  include an event for each golden record: companies 101 (std:customer.definition)
+```
+
+Once Build has made the draft, Verify stops the play before its agent runs, so no agent time or test credits are spent:
+
+```txt
+$ gw status
+PLAY            STAGES        STATUS
+acme/signal-01  ✓✓✓✓✓✓✓⊘····  blocked · Verify needs real signal events
+```
+
+Write the events that happened to a file. `fields` is the record the signal fired for, `signal` what it reported:
+
+```json
+[
+  { "fields": { "recordId": 101, "domain": "northbeam.io" }, "signal": { "type": "News", "topic": "Fundraising", "observedAt": "2026-12-01" } },
+  { "fields": { "recordId": 102, "domain": "ledgerly.com" }, "signal": { "type": "News", "topic": "Fundraising", "observedAt": "2026-12-02" } },
+  { "fields": { "recordId": 103, "domain": "pathwise.ai" }, "signal": { "type": "News", "topic": "Fundraising", "observedAt": "2026-12-03" } }
+]
+```
+
+```bash
+gw test-data acme/signal-01 add --signal-event events.json
+gw retry acme/signal-01
+```
+
+Gate B then names the rows that came from you:
+
+```txt
+  Verification (verification.json): 4 passed · 0 failed · 1 unverified · 3 real records tested
+  3 tested rows are signal events a person added (Clay lists them as manual): wfts_twin26,
+  wfts_twin27, wfts_twin28
+```
+
+A plan that also has a trigger with real rows of its own (a segment entry point, a CSV) doesn't stop: add events only if you want the signal's entry point tested too. `gw test-data` never runs inside a stage session, so an agent can't add its own evidence.
+
 ### A signal the plan creates for you
 
 When the workflow listens to a signal (a News or JobChange signal its trigger binds to), Plan can put the exact create in `prereqs.json` `signals`, tied to the to-do it replaces. Then you approve that create once, at Gate A, instead of approving the plan and then the same config again in Clay. `gw show` prints the exact command approving pre-authorizes:
@@ -247,6 +293,50 @@ gw approve acme/lookalikes-01 --gate A
 Gate A checks that every holdout the contract names has data under the client's `gold/`. In the twin walkthrough there is none, so approve with `--waive-gold "Twin demo has no holdouts"`. With a real client, import the holdout (`gw client gold`) instead of waiving it, or, for a client that has none, record that once (`gw client decide <id> verify.holdouts "none: <reason>"`) so its gates stop asking.
 
 On approval the engine creates the fields and audiences in `prereqs.json` (never an agent) and records their ids in `setup.json`. Then Build → Verify → Audit run, and the play stops at Gate B.
+
+### Changing a saved audience
+
+A plan can reuse an audience that already exists, yours or one an earlier play made. If the filter it reviewed differs from the one saved in Clay, Gate A shows both and changes nothing:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A
+gw: Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:
+audience "Closed won" (audseg_123, companies): saved 1,204 → reviewed 4,812 records
+    all of:
+  -   account.field.employees GreaterThan 200 entityType="ACCOUNT"
+  +   account.field.employees GreaterThanOrEqual 100 entityType="ACCOUNT"
+To apply the reviewed filter, approve again with --update-audience audseg_123. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.
+```
+
+Updating keeps the audience's id, so a signal or workflow already watching it follows the new filter. When another play uses it, the lines say so. To apply it, name it:
+
+```bash
+gw approve acme/lookalikes-01 --gate A --update-audience audseg_123
+```
+
+The update and the approval land together: if the decision can't be recorded, the saved filter is put back. Gate B then compares Clay with the new filter. To keep the old audience as it is, reject Gate A and ask for a new audience name. Only you can pass the flag; a play's agents can't change a saved audience's filter.
+
+Gate A also counts each audience's DSL query against its saved (AST) filter. A relative date window (`today()` in the DSL, `WithinLast` or `WithinNext` in the AST) can put one record on the boundary day in one count and not the other. When such a cut's counts differ by one and the DSL matches every sampled record, Gate A approves and says so:
+
+```txt
+"[GREENWARE] Won in 730 days": 1 record boundary tolerance: DSL count 1105, AST count 1104, and the DSL matches all 10 sampled AST record IDs
+```
+
+A difference of two or more, any difference in a cut without a relative date window, or a sampled record the DSL misses, is refused ([Troubleshooting](/reference/troubleshooting#gate-a-cant-verify-a-saved-audience)).
+
+### The client's field map
+
+When the client has a [field map](/guides/onboarding#map-the-clients-fields), the plan reads their mapped fields and creates no `[GREENWARE]` copy of one. Gate A binds the map: if `fields.yaml` changed after the plan was written, approval is refused with `Client field map changed since the plan was written: …`, and you reject so the plan is written again. A change after approval voids it, and the play stops as `blocked` until you `gw reopen <client>/<play> --gate A`.
+
+A plan that needs a duplicate anyway says why, and Gate A shows it:
+
+```txt
+  asks for a field-map exception: [GREENWARE] Account Tier duplicates fields.tier: AEs must not overwrite the CRM tier with a play's guess
+```
+
+A plain `gw approve` is then refused and prints the exact command: `--waive-field-map <token>`. Run it only if you accept the duplicate; otherwise reject and tell the planner to use your field.
+
+After Build, and again at Verify, the engine reads the draft and checks what each node writes to Audiences: never a read-only mapped field, a writable one only behind a rules route that tests `run_mode` = `live` (or a declared write switch), and no other client field.
 
 ### When the planner needs a ruling
 

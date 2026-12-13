@@ -1,9 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayxReads } from "../clay/clayx.ts";
+import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
+import { canonical } from "./integrity.ts";
+import { recordedAudiences } from "./live-audience.ts";
+import { loadPlay, playDir, playDirs, refString } from "./play.ts";
+import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
+import { loadPrereqs, loadSetup } from "./setup.ts";
 
 /**
  * Workspace facts (`gw client refresh` → clients/<id>/workspace.json): saved audiences, record counts and
@@ -11,7 +15,7 @@ import { type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
  * in CLAUDE.md, and the numbers are as fresh as the last refresh (its date is in the file).
  */
 
-export type { WorkspaceFacts };
+export type { WorkspaceAudience, WorkspaceFacts };
 
 /** Clay's error code from a failed call's stderr envelope ({"error":{"code",...}}), if any. */
 function errorCode(stderr: string): { code?: string; message?: string } {
@@ -23,8 +27,216 @@ function errorCode(stderr: string): { code?: string; message?: string } {
   }
 }
 
+function errorMessage(stderr: string, exitCode: number): string {
+  const parsed = errorCode(stderr);
+  if (parsed.message) return parsed.message;
+  const trimmed = stderr.trim();
+  return trimmed ? trimmed.slice(0, 200) : `exit ${exitCode}`;
+}
+
 /** What the Clay CLI can't tell us: unknown (null), never guessed. Workflows can't write table rows is a fixed Clay fact. */
 const UNKNOWN_CAPABILITIES = { findLeadsEnabled: null, workflowsCanWriteTableRows: false, planTier: null } as const;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Normalize a filter AST so equivalent predicates compare equal regardless of GroupOp item order. */
+export function normalizeFilterForComparison(filter: unknown): unknown {
+  if (Array.isArray(filter)) return filter.map(normalizeFilterForComparison);
+  if (!isRecord(filter)) return filter;
+  if (filter.type === "GroupOp" && Array.isArray(filter.items)) {
+    const items = filter.items.map(normalizeFilterForComparison).sort((a, b) => canonical(a).localeCompare(canonical(b)));
+    const mode = typeof filter.combinationMode === "string" ? filter.combinationMode.toLowerCase() : filter.combinationMode;
+    return { ...filter, combinationMode: mode, items };
+  }
+  return Object.fromEntries(Object.entries(filter).map(([k, v]) => [k, normalizeFilterForComparison(v)]));
+}
+
+/** Human-readable one-line summary of a Clay audience filter AST. */
+export function summarizeAudienceFilter(filter: unknown): string {
+  if (filter === null || filter === undefined) return "unknown";
+  if (!isRecord(filter)) return String(filter);
+  if (filter.type === "GroupOp" && Array.isArray(filter.items)) {
+    if (filter.items.length === 0) return "all records";
+    const joiner = typeof filter.combinationMode === "string" && filter.combinationMode.toLowerCase() === "or" ? " OR " : " AND ";
+    return filter.items
+      .map((item) => {
+        const s = summarizeAudienceFilter(item);
+        return isRecord(item) && item.type === "GroupOp" && Array.isArray(item.items) && item.items.length > 1 ? `(${s})` : s;
+      })
+      .join(joiner);
+  }
+  const field =
+    (typeof filter.key === "string" && filter.key) ||
+    (typeof filter.field === "string" && filter.field) ||
+    (typeof filter.fieldName === "string" && filter.fieldName) ||
+    (typeof filter.fieldId === "string" && filter.fieldId) ||
+    (typeof filter.column === "string" && filter.column) ||
+    null;
+  const op =
+    (typeof filter.operator === "string" && filter.operator) ||
+    (typeof filter.op === "string" && filter.op) ||
+    (typeof filter.type === "string" && filter.type) ||
+    null;
+  if (field && op) {
+    if ("values" in filter && Array.isArray(filter.values)) {
+      return `${field} ${op} [${filter.values.map((v) => JSON.stringify(v)).join(", ")}]`;
+    }
+    if ("value" in filter && filter.value !== undefined) {
+      return `${field} ${op} ${JSON.stringify(filter.value)}`;
+    }
+    return `${field} ${op}`;
+  }
+  return canonical(filter);
+}
+
+/** Warn when two audiences of the same entity type have identical predicates under different names. */
+export function duplicatePredicateWarnings(audiences: WorkspaceFacts["audiences"]): string[] {
+  const warnings: string[] = [];
+  for (const [entityType, list] of Object.entries(audiences)) {
+    const groups = new Map<string, WorkspaceAudience[]>();
+    for (const a of list) {
+      if (a.filter === undefined || a.filter === null) continue;
+      const key = canonical(normalizeFilterForComparison(a.filter));
+      const group = groups.get(key) ?? [];
+      group.push(a);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      const distinctNames = new Set(group.map((a) => a.name));
+      if (group.length >= 2 && distinctNames.size >= 2) {
+        warnings.push(
+          `Duplicate ${entityType} audience predicates under different names: ${group.map((a) => `"${a.name}" (${a.id})`).join(", ")}`,
+        );
+      }
+    }
+  }
+  return warnings;
+}
+
+interface LocalAudienceUsage {
+  factoryOwned: Set<string>;
+  usedBy: Map<string, Set<string>>;
+  pinnedBy: Map<string, Map<string, string>>;
+}
+
+function readJsonLoose(path: string): Record<string, unknown> | null {
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Scan only this client's plays (`plays/<clientId>/*`) for audience ownership (`setup.json`),
+ * play/workflow usage (`setup.json`, `published.json`, `audience-live.json`), and local signal pins.
+ */
+function collectLocalAudienceUsage(f: Factory, clientId: string): LocalAudienceUsage {
+  const factoryOwned = new Set<string>();
+  const usedBy = new Map<string, Set<string>>();
+  const pinnedBy = new Map<string, Map<string, string>>();
+
+  const addUsed = (audId: string, label: string) => {
+    const set = usedBy.get(audId) ?? new Set<string>();
+    set.add(label);
+    usedBy.set(audId, set);
+  };
+  const addPin = (audId: string, sigId: string, label: string) => {
+    const map = pinnedBy.get(audId) ?? new Map<string, string>();
+    if (!map.has(sigId)) map.set(sigId, label);
+    pinnedBy.set(audId, map);
+  };
+
+  for (const ref of playDirs(f, clientId)) {
+    try {
+      const play = loadPlay(f, ref);
+      if (play.status === "retired") continue;
+    } catch {
+      // Unreadable or unsigned state.json: still inspect setup/published safely below.
+    }
+    const dir = playDir(f, ref);
+    const published = readJsonLoose(join(dir, "published.json"));
+    const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
+    const playLabel = workflowId ? `${refString(ref)} (${workflowId})` : refString(ref);
+
+    let setup: ReturnType<typeof loadSetup> = null;
+    try {
+      setup = loadSetup(f, ref);
+    } catch {
+      setup = null;
+    }
+    if (setup) {
+      for (const audId of Object.values(setup.audiences)) {
+        factoryOwned.add(audId);
+        addUsed(audId, playLabel);
+      }
+      for (const audId of setup.existingAudiences) {
+        addUsed(audId, playLabel);
+      }
+      let prereqs: ReturnType<typeof loadPrereqs> = null;
+      try {
+        prereqs = loadPrereqs(dir);
+      } catch {
+        prereqs = null;
+      }
+      if (prereqs) {
+        for (const sig of prereqs.signals) {
+          const todo = setup.external.find((e) => e.key === sig.key && e.status === "done" && typeof e.value === "string" && e.value.length > 0);
+          if (!todo?.value) continue;
+          const segIds = Array.isArray(sig.input.segmentIds) ? sig.input.segmentIds : [];
+          for (const raw of segIds) {
+            if (typeof raw !== "string") continue;
+            const m = SIGNAL_AUDIENCE_REF.exec(raw);
+            let audId: string | undefined;
+            if (m?.[1]) {
+              const entity = sig.input.entityType === "ACCOUNT" ? "companies" : "people";
+              audId = setup.audiences[m[1]] ?? setup.audiences[`${entity}:${m[1]}`];
+            } else if (SAVED_AUDIENCE_ID.test(raw)) {
+              audId = raw;
+            }
+            if (audId) addPin(audId, todo.value, `${todo.value} (${sig.name})`);
+          }
+        }
+      }
+    }
+
+    if (published) {
+      if (typeof published.audienceId === "string" && published.audienceId) {
+        addUsed(published.audienceId, playLabel);
+      }
+      if (Array.isArray(published.audiences)) {
+        for (const a of published.audiences) if (typeof a === "string" && a) addUsed(a, playLabel);
+      } else if (isRecord(published.audiences)) {
+        for (const a of Object.values(published.audiences)) if (typeof a === "string" && a) addUsed(a, playLabel);
+      }
+    }
+
+    const live = recordedAudiences(dir);
+    if (live) {
+      for (const a of live.audiences) {
+        if (a.audienceId) addUsed(a.audienceId, playLabel);
+      }
+    }
+  }
+
+  return { factoryOwned, usedBy, pinnedBy };
+}
+
+interface ListedAudience {
+  id: string;
+  name: string;
+  description?: string | null;
+  entityType?: string;
+  updatedAt?: string | null;
+}
+
+function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: string | null): prev is WorkspaceAudience {
+  if (!prev) return false;
+  if (!listedUpdatedAt || prev.updatedAt !== listedUpdatedAt) return false;
+  return prev.filter !== undefined && prev.count !== undefined && prev.countedAt !== undefined && !prev.countError;
+}
 
 export async function refreshWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
@@ -32,6 +244,15 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   const counts = ["companies", "people", "deals"];
   const lists = ["companies", "people"];
   const fieldTypes = ["companies", "people", "deals"];
+  const path = join(clientDir(f, clientId), "workspace.json");
+  const prior = readWorkspaceFacts(path);
+  const priorByEntity = new Map<string, Map<string, WorkspaceAudience>>();
+  if (prior) {
+    for (const [entityType, list] of Object.entries(prior.audiences)) {
+      priorByEntity.set(entityType, new Map(list.map((a) => [a.id, a])));
+    }
+  }
+
   const reads = await clayxReads(
     [
       ...counts.map((t) => ["audiences", "records", "search-count", "--entity-type", t]),
@@ -40,7 +261,6 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     ],
     o,
   );
-  const path = join(clientDir(f, clientId), "workspace.json");
   if (reads.every((r) => r.exitCode !== 0)) {
     // The plan doesn't include Audiences: a fact about the workspace, not a failed read. Anything else
     // (auth, network, a mix of errors) still fails.
@@ -61,21 +281,164 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     writeJson(path, facts);
     return facts;
   }
-  const facts: WorkspaceFacts = { collectedAt: nowIso(), workspaceId: client.clayWorkspaceId, recordCounts: {}, audiences: {}, fields: {}, audiencesAvailable: true, ...UNKNOWN_CAPABILITIES };
+
+  const facts: WorkspaceFacts = {
+    collectedAt: nowIso(),
+    workspaceId: client.clayWorkspaceId,
+    recordCounts: {},
+    audiences: {},
+    fields: {},
+    audiencesAvailable: true,
+    ...UNKNOWN_CAPABILITIES,
+  };
   counts.forEach((t, i) => {
     const n = (reads[i]!.json as { count?: unknown } | undefined)?.count;
     facts.recordCounts[t] = reads[i]!.exitCode === 0 && typeof n === "number" ? n : null;
-  });
-  lists.forEach((t, i) => {
-    const r = reads[counts.length + i]!;
-    const data = (r.json as { data?: Array<{ id: string; name: string; description?: string | null }> } | undefined)?.data;
-    if (r.exitCode === 0 && data) facts.audiences[t] = data.map((a) => ({ id: a.id, name: a.name, description: a.description ?? null }));
   });
   fieldTypes.forEach((t, i) => {
     const r = reads[counts.length + lists.length + i]!;
     const data = (r.json as { data?: Array<{ id: string; name: string; dataType?: string }> } | undefined)?.data;
     if (r.exitCode === 0 && data) facts.fields[t] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
   });
+
+  const warnings: string[] = [];
+  const entriesByEntity = new Map<string, WorkspaceAudience[]>();
+  const toFetch: Array<{ entityType: string; index: number; id: string; listedUpdatedAt: string | null }> = [];
+
+  lists.forEach((t, i) => {
+    // Clay pages audiences 50 at a time. A walk that can't finish leaves this type unknown, never cut short.
+    const data = allPages<ListedAudience>((cursor) => {
+      const r = cursor.length ? clayx(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
+      return r.exitCode === 0 ? r.json : undefined;
+    });
+    if (!data) return;
+    const entityPrior = priorByEntity.get(t);
+    const list: WorkspaceAudience[] = [];
+    for (const a of data) {
+      const listedUpdatedAt = typeof a.updatedAt === "string" && a.updatedAt.length > 0 ? a.updatedAt : null;
+      const base: WorkspaceAudience = {
+        id: a.id,
+        name: a.name,
+        description: a.description ?? null,
+        updatedAt: listedUpdatedAt,
+      };
+      // Refuse entity-type mismatch before any get/count call.
+      if (typeof a.entityType === "string" && a.entityType !== t) {
+        const msg = `entity-type mismatch: expected ${t}, got ${a.entityType}`;
+        list.push({ ...base, filter: null, count: null, countedAt: null, countError: msg });
+        warnings.push(`Refused to count audience "${a.name}" (${a.id}): ${msg}`);
+        continue;
+      }
+      const prev = entityPrior?.get(a.id);
+      if (canReuseCached(prev, listedUpdatedAt)) {
+        list.push({
+          ...base,
+          filter: prev.filter,
+          count: prev.count,
+          countedAt: prev.countedAt,
+          ...(prev.countError ? { countError: prev.countError } : {}),
+        });
+        continue;
+      }
+      const index = list.length;
+      list.push(base);
+      toFetch.push({ entityType: t, index, id: a.id, listedUpdatedAt });
+    }
+    entriesByEntity.set(t, list);
+  });
+
+  // Fetch audience details (for changed/new entries) and live signals in one read batch.
+  const detailReads = await clayxReads(
+    [...toFetch.map((x) => ["audiences", "get", x.id]), ["signals", "list"]],
+    o,
+  );
+  const signalsRead = detailReads[toFetch.length];
+
+  const toCount: Array<{ entityType: string; index: number; id: string }> = [];
+  toFetch.forEach((item, i) => {
+    const r = detailReads[i]!;
+    const entry = entriesByEntity.get(item.entityType)![item.index]!;
+    if (r.exitCode !== 0) {
+      entry.filter = null;
+      entry.count = null;
+      entry.countedAt = null;
+      entry.countError = `audiences get failed: ${errorMessage(r.stderr, r.exitCode)}`;
+      return;
+    }
+    const body = r.json as { filter?: unknown; entityType?: unknown; updatedAt?: unknown; description?: unknown } | undefined;
+    entry.filter = body?.filter ?? null;
+    if (typeof body?.updatedAt === "string" && body.updatedAt.length > 0) entry.updatedAt = body.updatedAt;
+    if (body?.description !== undefined && (typeof body.description === "string" || body.description === null)) {
+      entry.description = body.description;
+    }
+    if (typeof body?.entityType === "string" && body.entityType !== item.entityType) {
+      const msg = `entity-type mismatch: expected ${item.entityType}, got ${body.entityType}`;
+      entry.count = null;
+      entry.countedAt = null;
+      entry.countError = msg;
+      warnings.push(`Refused to count audience "${entry.name}" (${entry.id}): ${msg}`);
+      return;
+    }
+    toCount.push({ entityType: item.entityType, index: item.index, id: item.id });
+  });
+
+  if (toCount.length > 0) {
+    const countReads = await clayxReads(
+      toCount.map((x) => ["audiences", "records", "search-count", "--entity-type", x.entityType, "--audience-id", x.id]),
+      o,
+    );
+    toCount.forEach((item, i) => {
+      const r = countReads[i]!;
+      const entry = entriesByEntity.get(item.entityType)![item.index]!;
+      const n = (r.json as { count?: unknown } | undefined)?.count;
+      if (r.exitCode === 0 && typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
+        entry.count = n;
+        entry.countedAt = nowIso();
+        delete entry.countError;
+      } else {
+        entry.count = null;
+        entry.countedAt = null;
+        entry.countError = r.exitCode !== 0 ? errorMessage(r.stderr, r.exitCode) : "search-count returned no numeric count";
+      }
+    });
+  }
+
+  // Merge local play ownership/usage and live + local signal pins.
+  const local = collectLocalAudienceUsage(f, clientId);
+  const liveSignals = new Map<string, Map<string, string>>();
+  if (signalsRead && signalsRead.exitCode === 0) {
+    const data = (signalsRead.json as { data?: Array<{ id?: unknown; name?: unknown; input?: { audiences?: { segmentIds?: unknown } } }> } | undefined)?.data;
+    if (Array.isArray(data)) {
+      for (const s of data) {
+        if (typeof s.id !== "string" || !s.id) continue;
+        const segIds = s.input?.audiences?.segmentIds;
+        if (!Array.isArray(segIds)) continue;
+        const label = typeof s.name === "string" && s.name ? `${s.id} (${s.name})` : s.id;
+        for (const segId of segIds) {
+          if (typeof segId !== "string" || segId === "ALL") continue;
+          const map = liveSignals.get(segId) ?? new Map<string, string>();
+          map.set(s.id, label);
+          liveSignals.set(segId, map);
+        }
+      }
+    }
+  }
+
+  for (const [entityType, list] of entriesByEntity) {
+    for (const entry of list) {
+      entry.owner = local.factoryOwned.has(entry.id) ? "factory" : "client";
+      entry.usedBy = [...(local.usedBy.get(entry.id) ?? [])].sort();
+      const pins = new Map<string, string>();
+      for (const [sigId, label] of local.pinnedBy.get(entry.id) ?? []) pins.set(sigId, label);
+      for (const [sigId, label] of liveSignals.get(entry.id) ?? []) pins.set(sigId, label);
+      entry.pinnedBy = [...pins.values()].sort();
+    }
+    facts.audiences[entityType] = list;
+  }
+
+  warnings.push(...duplicatePredicateWarnings(facts.audiences));
+  if (warnings.length > 0) facts.warnings = warnings;
+
   writeJson(path, facts);
   return facts;
 }

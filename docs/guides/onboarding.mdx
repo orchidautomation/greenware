@@ -91,8 +91,20 @@ When the facts file is the only thing missing, `gw client status` points at `gw 
 Refresh:
 
 ```bash
-gw client refresh acme      # re-read workspace facts into workspace.json
-gw client functions acme    # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
+gw client refresh acme        # re-read workspace facts into workspace.json
+gw client audience list acme  # inspect saved audiences, filters, counts and usage
+gw client functions acme      # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
+```
+
+`gw client refresh` inventories each saved audience's filter, member count, owner (`factory` or `client`), plays/workflows that use it, and signals that pin it, refreshing only audiences whose `updatedAt` moved and warning if two audiences share the same predicates under different names. Inspect the snapshot locally with `gw client audience list acme` (or `--json` for the full filter AST):
+
+```txt
+acme has 1 saved audience (refreshed 2026-12-12).
+
+AUDIENCE              FILTER       COUNT  COUNTED     OWNER   USED BY  PINNED BY
+Closed-won last 45d…  all records  3      2026-12-12  client  none     none
+
+next: gw client refresh acme   # re-read audiences and counts
 ```
 
 The shortlist covers table functions (`t_…`) and workflow functions (`wf_…`, a workflow converted with `publish-as-function`). Greenware reads a workflow function's inputs and outputs as `clay functions get workflow:wf_…`, since Clay doesn't find one by its bare id. On the twin, `gw client functions acme` prints:
@@ -222,6 +234,39 @@ The contract carries a `switch:wf_crmsave01` assertion: Verify runs that path in
 
 Plan fails an edit that sets a switch input to text, such as `"true"`. The first bounded live run (a few named records once it's published) is yours.
 
+### Map the client's fields
+
+Clients usually have their own fit score, tier or owner field. Tell Greenware once which field is which, so plays use it instead of guessing from the field list or creating a `[GREENWARE]` copy next to it.
+
+Research proposes what it can tell from the field names, in `clients/acme/fields.proposed.yaml`. Read it, then adopt or discard it:
+
+```bash
+gw client research acme --accept-proposal     # or --discard-proposal
+```
+
+Map the rest, or fix a proposal, yourself:
+
+```bash
+gw client decide acme fields.icp_score "Fit Score (Salesforce)"
+gw client decide acme fields.owner "Account Owner" --entity companies --writable
+gw client decide acme fields.tier none
+gw client status acme
+```
+
+```txt
+✓ acme fields.icp_score → Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+```
+
+```txt
+Field map (clients/acme/fields.yaml)
+  icp_score  Fit Score (Salesforce) (companies, f_fit_score, number, read-only)
+  owner      Account Owner (companies, f_owner_co, text, writable)
+  tier       no field
+  unmapped: lifecycle_stage, customer, do_not_contact
+```
+
+Fields are read-only unless you say `--writable`. A play writes a writable one only on its live branch, after your Gate A approval. Once a client has a map, a play writes no other field of theirs. Only Audiences fields are mapped, not Clay table columns. The map is optional: without one, nothing changes. See [`gw client decide`](/reference/cli#gw-client-decide) for every rule.
+
 ## 5. Optional extras
 
 `gw client status` marks these optional, but each one makes plays better.
@@ -332,16 +377,17 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 | `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding); gw only, never by hand |
 | `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
+| `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |
 
 ## MCP servers for research
 
-Agents load your Claude Code MCP servers, but in `dontAsk` mode a tool only runs if `factory.yaml` allows it. The default is Firecrawl:
+Client onboarding starts Claude Code with `--strict-mcp-config`, so only user-scope MCP servers configured in `~/.claude.json` (`claude mcp add -s user …`) that match `agents.mcpAllow` are loaded; `claude.ai` connectors and plugin MCP servers are not loaded. The default is Firecrawl:
 
 ```yaml
 agents:
-  mcpAllow: [mcp__firecrawl]     # add read-only research servers here; leave out ones that send or write
+  mcpAllow: [mcp__firecrawl]     # add read-only user-scope servers from ~/.claude.json; leave out ones that send or write
 ```
 
 Only client onboarding gets these tools. The play's Research stage uses the onboarding brief for public evidence and read-only Clay commands for workspace evidence, including `audiences fields list-values` and `audiences activities summary`. See the [security model](/reference/security#web-tools-and-record-contents).

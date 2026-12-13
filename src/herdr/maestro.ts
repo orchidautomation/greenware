@@ -1,5 +1,4 @@
 import { managedSettingsWidening, RESTRICTED_SETTINGS, writeAgentSettings } from "../runner/headless.ts";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
 import { ensureShim, type Factory } from "../core/factory.ts";
@@ -8,8 +7,11 @@ import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
-import { agentName, type Herdr, HerdrError } from "./cli.ts";
+import { type Herdr, HerdrError } from "./cli.ts";
 import { PLAY_LAYOUT } from "./layout.ts";
+import { maestroName } from "./maestro-settings.ts";
+
+export { maestroName };
 
 /**
  * The maestro: one Claude Code pane per play tab that the user talks to. It explains the play, puts
@@ -25,12 +27,6 @@ export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "retry", "s
 
 /** The built-in tools `--restricted` strips that the maestro re-enables with `--tools`; Write, Edit and web stay off. */
 const MAESTRO_TOOLS = ["Read", "Glob", "Grep", "Bash"];
-
-/** Deterministic per play, so a restarted driver finds the live maestro again. ≤32 chars. */
-export function maestroName(ref: PlayRef): string {
-  const tag = createHash("sha256").update(refString(ref)).digest("hex").slice(0, 4);
-  return agentName(["gwm", ref.id.slice(0, 20), tag]);
-}
 
 export function maestroBrief(f: Factory, play: PlayState): string {
   const ref = refString(play);
@@ -97,6 +93,8 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
     "--settings",
     settingsFile,
     "--strict-mcp-config",
+    // No skills or slash commands: the maestro reads files stage agents wrote and needs none of them.
+    "--disable-slash-commands",
     "--append-system-prompt-file",
     brief,
   ];
