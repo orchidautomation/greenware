@@ -10,7 +10,7 @@ import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { spawnDriver, until } from "./run-helpers.ts";
+import { spawnDriver, stranger, until } from "./run-helpers.ts";
 
 // Several tests here run real gw driver processes; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -358,12 +358,6 @@ describe("run ownership", () => {
 });
 
 describe("ORCHID-423: a rebooted host or a reused pid never wedges a play or signals a stranger", () => {
-  /** A live process on this host that has nothing to do with the play; its own group, so a group signal lands on it. */
-  function stranger(): { pid: number; stop: () => void } {
-    const p = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
-    return { pid: p.pid, stop: () => p.kill() };
-  }
-
   function runningWith(ref: { client: string; id: string }, childPid: number, childStart: string) {
     const ts = new Date().toISOString();
     return savePlay(t.f, {

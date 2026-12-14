@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -66,4 +67,23 @@ export function filesContaining(dir: string, needle: string, depth = 6): string[
       return false;
     }
   });
+}
+
+/**
+ * A live process on this host that has nothing to do with any play, leading a process group of its own, so a
+ * group signal sent to it by mistake lands on it. `detached` makes node call `setsid()` before exec, which is
+ * how the headless runner isolates a stage agent too, and it works on macOS, which has no `setsid` command.
+ * Throws rather than hand back a pid that might share a group with the test runner.
+ */
+export function stranger(): { pid: number; stop: () => void } {
+  const p = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+  const pid = p.pid;
+  if (pid === undefined) throw new Error("stranger: spawn gave no pid");
+  const pgid = spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+  if (pgid !== String(pid)) {
+    p.kill();
+    throw new Error(`stranger ${pid} leads no process group of its own (pgid ${pgid || "unknown"})`);
+  }
+  p.unref();
+  return { pid, stop: () => void p.kill() };
 }

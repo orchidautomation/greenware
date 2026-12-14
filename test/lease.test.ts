@@ -4,6 +4,7 @@ import { uptime } from "node:os";
 import { createPlay, loadPlay, savePlay } from "../src/core/play.ts";
 import { acquireLease, bootId, hostName, inspectRun, type Lease, leaseExpiry, leasePath, pidAlive, procStartTime, readLease, STALE_MS } from "../src/core/lease.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { stranger } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -30,12 +31,6 @@ function deadPid(): number {
 
 function writeLease(ref: { client: string; id: string }, info: Record<string, unknown>): void {
   writeFileSync(leasePath(t.f, ref), JSON.stringify(info));
-}
-
-/** A live process on this host that has nothing to do with any play; its own group, so a group signal lands on it. */
-function stranger(): { pid: number; stop: () => void } {
-  const p = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
-  return { pid: p.pid, stop: () => p.kill() };
 }
 
 test("one lease per play: a second acquire is busy until the first is released", () => {
