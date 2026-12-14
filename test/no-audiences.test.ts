@@ -225,7 +225,10 @@ test("ORCHID-252: with no saved segment or no snapshot, a webhook/CSV/search dat
 
 test("ORCHID-252: the relabelled retries get the exact net-new form, not a keyword guess", () => {
   for (const rows of [LOOKALIKES_RELABELLED, TIERED_TAM_RELABELLED]) {
-    const errs = plan(snapshotFolder(null), rows);
+    const all = plan(snapshotFolder(null), rows);
+    // These four-column rows are audiences, so they also lack ORCHID-419's Key and Justification columns.
+    expect(all).toContainEqual(expect.stringContaining("needs Key and Justification columns"));
+    const errs = all.filter((e) => !e.includes("needs Key and Justification columns"));
     expect(errs.length).toBeGreaterThan(0);
     for (const e of errs) expect(e).toContain('"net-new — why not CRM: <reason>"');
     for (const e of errs) expect(e).toContain("the table may instead describe the play's data");

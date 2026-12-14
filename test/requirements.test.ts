@@ -92,13 +92,22 @@ test("Gate A names blocked requirements and renders the graph; precedent waits f
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");
 }, 30_000);
 
+const KEYED_HEADER = "| Role | Audience | Key | Origin | Expected count | Justification |\n|---|---|---|---|---|---|\n";
+/** Four-cell rows (role, audience, origin, count) as ORCHID-419 rows: a key per row and a stated reason. */
+const keyed = (rows: string) =>
+  rows.split("\n").map((row, i) => {
+    const cells = row.split(/(?<!\\)\|/).slice(1, -1);
+    const role = cells[0]!.trim();
+    return `|${cells[0]}|${cells[1]}| audience.${role}.cut-${i} |${cells[2]}|${cells[3]}| no candidate fits: test cut |`;
+  }).join("\n");
+
 test("plan ## Audiences: a source is required, ids must exist, net-new needs a reason", () => {
   t = tempFactory();
   const dir = join(t.f.root, "play");
   mkdirSync(join(dir, ".greenware", "context", "client"), { recursive: true });
   writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_real1", name: "Real", description: null }] } })));
   const plan = readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "plan.md"), "utf8");
-  const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`);
+  const withAud = (rows: string) => plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n${KEYED_HEADER}${keyed(rows)}\n\n`);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
   writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
@@ -133,7 +142,7 @@ test("plan ## Audiences: the origin's leading keyword decides, not words in its 
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
   writeFileSync(join(dir, "prereqs.json"), '{"triggers":[{"name":"closed-won","need": "sweep", "type":"audience_scheduled","recordOrigin":"record"}],"audiences":[]}');
   const check = (rows: string) => {
-    writeFileSync(join(dir, "plan.md"), plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n${rows}\n\n`));
+    writeFileSync(join(dir, "plan.md"), plan.replace(/## Audiences[\s\S]*?(?=## Function reuse)/, `## Audiences\n${KEYED_HEADER}${keyed(rows)}\n\n`));
     return validateStage("plan", dir, t.f.config);
   };
   // A real plan failed Plan twice on this cell: "Research" and "Search" matched /search/.

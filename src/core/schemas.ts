@@ -404,6 +404,10 @@ const AudiencePrereq = z.object({
   description: z.string().min(1),
   role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
   expectedCount: z.string().optional(),
+  /** The audience's key in plan.md's `## Audiences` table (ORCHID-419): `audience.<role>.<slug>`, stable across plays. */
+  key: z.string().regex(/^audience\.(source|suppression|staging|held|output)\.[a-z0-9][a-z0-9-]*$/, "use audience.<role>.<slug> (lowercase letters, digits and dashes)").optional(),
+  /** Why this cut: a recipe, a `std:` key, a Research candidate, or why no candidate fits (the plan row's Justification). */
+  justification: z.string().min(1).optional(),
 }).and(z.union([
   z.object({
     query: z.string().trim().regex(AUDIENCE_COUNT_QUERY, "use count from people|companies [where …]"),

@@ -545,7 +545,20 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 ### Plan fails on an `## Audiences` row that isn't an audience
 
-Only the first `| Role | Audience | Origin | Expected count |` table in `## Audiences` is read, and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+Only the first `| Role | Audience | Key | Origin | Expected count | Justification |` table in `## Audiences` is read (a workspace without Audiences may keep `| Role | Audience | Origin | Expected count |`), and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+
+### Plan fails: an audience needs a key or a justification
+
+Every `source` and `suppression` audience in `## Audiences` carries a Key and a Justification ([Every audience gets a key and a justification](/guides/running-plays#every-audience-gets-a-key-and-a-justification)). Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.
+
+- `needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |`: the table has the older four columns. Add the two columns. A play waiting at Gate A with such a plan shows `replan needed`: `gw reject <client>/<play> --to plan`.
+- `the source row "…" needs a Key, audience.source.<slug>`: give the row a key. Reuse the key an earlier play of this client gave the same cut.
+- `has Key "…", which must be audience.<role>.<slug>` or `whose role is suppression; a source row's key starts audience.source.`: the key is malformed, or names another role.
+- `Key "…" names two audiences`: one key is one cut. Give the other audience its own key.
+- `needs a Justification` or `names no recipe, standard or candidate and gives no reason`: write `recipe <slug>`, `std:<key>`, `candidate <audience id>` or `no candidate fits: <reason>`.
+- `cites std:…, which isn't one of this client's standards`: use a key from the client's `standards.md` (the error lists them), or another form.
+- `cites candidate …, which audiences.json doesn't list for the source role` (or `has no audiences.json to come from`): cite only a candidate Research ranked for that role.
+- `prereqs.json: audience "…" has key "…", but its plan.md row says "…"`: write the same key in both, or leave it out of `prereqs.json`.
 
 ### A play waits at Plan: "needs 1 suppression list"
 

@@ -21,8 +21,8 @@ import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
-import { validateAudienceResolution } from "./audience-resolution.ts";
-import { Assertion, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
+import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -187,10 +187,9 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
   }
   const path = join(dir, "plan.md");
   if (existsSync(path)) {
-    for (const row of audienceRows(section(readFileSync(path, "utf8"), "## Audiences"))) {
-      const [role, , origin] = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
-      if (!/^table\b/i.test(origin ?? "")) continue;
-      const id = /^table: (t_[A-Za-z0-9]+)$/.exec(origin!)?.[1];
+    for (const { role, origin } of audienceTable(section(readFileSync(path, "utf8"), "## Audiences")).rows) {
+      if (!/^table\b/i.test(origin)) continue;
+      const id = /^table: (t_[A-Za-z0-9]+)$/.exec(origin)?.[1];
       if (role !== "source" || !id || !uses.includes(`source:${id}`)) errors.push('plan.md: a table origin must be a source row with origin "table: t_ID" (a real Clay table id) and matching "source:t_ID" in prereqs.json existingTables, e.g. | source | Closed-won table | table: t_abc123 | ~40 |');
     }
   }
@@ -208,11 +207,10 @@ const SAVED_SEGMENT_ID = /\b(?:audseg|seg)_[A-Za-z0-9_]+/g;
 /** The saved audiences a plan reuses, with the role and expected count its row gives them. */
 export function planExistingAudiences(planText: string): Array<{ id: string; role: string; expected: string }> {
   const found = new Map<string, { id: string; role: string; expected: string }>();
-  for (const row of audienceRows(section(planText, "## Audiences"))) {
-    const cells = row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
-    if (audienceOrigin(cells[2] ?? "") !== "existing") continue;
-    for (const id of cells.slice(1, 3).join(" ").match(SAVED_SEGMENT_ID) ?? []) {
-      if (!found.has(id)) found.set(id, { id, role: (cells[0] ?? "").toLowerCase(), expected: cells[3] ?? "" });
+  for (const row of audienceTable(section(planText, "## Audiences")).rows) {
+    if (audienceOrigin(row.origin) !== "existing") continue;
+    for (const id of `${row.audience} ${row.origin}`.match(SAVED_SEGMENT_ID) ?? []) {
+      if (!found.has(id)) found.set(id, { id, role: row.role.toLowerCase(), expected: row.expected });
     }
   }
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -271,6 +269,66 @@ export function audienceRows(body: string): string[] {
   return rows;
 }
 
+/** One row of the `## Audiences` table, its cells read by the header's column names (ORCHID-419). */
+export interface AudienceRow {
+  role: string;
+  audience: string;
+  /** `audience.<role>.<slug>`; "" when the table has no Key column or the cell is empty. */
+  key: string;
+  origin: string;
+  expected: string;
+  /** The recipe, `std:` key, candidate or reason behind the row; "" when absent. */
+  justification: string;
+  /** Every cell, in order, for checks that read the whole row. */
+  cells: string[];
+}
+
+/** The columns a header may name, by what each header cell starts with. */
+const AUDIENCE_COLUMNS: Array<[keyof Omit<AudienceRow, "cells">, RegExp]> = [
+  ["role", /^role$/i],
+  ["audience", /^audience$/i],
+  ["key", /^key$/i],
+  ["origin", /^origin$/i],
+  ["expected", /^expected\b/i],
+  ["justification", /^justification$/i],
+];
+/** The table before ORCHID-419 (and one without a header): | Role | Audience | Origin | Expected count |. */
+const LEGACY_COLUMNS: Record<string, number> = { role: 0, audience: 1, origin: 2, expected: 3 };
+
+/**
+ * The `## Audiences` table, read by its header: `| Role | Audience | Key | Origin | Expected count | Justification |`
+ * (ORCHID-419), or the older four columns. `keyed` says whether the header has both Key and Justification columns.
+ */
+export function audienceTable(body: string): { keyed: boolean; rows: AudienceRow[] } {
+  const header = body.split("\n").map((l) => l.trim()).find((l) => /^\|\s*role\s*\|\s*audience\s*\|/i.test(l));
+  const index: Record<string, number> = { ...LEGACY_COLUMNS };
+  let keyed = false;
+  if (header) {
+    const names = audienceCells(header);
+    const found: Record<string, number> = {};
+    for (const [field, re] of AUDIENCE_COLUMNS) {
+      const i = names.findIndex((n) => re.test(n.replace(/[`*_]/g, "").trim()));
+      if (i >= 0) found[field] = i;
+    }
+    if (found.origin !== undefined) Object.assign(index, found);
+    keyed = found.key !== undefined && found.justification !== undefined;
+  }
+  const at = (cells: string[], field: string) => (index[field] === undefined ? "" : (cells[index[field]!] ?? ""));
+  const rows = audienceRows(body).map((raw) => {
+    const cells = audienceCells(raw);
+    return {
+      role: at(cells, "role"),
+      audience: at(cells, "audience"),
+      key: at(cells, "key").replace(/^`|`$/g, ""),
+      origin: at(cells, "origin"),
+      expected: at(cells, "expected"),
+      justification: at(cells, "justification"),
+      cells,
+    };
+  });
+  return { keyed, rows };
+}
+
 /** The data-plan origin kind an Origin cell leads with (csv, webhook, …), or null. */
 function dataOrigin(cell: string): (typeof NO_AUDIENCE_ORIGINS)[number] | null {
   const kind = /^[\s`*_]*([a-z-]+)/i.exec(cell)?.[1]?.toLowerCase() ?? "";
@@ -297,21 +355,21 @@ export function planDescribesData(dir: string): boolean {
   if (audiencesUnavailable(dir)) return true;
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return false;
-  const rows = audienceRows(section(readFileSync(plan, "utf8"), "## Audiences"));
-  const kinds = rows.map((r) => dataOrigin(audienceCells(r)[2] ?? ""));
+  const { rows } = audienceTable(section(readFileSync(plan, "utf8"), "## Audiences"));
+  const kinds = rows.map((r) => dataOrigin(r.origin));
   // A `table: t_ID` source is valid on either plan, so it never decides the vocabulary on its own.
   if (!kinds.every((k) => k !== null) || !kinds.some((k) => k !== "table")) return false;
   if (!hasSavedSegments(dir)) return true;
-  return kinds.includes("export") && rows.some((r, i) => (audienceCells(r)[0] ?? "").toLowerCase() === "source" && DELIVERED_ORIGINS.includes(kinds[i]!));
+  return kinds.includes("export") && rows.some((r, i) => r.role.toLowerCase() === "source" && DELIVERED_ORIGINS.includes(kinds[i]!));
 }
 
 /** The origin kinds (csv, webhook, schedule, …) of a data plan's source rows; empty when it isn't a data plan. */
 function planDataSourceOrigins(dir: string): string[] {
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return [];
-  return audienceRows(section(readFileSync(plan, "utf8"), "## Audiences"))
-    .filter((r) => (audienceCells(r)[0] ?? "").toLowerCase() === "source")
-    .map((r) => dataOrigin(audienceCells(r)[2] ?? ""))
+  return audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows
+    .filter((r) => r.role.toLowerCase() === "source")
+    .map((r) => dataOrigin(r.origin))
     .filter((k): k is (typeof NO_AUDIENCE_ORIGINS)[number] => k !== null);
 }
 
@@ -351,8 +409,104 @@ function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | n
   }
 }
 
+/** The `## Audiences` header plans write (ORCHID-419), and a row in it. */
+export const AUDIENCE_HEADER = "| Role | Audience | Key | Origin | Expected count | Justification |";
+const AUDIENCE_EXAMPLE = "| source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |";
+
+/** An audience key: `audience.<role>.<slug>`, the same key every play of the client gives the same cut. */
+export const AUDIENCE_KEY = /^audience\.(source|suppression|staging|held|output)\.([a-z0-9][a-z0-9-]*)$/;
+/** The roles whose rows must carry a key and a justification: what the play runs on and what it keeps out. */
+export const BOUND_ROLES: readonly string[] = ["source", "suppression"];
+
+/** The forms a justification cites (ORCHID-419): a recipe, a client standard, a Research candidate, or why none fits. */
+const JUSTIFY_RECIPE = /\brecipe\s+`?([a-z0-9][a-z0-9._-]*)/gi;
+const JUSTIFY_STD = /\bstd:([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+)/g;
+const JUSTIFY_CANDIDATE = /\bcandidate\s+`?((?:aud)?seg_[A-Za-z0-9_]+)/gi;
+const JUSTIFY_REASON = /\bno candidate fits\s*:\s*\S/i;
+export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`";
+
+/** The candidate ids Research's audiences.json lists for a role, or null when the play has no audiences.json. */
+function researchCandidates(dir: string, role: string): Set<string> | null {
+  const path = join(dir, AUDIENCES_FILE);
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    if (!parsed.success) return new Set();
+    const block = parsed.data.roles.find((r) => r.role === role);
+    return new Set((block?.candidates ?? []).map((c) => c.id).filter((id): id is string => id !== null));
+  } catch {
+    return new Set();
+  }
+}
+
 /**
- * Plans declare the audiences they run on in `## Audiences`: role, audience, origin, expected count.
+ * Every source and suppression audience carries a stable key and the justification behind it (ORCHID-419), so the
+ * second play of a client reuses the first play's decision, visibly, instead of re-deciding "the customer list". The
+ * justification names a recipe, one of the client's standards, a candidate Research ranked for the role, or says why
+ * no candidate fits. Staging, held and output audiences are structural: a key there is optional, but checked when
+ * given. Rows that are no audience (a webhook or CSV source, a `table:` source) are not checked.
+ */
+function checkAudienceKeys(dir: string, keyed: boolean, rows: AudienceRow[], errors: string[], prereqs: Prereqs | null): void {
+  const where = 'plan.md "## Audiences"';
+  if (!keyed && rows.some((r) => BOUND_ROLES.includes(r.role.toLowerCase()))) {
+    errors.push(`${where} needs Key and Justification columns: write the table as ${AUDIENCE_HEADER}, e.g. ${AUDIENCE_EXAMPLE}. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: ${JUSTIFICATION_FORMS}`);
+    return;
+  }
+  const standards = new Set(standardsIn(dir).map((s) => s.key));
+  const seen = new Map<string, string>();
+  for (const row of rows) {
+    const role = row.role.toLowerCase();
+    const bound = BOUND_ROLES.includes(role);
+    const label = `the ${role} row "${row.audience.slice(0, 60)}"`;
+    if (!row.key) {
+      if (bound) errors.push(`${where}: ${label} needs a Key, audience.${role}.<slug> (lowercase letters, digits and dashes), e.g. audience.${role}.active-customers; reuse the key an earlier play of this client gave the same cut`);
+    } else {
+      const m = AUDIENCE_KEY.exec(row.key);
+      if (!m) errors.push(`${where}: ${label} has Key "${row.key}", which must be audience.<role>.<slug> (lowercase letters, digits and dashes), e.g. audience.${AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number]) ? role : "source"}.active-customers`);
+      else if (m[1] !== role) errors.push(`${where}: ${label} has Key "${row.key}", whose role is ${m[1]}; a ${role} row's key starts audience.${role}.`);
+      const audience = row.audience.replace(/^`|`$/g, "");
+      const other = seen.get(row.key);
+      if (other !== undefined && other !== row.audience) errors.push(`${where}: Key "${row.key}" names two audiences ("${other.slice(0, 40)}" and "${row.audience.slice(0, 40)}"); one key is one cut`);
+      else seen.set(row.key, row.audience);
+      const prereq = prereqs?.audiences.find((a) => a.name === audience);
+      if (prereq?.key && prereq.key !== row.key) errors.push(`prereqs.json: audience ${JSON.stringify(audience)} has key "${prereq.key}", but its plan.md row says "${row.key}"; write the same key in both`);
+    }
+    if (!bound) continue;
+    const j = row.justification;
+    if (!j.trim()) {
+      errors.push(`${where}: ${label} needs a Justification: ${JUSTIFICATION_FORMS}. A ${role} audience that neither reuses a recipe or candidate nor says why none fits is re-decided every play`);
+      continue;
+    }
+    const cited: string[] = [];
+    let refused = false;
+    for (const m of j.matchAll(JUSTIFY_RECIPE)) cited.push(`recipe ${m[1]}`);
+    for (const m of j.matchAll(JUSTIFY_STD)) {
+      if (standards.has(m[1]!)) cited.push(`std:${m[1]}`);
+      else {
+        refused = true;
+        errors.push(`${where}: ${label} cites std:${m[1]}, which isn't one of this client's standards${standards.size ? ` (${[...standards].sort().join(", ")})` : " (it has none)"}`);
+      }
+    }
+    const candidates = [...j.matchAll(JUSTIFY_CANDIDATE)].map((m) => m[1]!);
+    if (candidates.length) {
+      const listed = researchCandidates(dir, role);
+      for (const id of candidates) {
+        if (listed?.has(id)) cited.push(`candidate ${id}`);
+        else {
+          refused = true;
+          errors.push(`${where}: ${label} cites candidate ${id}, which ${listed ? `audiences.json doesn't list for the ${role} role` : "has no audiences.json to come from (Research writes it when the client has an audience inventory)"}; cite a recipe or std: key, or say why no candidate fits`);
+        }
+      }
+    }
+    if (JUSTIFY_REASON.test(j)) cited.push("reason");
+    if (!cited.length && !refused) {
+      errors.push(`${where}: ${label} has Justification "${j.slice(0, 60)}", which names no recipe, standard or candidate and gives no reason; write ${JUSTIFICATION_FORMS}`);
+    }
+  }
+}
+
+/**
+ * Plans declare the audiences they run on in `## Audiences`: role, audience, key, origin, expected count, justification.
  * Existing audiences (audseg_ ids) must exist in the client's workspace snapshot; a net-new origin (Clay
  * Search) states why the CRM doesn't already hold the cut (`why not CRM: …`).
  */
@@ -361,15 +515,17 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
   if (!existsSync(plan)) return;
   const body = section(readFileSync(plan, "utf8"), "## Audiences");
   if (!body) return; // the heading check reports a missing section
-  const rows = audienceRows(body);
+  const table = audienceTable(body);
+  const rows = table.rows;
   if (!rows.length) {
-    errors.push('plan.md "## Audiences" needs a table with the header | Role | Audience | Origin | Expected count |, e.g. | source | Closed-won accounts | existing: audseg_abc123 | ~40 |. Only the first table is read; put any other table elsewhere in the plan');
+    errors.push(`plan.md "## Audiences" needs a table with the header ${AUDIENCE_HEADER}, e.g. ${AUDIENCE_EXAMPLE}. Only the first table is read; put any other table elsewhere in the plan`);
     return;
   }
   if (planDescribesData(dir)) {
     checkDataPlan(dir, rows, errors);
     return;
   }
+  const bound: AudienceRow[] = [];
   const segments = hasSavedSegments(dir);
   let known: Set<string> | null = null;
   const facts = readWorkspaceFacts(contextWorkspace(dir));
@@ -383,13 +539,12 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
       known = null;
     }
   }
-  if (!rows.some((r) => /\|\s*source\s*\|/i.test(r))) errors.push('plan.md "## Audiences" has no source audience (what the workflow runs on)');
+  if (!rows.some((r) => r.role.toLowerCase() === "source")) errors.push('plan.md "## Audiences" has no source audience (what the workflow runs on)');
   for (const row of rows) {
-    const cells = audienceCells(row);
-    const [rawRole = "", audience = "", origin = ""] = cells;
-    const role = rawRole.toLowerCase();
+    const { cells, audience, origin } = row;
+    const role = row.role.toLowerCase();
     if (!AUDIENCE_ROLES.includes(role as (typeof AUDIENCE_ROLES)[number])) {
-      errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")} (first cell of each row of the | Role | Audience | Origin | Expected count | table; a second table here is not read, so put other tables outside this section or below the first)`);
+      errors.push(`plan.md "## Audiences": role "${role}" must be one of ${AUDIENCE_ROLES.join(", ")} (first cell of each row of the ${AUDIENCE_HEADER} table; a second table here is not read, so put other tables outside this section or below the first)`);
     }
     const ids = audience.match(SAVED_SEGMENT_ID) ?? [];
     for (const id of ids) {
@@ -400,6 +555,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
     // A webhook, CSV or schedule source sits beside saved and new audiences (ORCHID-604): it is no audience itself.
     if (role === "source" && !ids.length && DELIVERED_ORIGINS.includes(dataOrigin(origin) ?? "")) continue;
     const kind = audienceOrigin(origin);
+    if (kind) bound.push(row);
     // With no saved segment the table may describe data instead, but only as a whole: say so.
     const alternative = segments ? "" : `; with no saved segment in this workspace, the table may instead describe the play's data, with every row's origin starting ${NO_AUDIENCE_ORIGINS.join(", ")}`;
     if (!kind) {
@@ -411,11 +567,12 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
         errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry (\"audiences\") with that exact name, a \"query\" (count from companies where …) and a \"filter\" AST (only new staging/held/output audiences on a field this plan creates may use \"filter\":\"field:<field name>=<value>\" with no query)");
       }
     } else if (kind === "existing" && !ids.length) {
-      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | existing | ~40 |; Gate A reads it back and counts it`);
+      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |; Gate A reads it back and counts it`);
     } else if (kind === "net-new" && !cells.slice(1).some((c) => NET_NEW_REASON_FIELD.test(c))) {
       errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
     }
   }
+  checkAudienceKeys(dir, table.keyed, bound, errors, prereqs);
 }
 
 /**
@@ -423,13 +580,12 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
  * webhook trigger, a schedule, Find leads), which factory suppression lists it applies (each becomes a
  * `[GREENWARE] suppress: <name>` code node), and the run export it writes results to.
  */
-function checkDataPlan(dir: string, rows: string[], errors: string[]): void {
+function checkDataPlan(dir: string, rows: AudienceRow[], errors: string[]): void {
   // Why the table can't name audiences: the client's Clay plan lacks them, or the play chose to describe its data.
   const why = audiencesUnavailable(dir) ? "this client's Clay plan doesn't include" : "this plan's data table (every row names where data comes from or goes, not an audience) doesn't use";
   let source = false;
   let exported = false;
-  for (const row of rows) {
-    const [role = "", what = "", origin = ""] = audienceCells(row);
+  for (const { role, audience: what, origin } of rows) {
     const r = role.toLowerCase();
     const kind = dataOrigin(origin);
     if (!NO_AUDIENCE_ROLES.includes(r as (typeof NO_AUDIENCE_ROLES)[number])) {

@@ -140,6 +140,30 @@ Only the target cut and the candidate ids are the agent's. Everything else on a 
 
 An audience of another entity type is refused before its count is read, and only this client's audiences can be candidates. A play that starts without a saved audience (a webhook or CSV) marks its source role `notApplicable` with the reason. A client without Audiences, or whose inventory has no saved filters yet, skips this step. Research fails, and retries once, when a check below doesn't hold ([Troubleshooting](/reference/troubleshooting#research-fails-on-audiencesjson)).
 
+### Every audience gets a key and a justification
+
+Plan binds what Research resolved. Each row of `plan.md`'s `## Audiences` table carries a **Key**, `audience.<role>.<slug>`, the cut's name across this client's plays, and a **Justification**, why this cut: a `recipe <slug>` (the client's own rule for it), a `std:<key>` (one of the client's standards), a `candidate <audience id>` Research listed for the role, or `no candidate fits: <reason>`. Both are required on every `source` and `suppression` row; `staging`, `held` and `output` rows are the play's own plumbing and may leave them empty.
+
+Two plays for the same client show what that buys. The first, `acme/lookalikes-01`, settles who counts as a customer:
+
+```md
+## Audiences
+| Role | Audience | Key | Origin | Expected count | Justification |
+|---|---|---|---|---|---|
+| source | [GREENWARE] customers.active (audseg_8f2k1) | audience.source.active-customers | existing | 4,812 | std:customer.definition v3; recipe customers.active |
+| suppression | Do not contact (audseg_dnc77) | audience.suppression.do-not-contact | existing | 312 | candidate audseg_dnc77 (reuse, rank 1) |
+| output | [GREENWARE] lookalikes-01: qualified | audience.output.qualified | new | 0 → grows | |
+```
+
+A month later `acme/expansion-02` needs the same customers. Research lists `audseg_8f2k1` as rank 1 with `used by 1 play`, and Plan reuses the key and the reason, so the reviewer at Gate A sees the same decision instead of a new definition:
+
+```md
+| source | [GREENWARE] customers.active (audseg_8f2k1) | audience.source.active-customers | existing | 4,812 | std:customer.definition v3; recipe customers.active (as lookalikes-01) |
+| suppression | Open opportunities | audience.suppression.open-opps | new | ~600 | no candidate fits: no saved audience holds accounts with an open opportunity |
+```
+
+A source or suppression row with neither a key nor a justification, a justification that names no recipe, standard or candidate and gives no reason, a `std:` key the client doesn't have, or a candidate `audiences.json` doesn't list, fails Plan, which retries once with the error ([Troubleshooting](/reference/troubleshooting#plan-fails-an-audience-needs-a-key-or-a-justification)). A `new` row still needs its `prereqs.json` entry with the count query and the filter AST. A play planned before keys existed is listed by `gw recheck` as `replan needed`; `gw reject <client>/<play> --to plan` replans it.
+
 ## Gate A
 
 Gate A is where you approve the plan before anything is built:
