@@ -934,6 +934,44 @@ export const WorkspaceFactsSchema = z
   .strict();
 export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;
 
+/**
+ * One audience recipe (ORCHID-421): a source or suppression cut a person approved at Gate B, kept for the client's
+ * next plays. Plan cites it as `recipe <slug>`; Gate A reviews the saved audience against its filter and DSL, so the
+ * plan never re-types the AST. `superseded` means the saved audience changed or is gone: no play reuses it.
+ */
+export const AudienceRecipeSchema = z.object({
+  key: z.string().regex(/^audience\.(source|suppression)\.[a-z0-9][a-z0-9-]*$/),
+  /** The saved audience's name in Clay when Gate B recorded it. */
+  name: z.string().min(1),
+  audienceId: z.string().regex(SAVED_AUDIENCE_ID),
+  entityType: z.enum(["people", "companies"]),
+  /** The saved filter AST, as Clay returned it at Gate B. */
+  filter: z.record(z.string(), z.unknown()),
+  /** The canonical DSL count query of the same cut, when the play had one (a new audience, or a reviewed existing one). */
+  dsl: z.string().regex(AUDIENCE_COUNT_QUERY).nullable(),
+  /** Member count when Gate B recorded the recipe (null when Clay couldn't count it), and the day it was counted. */
+  countAt: z.number().int().nonnegative().nullable(),
+  countOn: z.string().nullable(),
+  role: z.enum(["source", "suppression"]),
+  /** `std:` keys the plan's justification cited for this cut. */
+  standards: z.array(z.string()).default([]),
+  /** Functions the play's plan reused (`## Function reuse`), next to this cut. */
+  functions: z.array(z.string()).default([]),
+  /** The plan row's justification: why this cut. */
+  why: z.string(),
+  /** The play whose Gate B recorded it, and when. */
+  play: z.string().min(1),
+  at: z.string().min(1),
+  status: z.enum(["active", "superseded"]).default("active"),
+  /** Why and when a refresh marked it superseded. */
+  supersededWhy: z.string().optional(),
+  supersededAt: z.string().optional(),
+});
+export type AudienceRecipe = z.infer<typeof AudienceRecipeSchema>;
+/** clients/<id>/audience-recipes.json: engine-signed, so Gate A trusts only recipes the engine wrote. */
+export const AudienceRecipesFile = z.object({ recipes: z.array(AudienceRecipeSchema), mac: z.string().optional() });
+export type AudienceRecipesFile = z.infer<typeof AudienceRecipesFile>;
+
 /** How a candidate audience serves a role: reuse it as saved, remix it (change its filter), or create a new one. */
 export const AUDIENCE_VERDICTS = ["reuse", "remix", "new"] as const;
 

@@ -162,6 +162,8 @@ A month later `acme/expansion-02` needs the same customers. Research lists `auds
 | suppression | Open opportunities | audience.suppression.open-opps | new | ~600 | no candidate fits: no saved audience holds accounts with an open opportunity |
 ```
 
+Once the first play's Gate B is approved, `customers.active` is a recorded recipe, not only a name: see [Gate B records the cuts as recipes](#gate-b-records-the-cuts-as-recipes) for what reusing it checks.
+
 A source or suppression row with neither a key nor a justification, a justification that names no recipe, standard or candidate and gives no reason, a `std:` key the client doesn't have, or a candidate `audiences.json` doesn't list, fails Plan, which retries once with the error ([Troubleshooting](/reference/troubleshooting#plan-fails-an-audience-needs-a-key-or-a-justification)). A `new` row still needs its `prereqs.json` entry with the count query and the filter AST. A play planned before keys existed is listed by `gw recheck` as `replan needed`; `gw reject <client>/<play> --to plan` replans it.
 
 ## Gate A
@@ -478,6 +480,43 @@ gw approve acme/lookalikes-01 --gate B
 ```
 
 On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
+
+### Gate B records the cuts as recipes
+
+Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. The approval's status line names what it recorded:
+
+```txt
+acme/lookalikes-01  Publish · ready · Gate B approved · audience recipes: audience.source.closed-won-45d
+```
+
+The recipes are rendered to `clients/<client>/audiences.md`, beside `answers.md`, and every later stage of this client's plays reads it (another client's plays never see it):
+
+```md
+## Recipes
+
+- `audience.source.closed-won-45d` (cite `recipe closed-won-45d`): Closed-won last 45d (audseg_closedwon45d, companies), 40 records on 2026-12-14
+  - filter: `{"type":"GroupOp","combinationMode":"And","items":[…]}`
+  - functions: suppression_check
+  - why: recipe closed-won-45d: the client's saved closed-won cut, reused as is (acme/lookalikes-01, 2026-12-14)
+```
+
+The next closed-won play, `acme/lookalikes-02`, names the same saved audience as an existing row, gives it the recipe's key and cites it:
+
+```md
+| source | `audseg_closedwon45d` (Closed-won last 45d) | audience.source.closed-won-45d | existing | ~40 seeds | recipe closed-won-45d: the client's saved closed-won cut, reused as is |
+```
+
+Its `prereqs.json` doesn't repeat the filter. Gate A builds the reviewed entry from the recipe and runs the same checks as for any reviewed audience: the DSL/AST proof when the recipe has a DSL, and the saved filter against the recipe's. It prints what it reviewed:
+
+```txt
+recipe audience.source.closed-won-45d: reviewing audseg_closedwon45d (Closed-won last 45d) against the recipe's filter, recorded by acme/lookalikes-01
+```
+
+If someone changed that audience in Clay since, Gate A shows the diff and asks for `--update-audience`, as in [Changing a saved audience](#changing-a-saved-audience). Once a client has recipes, Plan checks every `recipe <slug>` it cites: the recipe must be recorded for the row's role and audience, the row keeps the recipe's key, and the recipe must still be active.
+
+**A recipe goes stale.** `gw client refresh` compares each recipe with the inventory it just read. A recipe whose saved filter changed, or whose audience is gone, is marked `superseded`, `audiences.md` lists it under "Superseded (don't reuse)", and Plan refuses a plan that cites it. **A count that moved** more than 20% from the recipe's is shown with both counts, `**count moved: count 40 → 55 (+38%)**`, and reusing the recipe is then a decision rather than a default: the row's Justification must write `count 40 → 55`, and Gate A repeats it. `gw client audience list <client>` shows the recipes and their status, and `gw client audience forget <client> <key>` drops one no play should reuse.
+
+While an active recipe's audience is still used, by another unretired play that runs on it or cites the recipe, or by a signal watching it (a paused one too), the factory won't archive it: `gw action … -- audiences archive` is refused and `gw retire` keeps it, naming each user ([Troubleshooting](/reference/troubleshooting#an-audience-recipe-is-refused)).
 
 ### What will go live
 

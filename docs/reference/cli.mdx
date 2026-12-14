@@ -271,7 +271,7 @@ Field map (clients/acme/fields.yaml)
 gw client refresh <id> [--branch]
 ```
 
-Re-reads workspace facts (audiences with their filters, member counts, ownership, play usage and signal pins; record counts; field ids; and what the plan allows) into `workspace.json`. Refresh is incremental: an audience whose `updatedAt` has not moved and whose filter and count are already cached is not re-read from Clay. A count failure is recorded per audience (`countError`) without failing the refresh; an entity-type mismatch is refused before counting; and two audiences with identical predicates under different names print a warning. On a plan without Audiences it records that and exits 0. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works). `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Re-reads workspace facts (audiences with their filters, member counts, ownership, play usage and signal pins; record counts; field ids; and what the plan allows) into `workspace.json`. Refresh is incremental: an audience whose `updatedAt` has not moved and whose filter and count are already cached is not re-read from Clay. A count failure is recorded per audience (`countError`) without failing the refresh; an entity-type mismatch is refused before counting; and two audiences with identical predicates under different names print a warning. On a plan without Audiences it records that and exits 0. Each refresh also checks the client's audience recipes against what it read: a recipe whose saved filter changed, or whose audience is gone, is marked `superseded`, and `audiences.md` is re-rendered with any count that moved. `workspace.json` is written by gw only; a copy with keys gw doesn't write (a hand-written `note`) is thrown away and collected again, by this command, by `gw doctor --fix`, or automatically before a stage starts (a missing one is collected too, when the client's Clay login works). `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```txt
 acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/clients/acme/workspace.json
@@ -283,15 +283,34 @@ acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/
 gw client audience list <id> [--json]
 ```
 
-Lists the client's inventoried audiences from `workspace.json` — name and id, filter summary, member count, counted-at date, owner (`factory` or `client`), plays/workflows that use it (`usedBy`), and signals that pin it (`pinnedBy`). Makes no Clay call; run `gw client refresh <id>` first to update the snapshot. `--json` prints `{client, collectedAt, workspaceId, audiencesAvailable, audiences:[{entityType, id, name, description, filter, filterSummary, count, countedAt, countError?, owner, usedBy, pinnedBy, updatedAt}], warnings}`.
+Lists the client's inventoried audiences from `workspace.json` — name and id, filter summary, member count, counted-at date, owner (`factory` or `client`), plays/workflows that use it (`usedBy`), and signals that pin it (`pinnedBy`) — then its audience recipes from `audience-recipes.json`: the cuts approved plays ran on ([Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes)), each with its key, saved audience, recorded count (`2 → 3` when the live count moved more than 20%), status (`active`, `superseded`, or `stale` when the inventory already shows a change the next refresh will mark) and the play that recorded it. Makes no Clay call; run `gw client refresh <id>` first to update the snapshot. `--json` prints `{client, collectedAt, workspaceId, audiencesAvailable, audiences:[{entityType, id, name, description, filter, filterSummary, count, countedAt, countError?, owner, usedBy, pinnedBy, updatedAt}], warnings, recipes:[{key, name, audienceId, entityType, role, status, filter, dsl, countAt, countOn, liveCount, countMoved, stale, standards, functions, why, play, at, supersededWhy?, supersededAt?}], recipesProblem?}`.
 
 ```txt
-acme has 1 saved audience (refreshed 2026-12-12).
+acme has 1 saved audience (refreshed 2026-12-14).
 
-AUDIENCE              FILTER       COUNT  COUNTED     OWNER   USED BY  PINNED BY
-Closed-won last 45d…  all records  3      2026-12-12  client  none     none
+AUDIENCE              FILTER       COUNT  COUNTED     OWNER   USED BY             PINNED BY
+Closed-won last 45d…  all records  3      2026-12-14  client  acme/lookalikes-01  none
 
 next: gw client refresh acme   # re-read audiences and counts
+
+1 audience recipe (from approved plays; Plan cites one as recipe <slug>):
+
+RECIPE                          AUDIENCE                                   COUNT  STATUS  PLAY
+audience.source.closed-won-45d  Closed-won last 45d (audseg_closedwon45d)  3      active  acme/lookalikes-01
+next: gw client audience forget acme <key>   # drop a recipe no play should reuse
+```
+
+### gw client audience forget
+
+```bash
+gw client audience forget <id> <key>
+```
+
+Removes one audience recipe by its key (`audience.source.closed-won-45d`) and re-renders `audiences.md`, so no later plan reuses that cut. The saved audience in Clay is unchanged. An unknown key is refused with the client's recipe keys. Forgetting a recipe also lifts its archive guard: the factory then archives the audience like any other it created, once no other play uses it.
+
+```txt
+Forgot acme's audience recipe audience.source.closed-won-45d (Closed-won last 45d, audseg_closedwon45d); audiences.md no longer offers it. The saved audience in Clay is unchanged.
+next: gw client audience list acme   # see what's left
 ```
 
 ### gw client standard

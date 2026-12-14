@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
+import { recipeCitationErrors } from "./audience-recipes.ts";
 import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
@@ -411,7 +412,7 @@ function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | n
 
 /** The `## Audiences` header plans write (ORCHID-419), and a row in it. */
 export const AUDIENCE_HEADER = "| Role | Audience | Key | Origin | Expected count | Justification |";
-const AUDIENCE_EXAMPLE = "| source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |";
+const AUDIENCE_EXAMPLE = "| source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |";
 
 /** An audience key: `audience.<role>.<slug>`, the same key every play of the client gives the same cut. */
 export const AUDIENCE_KEY = /^audience\.(source|suppression|staging|held|output)\.([a-z0-9][a-z0-9-]*)$/;
@@ -480,6 +481,12 @@ function checkAudienceKeys(dir: string, keyed: boolean, rows: AudienceRow[], err
     const cited: string[] = [];
     let refused = false;
     for (const m of j.matchAll(JUSTIFY_RECIPE)) cited.push(`recipe ${m[1]}`);
+    // With a recipe store, a cited recipe must be a recorded, active one for this row (ORCHID-421).
+    const recipeErrors = recipeCitationErrors(dir, role, row, label);
+    if (recipeErrors.length) {
+      refused = true;
+      errors.push(...recipeErrors);
+    }
     for (const m of j.matchAll(JUSTIFY_STD)) {
       if (standards.has(m[1]!)) cited.push(`std:${m[1]}`);
       else {
@@ -567,7 +574,7 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
         errors.push("plan.md \"## Audiences\": the new " + role + " audience " + JSON.stringify(name) + " needs a matching prereqs.json entry (\"audiences\") with that exact name, a \"query\" (count from companies where …) and a \"filter\" AST (only new staging/held/output audiences on a field this plan creates may use \"filter\":\"field:<field name>=<value>\" with no query)");
       }
     } else if (kind === "existing" && !ids.length) {
-      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |; Gate A reads it back and counts it`);
+      errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won |; Gate A reads it back and counts it`);
     } else if (kind === "net-new" && !cells.slice(1).some((c) => NET_NEW_REASON_FIELD.test(c))) {
       errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
     }
@@ -1091,7 +1098,7 @@ export const ONBOARD_HEADINGS: Record<string, string[]> = {
 };
 
 /** Body text under one "## " heading (empty when the heading is absent). */
-function section(text: string, heading: string): string {
+export function section(text: string, heading: string): string {
   const lines = text.split("\n");
   const i = lines.findIndex((l) => l.trim() === heading);
   if (i < 0) return "";

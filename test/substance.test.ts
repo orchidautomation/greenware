@@ -246,5 +246,5 @@ test("an existing audience row must name its saved audience id (13 #20)", () => 
   const d = fixture("lookalikes", "plan");
   expect(validateStage("plan", d, config)).toEqual([]);
   edit(d, "plan.md", (s) => s.replace("| source | `audseg_closedwon45d` (Closed-won last 45d) | audience.source.closed-won-45d | existing |", "| source | Closed-won last 45d | audience.source.closed-won-45d | existing |"));
-  expect(validateStage("plan", d, config)).toContain('plan.md "## Audiences": the existing row "Closed-won last 45d" must name the saved audience\'s id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |; Gate A reads it back and counts it');
+  expect(validateStage("plan", d, config)).toContain('plan.md "## Audiences": the existing row "Closed-won last 45d" must name the saved audience\'s id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won |; Gate A reads it back and counts it');
 });

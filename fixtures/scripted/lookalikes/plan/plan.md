@@ -6,7 +6,7 @@
 ## Audiences
 | Role | Audience | Key | Origin | Expected count | Justification |
 |---|---|---|---|---|---|
-| source | `audseg_closedwon45d` (Closed-won last 45d) | audience.source.closed-won-45d | existing | ~40 seeds | recipe closed-won.last-45d: the client's saved closed-won cut, reused as is |
+| source | `audseg_closedwon45d` (Closed-won last 45d) | audience.source.closed-won-45d | existing | ~40 seeds | recipe closed-won-45d: the client's saved closed-won cut, reused as is |
 | output | [GREENWARE] {{ledgerPlay}}: qualified | audience.output.qualified | new | 0 → grows | structural: this play's own results |
 
 ## Function reuse

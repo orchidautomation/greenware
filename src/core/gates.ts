@@ -20,6 +20,7 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, typ
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
+import { recordRecipes } from "./audience-recipes.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -782,6 +783,20 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       const why = e instanceof Error ? e.message : String(e);
       appendEvent(f, ref, "note", { precedentFailed: why }, gateStage);
       precedentNote = ` · precedent not recorded: ${why}`;
+    }
+    // Its source and suppression cuts become the client's audience recipes (ORCHID-421), the same way: only on a
+    // person's Gate B approval, and a failure is a note, never an undone approval.
+    try {
+      const { recorded, skipped } = recordRecipes(f, ref, loadPrereqs(playDir(f, ref)), loadSetup(f, ref));
+      if (recorded.length) precedentNote += ` · audience recipes: ${recorded.join(", ")}`;
+      if (skipped.length) {
+        appendEvent(f, ref, "note", { recipesSkipped: skipped }, gateStage);
+        precedentNote += ` · recipes not recorded: ${skipped.join("; ")}`;
+      }
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      appendEvent(f, ref, "note", { recipesFailed: why }, gateStage);
+      precedentNote += ` · audience recipes not recorded: ${why}`;
     }
   }
   if (state.deliverable === "segment" && d.gate === "A" && d.decision === "approved") writeNativeOps(f, state);

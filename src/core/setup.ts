@@ -12,6 +12,7 @@ import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } fr
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { planListsMissing } from "./suppression.ts";
+import { recipeReviewEntries } from "./audience-recipes.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -300,8 +301,12 @@ export function applySetup(
   f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string, allowTables: string[] = [], consent: AudienceConsent = {},
 ): Setup {
   const dir = playDir(f, ref);
-  const prereqs = loadPrereqs(dir);
-  if (!prereqs) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
+  const planned = loadPrereqs(dir);
+  if (!planned) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
+  // A recipe the plan reuses is reviewed like a prereqs.json entry with its id (ORCHID-421): its DSL and AST come from
+  // the recipe, so the planner never re-types them and the saved audience is held to the cut a person approved before.
+  const fromRecipes = new Set(recipeReviewEntries(f, ref, planned, consent.report));
+  const prereqs: Prereqs = fromRecipes.size ? { ...planned, audiences: [...planned.audiences, ...fromRecipes] } : planned;
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
@@ -330,7 +335,7 @@ export function applySetup(
     idOwners.set(id, key);
   };
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
-  const shared = sharedFilterErrors(prereqs, refString(ref));
+  const shared = sharedFilterErrors(planned, refString(ref));
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
   const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
     if (typeof a.filter !== "string") return null;
@@ -382,7 +387,8 @@ export function applySetup(
         continue;
       }
       const result = call(["audiences", "get", match.id]) as { name?: unknown; entityType?: unknown; filter?: unknown } | undefined;
-      if (a.id && (result?.name !== a.name || result.entityType !== entityType)) {
+      // Clay may have renamed a recipe's audience since: the id and the filter are the recipe, not the name.
+      if (a.id && ((result?.name !== a.name && !fromRecipes.has(a)) || result?.entityType !== entityType)) {
         throw new FactoryError(`prereqs.json: audience ${a.id} is ${JSON.stringify(result?.name)} (${String(result?.entityType)}) in Clay, not ${JSON.stringify(a.name)} (${entityType}). No prerequisites were created.`);
       }
       reuse(a, match.id, result?.filter, a.filter);

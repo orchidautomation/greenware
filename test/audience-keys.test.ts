@@ -136,7 +136,7 @@ test("a four-column table with a source audience is refused with the new header,
   const dir = folder();
   const legacy = "| Role | Audience | Origin | Expected count |\n|---|---|---|---|\n| source | `audseg_real1` (Active customers) | existing | 4,812 |";
   expect(check(dir, legacy)).toEqual([
-    `plan.md "## Audiences" needs Key and Justification columns: write the table as ${AUDIENCE_HEADER}, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won.last-45d |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: \`recipe <slug>\`, \`std:<key>\`, \`candidate <audience id>\` (from audiences.json), or \`no candidate fits: <reason>\``,
+    `plan.md "## Audiences" needs Key and Justification columns: write the table as ${AUDIENCE_HEADER}, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: \`recipe <slug>\`, \`std:<key>\`, \`candidate <audience id>\` (from audiences.json), or \`no candidate fits: <reason>\``,
   ]);
   // The older table still reads by position for the engine's own readers (cuts, Gate A's existing audiences).
   expect(planExistingAudiences(`## Audiences\n${legacy}`)).toEqual([{ id: "audseg_real1", role: "source", expected: "4,812" }]);

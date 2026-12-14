@@ -560,6 +560,22 @@ Every `source` and `suppression` audience in `## Audiences` carries a Key and a 
 - `cites candidate …, which audiences.json doesn't list for the source role` (or `has no audiences.json to come from`): cite only a candidate Research ranked for that role.
 - `prereqs.json: audience "…" has key "…", but its plan.md row says "…"`: write the same key in both, or leave it out of `prereqs.json`.
 
+### An audience recipe is refused
+
+Audience recipes are the cuts a client's approved plays ran on ([Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes)). These checks apply only once the client has an `audience-recipes.json`. Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.
+
+- `cites recipe …, which isn't one of this client's audience recipes`: cite a recipe `audiences.md` lists (`gw client audience list <client>`), or justify the row another way. Recipes never come from another client.
+- `cites recipe …, a suppression recipe (…); a source row reuses a source recipe`: the recipe is for the other role.
+- `cites recipe …, which is superseded: …`: the saved audience changed or is gone since the play that recorded it. Resolve the audience again (a `candidate` from `audiences.json`, or `no candidate fits: <reason>`). Gate A refuses the same plan with `was superseded since Plan`, so reject it to Plan.
+- `cites recipe …, whose saved audience is audseg_… (…); name it in the row as an existing audience`: a row that reuses a recipe names that audience's id, as the error's example row shows.
+- `reuses recipe … under Key "…"; the recipe's cut keeps its key, …`: use the recipe's key on the row.
+- `reuses recipe …, whose count moved from 40 (…) to 55 now (+38%)`: if the cut is still right, write `count 40 → 55` in the row's Justification (Gate A repeats it). Otherwise pick another cut.
+- `Gate A can't reuse the recipes the plan cites: audience-recipes.json fails its signature`: the file was edited by hand. Restore it from git, or delete it (the client then has no recipes) and replan.
+- `Refusing to change audience audseg_…: it is recipe audience.source.…'s saved audience, still used by play … , signal …` (from `gw action … -- audiences archive`, or a `Keep audience …` line in `gw retire`): archiving would strand them. Retire or replan the plays, pause or delete the signal, or, if no play should reuse the cut, `gw client audience forget <client> <key>` first.
+- `<client> has no audience recipe <key>`: `gw client audience forget` takes a key from `gw client audience list <client>`.
+
+A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't answer the read) says `recipes not recorded: …` in its status line. The approval stands; the play's cuts just aren't recipes.
+
 ### A play waits at Plan: "needs 1 suppression list"
 
 On a workspace without Audiences, the planner named a suppression list the client hasn't saved. Save it and the play moves on by itself:
