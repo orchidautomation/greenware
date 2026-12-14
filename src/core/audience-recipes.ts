@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { sameFilter } from "./audience-filter.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
-import { signRecord, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { writeSignedRecord } from "./artifacts.ts";
+import { nowIso, writeAtomic } from "./fsutil.ts";
+import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { type AudienceRecipe, AudienceRecipesFile, type Prereqs, SAVED_AUDIENCE_ID, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { audienceTable, type AudienceRow, section } from "./validate.ts";
@@ -122,7 +123,7 @@ function percent(recorded: number, live: number): string {
 /** Sign and write the recipes, then re-render audiences.md. */
 export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecipe[]): void {
   const sorted = [...recipes].sort((a, b) => a.key.localeCompare(b.key));
-  writeJson(recipesPath(f, clientId), signRecord(f.root, { recipes: sorted }));
+  writeSignedRecord(f, recipesPath(f, clientId), "audience-recipes.json", { recipes: sorted });
   renderAudiencesMd(f, clientId);
 }
 

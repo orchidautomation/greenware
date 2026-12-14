@@ -1,5 +1,5 @@
 /** Audience recipes written at Gate B and reused by the next play (ORCHID-421; ORCHID-408's two-play and two-client criteria). */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { personActionDenial } from "../src/clay/actions.ts";
@@ -21,14 +21,9 @@ import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 setDefaultTimeout(120_000);
 
 let t: TempFactory;
-beforeEach(() => {
-  // The client's own saved closed-won audience (audseg_closedwon45d), which the lookalikes plan reuses as existing.
-  process.env.GW_TWIN_WORKSPACE = "seeded";
-});
-afterEach(() => {
-  t?.cleanup();
-  delete process.env.GW_TWIN_WORKSPACE;
-});
+// test/preload.ts seeds the twin (GW_TWIN_WORKSPACE=seeded): the client's own saved closed-won audience
+// (audseg_closedwon45d), which the lookalikes plan reuses as existing.
+afterEach(() => t?.cleanup());
 
 const scripted = new ScriptedRunner("lookalikes");
 const KEY = "audience.source.closed-won-45d";
