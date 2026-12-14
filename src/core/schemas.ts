@@ -930,6 +930,71 @@ export const WorkspaceFactsSchema = z
   .strict();
 export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;
 
+/** How a candidate audience serves a role: reuse it as saved, remix it (change its filter), or create a new one. */
+export const AUDIENCE_VERDICTS = ["reuse", "remix", "new"] as const;
+
+/**
+ * One candidate for a role in `<play>/audiences.json`. Every field but `id` is derived: Research writes it, and the
+ * validator recomputes it from the saved filter in workspace.json (src/core/audience-resolution.ts), so a candidate
+ * can't claim a verdict, a predicate diff, a count or a rank the inventory doesn't support. `id` is null for `new`.
+ */
+export const AudienceCandidateSchema = z
+  .object({
+    id: z.string().min(1).nullable(),
+    name: z.string().min(1),
+    verdict: z.enum(AUDIENCE_VERDICTS),
+    /** 1 = best. Ordered by verdict (reuse, remix, new), then fewer missing+extra predicates, then more standards, more plays using it, then the smallest count delta. */
+    rank: z.number().int().positive(),
+    /** Predicates of the target cut the candidate's filter lacks. */
+    missing: z.array(z.string()),
+    /** Predicates of the candidate's filter the target cut doesn't have. */
+    extra: z.array(z.string()),
+    count: z.number().int().nonnegative().nullable(),
+    expected: z.number().int().nonnegative().nullable(),
+    /** count - expected, when both are known. */
+    delta: z.number().int().nullable(),
+    /** `std:<key> v<n>` for each client standard whose implementation names this audience. */
+    standards: z.array(z.string()),
+    usedBy: z.array(z.string()),
+    pinnedBy: z.array(z.string()),
+  })
+  .strict();
+export type AudienceCandidate = z.infer<typeof AudienceCandidateSchema>;
+
+/** One role a play needs an audience for (`source`, `suppression`, …), resolved against the client's inventory. */
+export const AudienceRoleSchema = z
+  .object({
+    role: z.string().regex(/^[a-z][a-z0-9_-]*$/, "a role is a lowercase word like source or suppression"),
+    entityType: z.string().min(1),
+    /** Why this role needs no saved audience (records arrive with a webhook or CSV run). Then no target, candidates or chosen. */
+    notApplicable: z.string().trim().min(1).optional(),
+    /** The cut the play needs, as a saved-audience filter AST: what each candidate's filter is diffed against. */
+    target: z.unknown().optional(),
+    /** The target cut's size from a `search-count` DSL read; null when it couldn't be counted. */
+    expected: z.number().int().nonnegative().nullable().optional(),
+    candidates: z.array(AudienceCandidateSchema).default([]),
+    /** The chosen candidate: an audience id, or "new". */
+    chosen: z.string().min(1).optional(),
+    /** Why the chosen candidate isn't rank 1 (required then). */
+    reason: z.string().trim().min(1).optional(),
+  })
+  .strict()
+  .superRefine((r, ctx) => {
+    if (r.notApplicable !== undefined) {
+      if (r.target !== undefined || r.candidates.length || r.chosen !== undefined) ctx.addIssue({ code: "custom", message: `role ${r.role} is notApplicable, so it has no target, candidates or chosen` });
+      return;
+    }
+    if (r.target === undefined) ctx.addIssue({ code: "custom", path: ["target"], message: `role ${r.role} needs its target filter AST (or notApplicable with a reason)` });
+    if (r.expected === undefined) ctx.addIssue({ code: "custom", path: ["expected"], message: `role ${r.role} needs expected: the target cut's count, or null` });
+    if (!r.candidates.length) ctx.addIssue({ code: "custom", path: ["candidates"], message: `role ${r.role} needs candidates` });
+    if (r.chosen === undefined) ctx.addIssue({ code: "custom", path: ["chosen"], message: `role ${r.role} needs chosen: a candidate id or "new"` });
+  });
+export type AudienceRole = z.infer<typeof AudienceRoleSchema>;
+
+/** `<play>/audiences.json`: Research's audience resolution, one block per role (ORCHID-418). */
+export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1) }).strict();
+export type AudienceResolution = z.infer<typeof AudienceResolutionSchema>;
+
 /** A name that becomes a folder or a table cell: lowercase letters, digits and dashes (benchmark plays and configurations). */
 const BENCH_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const benchName = (what: string) => z.string().regex(BENCH_NAME, `${what} names are lowercase letters, digits and dashes, starting with a letter or digit`);

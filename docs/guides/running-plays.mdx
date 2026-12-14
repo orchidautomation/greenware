@@ -123,6 +123,23 @@ gw answer acme/lookalikes-01 reading "Daily, not weekly; results go to a Salesfo
 
 A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
+### Which audience the play runs on
+
+When the client has an audience inventory (`gw client refresh` saved audiences with their filters in `workspace.json`), Research resolves each audience role the play needs before Spec designs anything. It writes `audiences.json` (one block per role: `source` always, `suppression` and others when the play uses them) and the same rows under `## Existing data` in `research.md`, so at Gate A you see `reuse / remix / new` with counts instead of a cut designed from prose:
+
+```txt
+### Audience resolution: source (companies)
+- target: country Equal "United States" AND industry Equal "Software" · expected 4,800
+- **chosen** 1. reuse ICP US Software (audseg_exact) 4,812 (+12 vs expected) · std:customer.definition v3 · used by 2 plays
+- 2. remix US Software 100+ (audseg_ussoftbig) 900 (-3,900 vs expected) · extra: employees GreaterThan 100
+- 3. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry Equal "Software"
+- 4. new: new audience from the target cut · expected 4,800
+```
+
+Only the target cut and the candidate ids are the agent's. Everything else on a row comes from the inventory and the engine checks it: `missing` and `extra` are the target's predicates the saved filter lacks and the ones it adds (from the saved filter AST, never prose), the count, plays (`used by`) and signals (`pinned by`) are the audience's entry in `workspace.json`, and `std:` names each client standard whose implementation names the audience. The order is fixed, not a model's score: `reuse` (the saved filter is exactly the target) before `remix` before `new`, then fewer missing and extra predicates, then more standards, then more plays using it, then the count closest to the target's. Choosing anything but rank 1 needs a reason, printed as `- why not rank 1: …`.
+
+An audience of another entity type is refused before its count is read, and only this client's audiences can be candidates. A play that starts without a saved audience (a webhook or CSV) marks its source role `notApplicable` with the reason. A client without Audiences, or whose inventory has no saved filters yet, skips this step. Research fails, and retries once, when a check below doesn't hold ([Troubleshooting](/reference/troubleshooting#research-fails-on-audiencesjson)).
+
 ## Gate A
 
 Gate A is where you approve the plan before anything is built:

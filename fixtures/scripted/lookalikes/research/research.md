@@ -7,6 +7,11 @@
 ## Existing data
 - Audiences has companies and deals synced from the CRM; closed-won deals have close dates and owners (`gw clay audiences list`). [verified in twin]
 
+### Audience resolution: source (companies)
+- target: all records · expected 3
+- **chosen** 1. reuse Closed-won last 45d (audseg_closedwon45d) 3 (+0 vs expected)
+- 2. new: new audience from the target cut · expected 3
+
 ## Decision field profiles
 - Deal stage used to spot-check wins: `gw clay audiences fields list-values stage --entity-type deals` returned Closed Won (2) and Rejected (1) in the twin.
 - Deal close date: `gw clay audiences fields list-values close_date --entity-type deals` returned 2026-11-25 (2) and 2026-11-26 (1) in the twin. Use the last-45-days window from the intake.

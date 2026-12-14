@@ -21,6 +21,7 @@ import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
+import { validateAudienceResolution } from "./audience-resolution.ts";
 import { Assertion, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
@@ -761,6 +762,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "research":
       checkHeadings(dir, "research.md", errors);
       errors.push(...validateRequirements(dir));
+      errors.push(...validateAudienceResolution(dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)));
       break;
     case "spec": {
       checkHeadings(dir, "spec.md", errors);

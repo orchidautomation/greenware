@@ -255,6 +255,19 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### Research fails on `audiences.json`
+
+The client has an audience inventory (saved audiences with filters in `workspace.json`), so Research resolves the play's audience roles against it ([Which audience the play runs on](/guides/running-plays#which-audience-the-play-runs-on)). Research retries once with the error; if it lands in `manual`, fix the file (or run `gw client refresh <client>` when the inventory is stale) and `gw retry <client>/<play>`.
+
+- `audiences.json is missing` or `has no resolution block for the source role`: add a `source` block, or mark it `notApplicable` with the reason when the play starts from a webhook or CSV.
+- `is a people audience, but the source role needs companies: refused before any count`: an audience of another entity type can't serve the role. Drop it.
+- `isn't in this client's audience inventory`: the id isn't one of this client's saved audiences (another client's, or created after the last refresh). Drop it, or run `gw client refresh <client>` and retry.
+- `has <field> …, but the inventory's saved filter and counts give …`: a verdict, predicate diff, count, delta, standard, play or rank disagrees with the inventory. Use the value the error gives.
+- `is a saved audience whose filter is exactly the target cut (reuse); list it as a candidate`: a saved audience already is the cut, so it must be offered.
+- `shares no predicate with the target cut`: it isn't a remix of the cut; the `new` row covers building it.
+- `chosen … is rank N; say why not rank 1 in reason`: add a `reason`.
+- `research.md doesn't carry the audience resolution`: paste the rendered lines the error quotes under `## Existing data`, as written.
+
 ### `gw client decide … fields.<concept>` is refused
 
 - `<client>'s workspace has no field "…"`: the name or id isn't in `workspace.json`. Pick one of the close matches it lists, or run `gw client refresh <client>` if the field is new.

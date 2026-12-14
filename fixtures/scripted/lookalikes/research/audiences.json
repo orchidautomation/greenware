@@ -1,0 +1,15 @@
+{
+  "roles": [
+    {
+      "role": "source",
+      "entityType": "companies",
+      "target": { "type": "GroupOp", "combinationMode": "And", "items": [] },
+      "expected": 3,
+      "candidates": [
+        { "id": "audseg_closedwon45d", "name": "Closed-won last 45d", "verdict": "reuse", "rank": 1, "missing": [], "extra": [], "count": 3, "expected": 3, "delta": 0, "standards": [], "usedBy": [], "pinnedBy": [] },
+        { "id": null, "name": "new audience from the target cut", "verdict": "new", "rank": 2, "missing": [], "extra": [], "count": null, "expected": 3, "delta": null, "standards": [], "usedBy": [], "pinnedBy": [] }
+      ],
+      "chosen": "audseg_closedwon45d"
+    }
+  ]
+}
