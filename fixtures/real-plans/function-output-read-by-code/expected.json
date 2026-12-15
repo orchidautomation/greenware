@@ -17,8 +17,23 @@
         "gateA": "pass"
       },
       "reason": "ORCHID 563 (PR #259): only a node that can call a function and cites it is held to its published $.result outputs; nodes reading $.result.Work Email are readers."
+    },
+    {
+      "from": {
+        "plan": "pass",
+        "gateA": "pass"
+      },
+      "to": {
+        "plan": "fail",
+        "gateA": "fail"
+      },
+      "reason": "ORCHID-419 (PR #298): a source or suppression audience row needs a Key and a Justification, so this pre-ORCHID-419 four-column ## Audiences table now fails Plan and Gate A. Replan path for in-flight plays: gw recheck, then gw reject <play> --to plan."
     }
   ],
-  "plan": [],
-  "gateA": []
+  "plan": [
+    "plan.md \"## Audiences\" needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: `recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`"
+  ],
+  "gateA": [
+    "plan.md \"## Audiences\" needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: `recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`"
+  ]
 }

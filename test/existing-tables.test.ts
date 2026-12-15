@@ -55,7 +55,7 @@ test("Decompose and Plan accept named manual imports and single-table sources, n
   expect(validateStage("decompose", dir, t.f.config)).toEqual([]);
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: [source, destination] }));
   const plan = join(dir, "plan.md");
-  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| source .*$/m, `| source | Accounts CSV | table: ${table} | 10 |`));
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| source .*$/m, `| source | Accounts CSV | audience.source.accounts-csv | table: ${table} | 10 | no candidate fits: the accounts arrive in a table |`));
   expect(validateStage("plan", dir, t.f.config)).toEqual([]);
   writeFileSync(pre, JSON.stringify({ ...fixturePrereqs, existingTables: [] }));
   expect(validateStage("plan", dir, t.f.config).join()).toContain("destination:t_ID");

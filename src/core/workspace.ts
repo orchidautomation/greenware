@@ -8,6 +8,7 @@ import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
 import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
+import { reconcileRecipes } from "./audience-recipes.ts";
 
 /**
  * Workspace facts (`gw client refresh` → clients/<id>/workspace.json): saved audiences, record counts and
@@ -113,7 +114,7 @@ export function duplicatePredicateWarnings(audiences: WorkspaceFacts["audiences"
   return warnings;
 }
 
-interface LocalAudienceUsage {
+export interface LocalAudienceUsage {
   factoryOwned: Set<string>;
   usedBy: Map<string, Set<string>>;
   pinnedBy: Map<string, Map<string, string>>;
@@ -133,7 +134,7 @@ function readJsonLoose(path: string): Record<string, unknown> | null {
  * Scan only this client's plays (`plays/<clientId>/*`) for audience ownership (`setup.json`),
  * play/workflow usage (`setup.json`, `published.json`, `audience-live.json`), and local signal pins.
  */
-function collectLocalAudienceUsage(f: Factory, clientId: string): LocalAudienceUsage {
+export function collectLocalAudienceUsage(f: Factory, clientId: string): LocalAudienceUsage {
   const factoryOwned = new Set<string>();
   const usedBy = new Map<string, Set<string>>();
   const pinnedBy = new Map<string, Map<string, string>>();
@@ -169,7 +170,8 @@ function collectLocalAudienceUsage(f: Factory, clientId: string): LocalAudienceU
     }
     if (setup) {
       for (const audId of Object.values(setup.audiences)) {
-        factoryOwned.add(audId);
+        // An audience the plan reuses as existing (a reviewed id, a recipe) is in setup.audiences too, but stays the client's.
+        if (!setup.existingAudiences.includes(audId)) factoryOwned.add(audId);
         addUsed(audId, playLabel);
       }
       for (const audId of setup.existingAudiences) {
@@ -440,6 +442,8 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   if (warnings.length > 0) facts.warnings = warnings;
 
   writeJson(path, facts);
+  // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
+  reconcileRecipes(f, clientId, facts);
   return facts;
 }
 

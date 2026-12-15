@@ -20,10 +20,12 @@
     }
   ],
   "plan": [
-    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver"
+    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver",
+    "plan.md \"## Audiences\" needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: `recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`"
   ],
   "gateA": [
     "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\"",
-    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver"
+    "contract.json: assertions.1.status: Invalid option: expected one of \"pending\"|\"claimed\"|\"passed\"|\"failed\"|\"unverified\" (A2). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold \"<reason>\"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver",
+    "plan.md \"## Audiences\" needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |, e.g. | source | Closed-won accounts (audseg_…) | audience.source.closed-won | existing | ~40 | recipe closed-won |. Every source and suppression row carries a key (audience.<role>.<slug>, the same key every play of this client gives this cut) and a justification: `recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`"
   ]
 }

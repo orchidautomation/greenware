@@ -255,6 +255,19 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
+### Research fails on `audiences.json`
+
+The client has an audience inventory (saved audiences with filters in `workspace.json`), so Research resolves the play's audience roles against it ([Which audience the play runs on](/guides/running-plays#which-audience-the-play-runs-on)). Research retries once with the error; if it lands in `manual`, fix the file (or run `gw client refresh <client>` when the inventory is stale) and `gw retry <client>/<play>`.
+
+- `audiences.json is missing` or `has no resolution block for the source role`: add a `source` block, or mark it `notApplicable` with the reason when the play starts from a webhook or CSV.
+- `is a people audience, but the source role needs companies: refused before any count`: an audience of another entity type can't serve the role. Drop it.
+- `isn't in this client's audience inventory`: the id isn't one of this client's saved audiences (another client's, or created after the last refresh). Drop it, or run `gw client refresh <client>` and retry.
+- `has <field> …, but the inventory's saved filter and counts give …`: a verdict, predicate diff, count, delta, standard, play or rank disagrees with the inventory. Use the value the error gives.
+- `is a saved audience whose filter is exactly the target cut (reuse); list it as a candidate`: a saved audience already is the cut, so it must be offered.
+- `shares no predicate with the target cut`: it isn't a remix of the cut; the `new` row covers building it.
+- `chosen … is rank N; say why not rank 1 in reason`: add a `reason`.
+- `research.md doesn't carry the audience resolution`: paste the rendered lines the error quotes under `## Existing data`, as written.
+
 ### `gw client decide … fields.<concept>` is refused
 
 - `<client>'s workspace has no field "…"`: the name or id isn't in `workspace.json`. Pick one of the close matches it lists, or run `gw client refresh <client>` if the field is new.
@@ -532,7 +545,36 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 ### Plan fails on an `## Audiences` row that isn't an audience
 
-Only the first `| Role | Audience | Origin | Expected count |` table in `## Audiences` is read, and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+Only the first `| Role | Audience | Key | Origin | Expected count | Justification |` table in `## Audiences` is read (a workspace without Audiences may keep `| Role | Audience | Origin | Expected count |`), and other tables in the section are ignored. If you see `role "…" must be one of …` or `needs a table with the header …`, the first table's header is missing or misspelled. Each error names the allowed values and an example row.
+
+### Plan fails: an audience needs a key or a justification
+
+Every `source` and `suppression` audience in `## Audiences` carries a Key and a Justification ([Every audience gets a key and a justification](/guides/running-plays#every-audience-gets-a-key-and-a-justification)). Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.
+
+- `needs Key and Justification columns: write the table as | Role | Audience | Key | Origin | Expected count | Justification |`: the table has the older four columns. Add the two columns. A play waiting at Gate A with such a plan shows `replan needed`: `gw reject <client>/<play> --to plan`.
+- `the source row "…" needs a Key, audience.source.<slug>`: give the row a key. Reuse the key an earlier play of this client gave the same cut.
+- `has Key "…", which must be audience.<role>.<slug>` or `whose role is suppression; a source row's key starts audience.source.`: the key is malformed, or names another role.
+- `Key "…" names two audiences`: one key is one cut. Give the other audience its own key.
+- `needs a Justification` or `names no recipe, standard or candidate and gives no reason`: write `recipe <slug>`, `std:<key>`, `candidate <audience id>` or `no candidate fits: <reason>`.
+- `cites std:…, which isn't one of this client's standards`: use a key from the client's `standards.md` (the error lists them), or another form.
+- `cites candidate …, which audiences.json doesn't list for the source role` (or `has no audiences.json to come from`): cite only a candidate Research ranked for that role.
+- `prereqs.json: audience "…" has key "…", but its plan.md row says "…"`: write the same key in both, or leave it out of `prereqs.json`.
+
+### An audience recipe is refused
+
+Audience recipes are the cuts a client's approved plays ran on ([Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes)). These checks apply only once the client has an `audience-recipes.json`. Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.
+
+- `cites recipe …, which isn't one of this client's audience recipes`: cite a recipe `audiences.md` lists (`gw client audience list <client>`), or justify the row another way. Recipes never come from another client.
+- `cites recipe …, a suppression recipe (…); a source row reuses a source recipe`: the recipe is for the other role.
+- `cites recipe …, which is superseded: …`: the saved audience changed or is gone since the play that recorded it. Resolve the audience again (a `candidate` from `audiences.json`, or `no candidate fits: <reason>`). Gate A refuses the same plan with `was superseded since Plan`, so reject it to Plan.
+- `cites recipe …, whose saved audience is audseg_… (…); name it in the row as an existing audience`: a row that reuses a recipe names that audience's id, as the error's example row shows.
+- `reuses recipe … under Key "…"; the recipe's cut keeps its key, …`: use the recipe's key on the row.
+- `reuses recipe …, whose count moved from 40 (…) to 55 now (+38%)`: if the cut is still right, write `count 40 → 55` in the row's Justification (Gate A repeats it). Otherwise pick another cut.
+- `Gate A can't reuse the recipes the plan cites: audience-recipes.json fails its signature`: the file was edited by hand. Restore it from git, or delete it (the client then has no recipes) and replan.
+- `Refusing to change audience audseg_…: it is recipe audience.source.…'s saved audience, still used by play … , signal …` (from `gw action … -- audiences archive`, or a `Keep audience …` line in `gw retire`): archiving would strand them. Retire or replan the plays, pause or delete the signal, or, if no play should reuse the cut, `gw client audience forget <client> <key>` first.
+- `<client> has no audience recipe <key>`: `gw client audience forget` takes a key from `gw client audience list <client>`.
+
+A Gate B approval whose recipes couldn't be recorded (for example, Clay didn't answer the read) says `recipes not recorded: …` in its status line. The approval stands; the play's cuts just aren't recipes.
 
 ### A play waits at Plan: "needs 1 suppression list"
 

@@ -123,6 +123,49 @@ gw answer acme/lookalikes-01 reading "Daily, not weekly; results go to a Salesfo
 
 A correction runs Decompose again with your words, so the deliverable, blueprint and destination are recomputed (a "saved segment, not a workflow" correction switches the route), and Clarify asks again; anything you already answered stays. After Gate A is approved, `gw reopen` is the way back. When the last question is answered the play runs on: Research → Spec + Contract → Plan, and stops at Gate A. If you typed answers, Clarify first runs a follow-up round (up to `maxClarifyRounds`, 2 by default) and may ask about them; the last round says it's the last. Add `--no-run` to record answers without running, or `--detach` to run on in the background (then `gw wait <client>/<play>`).
 
+### Which audience the play runs on
+
+When the client has an audience inventory (`gw client refresh` saved audiences with their filters in `workspace.json`), Research resolves each audience role the play needs before Spec designs anything. It writes `audiences.json` (one block per role: `source` always, `suppression` and others when the play uses them) and the same rows under `## Existing data` in `research.md`, so at Gate A you see `reuse / remix / new` with counts instead of a cut designed from prose:
+
+```txt
+### Audience resolution: source (companies)
+- target: country Equal "United States" AND industry Equal "Software" · expected 4,800
+- **chosen** 1. reuse ICP US Software (audseg_exact) 4,812 (+12 vs expected) · std:customer.definition v3 · used by 2 plays
+- 2. remix US Software 100+ (audseg_ussoftbig) 900 (-3,900 vs expected) · extra: employees GreaterThan 100
+- 3. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry Equal "Software"
+- 4. new: new audience from the target cut · expected 4,800
+```
+
+Only the target cut and the candidate ids are the agent's. Everything else on a row comes from the inventory and the engine checks it: `missing` and `extra` are the target's predicates the saved filter lacks and the ones it adds (from the saved filter AST, never prose), the count, plays (`used by`) and signals (`pinned by`) are the audience's entry in `workspace.json`, and `std:` names each client standard whose implementation names the audience. The order is fixed, not a model's score: `reuse` (the saved filter is exactly the target) before `remix` before `new`, then fewer missing and extra predicates, then more standards, then more plays using it, then the count closest to the target's. Choosing anything but rank 1 needs a reason, printed as `- why not rank 1: …`.
+
+An audience of another entity type is refused before its count is read, and only this client's audiences can be candidates. A play that starts without a saved audience (a webhook or CSV) marks its source role `notApplicable` with the reason. A client without Audiences, or whose inventory has no saved filters yet, skips this step. Research fails, and retries once, when a check below doesn't hold ([Troubleshooting](/reference/troubleshooting#research-fails-on-audiencesjson)).
+
+### Every audience gets a key and a justification
+
+Plan binds what Research resolved. Each row of `plan.md`'s `## Audiences` table carries a **Key**, `audience.<role>.<slug>`, the cut's name across this client's plays, and a **Justification**, why this cut: a `recipe <slug>` (the client's own rule for it), a `std:<key>` (one of the client's standards), a `candidate <audience id>` Research listed for the role, or `no candidate fits: <reason>`. Both are required on every `source` and `suppression` row; `staging`, `held` and `output` rows are the play's own plumbing and may leave them empty.
+
+Two plays for the same client show what that buys. The first, `acme/lookalikes-01`, settles who counts as a customer:
+
+```md
+## Audiences
+| Role | Audience | Key | Origin | Expected count | Justification |
+|---|---|---|---|---|---|
+| source | [GREENWARE] customers.active (audseg_8f2k1) | audience.source.active-customers | existing | 4,812 | std:customer.definition v3; recipe customers.active |
+| suppression | Do not contact (audseg_dnc77) | audience.suppression.do-not-contact | existing | 312 | candidate audseg_dnc77 (reuse, rank 1) |
+| output | [GREENWARE] lookalikes-01: qualified | audience.output.qualified | new | 0 → grows | |
+```
+
+A month later `acme/expansion-02` needs the same customers. Research lists `audseg_8f2k1` as rank 1 with `used by 1 play`, and Plan reuses the key and the reason, so the reviewer at Gate A sees the same decision instead of a new definition:
+
+```md
+| source | [GREENWARE] customers.active (audseg_8f2k1) | audience.source.active-customers | existing | 4,812 | std:customer.definition v3; recipe customers.active (as lookalikes-01) |
+| suppression | Open opportunities | audience.suppression.open-opps | new | ~600 | no candidate fits: no saved audience holds accounts with an open opportunity |
+```
+
+Once the first play's Gate B is approved, `customers.active` is a recorded recipe, not only a name: see [Gate B records the cuts as recipes](#gate-b-records-the-cuts-as-recipes) for what reusing it checks.
+
+A source or suppression row with neither a key nor a justification, a justification that names no recipe, standard or candidate and gives no reason, a `std:` key the client doesn't have, or a candidate `audiences.json` doesn't list, fails Plan, which retries once with the error ([Troubleshooting](/reference/troubleshooting#plan-fails-an-audience-needs-a-key-or-a-justification)). A `new` row still needs its `prereqs.json` entry with the count query and the filter AST. A play planned before keys existed is listed by `gw recheck` as `replan needed`; `gw reject <client>/<play> --to plan` replans it.
+
 ## Gate A
 
 Gate A is where you approve the plan before anything is built:
@@ -437,6 +480,43 @@ gw approve acme/lookalikes-01 --gate B
 ```
 
 On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
+
+### Gate B records the cuts as recipes
+
+Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. The approval's status line names what it recorded:
+
+```txt
+acme/lookalikes-01  Publish · ready · Gate B approved · audience recipes: audience.source.closed-won-45d
+```
+
+The recipes are rendered to `clients/<client>/audiences.md`, beside `answers.md`, and every later stage of this client's plays reads it (another client's plays never see it):
+
+```md
+## Recipes
+
+- `audience.source.closed-won-45d` (cite `recipe closed-won-45d`): Closed-won last 45d (audseg_closedwon45d, companies), 40 records on 2026-12-14
+  - filter: `{"type":"GroupOp","combinationMode":"And","items":[…]}`
+  - functions: suppression_check
+  - why: recipe closed-won-45d: the client's saved closed-won cut, reused as is (acme/lookalikes-01, 2026-12-14)
+```
+
+The next closed-won play, `acme/lookalikes-02`, names the same saved audience as an existing row, gives it the recipe's key and cites it:
+
+```md
+| source | `audseg_closedwon45d` (Closed-won last 45d) | audience.source.closed-won-45d | existing | ~40 seeds | recipe closed-won-45d: the client's saved closed-won cut, reused as is |
+```
+
+Its `prereqs.json` doesn't repeat the filter. Gate A builds the reviewed entry from the recipe and runs the same checks as for any reviewed audience: the DSL/AST proof when the recipe has a DSL, and the saved filter against the recipe's. It prints what it reviewed:
+
+```txt
+recipe audience.source.closed-won-45d: reviewing audseg_closedwon45d (Closed-won last 45d) against the recipe's filter, recorded by acme/lookalikes-01
+```
+
+If someone changed that audience in Clay since, Gate A shows the diff and asks for `--update-audience`, as in [Changing a saved audience](#changing-a-saved-audience). Once a client has recipes, Plan checks every `recipe <slug>` it cites: the recipe must be recorded for the row's role and audience, the row keeps the recipe's key, and the recipe must still be active.
+
+**A recipe goes stale.** `gw client refresh` compares each recipe with the inventory it just read. A recipe whose saved filter changed, or whose audience is gone, is marked `superseded`, `audiences.md` lists it under "Superseded (don't reuse)", and Plan refuses a plan that cites it. **A count that moved** more than 20% from the recipe's is shown with both counts, `**count moved: count 40 → 55 (+38%)**`, and reusing the recipe is then a decision rather than a default: the row's Justification must write `count 40 → 55`, and Gate A repeats it. `gw client audience list <client>` shows the recipes and their status, and `gw client audience forget <client> <key>` drops one no play should reuse.
+
+While an active recipe's audience is still used, by another unretired play that runs on it or cites the recipe, or by a signal watching it (a paused one too), the factory won't archive it: `gw action … -- audiences archive` is refused and `gw retire` keeps it, naming each user ([Troubleshooting](/reference/troubleshooting#an-audience-recipe-is-refused)).
 
 ### What will go live
 

@@ -187,7 +187,9 @@ function badDocCommands(doc: string, known: Set<string>): string[] {
       bad.add(`gw ${first}`);
       continue;
     }
-    if (subcommands.includes(first) && words[1] && /^[a-z][a-z-]*$/.test(words[1]!) && !known.has(`${first} ${words[1]}`)) bad.add(`gw ${first} ${words[1]}`);
+    // A three-word command (`client audience list`) makes its first two words a known group.
+    const group = (w: string) => known.has(`${first} ${w}`) || [...known].some((k) => k.startsWith(`${first} ${w} `));
+    if (subcommands.includes(first) && words[1] && /^[a-z][a-z-]*$/.test(words[1]!) && !group(words[1]!)) bad.add(`gw ${first} ${words[1]}`);
   }
   return [...bad].sort();
 }
