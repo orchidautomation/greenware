@@ -4,6 +4,7 @@ import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
 import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
+import { recipeAudienceKeep } from "../core/audience-recipes.ts";
 import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
 type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
@@ -59,7 +60,9 @@ export function ownedResources(f: Factory, ref: PlayRef) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
     const user = reused.get(`${r.kind}:${r.id}`);
-    const keep = r.kind === "field" && isSharedLedgerField(r.name) ? "shared ledger field" : user ? `used by another play (${user})` : null;
+    const keep = r.kind === "field" && isSharedLedgerField(r.name) ? "shared ledger field" : user ? `used by another play (${user})`
+      // A recipe's audience stays while a play or a signal still uses it (ORCHID-421): archiving it would strand them.
+      : r.kind === "audience" ? recipeAudienceKeep(f, ref.client, r.id, ref) : null;
     return { resource: r, keep };
   });
 }

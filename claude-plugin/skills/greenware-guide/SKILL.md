@@ -71,6 +71,7 @@ Client files are written for agents, so read them and summarize in plain words: 
 | Decisions in force (sequencer, read-backs, alert channel) | `gw client decisions <id>` |
 | Which of the client's fields holds their ICP score, tier, owner or another concept, and whether plays may write it | `clients/<id>/fields.yaml`, or `gw client status <id>` |
 | What earlier plays settled for this client | `gw client precedent <id>` |
+| The audience cuts earlier plays ran on (recipes) | `gw client audience list <id>` |
 | Which Clay functions to reuse, when, when not, and their cost | `clients/<id>/functions.md` ("Use when", "Not when") |
 | What's in their Clay workspace, and what Greenware created there | `clients/<id>/workspace.json`, `clients/<id>/resources.json` |
 | Research and recommended first plays | `clients/<id>/research/brief.md` |

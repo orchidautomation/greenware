@@ -404,6 +404,10 @@ const AudiencePrereq = z.object({
   description: z.string().min(1),
   role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
   expectedCount: z.string().optional(),
+  /** The audience's key in plan.md's `## Audiences` table (ORCHID-419): `audience.<role>.<slug>`, stable across plays. */
+  key: z.string().regex(/^audience\.(source|suppression|staging|held|output)\.[a-z0-9][a-z0-9-]*$/, "use audience.<role>.<slug> (lowercase letters, digits and dashes)").optional(),
+  /** Why this cut: a recipe, a `std:` key, a Research candidate, or why no candidate fits (the plan row's Justification). */
+  justification: z.string().min(1).optional(),
 }).and(z.union([
   z.object({
     query: z.string().trim().regex(AUDIENCE_COUNT_QUERY, "use count from people|companies [where …]"),
@@ -929,6 +933,109 @@ export const WorkspaceFactsSchema = z
   })
   .strict();
 export type WorkspaceFacts = z.infer<typeof WorkspaceFactsSchema>;
+
+/**
+ * One audience recipe (ORCHID-421): a source or suppression cut a person approved at Gate B, kept for the client's
+ * next plays. Plan cites it as `recipe <slug>`; Gate A reviews the saved audience against its filter and DSL, so the
+ * plan never re-types the AST. `superseded` means the saved audience changed or is gone: no play reuses it.
+ */
+export const AudienceRecipeSchema = z.object({
+  key: z.string().regex(/^audience\.(source|suppression)\.[a-z0-9][a-z0-9-]*$/),
+  /** The saved audience's name in Clay when Gate B recorded it. */
+  name: z.string().min(1),
+  audienceId: z.string().regex(SAVED_AUDIENCE_ID),
+  entityType: z.enum(["people", "companies"]),
+  /** The saved filter AST, as Clay returned it at Gate B. */
+  filter: z.record(z.string(), z.unknown()),
+  /** The canonical DSL count query of the same cut, when the play had one (a new audience, or a reviewed existing one). */
+  dsl: z.string().regex(AUDIENCE_COUNT_QUERY).nullable(),
+  /** Member count when Gate B recorded the recipe (null when Clay couldn't count it), and the day it was counted. */
+  countAt: z.number().int().nonnegative().nullable(),
+  countOn: z.string().nullable(),
+  role: z.enum(["source", "suppression"]),
+  /** `std:` keys the plan's justification cited for this cut. */
+  standards: z.array(z.string()).default([]),
+  /** Functions the play's plan reused (`## Function reuse`), next to this cut. */
+  functions: z.array(z.string()).default([]),
+  /** The plan row's justification: why this cut. */
+  why: z.string(),
+  /** The play whose Gate B recorded it, and when. */
+  play: z.string().min(1),
+  at: z.string().min(1),
+  status: z.enum(["active", "superseded"]).default("active"),
+  /** Why and when a refresh marked it superseded. */
+  supersededWhy: z.string().optional(),
+  supersededAt: z.string().optional(),
+});
+export type AudienceRecipe = z.infer<typeof AudienceRecipeSchema>;
+/** clients/<id>/audience-recipes.json: engine-signed, so Gate A trusts only recipes the engine wrote. */
+export const AudienceRecipesFile = z.object({ recipes: z.array(AudienceRecipeSchema), mac: z.string().optional() });
+export type AudienceRecipesFile = z.infer<typeof AudienceRecipesFile>;
+
+/** How a candidate audience serves a role: reuse it as saved, remix it (change its filter), or create a new one. */
+export const AUDIENCE_VERDICTS = ["reuse", "remix", "new"] as const;
+
+/**
+ * One candidate for a role in `<play>/audiences.json`. Every field but `id` is derived: Research writes it, and the
+ * validator recomputes it from the saved filter in workspace.json (src/core/audience-resolution.ts), so a candidate
+ * can't claim a verdict, a predicate diff, a count or a rank the inventory doesn't support. `id` is null for `new`.
+ */
+export const AudienceCandidateSchema = z
+  .object({
+    id: z.string().min(1).nullable(),
+    name: z.string().min(1),
+    verdict: z.enum(AUDIENCE_VERDICTS),
+    /** 1 = best. Ordered by verdict (reuse, remix, new), then fewer missing+extra predicates, then more standards, more plays using it, then the smallest count delta. */
+    rank: z.number().int().positive(),
+    /** Predicates of the target cut the candidate's filter lacks. */
+    missing: z.array(z.string()),
+    /** Predicates of the candidate's filter the target cut doesn't have. */
+    extra: z.array(z.string()),
+    count: z.number().int().nonnegative().nullable(),
+    expected: z.number().int().nonnegative().nullable(),
+    /** count - expected, when both are known. */
+    delta: z.number().int().nullable(),
+    /** `std:<key> v<n>` for each client standard whose implementation names this audience. */
+    standards: z.array(z.string()),
+    usedBy: z.array(z.string()),
+    pinnedBy: z.array(z.string()),
+  })
+  .strict();
+export type AudienceCandidate = z.infer<typeof AudienceCandidateSchema>;
+
+/** One role a play needs an audience for (`source`, `suppression`, …), resolved against the client's inventory. */
+export const AudienceRoleSchema = z
+  .object({
+    role: z.string().regex(/^[a-z][a-z0-9_-]*$/, "a role is a lowercase word like source or suppression"),
+    entityType: z.string().min(1),
+    /** Why this role needs no saved audience (records arrive with a webhook or CSV run). Then no target, candidates or chosen. */
+    notApplicable: z.string().trim().min(1).optional(),
+    /** The cut the play needs, as a saved-audience filter AST: what each candidate's filter is diffed against. */
+    target: z.unknown().optional(),
+    /** The target cut's size from a `search-count` DSL read; null when it couldn't be counted. */
+    expected: z.number().int().nonnegative().nullable().optional(),
+    candidates: z.array(AudienceCandidateSchema).default([]),
+    /** The chosen candidate: an audience id, or "new". */
+    chosen: z.string().min(1).optional(),
+    /** Why the chosen candidate isn't rank 1 (required then). */
+    reason: z.string().trim().min(1).optional(),
+  })
+  .strict()
+  .superRefine((r, ctx) => {
+    if (r.notApplicable !== undefined) {
+      if (r.target !== undefined || r.candidates.length || r.chosen !== undefined) ctx.addIssue({ code: "custom", message: `role ${r.role} is notApplicable, so it has no target, candidates or chosen` });
+      return;
+    }
+    if (r.target === undefined) ctx.addIssue({ code: "custom", path: ["target"], message: `role ${r.role} needs its target filter AST (or notApplicable with a reason)` });
+    if (r.expected === undefined) ctx.addIssue({ code: "custom", path: ["expected"], message: `role ${r.role} needs expected: the target cut's count, or null` });
+    if (!r.candidates.length) ctx.addIssue({ code: "custom", path: ["candidates"], message: `role ${r.role} needs candidates` });
+    if (r.chosen === undefined) ctx.addIssue({ code: "custom", path: ["chosen"], message: `role ${r.role} needs chosen: a candidate id or "new"` });
+  });
+export type AudienceRole = z.infer<typeof AudienceRoleSchema>;
+
+/** `<play>/audiences.json`: Research's audience resolution, one block per role (ORCHID-418). */
+export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1) }).strict();
+export type AudienceResolution = z.infer<typeof AudienceResolutionSchema>;
 
 /** A name that becomes a folder or a table cell: lowercase letters, digits and dashes (benchmark plays and configurations). */
 const BENCH_NAME = /^[a-z0-9][a-z0-9-]*$/;

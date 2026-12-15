@@ -236,7 +236,10 @@ Clients
       (audiences, counts, field ids)
   gw client audience list <id> [--json]
       list the client's inventoried audiences (filters, counts,
-      owner, plays and signals) from workspace.json
+      owner, plays and signals) from workspace.json, and its
+      audience recipes (the cuts approved plays ran on)
+  gw client audience forget <id> <key>
+      remove one audience recipe and re-render audiences.md
   gw client standard <id> <key> --rule "..." [--impl "..."]
         [--golden "companies:123=excluded as customer;people:456=…"]
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
@@ -1853,17 +1856,63 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     return 0;
   }
+  if (sub === "audience forget") {
+    const { forgetRecipe } = await import("../core/audience-recipes.ts");
+    const key = need(p.positional[1], "recipe key (e.g. audience.source.closed-won)");
+    const gone = forgetRecipe(f, cid, key);
+    console.log(`Forgot ${cid}'s audience recipe ${gone.key} (${gone.name}, ${gone.audienceId}); audiences.md no longer offers it. The saved audience in Clay is unchanged.`);
+    console.log(nextCommand(`gw client audience list ${cid}`, "see what's left"));
+    return 0;
+  }
   if (sub === "audience list") {
     const { audiencesNote, summarizeAudienceFilter } = await import("../core/workspace.ts");
+    const { countMovedPhrase, loadRecipes, recipeLive } = await import("../core/audience-recipes.ts");
     const { truncate } = await import("./format.ts");
     const w = readWorkspaceFacts(join(clientDir(f, cid), "workspace.json"));
+    const store = loadRecipes(f, cid);
+    const recipes = store.recipes.map((r) => {
+      const live = recipeLive(r, w);
+      return {
+        key: r.key, name: r.name, audienceId: r.audienceId, entityType: r.entityType, role: r.role, status: r.status,
+        filter: r.filter, dsl: r.dsl, countAt: r.countAt, countOn: r.countOn, liveCount: live.liveCount, countMoved: live.countMoved,
+        // Not yet marked: `gw client refresh` supersedes it; Plan already refuses it.
+        stale: r.status === "active" ? live.stale : null,
+        standards: r.standards, functions: r.functions, why: r.why, play: r.play, at: r.at,
+        ...(r.supersededWhy ? { supersededWhy: r.supersededWhy, supersededAt: r.supersededAt } : {}),
+      };
+    });
+    const recipesProblem = store.problem;
+    const printRecipes = () => {
+      if (!recipes.length && !recipesProblem) return;
+      console.log("");
+      console.log(`${recipes.length} audience ${recipes.length === 1 ? "recipe" : "recipes"} (from approved plays; Plan cites one as recipe <slug>):`);
+      if (recipes.length) {
+        console.log("");
+        console.log(table(["RECIPE", "AUDIENCE", "COUNT", "STATUS", "PLAY"], recipes.map((r) => [
+          r.key,
+          `${r.name} (${r.audienceId})`,
+          r.countAt === null ? dim("?") : r.countMoved && r.liveCount !== null ? yellow(countMovedPhrase(r.countAt, r.liveCount).replace(/^count /, "")) : String(r.countAt),
+          r.status === "superseded" ? red("superseded") : r.stale ? yellow("stale") : "active",
+          r.play,
+        ]), { flex: 1, gap: 2 }));
+      }
+      for (const r of recipes) {
+        if (r.status === "superseded") note(`${r.key}: ${r.supersededWhy ?? "the saved audience changed"}; no plan may reuse it`);
+        else if (r.stale) note(`${r.key}: ${r.stale}; the next gw client refresh ${cid} marks it superseded`);
+        else if (r.countMoved && r.countAt !== null && r.liveCount !== null) note(`${r.key}: ${countMovedPhrase(r.countAt, r.liveCount)} since ${r.countOn ?? r.play}; a plan reuses it only by writing that in the row's Justification`);
+      }
+      if (recipesProblem) for (const [k, l] of wrapHanging(`! ${recipesProblem}: Gate A won't reuse these recipes`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
+      console.log(nextCommand(`gw client audience forget ${cid} <key>`, "drop a recipe no play should reuse"));
+    };
+    const recipesJson = { recipes, ...(recipesProblem ? { recipesProblem } : {}) };
     if (!w) {
       if (io.json) {
-        io.emit({ client: cid, collectedAt: null, workspaceId: null, audiencesAvailable: null, audiences: [], warnings: [] });
+        io.emit({ client: cid, collectedAt: null, workspaceId: null, audiencesAvailable: null, audiences: [], warnings: [], ...recipesJson });
         return 0;
       }
       console.log(`${cid} has no workspace inventory yet.`);
       console.log(nextCommand(`gw client refresh ${cid}`, "collect audiences, filters and counts"));
+      printRecipes();
       return 0;
     }
     if (!w.audiencesAvailable) {
@@ -1876,10 +1925,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
           audiencesUnavailable: w.audiencesUnavailable ?? null,
           audiences: [],
           warnings: w.warnings ?? [],
+          ...recipesJson,
         });
         return 0;
       }
       console.log(`${cid}: ${audiencesNote(w)}`);
+      printRecipes();
       return 0;
     }
     const rows = Object.entries(w.audiences).flatMap(([entityType, list]) =>
@@ -1907,12 +1958,14 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
         audiencesAvailable: true,
         audiences: rows,
         warnings: w.warnings ?? [],
+        ...recipesJson,
       });
       return 0;
     }
     if (!rows.length) {
       console.log(`${cid} has no saved audiences (refreshed ${w.collectedAt.slice(0, 10)}).`);
       console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
+      printRecipes();
       return 0;
     }
     console.log(`${cid} has ${rows.length} saved ${rows.length === 1 ? "audience" : "audiences"} (refreshed ${w.collectedAt.slice(0, 10)}).`);
@@ -1942,6 +1995,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     console.log("");
     console.log(nextCommand(`gw client refresh ${cid}`, "re-read audiences and counts"));
+    printRecipes();
     return 0;
   }
   if (sub === "standard") {

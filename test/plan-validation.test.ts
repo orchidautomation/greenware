@@ -74,7 +74,7 @@ test("an Audiences section without the table says what to write", () => {
   writeFileSync(join(dir, "plan.md"), fx);
   writeFileSync(join(dir, "workflow.mmd"), "flowchart LR\n a --> b\n");
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify(empty));
-  expect(validateStage("plan", dir, t.f.config).join("\n")).toContain("| source | Closed-won accounts | existing: audseg_abc123 | ~40 |");
+  expect(validateStage("plan", dir, t.f.config).join("\n")).toContain("| Role | Audience | Key | Origin | Expected count | Justification |");
 });
 
 test("neededBy accepts gate_a and any other bad value names every allowed value and what each means", () => {

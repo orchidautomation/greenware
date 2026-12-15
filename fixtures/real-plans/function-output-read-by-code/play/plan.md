@@ -4,10 +4,10 @@
 `lookalikes`, no deviations. Competitor variant off.
 
 ## Audiences
-| Role | Audience | Origin | Expected count |
-|---|---|---|---|
-| source | `audseg_synth0001` (Closed-won last 45d) | existing | ~40 seeds |
-| output | [GREENWARE] function-output-read-by-code: qualified | new | 0 → grows |
+| Role | Audience | Key | Origin | Expected count | Justification |
+|---|---|---|---|---|---|
+| source | `audseg_synth0001` (Closed-won last 45d) | audience.source.closed-won-45d | existing | ~40 seeds | recipe closed-won.last-45d: the client's saved closed-won cut, reused as is |
+| output | [GREENWARE] function-output-read-by-code: qualified | audience.output.qualified | new | 0 → grows | structural: this play's own results |
 
 ## Function reuse
 | Function | Use | Why |

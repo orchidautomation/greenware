@@ -61,6 +61,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
   "client audience list": { boolean: ["json"], positionals: ["<id>"] },
+  "client audience forget": { positionals: ["<id>", "<key>"] },
   "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },

@@ -11,7 +11,7 @@
     {"entityType":"companies","name":"[GREENWARE] Play Receipt","dataType":"text","purpose":"Run id for the review card"}
   ],
   "audiences": [
-    {"entityType":"companies","name":"[GREENWARE] {{ledgerPlay}}: qualified","description":"Candidates awaiting AE review","role":"output","expectedCount":"0 → grows","filter":"field:[GREENWARE] {{ledgerPlay}}: Status=held:pending_ae_review"}
+    {"entityType":"companies","name":"[GREENWARE] {{ledgerPlay}}: qualified","description":"Candidates awaiting AE review","role":"output","expectedCount":"0 → grows","key":"audience.output.qualified","filter":"field:[GREENWARE] {{ledgerPlay}}: Status=held:pending_ae_review"}
   ],
   "records": [],
   "external": []
