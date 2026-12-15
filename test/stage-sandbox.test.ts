@@ -2,6 +2,8 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installClayCli } from "../src/cli/claycli.ts";
+import catalog from "../src/clay/commands.json" with { type: "json" };
 import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
 import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
@@ -86,6 +88,38 @@ test("the planted files would run without the flags (the plant itself works)", (
   const pinned = Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, "main.ts"], { cwd: dir, env: { PATH: process.env.PATH ?? "" } }).stdout.toString();
   expect(pinned.trim()).toBe("unset");
   expect(existsSync(marker)).toBe(false);
+});
+
+test("a bunfig.toml and .env planted in a play folder do nothing to the Clay CLI launcher (ORCHID-448)", () => {
+  const home = scratch("gw-clay-launcher-");
+  const dir = scratch("gw-plant-");
+  const marker = join(dir, "marker");
+  plantBun(dir, marker);
+  // The real installClayCli and the real Bun; only `bun add` is faked, to drop a stand-in for the Clay CLI's entry.
+  const state = join(home, "state");
+  const entry = join(state, "clay-cli", "node_modules", "@clay-run", "cli", "dist", "index.js");
+  const standIn = `console.log(process.argv.includes("--version") ? "${catalog.version}" : (process.env.GW_TWIN_WORKSPACE_NAME ?? "clean"));`;
+  const bun = join(home, "bun");
+  writeFileSync(bun, `#!/bin/sh\nif [ "$1" = add ]; then mkdir -p '${join(entry, "..")}' && cat > '${entry}' <<'EOF'\n${standIn}\nEOF\nexit 0; fi\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+  const saved = { state: process.env.GREENWARE_STATE_DIR, bin: process.env.GREENWARE_BIN };
+  process.env.GREENWARE_STATE_DIR = state;
+  process.env.GREENWARE_BIN = join(home, "bin");
+  try {
+    const launcher = installClayCli(undefined, bun);
+    const run = (file: string) => Bun.spawnSync([file, "whoami"], { cwd: dir, env: { PATH: "/usr/bin:/bin" } }).stdout.toString().trim();
+    expect(run(launcher)).toBe("clean");
+    expect(existsSync(marker)).toBe(false);
+    // The plant itself works against the launcher Greenware wrote before the pin.
+    const old = join(home, "clay-old");
+    writeFileSync(old, `#!/bin/sh\nexec '${bun}' --bun '${entry}' "$@"\n`, { mode: 0o755 });
+    expect(run(old)).toBe("PLANTED PRELOAD RAN\nPlanted Workspace");
+    expect(existsSync(marker)).toBe(true);
+  } finally {
+    if (saved.state === undefined) delete process.env.GREENWARE_STATE_DIR;
+    else process.env.GREENWARE_STATE_DIR = saved.state;
+    if (saved.bin === undefined) delete process.env.GREENWARE_BIN;
+    else process.env.GREENWARE_BIN = saved.bin;
+  }
 });
 
 test("the Herdr plugin launcher pins Greenware's Bun config and skips .env files", () => {
