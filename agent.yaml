@@ -38,7 +38,8 @@ risk:
     - .agents/**
     - .claude/**
     - .entire/**
-  # A change here gets a dedicated security review: /security-review before handoff, and
+  # A change here gets a dedicated security review: follow orchid-review's security-review
+  # procedure before handoff, and
   # Pullfrog's in pullfrog-autofix (scripts/ci/pullfrog-autofix.ts adds AGENTS.md,
   # CLAUDE.md, .claude/, .agents/, .github/workflows/ and agent.yaml to this list).
   security:
