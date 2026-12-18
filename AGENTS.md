@@ -23,7 +23,7 @@ Your instructions are this file, `agent.yaml`, the Orchid skills and the reposit
 
 Two kinds, both Brandon's:
 
-- **Changes** a revert cannot undo once they ship are `agent.yaml` `merge.oneWayDoors` (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, the rules that guard merging). The merge gate refuses them; stop at "ready for Brandon". Changes to `risk.security` paths get a dedicated security review (`/security-review` before handoff).
+- **Changes** a revert cannot undo once they ship are `agent.yaml` `merge.oneWayDoors` (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, the rules that guard merging). The merge gate refuses them; stop at "ready for Brandon". Changes to `risk.security` paths get a dedicated security review; follow orchid-review's security-review procedure before handoff.
 - **Commands** that need a real Clay login run only on Brandon's machine, by Brandon or with his explicit go-ahead. Clay credentials never reach a VM, CI included: no workflow here has Clay secrets. They are:
 
   - `gw` against a live factory or workspace (`clay: live`), `gw client login`, `gw clay …` outside the twin.
@@ -80,4 +80,4 @@ Link pages by their slug (`/cookbook/headless-cron-and-ci`, no numeric prefix); 
 
 ## Deploy
 
-No deploys. Releases (GitHub releases, the Herdr and Claude Code plugins) are cut by maintainers.
+Merges to `main` deploy the site and docs site through Vercel Git. Nothing else deploys on merge. Releases (GitHub releases, the Herdr and Claude Code plugins) are cut separately by maintainers through the manually started, approval-gated Release workflow or the local release script.
