@@ -34,7 +34,7 @@ import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow 
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
@@ -526,12 +526,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   say("");
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
+  const stamp = builtByStamp(play);
   say(
     fields(
       [
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
+        ...(stamp ? [["identity", formatStamp(stamp)] as [string, string]] : []),
         ["credits", `${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],

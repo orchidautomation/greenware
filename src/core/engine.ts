@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings } from "../runner/headless.ts";
@@ -995,12 +996,22 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const attemptStartedAt = nowIso();
   const totalAttempt = play.attemptSeq + 1;
   const selfStart = procStartTime(process.pid);
+  const settings = agentSettings(f, stageAgent(play.stage));
+  const attemptStamp = {
+    engine: VERSION,
+    promptHash: null as string | null,
+    model: settings.model.value ?? null,
+    effort: settings.effort.value ?? null,
+    clayVersion: knownClay.version,
+    mode: f.config.clay,
+    workspaceId: loadClient(f, play.client).clayWorkspaceId ?? null,
+  };
 
   play = savePlay(f, {
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
@@ -1048,7 +1059,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const settings = agentSettings(f, stageAgent(play.stage));
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs);
+  const promptHash = sha256([prompt]);
+  {
+    const idx = findAttempt(play, key);
+    if (idx >= 0) {
+      const attempts = [...play.attempts];
+      const cur = attempts[idx]!;
+      attempts[idx] = { ...cur, stamp: { ...(cur.stamp ?? attemptStamp), promptHash } };
+      play = savePlay(f, { ...play, attempts });
+    }
+  }
   const ctx: StageContext = {
     factory: f,
     play,
@@ -1056,7 +1077,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     dir: playDir(f, play),
     attempt,
     previousErrors,
-    prompt: renderStagePrompt(f, play, play.stage, previousErrors, dirs),
+    prompt,
     model: settings.model.value,
     effort: settings.effort.value,
     env: stageEnv(f, play),
