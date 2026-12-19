@@ -751,6 +751,8 @@ export const Approval = z.object({
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
+  /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
+  acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
   /** Gate A: the person-stated most items one input fans out to. A fan-out graph's estimate is a per-item floor; Verify prices its test runs at floor × this against the credit ceiling. Signed with the approval. */
   maxFanout: z.int().positive().optional(),

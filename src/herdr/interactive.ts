@@ -7,7 +7,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { creditEstimate } from "../core/credits.ts";
-import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, hasPendingRulings, missingGold, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -296,6 +296,14 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (coverage?.requiresFailedAcceptance && !acceptFailed) continue;
         const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) continue;
+        let ackNoStandards: boolean | undefined;
+        if (gate === "B" && play.deliverable === "workflow" && gateBStandards(f, play).requiresAck) {
+          if (((await r.question("No client standards apply to this workflow. Publish without standards? [y/N] › ")) ?? "").trim().toLowerCase() !== "y") {
+            say("Leaving Gate B open.");
+            continue;
+          }
+          ackNoStandards = true;
+        }
         let ackLive: string[] | undefined;
         if (gate === "B" && play.deliverable === "workflow") {
           let live: ReturnType<typeof liveSiblingsAtGateB>;
@@ -329,9 +337,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
+          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, maxFanout });
           else say("No ruling, so nothing was approved.");
-        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, maxFanout });
+        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, maxFanout });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();

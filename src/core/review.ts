@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, holdoutsCoveredByDecision } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir } from "./play.ts";
@@ -314,6 +314,8 @@ export interface GateBReport {
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
+  /** Workflows: which client standards apply to this play (ORCHID-439). */
+  standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
@@ -405,6 +407,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
+    ...(play?.deliverable === "workflow" ? { standards: gateBStandards(f, ref) } : {}),
     ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
   };
 }
@@ -415,6 +418,13 @@ const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
 export function gateBLines(r: GateBReport): ReviewLine[] {
   const lines: ReviewLine[] = [];
   if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
+  if (r.standards) {
+    lines.push(
+      r.standards.applied.length
+        ? { text: `Client standards: ${r.standards.applied.length} of ${r.standards.total} apply (${r.standards.applied.join(", ")})`, tone: "dim" }
+        : { text: `Client standards: 0${r.standards.total ? ` of ${r.standards.total}` : ""} apply — no client standards apply — approve with --ack-no-standards`, tone: "warn" },
+    );
+  }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });

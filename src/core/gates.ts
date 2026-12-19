@@ -22,7 +22,7 @@ import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { validateStage } from "./validate.ts";
-import { loadStandards, standardsIn } from "./standards.ts";
+import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
@@ -344,6 +344,8 @@ export interface GateDecision {
   acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Gate B workflow approval only: acknowledge publishing with zero applied client standards (ORCHID-439). */
+  ackNoStandards?: boolean;
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
   byRuling?: boolean;
   /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
@@ -450,6 +452,18 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
     requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0,
     requiresFailedAcceptance: coverage.failedIds.length > 0,
   };
+}
+
+/**
+ * Which of the client's standards apply to this workflow's plan (ORCHID-439). Publishing with zero applied
+ * standards is allowed only when the person explicitly passes --ack-no-standards at Gate B.
+ */
+export function gateBStandards(f: Factory, ref: PlayRef): { total: number; applied: string[]; requiresAck: boolean } {
+  const standards = loadStandards(f, ref.client);
+  const planPath = join(playDir(f, ref), "plan.md");
+  const planText = existsSync(planPath) ? readFileSync(planPath, "utf8") : "";
+  const applied = standards.filter((s) => standardApplies(planText, s.key)).map((s) => s.key);
+  return { total: standards.length, applied, requiresAck: applied.length === 0 };
 }
 
 /** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
@@ -652,6 +666,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
   }
+  if (d.ackNoStandards) {
+    if (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow") {
+      throw new FactoryError("--ack-no-standards applies only to approving a workflow at Gate B.");
+    }
+    if (process.env.GW_STAGE || process.env.GW_PLAY) {
+      throw new FactoryError("--ack-no-standards is the person's acknowledgement: it requires a person at the terminal, outside a play stage.");
+    }
+  }
   if (d.ackTodos?.length) {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow at Gate A.");
     if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--ack-todo is the person's word that they've seen their to-do: it requires a person at the terminal, outside a play stage.");
@@ -748,6 +770,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     standingHoldouts = coverage.holdoutsDecision;
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
+    const std = gateBStandards(f, ref);
+    if (std.requiresAck && !d.ackNoStandards) {
+      throw new FactoryError(
+        `Gate B: no client standards apply (${std.total === 0 ? `${ref.client} has no standards in standards.json` : `none of ${ref.client}'s ${std.total} standards apply to this plan`}) — approve with --ack-no-standards to publish without them, or add standards with gw client standard ${ref.client}.`,
+      );
+    }
+  }
+  if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publish applies golive.md after this approval; a file it can't read as edits would go live as nobody approved.
     const edits = goLiveEdits(f, ref);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`);
@@ -787,6 +817,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     maxFanout: d.maxFanout,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
@@ -800,7 +831,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

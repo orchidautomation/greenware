@@ -135,6 +135,7 @@ Decide
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold "<reason>" | --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
@@ -1429,6 +1430,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
           acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
+          ackNoStandards: cmd === "approve" && p.bool("ack-no-standards"),
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
           ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,

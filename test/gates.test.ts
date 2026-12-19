@@ -6,7 +6,9 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { decideGate, gateBStandards, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { gateReviewLines } from "../src/core/review.ts";
+import { setStandard } from "../src/core/standards.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -305,3 +307,41 @@ test("reopen at the gate itself points to approve/reject with rulings", async ()
   const { ref } = await atGateAWithRuling();
   expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x", approve: true })).toThrow(/waiting at Gate A.*gw reject acme\/lookalikes-01 --gate A/);
 });
+
+test("ORCHID-439: Gate B names applied client standards and refuses publishing with zero unless --ack-no-standards is passed", async () => {
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "no-std" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_b");
+  expect(gateBStandards(t.f, ref)).toEqual({ total: 0, applied: [], requiresAck: true });
+  expect(play.statusMessage).toContain("no client standards apply");
+  const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
+  expect(review).toContain("no client standards apply — approve with --ack-no-standards");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
+  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+  expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBe(true);
+}, 60_000);
+
+test("ORCHID-439: when client standards apply to the plan, Gate B names them and approves without --ack-no-standards", async () => {
+  t = tempFactory({ gold: true });
+  setStandard(t.f, "acme", { key: "reach.company.exclude", rule: "Never contact existing customers", implementation: "Suppression audience" });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "with-std" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_b");
+  expect(gateBStandards(t.f, ref)).toEqual({ total: 1, applied: ["reach.company.exclude"], requiresAck: false });
+  expect(play.statusMessage).toContain("1 client standard applies (reach.company.exclude)");
+  const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
+  expect(review).toContain("Client standards: 1 of 1 apply (reach.company.exclude)");
+  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBeUndefined();
+}, 60_000);
