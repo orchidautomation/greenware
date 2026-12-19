@@ -305,7 +305,7 @@ export interface GateBReport {
   fixed: { finding: string | null; text: string }[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -361,7 +361,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -427,6 +427,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       const why = [
         r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
         r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
+        r.coverage.unverifiedHoldouts.length && r.coverage.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${cut(h.evidence, 120)})`).join("; "),
       ].filter(Boolean).join("; ");
       lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
     }

@@ -421,20 +421,33 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const report = readJson(join(dir, "verification.json"), Verification);
   const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
   const gateA = loadApproval(f, ref, "A");
+  const holdouts = readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout");
+  const verdictFor = (id: string) => report.verdicts.find((v) => v.id === id);
   // Gate A went ahead without gold data on a person's waiver or on the client's standing decision.
-  const waived = gateA?.waiveGold || gateA?.holdoutsDecision ? readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout") : [];
-  const notPassed = waived.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status !== "passed").map((a) => a.id);
+  const gateAWaived = Boolean(gateA?.waiveGold || gateA?.holdoutsDecision);
+  const notPassedWaived = gateAWaived ? holdouts.filter((a) => verdictFor(a.id)?.status !== "passed").map((a) => a.id) : [];
   // While the client's decision stands, those holdouts alone need no reason; revoked, they need one again. They
   // still count toward maxUnverifiedShare, and a failed one still needs --accept-failed.
-  const standing = notPassed.length ? holdoutsDecision(f, ref.client) : null;
-  const waivedHoldoutIds = standing ? [] : notPassed;
+  const standing = notPassedWaived.length ? holdoutsDecision(f, ref.client) : null;
+  const waivedHoldoutIds = standing ? [] : notPassedWaived;
+  // ORCHID-244: any holdout that did not verify (even when gold was supplied at Gate A, e.g. thin gold) still
+  // needs a person's reason on record before publishing. Failed holdouts are already gated by --accept-failed.
+  const unverifiedHoldouts = gateAWaived
+    ? []
+    : holdouts
+        .map((a) => ({ id: a.id, verdict: verdictFor(a.id) }))
+        .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
+        .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
+  const unverifiedHoldoutIds = unverifiedHoldouts.map((h) => h.id);
   return {
     ...coverage,
     waivedHoldoutIds,
-    excusedHoldoutIds: standing ? notPassed : [],
+    unverifiedHoldouts,
+    unverifiedHoldoutIds,
+    excusedHoldoutIds: standing ? notPassedWaived : [],
     holdoutsDecision: standing,
     exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
-    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0,
+    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0,
     requiresFailedAcceptance: coverage.failedIds.length > 0,
   };
 }
@@ -448,7 +461,10 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
   const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;
   const share = coverage.exceedsShare ? `${notPassed}/${coverage.total} assertions ${coverage.failedIds.length ? "not passed" : "unverified"} (${coverage.unverifiedIds.join(", ")})` : "";
   const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} that was waived at Gate A and didn't pass` : "";
-  return `Gate B: ${[share, waived].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
+  const unverifiedHoldout = coverage.unverifiedHoldouts.length
+    ? coverage.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence})`).join("; ")
+    : "";
+  return `Gate B: ${[share, waived, unverifiedHoldout].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
 }
 
 /**
