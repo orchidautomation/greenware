@@ -20,7 +20,8 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -222,13 +223,27 @@ export function clayTarget(f: Factory, play: PlayState): string {
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
 }
 
+/** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
+function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
+  if (play.deliverable !== "workflow") return [];
+  const dir = playDir(f, play);
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan) || !planDescribesData(dir)) return [];
+  const saved = suppressionLists(f, play.client);
+  if (!saved.length) return [];
+  const used = planSuppressionLists(readFileSync(plan, "utf8"));
+  const unused = saved.filter((n) => !used.includes(n));
+  if (!unused.length) return [];
+  return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^(?:fan-out|signal):/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
   }
   const report = gateBReport(f, play);
   return [target, ...cost, ...gateBLines(report)];

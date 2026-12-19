@@ -14,6 +14,7 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
+import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
@@ -212,6 +213,37 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
+    // ORCHID-249: every planned factory suppression list must sit in the built workflow with its generated code verbatim and wired downstream.
+    if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+      const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
+      if (lists.length) {
+        const graphBody = graphRead.json as { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown; nodeType?: unknown; code?: unknown }>; summary?: { edges?: Array<{ sourceNodeId?: unknown; sourceNode?: unknown }> } } | undefined;
+        const graphNodes = Array.isArray(graphBody?.nodes) ? graphBody.nodes : [];
+        const graphEdges = Array.isArray(graphBody?.summary?.edges) ? graphBody.summary.edges : [];
+        const supErrors: string[] = [];
+        for (const name of lists) {
+          const expectedName = `[GREENWARE] suppress: ${name}`;
+          const node = graphNodes.find((n) => n.name === expectedName && n.nodeType === "code");
+          if (!node) {
+            supErrors.push(`the built workflow has no code node named "${expectedName}" for planned suppression list "${name}"`);
+            continue;
+          }
+          const pyPath = join(clientDir(f, play.client), "suppression", `${name}.py`);
+          if (existsSync(pyPath)) {
+            const expectedCode = readFileSync(pyPath, "utf8").trim();
+            const actualCode = typeof node.code === "string" ? node.code.trim() : "";
+            if (actualCode !== expectedCode) {
+              supErrors.push(`node "${expectedName}" does not hold clients/${play.client}/suppression/${name}.py verbatim; copy the generated handler unchanged`);
+            }
+          }
+          const nodeId = typeof node.id === "string" ? node.id : typeof node.nodeId === "string" ? node.nodeId : null;
+          if (nodeId && !graphEdges.some((e) => (e.sourceNodeId ?? e.sourceNode) === nodeId)) {
+            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
+          }
+        }
+        if (supErrors.length) return supErrors;
+      }
+    }
   }
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
