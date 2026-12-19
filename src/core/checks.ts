@@ -15,6 +15,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
@@ -284,6 +285,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
   }
+  const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -299,6 +301,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerSettings: freeze.triggerSettings,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
+      ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),

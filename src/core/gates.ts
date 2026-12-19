@@ -30,6 +30,8 @@ import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
+import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -98,6 +100,12 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     files[file] = sha256([part]);
     return [part];
   });
+  if (gate === "B" && deliverable === "workflow") {
+    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref))) {
+      files[`suppression/${name}`] = hash;
+      parts.push(`suppression/${name}\n${hash}`);
+    }
+  }
   // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
   // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.
   parts.unshift(
@@ -289,6 +297,12 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     }
     if (fieldMap.length) {
       return `The client's field map changed since Gate A was approved (${fieldMap.map((c) => `fields.${c}`).join(", ")}), so the approval no longer counts. Reopen it so the plan is written against the new map: gw reopen ${where} --gate A --comment "<what changed>"`;
+    }
+    if (gate === "B") {
+      const changedLists = suppressionListDrift(f, ref, snapshotOf(f, ref)?.suppressionHashes);
+      if (changedLists.length) {
+        return `Suppression list${changedLists.length === 1 ? "" : "s"} changed after Build (${changedLists.join(", ")}), so Gate B's approval no longer counts. Reject to Build to rebuild with the updated list: gw reject ${where} --gate B --to build --comment "rebuild with updated suppression list"`;
+      }
     }
     return gate === "A"
       ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"

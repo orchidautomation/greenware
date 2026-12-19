@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
@@ -328,4 +328,36 @@ test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A fl
   clayx(["workflows", "nodes", "get", built.workflowId, supNode.id], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: buildPlay, mode: "twin", cwd: dir });
   const errs = postBuildChecks(t.f, buildPlay, new Date().toISOString());
   expect(errs).toContainEqual(expect.stringContaining("suppression/customers.py verbatim"));
+}, 60_000);
+
+test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks approval, and voids an existing Gate B approval", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const runner = new ScriptedRunner("no-audiences");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "sup-drift" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  let play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_a");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_b");
+  // Re-save `customers` with a new domain after Build -> Gate B warns and refuses approval.
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nnewcustomer.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const reviewB = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
+  expect(reviewB).toContain('suppression list "customers" changed after Build');
+  expect(reviewB).toContain("gw reject acme/sup-drift --gate B --to build");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" })).toThrow(/suppression list "customers" changed after Build/);
+  // Restore the original list -> Gate B can be approved, and changing the list afterward voids isGateApproved(..., "B").
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  expect(isGateApproved(t.f, ref, "B")).toBe(true);
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  expect(isGateApproved(t.f, ref, "B")).toBe(false);
 }, 60_000);

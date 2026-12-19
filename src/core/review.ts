@@ -21,7 +21,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { suppressionLists } from "./suppression.ts";
+import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -378,6 +378,9 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     });
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
+  for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
+    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+  }
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const auditValue = audit.value;

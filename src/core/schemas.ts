@@ -358,6 +358,8 @@ export const SnapshotRecord = z.object({
   planTriggers: z.record(z.string(), z.string()).optional(),
   /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
+  /** SHA-256 of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248). */
+  suppressionHashes: z.record(z.string(), z.string()).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or

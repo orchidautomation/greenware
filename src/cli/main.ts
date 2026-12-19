@@ -2211,8 +2211,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const saved = saveSuppressionList(f, cid, list);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
+    const { snapshotOf } = await import("../core/snapshot.ts");
+    const { suppressionListDrift } = await import("../core/suppression.ts");
     const { renderListSaved } = await import("./suppression-save.ts");
-    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid)));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
     return 0;
   }
   throw unknownSubcommand("client", sub);
