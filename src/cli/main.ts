@@ -34,7 +34,7 @@ import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow 
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, fittedNext, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
@@ -135,6 +135,7 @@ Decide
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold "<reason>" | --reuse-waive-gold |
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan and budget, B: publishing)
@@ -525,12 +526,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   say("");
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
+  const stamp = builtByStamp(play);
   say(
     fields(
       [
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
+        ...(stamp ? [["identity", formatStamp(stamp)] as [string, string]] : []),
         ["credits", `${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],
@@ -1429,6 +1432,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
           acceptUnverified: cmd === "approve" ? p.str("accept-unverified") : undefined,
           acceptFailed: cmd === "approve" ? p.str("accept-failed") : undefined,
+          ackNoStandards: cmd === "approve" && p.bool("ack-no-standards"),
           ackLive: cmd === "approve" ? p.list("ack-live") : undefined,
           allowTables: cmd === "approve" ? p.list("allow-table") : [],
           ackTodos: cmd === "approve" ? p.list("ack-todo") : undefined,
@@ -2211,8 +2215,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const saved = saveSuppressionList(f, cid, list);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
+    const { snapshotOf } = await import("../core/snapshot.ts");
+    const { suppressionListDrift } = await import("../core/suppression.ts");
     const { renderListSaved } = await import("./suppression-save.ts");
-    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid)));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
     return 0;
   }
   throw unknownSubcommand("client", sub);

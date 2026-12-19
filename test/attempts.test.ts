@@ -1,7 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
+import { builtByStamp, formatStamp, showJson } from "../src/cli/views.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, setStatus, type PlayRef } from "../src/core/play.ts";
+import { verifyRecord } from "../src/core/integrity.ts";
+import { createPlay, loadPlay, playDir, setStatus, type PlayRef } from "../src/core/play.ts";
+import { VERSION } from "../src/version.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -71,4 +76,38 @@ test("attemptSeq keeps increasing across a Gate A reopen", async () => {
   const after = await advance(t.f, ref, { runner: recording, maxSteps: 1 });
   expect(runningMessage).toContain(`attempt 2 of this visit, ${before.attemptSeq + 1} total`);
   expect(after.attemptSeq).toBe(before.attemptSeq + 1);
+}, 30_000);
+
+test("ORCHID-424: every attempt records a signed execution stamp; different prompts produce different hashes; gw show exposes it", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "stamped" });
+  const empty: Runner = { name: "writes-nothing", runStage: async () => ({ ok: true }) };
+  // Attempt 1 has no previousErrors; Attempt 2 gets previousErrors in its prompt, so the prompt hash must differ.
+  await runCurrentStage(t.f, ref, { runner: empty });
+  await runCurrentStage(t.f, ref, { runner: empty });
+  const play = loadPlay(t.f, ref);
+  expect(play.attempts).toHaveLength(2);
+  const [first, second] = play.attempts;
+  expect(first!.stamp).toMatchObject({ engine: VERSION, mode: "twin", workspaceId: "ws_demo" });
+  expect(first!.stamp?.promptHash).toMatch(/^[0-9a-f]{64}$/);
+  expect(second!.stamp?.promptHash).toMatch(/^[0-9a-f]{64}$/);
+  expect(second!.stamp?.promptHash).not.toBe(first!.stamp?.promptHash);
+  // Exposed in gw show --json and formatted line.
+  const json = showJson(t.f, play);
+  expect(json.lastAttempt?.stamp).toEqual(second!.stamp!);
+  expect(json.builtBy).toEqual(second!.stamp!);
+  expect(formatStamp(builtByStamp(play)!)).toContain(`built by gw ${VERSION}`);
+  expect(formatStamp(builtByStamp(play)!)).toContain("twin");
+  // Covered by state.json's HMAC signature: tampering with stamp fails verifyRecord.
+  const statePath = join(playDir(t.f, ref), "state.json");
+  const raw = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+  expect(verifyRecord(t.f.root, raw)).toBe(true);
+  const tampered = structuredClone(raw) as { attempts: Array<{ stamp?: { mode?: string } }> };
+  tampered.attempts[0]!.stamp!.mode = "live";
+  expect(verifyRecord(t.f.root, tampered)).toBe(false);
+  // Old plays without stamp still parse cleanly when signed.
+  const legacy = structuredClone(play);
+  delete legacy.attempts[0]!.stamp;
+  delete legacy.attempts[1]!.stamp;
+  expect(builtByStamp(legacy)).toBeNull();
 }, 30_000);

@@ -2,10 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
+import { gateReviewLines } from "../src/core/review.ts";
+import { postBuildChecks } from "../src/core/checks.ts";
+import { clayx } from "../src/clay/clayx.ts";
+import { loadClient } from "../src/core/factory.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
@@ -131,7 +135,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
   const dir = playDir(t.f, ref);
@@ -271,3 +275,89 @@ test("a webhook or schedule source row is accepted beside saved segments even wh
   const errors = plan(dir, rows, '{"triggers":[{"name":"demo-form","need":"incoming-webhook","type":"webhook","recordOrigin":"run"}],"fields":[],"audiences":[],"records":[],"external":[]}');
   expect(errors.filter((e) => e.includes("Demo form"))).toEqual([]);
 });
+
+test("ORCHID-249: validateStage(build) fails when a planned suppression list node is missing from build.json", () => {
+  const dir = playFolder(false, ["customers"]);
+  const fx = readFileSync(join(SCRIPTED_DIR, "no-audiences", "plan", "plan.md"), "utf8");
+  writeFileSync(join(dir, "plan.md"), fx);
+  writeFileSync(join(dir, "build.md"), "# Build\n\n## Built\nx\n\n## Deviations from plan\nNone.\n\n## Open issues\nNone.\n");
+  const withSup = [
+    { id: "n1", name: "Find similar companies", nodeType: "tool" },
+    { id: "n2", name: "[GREENWARE] suppress: customers", nodeType: "code" },
+    { id: "n3", name: "[GREENWARE] result", nodeType: "code" },
+  ];
+  writeFileSync(join(dir, "build.json"), JSON.stringify({ workflowId: "wf_1", workflowName: "x", triggerIds: ["trg_1"], nodes: withSup }));
+  expect(validateStage("build", dir, t.f.config)).toEqual([]);
+  // Drop the suppression node from build.json -> fails validation.
+  writeFileSync(join(dir, "build.json"), JSON.stringify({ workflowId: "wf_1", workflowName: "x", triggerIds: ["trg_1"], nodes: withSup.filter((n) => !n.name.includes("suppress:")) }));
+  expect(validateStage("build", dir, t.f.config)).toContainEqual(expect.stringContaining('[GREENWARE] suppress: customers'));
+});
+
+test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A flags unused saved suppression lists", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  writeFileSync(join(t.f.root, "open-opps.csv"), "domain\nprospect.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("open-opps", join(t.f.root, "open-opps.csv")));
+  const runner = new ScriptedRunner("no-audiences");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "sup-check" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  let play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_a");
+  // Gate A warns about saved suppression list `open-opps` not used by plan.md.
+  const reviewA = gateReviewLines(t.f, play, "A").map((l) => l.text).join("\n");
+  expect(reviewA).toContain("open-opps");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_b");
+  // Reject Gate B back to Build, alter the suppression node's code in Clay, and verify postBuildChecks refuses it.
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "build", comment: "check suppression code tampering" });
+  const buildPlay = loadPlay(t.f, ref);
+  const dir = playDir(t.f, ref);
+  const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { workflowId: string; nodes: Array<{ id: string; name: string }> };
+  const simNode = built.nodes.find((n) => n.name === "Find similar companies")!;
+  const supNode = built.nodes.find((n) => n.name === "[GREENWARE] suppress: customers")!;
+  const patchFile = join(dir, "tamper-sup.json");
+  writeFileSync(patchFile, JSON.stringify({ nodeType: "code", name: "[GREENWARE] suppress: customers", code: "def handler(context):\n    return {'suppressed': False, 'key': ''}\n", incomingEdges: [{ sourceNode: simNode.id }] }));
+  const upd = clayx(["workflows", "nodes", "update", built.workflowId, supNode.id, "--input", "tamper-sup.json"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: buildPlay, mode: "twin" });
+  expect(upd.stderr).toBe("");
+  expect(upd.exitCode).toBe(0);
+  clayx(["workflows", "nodes", "get", built.workflowId, supNode.id], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: buildPlay, mode: "twin" });
+  const errs = postBuildChecks(t.f, buildPlay, new Date().toISOString());
+  expect(errs).toContainEqual(expect.stringContaining("suppression/customers.py verbatim"));
+}, 60_000);
+
+test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks approval, and voids an existing Gate B approval", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const runner = new ScriptedRunner("no-audiences");
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "sup-drift" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  let play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_a");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  play = await advance(t.f, ref, { runner });
+  expect(play.stage).toBe("gate_b");
+  // Re-save `customers` with a new domain after Build -> Gate B warns and refuses approval.
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nnewcustomer.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const reviewB = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
+  expect(reviewB).toContain('suppression list "customers" changed after Build');
+  expect(reviewB).toContain("gw reject acme/sup-drift --gate B --to build");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
+  // Restore the original list -> Gate B can be approved, and changing the list afterward voids isGateApproved(..., "B").
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  expect(isGateApproved(t.f, ref, "B")).toBe(true);
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  expect(isGateApproved(t.f, ref, "B")).toBe(false);
+}, 60_000);

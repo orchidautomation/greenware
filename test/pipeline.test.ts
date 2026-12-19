@@ -58,7 +58,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
     expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("done");
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
@@ -164,7 +164,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
     try {
       const play = await advance(t.f, ref, { runner: scripted });
@@ -393,7 +393,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
     // Someone edits the draft after approval (in the Clay UI, say).
     const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));

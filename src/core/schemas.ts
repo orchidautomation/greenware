@@ -47,6 +47,18 @@ export type PlayStatus = z.infer<typeof PlayStatus>;
 export const Outcome = z.enum(["success", "flawed", "blocked", "manual", "needs_clarification", "interrupted"]);
 export type Outcome = z.infer<typeof Outcome>;
 
+/** Signed execution identity recorded on each stage attempt at start (ORCHID-424). */
+export const AttemptStamp = z.object({
+  engine: z.string(),
+  promptHash: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  clayVersion: z.string().nullable(),
+  mode: z.enum(["twin", "live"]),
+  workspaceId: z.string().nullable(),
+});
+export type AttemptStamp = z.infer<typeof AttemptStamp>;
+
 export const StageAttempt = z.object({
   stage: StageId,
   attempt: z.number().int().positive(),
@@ -63,6 +75,8 @@ export const StageAttempt = z.object({
    * (ORCHID-569). Attempts recorded before it read as unknown; their stage.started event may still name it.
    */
   engine: z.string().optional(),
+  /** Signed execution identity: engine, prompt hash, model/effort, Clay version, mode and workspace (ORCHID-424). */
+  stamp: AttemptStamp.optional(),
   /** The `gw` process that ran the attempt. Its start time and boot tell it apart from whatever holds the pid now. */
   owner: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().optional() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */
@@ -358,6 +372,8 @@ export const SnapshotRecord = z.object({
   planTriggers: z.record(z.string(), z.string()).optional(),
   /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
+  /** SHA-256 of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248). */
+  suppressionHashes: z.record(z.string(), z.string()).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
@@ -749,6 +765,8 @@ export const Approval = z.object({
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
+  /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
+  acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
   /** Gate A: the person-stated most items one input fans out to. A fan-out graph's estimate is a per-item floor; Verify prices its test runs at floor × this against the credit ceiling. Signed with the approval. */
   maxFanout: z.int().positive().optional(),

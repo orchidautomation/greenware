@@ -23,7 +23,7 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
   const root = mkdtempSync(join(tmpdir(), "gw-test-"));
   const f = initFactory(root, { runner: "scripted", clay: "twin" });
   addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: opts.workspaceId === undefined ? "ws_demo" : opts.workspaceId });
-  if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthbeam.io,2026-11-01\nledgerly.com,2026-11-02\npathwise.ai,2026-11-03\n");
+  if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 

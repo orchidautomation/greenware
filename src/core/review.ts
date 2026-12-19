@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, holdoutsCoveredByDecision } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir } from "./play.ts";
@@ -20,7 +20,8 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
  * What a person is approving at a gate, built from the engine's own records (the signed snapshot, the
@@ -222,13 +223,27 @@ export function clayTarget(f: Factory, play: PlayState): string {
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
 }
 
+/** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
+function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
+  if (play.deliverable !== "workflow") return [];
+  const dir = playDir(f, play);
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan) || !planDescribesData(dir)) return [];
+  const saved = suppressionLists(f, play.client);
+  if (!saved.length) return [];
+  const used = planSuppressionLists(readFileSync(plan, "utf8"));
+  const unused = saved.filter((n) => !used.includes(n));
+  if (!unused.length) return [];
+  return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^(?:fan-out|signal):/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
   }
   const report = gateBReport(f, play);
   return [target, ...cost, ...gateBLines(report)];
@@ -290,7 +305,7 @@ export interface GateBReport {
   fixed: { finding: string | null; text: string }[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -299,6 +314,8 @@ export interface GateBReport {
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
+  /** Workflows: which client standards apply to this play (ORCHID-439). */
+  standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
@@ -346,7 +363,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -363,6 +380,9 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     });
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
+  for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
+    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+  }
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const auditValue = audit.value;
@@ -387,6 +407,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
+    ...(play?.deliverable === "workflow" ? { standards: gateBStandards(f, ref) } : {}),
     ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
   };
 }
@@ -397,6 +418,13 @@ const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
 export function gateBLines(r: GateBReport): ReviewLine[] {
   const lines: ReviewLine[] = [];
   if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
+  if (r.standards) {
+    lines.push(
+      r.standards.applied.length
+        ? { text: `Client standards: ${r.standards.applied.length} of ${r.standards.total} apply (${r.standards.applied.join(", ")})`, tone: "dim" }
+        : { text: `Client standards: 0${r.standards.total ? ` of ${r.standards.total}` : ""} apply — no client standards apply — approve with --ack-no-standards`, tone: "warn" },
+    );
+  }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
@@ -409,6 +437,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       const why = [
         r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
         r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
+        r.coverage.unverifiedHoldouts.length && r.coverage.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${cut(h.evidence, 120)})`).join("; "),
       ].filter(Boolean).join("; ");
       lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
     }

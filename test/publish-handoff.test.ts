@@ -36,7 +36,7 @@ async function toPublish(): Promise<ReturnType<typeof createPlay>> {
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   return ref;
 }
 

@@ -1019,6 +1019,14 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         if (planDescribesData(dir) && !b.nodes.some((n) => n.name.startsWith(RESULT_NODE))) {
           errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
         }
+        if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+          for (const list of planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"))) {
+            const nodeName = `[GREENWARE] suppress: ${list}`;
+            if (!b.nodes.some((n) => n.name === nodeName && n.nodeType === "code")) {
+              errors.push(`build.json: plan.md applies suppression list "${list}", so the workflow needs a code node named "${nodeName}" holding suppression/${list}.py verbatim`);
+            }
+          }
+        }
         const prereqs = existsSync(join(dir, "prereqs.json")) ? checkJson(dir, "prereqs.json", Prereqs, errors) : null;
         for (const use of prereqs?.existingTables ?? []) {
           if (!use.startsWith("destination:")) continue;

@@ -87,7 +87,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
   const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
   const nb = nextStep(t!.f, verified);
-  expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B`, needsHuman: true });
+  expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
   expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
   expect(nb.reason).toContain("every unverified assertion");
 });

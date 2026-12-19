@@ -45,16 +45,16 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
   expect(b.statusMessage).toContain("--accept-unverified");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "fine" })).toThrow("1/4");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " " })).toThrow("--accept-unverified");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
   const report = join(dir, "verification.json");
   const raw = readFileSync(report, "utf8");
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("report");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("approve", "Limited pilot with manual labels");
+  await popup("approve", "Limited pilot with manual labels", "y");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 

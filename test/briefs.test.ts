@@ -36,7 +36,7 @@ async function published(): Promise<PlayRef> {
   const runner = new ScriptedRunner("lookalikes");
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const play = await advance(t.f, ref, { runner });
   expect(play).toMatchObject({ stage: "document", status: "done" });
   return ref;
@@ -85,7 +85,7 @@ test("a twin play on a workspace without Audiences gets its briefs too", async (
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "document", status: "done" });
   for (const role of BRIEF_ROLES) expect(readStamp(readFileSync(briefPath(playDir(t.f, ref), role), "utf8")), role).not.toBeNull();
 });

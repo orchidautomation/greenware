@@ -11,6 +11,7 @@ import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { suppressionListDrift } from "./suppression.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -148,6 +149,9 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
 export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref)): string[] {
   if (!snap) return ["snapshot.json is missing or was not written by the engine"];
   const errors = audienceFilterDrift(f, ref, stage);
+  for (const name of suppressionListDrift(f, ref, snap.suppressionHashes)) {
+    errors.push(`suppression list "${name}" changed after Build (the draft still holds the earlier list); reject to Build to rebuild with the updated list: gw reject ${refString(ref)} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+  }
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
