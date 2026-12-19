@@ -70,7 +70,7 @@ async function toGateB(golive = GOLIVE) {
   return { ref, play, snap: snapshotOf(t.f, ref)! };
 }
 
-const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
+const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });

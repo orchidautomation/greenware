@@ -560,16 +560,17 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
   const failed = coverage.failedIds.length ? ` · ${coverage.failedIds.length} failed (accepted): ${coverage.failedIds.join(", ")}` : "";
+  const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
   const required = [
     coverage.requiresAcceptance && '--accept-unverified "<reason>"',
     coverage.requiresFailedAcceptance && '--accept-failed "<reason>"',
+    std?.requiresAck && "--ack-no-standards (no client standards apply)",
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
-  const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
-  const stdNote = std ? (std.requiresAck ? " · no client standards apply (--ack-no-standards required)" : ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})`) : "";
+  const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
   return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
@@ -1062,12 +1063,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs);
   const promptHash = sha256([prompt]);
   {
-    const idx = findAttempt(play, key);
+    const cur = ownedPlay(f, ref, run, key);
+    const idx = findAttempt(cur, key);
     if (idx >= 0) {
-      const attempts = [...play.attempts];
-      const cur = attempts[idx]!;
-      attempts[idx] = { ...cur, stamp: { ...(cur.stamp ?? attemptStamp), promptHash } };
-      play = savePlay(f, { ...play, attempts });
+      const attempts = [...cur.attempts];
+      const entry = attempts[idx]!;
+      attempts[idx] = { ...entry, stamp: { ...(entry.stamp ?? attemptStamp), promptHash } };
+      play = savePlay(f, { ...cur, attempts });
     }
   }
   const ctx: StageContext = {

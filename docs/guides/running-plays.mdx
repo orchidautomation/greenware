@@ -479,7 +479,7 @@ next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/loo
 gw approve acme/lookalikes-01 --gate B
 ```
 
-On the twin, where you waived the holdout at Gate A, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"`. The `next:` line of `gw show` always prints the flags this gate needs.
+On the twin, where you waived the holdout at Gate A and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs.
 
 ### Gate B records the cuts as recipes
 
@@ -581,7 +581,7 @@ Runs on the saved audience **[GREENWARE] lookalikes-01: AE review queue** (`auds
 Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1).
 ```
 
-followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when a holdout you waived at Gate A did not pass, whatever the share; and `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`. Function and routine plays follow the same rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 

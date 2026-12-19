@@ -423,7 +423,8 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const report = readJson(join(dir, "verification.json"), Verification);
   const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
   const gateA = loadApproval(f, ref, "A");
-  const holdouts = readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout");
+  const contractPath = join(dir, "contract.json");
+  const holdouts = existsSync(contractPath) ? readJson(contractPath, Contract).assertions.filter((a) => a.kind === "holdout") : [];
   const verdictFor = (id: string) => report.verdicts.find((v) => v.id === id);
   // Gate A went ahead without gold data on a person's waiver or on the client's standing decision.
   const gateAWaived = Boolean(gateA?.waiveGold || gateA?.holdoutsDecision);
@@ -770,14 +771,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     standingHoldouts = coverage.holdoutsDecision;
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
-    const std = gateBStandards(f, ref);
-    if (std.requiresAck && !d.ackNoStandards) {
-      throw new FactoryError(
-        `Gate B: no client standards apply (${std.total === 0 ? `${ref.client} has no standards in standards.json` : `none of ${ref.client}'s ${std.total} standards apply to this plan`}) — approve with --ack-no-standards to publish without them, or add standards with gw client standard ${ref.client}.`,
-      );
-    }
-  }
-  if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publish applies golive.md after this approval; a file it can't read as edits would go live as nobody approved.
     const edits = goLiveEdits(f, ref);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`);
@@ -801,6 +794,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       throw new FactoryError(onlyCutDrift(drift)
         ? `Gate B: ${drift.join("; ")}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`
         : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
+    }
+  }
+  if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
+    const std = gateBStandards(f, ref);
+    if (std.requiresAck && !d.ackNoStandards) {
+      throw new FactoryError(
+        `Gate B: no client standards apply (${std.total === 0 ? `${ref.client} has no standards in standards.json` : `none of ${ref.client}'s ${std.total} standards apply to this plan`}) — approve with --ack-no-standards to publish without them, or add standards with gw client standard ${ref.client}.`,
+      );
     }
   }
   const recorded = () => Approval.parse({

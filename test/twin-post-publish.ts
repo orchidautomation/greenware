@@ -26,7 +26,7 @@ export async function publishedPlay(f: Factory, id = "lookalikes"): Promise<{ re
   await advance(f, ref, { runner: scripted });
   // A second published play of the same job would stay live next to the first: keep both, as a person can.
   const ackLive = liveSiblingsAtGateB(f, ref).map((s) => s.id);
-  decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ...(ackLive.length ? { ackLive } : {}) });
+  decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...(ackLive.length ? { ackLive } : {}) });
   const play = await advance(f, ref, { runner: scripted });
   if (play.status !== "done") throw new Error(`expected the play to publish, got ${play.stage}/${play.status}: ${play.statusMessage}`);
   const pub = JSON.parse(readFileSync(join(playDir(f, ref), "published.json"), "utf8")) as { workflowId: string; publishedSnapshotId: string; publishedAt: string };

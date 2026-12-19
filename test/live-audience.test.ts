@@ -94,7 +94,7 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     expect(text).toContain(`! ${said}`);
     expect(text).toContain(`    Audience in Clay: "${RENAMED}" (${audienceId}) · 0 records`);
     // Shown, not blocked: the person approves the audience that will run.
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" })).not.toThrow();
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).not.toThrow();
   }, 240_000);
 
   test("a trigger on an audience the plan doesn't name, or one Clay no longer has, is flagged", async () => {
@@ -132,7 +132,7 @@ describe("Document describes the audience the published workflow runs on (ORCHID
   test("Document is blocked when Clay can't be read, then must name the live audience, not the plan's", async () => {
     t = tempFactory();
     const { ref, audienceId } = await toGateB((_, id) => editTwinAudience(id, (a) => ({ ...a, name: RENAMED })));
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
     // Clay unreachable when Document starts: the stage stops instead of writing docs from the plan.
     injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });

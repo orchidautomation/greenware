@@ -263,7 +263,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const header = () => {
     const m = model();
     const wait = m.oldestWaitMin !== null ? ` (oldest ${ago(m.oldestWaitMin)})` : "";
-    const name = props.client ? ` greenware ${VERSION} · ${f.config.clay} · ${props.client} ` : ` greenware ${VERSION} · ${f.config.clay} `;
+    const name = props.client ? ` greenware · ${props.client} · gw ${VERSION} · ${f.config.clay} ` : ` greenware · gw ${VERSION} · ${f.config.clay} `;
     const parts: Array<[number, string]> = [
       [m.counts.running, `◐ ${m.counts.running} running`],
       [m.counts.questions, `? ${m.counts.questions} question${m.counts.questions === 1 ? "" : "s"}${m.counts.questions ? wait : ""}`],

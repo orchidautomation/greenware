@@ -160,7 +160,7 @@ test("GREE-12 #9: precedent isn't recorded at Gate A; Gate B records verified ro
   play = await advance(t.f, ref, { runner });
   expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_b", status: "gate" });
   expect(currentAnswers(t.f, "acme")).toEqual([]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const keys = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(keys).toContain(standingKey(question(ref, "Q1").question));
   expect(keys).toContain("crm.customer.flag");

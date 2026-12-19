@@ -78,9 +78,9 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
     expect(play.statusMessage).toContain('--accept-failed "<reason>" required');
     expect(gateBReport(t.f, play).coverage?.failedIds).toEqual(all);
 
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat" })).toThrow("--accept-failed");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " " })).toThrow("--accept-failed");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month" });
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
+    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptFailed).toBe("Pilot only; the gold arrives next month");
   }, 60_000);
 });
@@ -92,8 +92,8 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: ["A2"], requiresAcceptance: true });
     expect(play.statusMessage).toContain("holdout A2 waived at Gate A");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/A2 is a holdout that was waived at Gate A/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest" });
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Pilot without a backtest");
   }, 60_000);
 
@@ -110,8 +110,8 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
     expect(review).toContain("holdout A2 did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved" });
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Gold export had non-overlapping accounts; pilot approved");
   }, 60_000);
 });
@@ -135,7 +135,7 @@ describe("Audit can't say pass with a blocker, and audit.json is bound to Gate B
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     const before = gateHash(t.f, ref, "B");
-    decideGate(t.f, ref, { gate: "B", decision: "approved" });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     expect(isGateApproved(t.f, ref, "B")).toBe(true);
     const audit = readJson(ref, "audit.json");
     writeFileSync(join(playDir(t.f, ref), "audit.json"), JSON.stringify({ ...audit, findings: [...audit.findings, blocker] }));

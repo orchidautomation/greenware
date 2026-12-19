@@ -59,7 +59,7 @@ async function atGateB(id = "la-01"): Promise<PlayRef> {
 
 async function published(id = "la-01"): Promise<PlayRef> {
   const ref = await atGateB(id);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, ref, { runner: runner() });
   return ref;
 }

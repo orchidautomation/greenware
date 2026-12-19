@@ -94,8 +94,8 @@ test("ORCHID-424: every attempt records a signed execution stamp; different prom
   expect(second!.stamp?.promptHash).not.toBe(first!.stamp?.promptHash);
   // Exposed in gw show --json and formatted line.
   const json = showJson(t.f, play);
-  expect(json.lastAttempt?.stamp).toEqual(second!.stamp);
-  expect(json.builtBy).toEqual(second!.stamp);
+  expect(json.lastAttempt?.stamp).toEqual(second!.stamp!);
+  expect(json.builtBy).toEqual(second!.stamp!);
   expect(formatStamp(builtByStamp(play)!)).toContain(`built by gw ${VERSION}`);
   expect(formatStamp(builtByStamp(play)!)).toContain("twin");
   // Covered by state.json's HMAC signature: tampering with stamp fails verifyRecord.

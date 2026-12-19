@@ -86,7 +86,7 @@ test("twin plays for two clients on one blueprint both show in gw blueprint show
   await advance(t.f, done, { runner });
   decideGate(t.f, done, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, done, { runner });
-  decideGate(t.f, done, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, done, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, done, { runner });
   expect(loadPlay(t.f, done).status).toBe("done");
 

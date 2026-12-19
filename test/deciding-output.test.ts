@@ -53,7 +53,7 @@ beforeAll(() => {
   const yaml = join(root, "factory.yaml");
   writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/maxCreditsPerPlay: \d+/, "maxCreditsPerPlay: 5000"));
   expect(gw("client", "add", "acme", "--workspace-id", "ws_demo").code).toBe(0);
-  writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthbeam.io,2026-11-01\nledgerly.com,2026-11-02\npathwise.ai,2026-11-03\n");
+  writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
   expect(gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "la-01").code).toBe(0);
 });
 afterAll(() => root && rmSync(root, { recursive: true, force: true }));
@@ -78,14 +78,14 @@ test("a play from Clarify to done through the deciding commands, each one styled
   refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw approve acme/la-01 --gate A");
 
   const a = gw("approve", "acme/la-01", "--gate", "A");
-  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, "gw approve acme/la-01 --gate B");
+  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, "gw approve acme/la-01 --gate B --ack-no-standards");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);
   expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 
-  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B");
-  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), "gw: acme/la-01 is at Gate B; reopen is for blocked or manual plays (at a gate, reject).", "gw approve acme/la-01 --gate B");
+  refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B --ack-no-standards");
+  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), "gw: acme/la-01 is at Gate B; reopen is for blocked or manual plays (at a gate, reject).", "gw approve acme/la-01 --gate B --ack-no-standards");
 
-  const b = gw("approve", "acme/la-01", "--gate", "B");
+  const b = gw("approve", "acme/la-01", "--gate", "B", "--ack-no-standards");
   expect(b.code).toBe(0);
   expect(b.lines[0]).toBe("✓ Approved Gate B for acme/la-01");
   expect(b.lines.some((l) => l.startsWith("acme/la-01 is done"))).toBe(true);

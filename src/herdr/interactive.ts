@@ -296,14 +296,6 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (coverage?.requiresFailedAcceptance && !acceptFailed) continue;
         const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) continue;
-        let ackNoStandards: boolean | undefined;
-        if (gate === "B" && play.deliverable === "workflow" && gateBStandards(f, play).requiresAck) {
-          if (((await r.question("No client standards apply to this workflow. Publish without standards? [y/N] › ")) ?? "").trim().toLowerCase() !== "y") {
-            say("Leaving Gate B open.");
-            continue;
-          }
-          ackNoStandards = true;
-        }
         let ackLive: string[] | undefined;
         if (gate === "B" && play.deliverable === "workflow") {
           let live: ReturnType<typeof liveSiblingsAtGateB>;
@@ -319,6 +311,14 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             if (keep !== "keep") continue;
             ackLive = live.map((s) => s.id);
           }
+        }
+        let ackNoStandards: boolean | undefined;
+        if (gate === "B" && play.deliverable === "workflow" && gateBStandards(f, play).requiresAck) {
+          if (((await r.question("No client standards apply to this workflow. Publish without standards? [y/N] › ")) ?? "").trim().toLowerCase() !== "y") {
+            say("Leaving Gate B open.");
+            continue;
+          }
+          ackNoStandards = true;
         }
         let maxFanout: number | undefined;
         if (gate === "A" && play.deliverable === "workflow" && creditEstimate(f, play)?.atLeast) {
