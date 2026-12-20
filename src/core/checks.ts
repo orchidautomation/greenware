@@ -218,27 +218,26 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
       const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
       if (lists.length) {
-        const graphBody = graphRead.json as { nodes?: Array<{ id?: unknown; nodeId?: unknown; name?: unknown; nodeType?: unknown; code?: unknown }>; summary?: { edges?: Array<{ sourceNodeId?: unknown; sourceNode?: unknown }> } } | undefined;
-        const graphNodes = Array.isArray(graphBody?.nodes) ? graphBody.nodes : [];
-        const graphEdges = Array.isArray(graphBody?.summary?.edges) ? graphBody.summary.edges : [];
+        // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.
+        const graphBody = graphRead.json as { nodes?: unknown[]; summary?: { nodes?: unknown[] } } | undefined;
+        const rawNodes = (Array.isArray(graphBody?.nodes) ? graphBody.nodes : Array.isArray(graphBody?.summary?.nodes) ? graphBody.summary.nodes : []) as Array<{ name?: unknown; code?: unknown }>;
         const supErrors: string[] = [];
         for (const name of lists) {
           const expectedName = `[GREENWARE] suppress: ${name}`;
-          const node = graphNodes.find((n) => n.name === expectedName && n.nodeType === "code");
-          if (!node) {
+          if (!built?.nodes.some((n) => n.name === expectedName && n.type === "code")) {
             supErrors.push(`the built workflow has no code node named "${expectedName}" for planned suppression list "${name}"`);
             continue;
           }
           const pyPath = join(clientDir(f, play.client), "suppression", `${name}.py`);
           if (existsSync(pyPath)) {
             const expectedCode = readFileSync(pyPath, "utf8").trim();
-            const actualCode = typeof node.code === "string" ? node.code.trim() : "";
+            const raw = rawNodes.find((n) => n.name === expectedName);
+            const actualCode = typeof raw?.code === "string" ? raw.code.trim() : "";
             if (actualCode !== expectedCode) {
               supErrors.push(`node "${expectedName}" does not hold clients/${play.client}/suppression/${name}.py verbatim; copy the generated handler unchanged`);
             }
           }
-          const nodeId = typeof node.id === "string" ? node.id : typeof node.nodeId === "string" ? node.nodeId : null;
-          if (nodeId && !graphEdges.some((e) => (e.sourceNodeId ?? e.sourceNode) === nodeId)) {
+          if (!built.edges.some((e) => e.from === expectedName)) {
             supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
           }
         }

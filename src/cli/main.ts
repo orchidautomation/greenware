@@ -533,7 +533,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
-        ...(stamp ? [["identity", formatStamp(stamp)] as [string, string]] : []),
+        ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
         ["credits", `${estimate} · ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap) · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],

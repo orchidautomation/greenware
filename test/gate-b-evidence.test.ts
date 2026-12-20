@@ -75,7 +75,7 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ failedIds: all, unverifiedIds: [], requiresAcceptance: false, requiresFailedAcceptance: true });
     expect(play.statusMessage).toContain("4 failed (accepted): A1, A2, A3, A4");
-    expect(play.statusMessage).toContain('--accept-failed "<reason>" required');
+    expect(play.statusMessage).toContain('--accept-failed "<reason>" and --ack-no-standards (no client standards apply) required');
     expect(gateBReport(t.f, play).coverage?.failedIds).toEqual(all);
 
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
@@ -106,7 +106,7 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: [], unverifiedHoldoutIds: ["A2"], requiresAcceptance: true });
     expect(play.statusMessage).toContain("holdout A2 did not pass");
-    expect(play.statusMessage).toContain('--accept-unverified "<reason>" required');
+    expect(play.statusMessage).toContain('--accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required');
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
     expect(review).toContain("holdout A2 did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");

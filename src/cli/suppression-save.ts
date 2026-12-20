@@ -37,7 +37,7 @@ export function renderListSaved(client: string, saved: SavedList, rechecks: List
       ? `rebuild: gw reject ${ref} --gate B --to build --comment "rebuild with updated ${saved.name} suppression list"`
       : play.status === "done"
         ? "published workflow keeps the earlier list until a new play replaces it"
-        : `built with an earlier "${saved.name}" list; rebuild to pick up this update`;
+        : "rebuild to pick up this update";
     lines.push(`  ${ref.padEnd(width)}  built with an earlier "${saved.name}" list · ${action}`);
   }
   const wanted = [...new Set(rechecks.flatMap((r) => r.missing))].sort();

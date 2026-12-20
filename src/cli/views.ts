@@ -120,9 +120,9 @@ export function builtByStamp(play: PlayState): AttemptStamp | null {
 }
 
 /** One-line execution identity for `gw show` (ORCHID-424). */
-export function formatStamp(s: AttemptStamp): string {
+export function formatStamp(s: AttemptStamp, label = "built by"): string {
   return [
-    `built by gw ${s.engine}`,
+    `${label} gw ${s.engine}`,
     s.model ? `model ${s.model}${s.effort ? ` (${s.effort})` : ""}` : null,
     s.promptHash ? `prompt ${s.promptHash.slice(0, 8)}` : null,
     s.clayVersion ? `Clay ${s.clayVersion}` : null,
