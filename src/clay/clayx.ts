@@ -273,7 +273,7 @@ export function factoryAudiences(f: Factory, client: ClientConfig): FactoryResou
 }
 
 /**
- * Clay CLI 1.32.0 flags that take no value, from its command definitions (`--json` isn't declared there; it is
+ * Clay CLI flags that take no value, from 1.32.0's command definitions (1.39.0 adds none) (`--json` isn't declared there; it is
  * listed so it can't swallow a word either). `--bulk` isn't here: `routines runs get` takes it bare, `routines
  * runs start` takes a file.
  */

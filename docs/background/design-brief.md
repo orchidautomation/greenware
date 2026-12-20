@@ -22,7 +22,7 @@ The effect is multiplicative. Throughput is roughly `parallel clients × reuse r
 
 ## 2. Why now: Clay shipped the factory floor
 
-Clay's official surface changed a lot in 2026. The npm package `@clay-run/cli` (originally drafted against v1.23.0; currently pinned at v1.32.0) and the [clay-run/agent-plugins](https://github.com/clay-run/agent-plugins) repo (currently pinned at v2.47.0), with official skills for Claude Code, Codex and Cursor, map almost one-to-one onto software-factory primitives:
+Clay's official surface changed a lot in 2026. The npm package `@clay-run/cli` (originally drafted against v1.23.0; currently pinned at v1.39.0) and the [clay-run/agent-plugins](https://github.com/clay-run/agent-plugins) repo (currently pinned at `clay-cli-v1.39.0`), with official skills for Claude Code, Codex and Cursor, map almost one-to-one onto software-factory primitives:
 
 | Factory primitive | What Clay now provides (verified from `clay --help` and the official skills) |
 |---|---|

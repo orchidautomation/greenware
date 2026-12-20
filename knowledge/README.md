@@ -19,7 +19,7 @@ None of these are committed. The Greenware installer and `gw upgrade` refresh th
 
 | Path | Contents | Size |
 |---|---|---|
-| `clay-official/agent-plugins/` | [Clay plugin 2.47.0](https://github.com/clay-run/agent-plugins/tree/603c6f0f044c54720dc76ad60c7da97aec3e9dc1/clay): skill Markdown and cited metadata (including `clay/cli-min-version`, which declares CLI 1.32.0) | ~65 md |
+| `clay-official/agent-plugins/` | [Clay plugin clay-cli-v1.39.0](https://github.com/clay-run/agent-plugins/tree/fe9cf1c443b41c6b8f7678086b46441ba7d21a24/clay): skill Markdown and cited metadata (including `clay/cli-min-version`, which declares CLI 1.33.0) | ~65 md |
 | `clay-official/cli-reference.md`, `clay-official/commands.json` | Help and command paths captured on upgrade from the installed version; the exact version under review is in [`src/clay/commands.json`](../src/clay/commands.json) | ~700 KB |
 | `clay-official/developers/` | `llms.txt` and `llms-full.txt` from developers.clay.com | 80 KB |
 | `linkedin/corpus.jsonl` | About 7,400 relevant LinkedIn posts, deduplicated, from keyword searches and the feeds of GTM authors over the last year | 15 MB |
