@@ -43,3 +43,21 @@ test("a person's own call with --approval is not refused by this rule, and help 
   const research = { ...human, stage: "research" as const, play: createPlay(t.f, "acme", "lookalikes") };
   expect(clayx(["workflows", "runs", "test", "--approval", "aar_abc123", "--help"], research).exitCode).toBe(0);
 });
+
+test("1.39.0's new gated commands are refused to every stage, Publish included, before Clay is called", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes");
+  const calls = [
+    ["signals", "preview", "sig_1"],
+    ["signals", "publish", "sig_1"],
+    ["workflows", "alerts", "slack", "set", "wf_1", "--channel-id", "C1"],
+    ["workflows", "alerts", "slack", "clear", "wf_1", "--channel-id", "C1"],
+  ];
+  for (const stage of ["build", "verify", "publish", "plan"] as const) {
+    for (const args of calls) {
+      const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage, mode: "twin" as const, play });
+      expect([stage, args.join(" "), r.exitCode, code(r)]).toEqual([stage, args.join(" "), EXIT_DENIED, "stage_permission_denied"]);
+    }
+  }
+  expect(existsSync(join(t.f.root, ".greenware", "twin", "state.json"))).toBe(false);
+});
