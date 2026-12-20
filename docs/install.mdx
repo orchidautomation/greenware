@@ -101,7 +101,7 @@ gw questions acme/lookalikes-01              # how the agent read the idea, and 
 gw answer acme/lookalikes-01 --defaults      # Research → Spec → Plan, stops at Gate A
 gw show acme/lookalikes-01                   # state, artifacts, what's next
 gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"   # Build → Verify → Audit on the twin, stops at Gate B
-gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts"   # Publish → Document → done
+gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards   # Publish → Document → done
 gw status                                    # the board
 ```
 

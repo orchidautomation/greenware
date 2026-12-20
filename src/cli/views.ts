@@ -18,7 +18,7 @@ import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
-import type { PlayEvent, PlayState } from "../core/schemas.ts";
+import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
 
 /** Statuses where the play waits on someone; `waitingSince` is when it got there. */
@@ -112,9 +112,27 @@ export function statusItem(f: Factory, play: PlayState) {
   };
 }
 
+/** The execution stamp of the latest successful Build attempt, or the latest stamped attempt (ORCHID-424). */
+export function builtByStamp(play: PlayState): AttemptStamp | null {
+  const build = [...play.attempts].reverse().find((a) => a.stage === "build" && a.outcome === "success" && a.stamp);
+  if (build?.stamp) return build.stamp;
+  return [...play.attempts].reverse().find((a) => a.stamp)?.stamp ?? null;
+}
+
+/** One-line execution identity for `gw show` (ORCHID-424). */
+export function formatStamp(s: AttemptStamp, label = "built by"): string {
+  return [
+    `${label} gw ${s.engine}`,
+    s.model ? `model ${s.model}${s.effort ? ` (${s.effort})` : ""}` : null,
+    s.promptHash ? `prompt ${s.promptHash.slice(0, 8)}` : null,
+    s.clayVersion ? `Clay ${s.clayVersion}` : null,
+    s.workspaceId ? `${s.mode} (${s.workspaceId})` : s.mode,
+  ].filter(Boolean).join(" · ");
+}
+
 function lastAttemptJson(play: PlayState) {
   const a = play.attempts.at(-1);
-  return a ? { stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null, errors: a.errors, startedAt: a.startedAt, endedAt: a.endedAt ?? null } : null;
+  return a ? { stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null, errors: a.errors, startedAt: a.startedAt, endedAt: a.endedAt ?? null, stamp: a.stamp ?? null } : null;
 }
 
 /** A gate its approval would refuse on the artifacts alone, for `--json`: null when it can be decided as it stands. */
@@ -162,6 +180,7 @@ export function showJson(f: Factory, play: PlayState) {
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
     lastAttempt: lastAttemptJson(play),
+    builtBy: builtByStamp(play),
     run: runJson(play, r),
     credits: credits(f, play),
     interruptedClayCalls: interruptedClayCalls(f, play).map(({ callId, ts, stage, args, class: cls }) => ({ callId, ts, stage, args, class: cls })),

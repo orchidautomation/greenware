@@ -38,7 +38,7 @@ const twinState = () => join(t.f.root, ".greenware", "twin", "state.json");
 test("a change play does not leave v1 live unnoticed: Gate B lists it and refuses without --ack-live", async () => {
   t = tempFactory();
   const v1 = await toGateB("lookalikes-01", "lookalikes off last 45 days of closed-won, routed to AEs");
-  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, v1, { runner });
   const v1Workflow = JSON.parse(readFileSync(join(playDir(t.f, v1), "published.json"), "utf8")).workflowId as string;
 
@@ -52,12 +52,12 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(next.command).not.toContain(v1Workflow);
   expect(renderNext(next)).toContain(v1Workflow);
 
-  expect(() => decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" })).toThrow(`--ack-live ${v1Workflow}`);
+  expect(() => decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(`--ack-live ${v1Workflow}`);
   expect(loadApproval(t.f, v2, "B")).toBeNull();
-  expect(() => decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: ["wf_other"] })).toThrow(`--ack-live ${v1Workflow}`);
+  expect(() => decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: ["wf_other"], ackNoStandards: true })).toThrow(`--ack-live ${v1Workflow}`);
   expect(() => decideGate(t.f, v2, { gate: "B", decision: "rejected", comment: "redo", ackLive: [v1Workflow] })).toThrow("--ack-live applies only");
 
-  decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: [v1Workflow] });
+  decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: [v1Workflow], ackNoStandards: true });
   expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toEqual([{ id: v1Workflow, name: "Closed-won lookalikes", reasons: ["name"] }]);
   await advance(t.f, v2, { runner });
   const ops = readFileSync(join(playDir(t.f, v2), "ops.md"), "utf8");
@@ -69,7 +69,7 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
 test("unpublishing v1 in Clay clears the check: no acknowledgement is needed and ops.md says nothing", async () => {
   t = tempFactory();
   const v1 = await toGateB("lookalikes-01", "lookalikes off last 45 days of closed-won, routed to AEs");
-  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, v1, { runner });
   const v1Workflow = JSON.parse(readFileSync(join(playDir(t.f, v1), "published.json"), "utf8")).workflowId as string;
   const v2 = await toGateB("lookalikes-02", "change Closed-won lookalikes to the last 30 days");
@@ -78,7 +78,7 @@ test("unpublishing v1 in Clay clears the check: no acknowledgement is needed and
   state.workflows[v1Workflow].publishedSnapshotId = null;
   writeFileSync(twinState(), JSON.stringify(state));
 
-  decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toBeUndefined();
   await advance(t.f, v2, { runner });
   expect(readFileSync(join(playDir(t.f, v2), "ops.md"), "utf8")).not.toContain("Still live");
@@ -87,13 +87,13 @@ test("unpublishing v1 in Clay clears the check: no acknowledgement is needed and
 test("the Gate B popup shows v1 and approves only when the person types keep", async () => {
   t = tempFactory();
   const v1 = await toGateB("lookalikes-01", "lookalikes off last 45 days of closed-won, routed to AEs");
-  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, v1, { runner });
   const v2 = await toGateB("lookalikes-02", "change Closed-won lookalikes to the last 30 days");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
   await popup("approve", "Twin demo has no holdouts", "");
   expect(loadApproval(t.f, v2, "B")).toBeNull();
-  await popup("approve", "Twin demo has no holdouts", "keep");
+  await popup("approve", "Twin demo has no holdouts", "keep", "y");
   expect(loadApproval(t.f, v2, "B")?.acknowledgedLive?.map((x) => x.id)).toEqual(["wf_twin1"]);
 }, 90_000);
 
@@ -102,7 +102,7 @@ test("a first play for a client has nothing to acknowledge", async () => {
   const ref = await toGateB("lookalikes-01", "lookalikes off last 45 days of closed-won, routed to AEs");
   expect(loadPlay(t.f, ref).statusMessage).not.toContain("still live");
   expect(existsSync(join(playDir(t.f, ref), "live-workflows.json"))).toBe(true);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedLive).toBeUndefined();
 }, 60_000);
 
@@ -153,7 +153,7 @@ test("a Clay read that fails is an error, never an empty list", () => {
 test("Document refuses a README whose 'How to change it' leaves out unpublishing the old workflow", async () => {
   t = tempFactory();
   const ref = await toGateB("lookalikes-01", "lookalikes off last 45 days of closed-won, routed to AEs");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, ref, { runner });
   const dir = playDir(t.f, ref);
   const readme = join(dir, "deliverables", "README.md");

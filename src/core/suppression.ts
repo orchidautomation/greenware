@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, writeAtomic } from "./fsutil.ts";
+import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 
@@ -210,4 +210,34 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
   const saved = join(clientDir(f, play.client), "suppression");
   const needed = planSuppressionLists(readFileSync(plan, "utf8"));
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
+}
+
+/** SHA-256 of a saved suppression list's generated code (or CSV if no .py exists), or null when absent. */
+export function suppressionListHash(f: Factory, clientId: string, name: string): string | null {
+  const dir = join(clientDir(f, clientId), "suppression");
+  const py = join(dir, `${name}.py`);
+  if (existsSync(py)) return sha256([readFileSync(py, "utf8")]);
+  const csv = join(dir, `${name}.csv`);
+  if (existsSync(csv)) return sha256([readFileSync(csv, "utf8")]);
+  return null;
+}
+
+/** Current hashes of every factory suppression list a play's plan applies (empty when it uses none). */
+export function planSuppressionHashes(f: Factory, play: PlayRef): Record<string, string> {
+  const dir = playDir(f, play);
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan) || !planDescribesData(dir)) return {};
+  const names = planSuppressionLists(readFileSync(plan, "utf8")).sort();
+  const out: Record<string, string> = {};
+  for (const name of names) out[name] = suppressionListHash(f, play.client, name) ?? "missing";
+  return out;
+}
+
+/** Planned suppression lists whose saved file differs from the hashes Build recorded in snapshot.json (ORCHID-248). */
+export function suppressionListDrift(f: Factory, play: PlayRef, recorded: Record<string, string> | undefined): string[] {
+  if (!recorded) return [];
+  return Object.entries(recorded)
+    .filter(([name, builtHash]) => (suppressionListHash(f, play.client, name) ?? "missing") !== builtHash)
+    .map(([name]) => name)
+    .sort();
 }

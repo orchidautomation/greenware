@@ -14,6 +14,8 @@ import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
+import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
@@ -212,6 +214,36 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
+    // ORCHID-249: every planned factory suppression list must sit in the built workflow with its generated code verbatim and wired downstream.
+    if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
+      const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
+      if (lists.length) {
+        // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.
+        const graphBody = graphRead.json as { nodes?: unknown[]; summary?: { nodes?: unknown[] } } | undefined;
+        const rawNodes = (Array.isArray(graphBody?.nodes) ? graphBody.nodes : Array.isArray(graphBody?.summary?.nodes) ? graphBody.summary.nodes : []) as Array<{ name?: unknown; code?: unknown }>;
+        const supErrors: string[] = [];
+        for (const name of lists) {
+          const expectedName = `[GREENWARE] suppress: ${name}`;
+          if (!built?.nodes.some((n) => n.name === expectedName && n.type === "code")) {
+            supErrors.push(`the built workflow has no code node named "${expectedName}" for planned suppression list "${name}"`);
+            continue;
+          }
+          const pyPath = join(clientDir(f, play.client), "suppression", `${name}.py`);
+          if (existsSync(pyPath)) {
+            const expectedCode = readFileSync(pyPath, "utf8").trim();
+            const raw = rawNodes.find((n) => n.name === expectedName);
+            const actualCode = typeof raw?.code === "string" ? raw.code.trim() : "";
+            if (actualCode !== expectedCode) {
+              supErrors.push(`node "${expectedName}" does not hold clients/${play.client}/suppression/${name}.py verbatim; copy the generated handler unchanged`);
+            }
+          }
+          if (!built.edges.some((e) => e.from === expectedName)) {
+            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
+          }
+        }
+        if (supErrors.length) return supErrors;
+      }
+    }
   }
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
@@ -252,6 +284,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
   }
+  const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -267,6 +300,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerSettings: freeze.triggerSettings,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
+      ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),

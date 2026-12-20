@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings } from "../runner/headless.ts";
@@ -47,7 +48,7 @@ import {
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateApprovalProblem, loadApproval } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
@@ -559,15 +560,18 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
   const failed = coverage.failedIds.length ? ` · ${coverage.failedIds.length} failed (accepted): ${coverage.failedIds.join(", ")}` : "";
+  const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
   const required = [
     coverage.requiresAcceptance && '--accept-unverified "<reason>"',
     coverage.requiresFailedAcceptance && '--accept-failed "<reason>"',
+    std?.requiresAck && "--ack-no-standards (no client standards apply)",
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${required ? ` · ${required} required` : ""}${unchanged}`;
+  const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -993,12 +997,22 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const attemptStartedAt = nowIso();
   const totalAttempt = play.attemptSeq + 1;
   const selfStart = procStartTime(process.pid);
+  const settings = agentSettings(f, stageAgent(play.stage));
+  const attemptStamp = {
+    engine: VERSION,
+    promptHash: null as string | null,
+    model: settings.model.value ?? null,
+    effort: settings.effort.value ?? null,
+    clayVersion: knownClay.version,
+    mode: f.config.clay,
+    workspaceId: loadClient(f, play.client).clayWorkspaceId ?? null,
+  };
 
   play = savePlay(f, {
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
@@ -1046,7 +1060,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const settings = agentSettings(f, stageAgent(play.stage));
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs);
+  const promptHash = sha256([prompt]);
+  {
+    const cur = ownedPlay(f, ref, run, key);
+    const idx = findAttempt(cur, key);
+    if (idx >= 0) {
+      const attempts = [...cur.attempts];
+      const entry = attempts[idx]!;
+      attempts[idx] = { ...entry, stamp: { ...(entry.stamp ?? attemptStamp), promptHash } };
+      play = savePlay(f, { ...cur, attempts });
+    }
+  }
   const ctx: StageContext = {
     factory: f,
     play,
@@ -1054,7 +1079,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     dir: playDir(f, play),
     attempt,
     previousErrors,
-    prompt: renderStagePrompt(f, play, play.stage, previousErrors, dirs),
+    prompt,
     model: settings.model.value,
     effort: settings.effort.value,
     env: stageEnv(f, play),

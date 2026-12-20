@@ -1,6 +1,7 @@
 import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { decideGate } from "../core/gates.ts";
@@ -262,7 +263,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const header = () => {
     const m = model();
     const wait = m.oldestWaitMin !== null ? ` (oldest ${ago(m.oldestWaitMin)})` : "";
-    const name = props.client ? ` greenware · ${props.client} ` : ` greenware `;
+    const name = props.client ? ` greenware · ${props.client} · gw ${VERSION} · ${f.config.clay} ` : ` greenware · gw ${VERSION} · ${f.config.clay} `;
     const parts: Array<[number, string]> = [
       [m.counts.running, `◐ ${m.counts.running} running`],
       [m.counts.questions, `? ${m.counts.questions} question${m.counts.questions === 1 ? "" : "s"}${m.counts.questions ? wait : ""}`],

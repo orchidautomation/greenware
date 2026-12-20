@@ -22,7 +22,7 @@ import { withPlayLease } from "./lease.ts";
 import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { validateStage } from "./validate.ts";
-import { loadStandards, standardsIn } from "./standards.ts";
+import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
@@ -30,6 +30,8 @@ import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
+import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -98,6 +100,12 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     files[file] = sha256([part]);
     return [part];
   });
+  if (gate === "B" && deliverable === "workflow") {
+    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref))) {
+      files[`suppression/${name}`] = hash;
+      parts.push(`suppression/${name}\n${hash}`);
+    }
+  }
   // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
   // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.
   parts.unshift(
@@ -290,6 +298,12 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     if (fieldMap.length) {
       return `The client's field map changed since Gate A was approved (${fieldMap.map((c) => `fields.${c}`).join(", ")}), so the approval no longer counts. Reopen it so the plan is written against the new map: gw reopen ${where} --gate A --comment "<what changed>"`;
     }
+    if (gate === "B") {
+      const changedLists = suppressionListDrift(f, ref, snapshotOf(f, ref)?.suppressionHashes);
+      if (changedLists.length) {
+        return `Suppression list${changedLists.length === 1 ? "" : "s"} changed after Build (${changedLists.join(", ")}), so Gate B's approval no longer counts. Reject to Build to rebuild with the updated list: gw reject ${where} --gate B --to build --comment "rebuild with updated suppression list"`;
+      }
+    }
     return gate === "A"
       ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
       : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
@@ -330,6 +344,8 @@ export interface GateDecision {
   acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Gate B workflow approval only: acknowledge publishing with zero applied client standards (ORCHID-439). */
+  ackNoStandards?: boolean;
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
   byRuling?: boolean;
   /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
@@ -407,22 +423,48 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const report = readJson(join(dir, "verification.json"), Verification);
   const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
   const gateA = loadApproval(f, ref, "A");
+  const contractPath = join(dir, "contract.json");
+  const holdouts = existsSync(contractPath) ? readJson(contractPath, Contract).assertions.filter((a) => a.kind === "holdout") : [];
+  const verdictFor = (id: string) => report.verdicts.find((v) => v.id === id);
   // Gate A went ahead without gold data on a person's waiver or on the client's standing decision.
-  const waived = gateA?.waiveGold || gateA?.holdoutsDecision ? readJson(join(dir, "contract.json"), Contract).assertions.filter((a) => a.kind === "holdout") : [];
-  const notPassed = waived.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status !== "passed").map((a) => a.id);
+  const gateAWaived = Boolean(gateA?.waiveGold || gateA?.holdoutsDecision);
+  const notPassedWaived = gateAWaived ? holdouts.filter((a) => verdictFor(a.id)?.status !== "passed").map((a) => a.id) : [];
   // While the client's decision stands, those holdouts alone need no reason; revoked, they need one again. They
   // still count toward maxUnverifiedShare, and a failed one still needs --accept-failed.
-  const standing = notPassed.length ? holdoutsDecision(f, ref.client) : null;
-  const waivedHoldoutIds = standing ? [] : notPassed;
+  const standing = notPassedWaived.length ? holdoutsDecision(f, ref.client) : null;
+  const waivedHoldoutIds = standing ? [] : notPassedWaived;
+  // ORCHID-244: any holdout that did not verify (even when gold was supplied at Gate A, e.g. thin gold) still
+  // needs a person's reason on record before publishing. Failed holdouts are already gated by --accept-failed.
+  const unverifiedHoldouts = gateAWaived
+    ? []
+    : holdouts
+        .map((a) => ({ id: a.id, verdict: verdictFor(a.id) }))
+        .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
+        .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
+  const unverifiedHoldoutIds = unverifiedHoldouts.map((h) => h.id);
   return {
     ...coverage,
     waivedHoldoutIds,
-    excusedHoldoutIds: standing ? notPassed : [],
+    unverifiedHoldouts,
+    unverifiedHoldoutIds,
+    excusedHoldoutIds: standing ? notPassedWaived : [],
     holdoutsDecision: standing,
     exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
-    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0,
+    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0,
     requiresFailedAcceptance: coverage.failedIds.length > 0,
   };
+}
+
+/**
+ * Which of the client's standards apply to this workflow's plan (ORCHID-439). Publishing with zero applied
+ * standards is allowed only when the person explicitly passes --ack-no-standards at Gate B.
+ */
+export function gateBStandards(f: Factory, ref: PlayRef): { total: number; applied: string[]; requiresAck: boolean } {
+  const standards = loadStandards(f, ref.client);
+  const planPath = join(playDir(f, ref), "plan.md");
+  const planText = existsSync(planPath) ? readFileSync(planPath, "utf8") : "";
+  const applied = standards.filter((s) => standardApplies(planText, s.key)).map((s) => s.key);
+  return { total: standards.length, applied, requiresAck: applied.length === 0 };
 }
 
 /** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
@@ -434,7 +476,10 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
   const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;
   const share = coverage.exceedsShare ? `${notPassed}/${coverage.total} assertions ${coverage.failedIds.length ? "not passed" : "unverified"} (${coverage.unverifiedIds.join(", ")})` : "";
   const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} that was waived at Gate A and didn't pass` : "";
-  return `Gate B: ${[share, waived].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
+  const unverifiedHoldout = coverage.unverifiedHoldouts.length
+    ? coverage.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence})`).join("; ")
+    : "";
+  return `Gate B: ${[share, waived, unverifiedHoldout].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
 }
 
 /**
@@ -622,6 +667,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.ackLive?.length && (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow")) {
     throw new FactoryError("--ack-live applies only to approving a workflow at Gate B.");
   }
+  if (d.ackNoStandards) {
+    if (d.gate !== "B" || d.decision !== "approved" || state.deliverable !== "workflow") {
+      throw new FactoryError("--ack-no-standards applies only to approving a workflow at Gate B.");
+    }
+    if (process.env.GW_STAGE || process.env.GW_PLAY) {
+      throw new FactoryError("--ack-no-standards is the person's acknowledgement: it requires a person at the terminal, outside a play stage.");
+    }
+  }
   if (d.ackTodos?.length) {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow at Gate A.");
     if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--ack-todo is the person's word that they've seen their to-do: it requires a person at the terminal, outside a play stage.");
@@ -743,6 +796,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
         : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
     }
   }
+  if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
+    const std = gateBStandards(f, ref);
+    if (std.requiresAck && !d.ackNoStandards) {
+      throw new FactoryError(
+        `Gate B: no client standards apply (${std.total === 0 ? `${ref.client} has no standards in standards.json` : `none of ${ref.client}'s ${std.total} standards apply to this plan`}) — approve with --ack-no-standards to publish without them, or add standards with gw client standard ${ref.client}.`,
+      );
+    }
+  }
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
@@ -757,6 +818,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     maxFanout: d.maxFanout,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
@@ -770,7 +832,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

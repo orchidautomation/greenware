@@ -48,7 +48,7 @@ async function atGateB(client: string, id: string): Promise<PlayRef> {
   expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
   return ref;
 }
-const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin can't run every assertion" });
+const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin can't run every assertion", ackNoStandards: true });
 const recipes = (client = "acme") => loadRecipes(t.f, client).recipes;
 const audiencesMd = (client = "acme") => readFileSync(join(clientDir(t.f, client), "audiences.md"), "utf8");
 /** Re-sign the recipe store with one recipe changed: what a later Gate B would have recorded. */

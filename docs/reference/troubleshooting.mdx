@@ -1047,7 +1047,15 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 
 ### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
 
-A holdout you waived at Gate A stays unverified, so Gate B won't publish on a bare approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+Any holdout that did not verify (whether waived at Gate A or left unverified by thin gold) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+
+### `Gate B: no client standards apply — approve with --ack-no-standards`
+
+The client has no standards in `standards.json` (or none apply to this plan). Either add the client's standards first (`gw client standard <client> …`), or acknowledge publishing without them by passing `--ack-no-standards` at Gate B.
+
+### `suppression list "<name>" changed after Build`
+
+A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment "rebuild with updated <name> suppression list"`) so the workflow is rebuilt and re-verified with the updated list.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 
