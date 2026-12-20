@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test";
 import catalog132 from "../fixtures/clay-cli/commands-1.32.0.json" with { type: "json" };
 import catalog139 from "../fixtures/clay-cli/commands-1.39.0.json" with { type: "json" };
+import pinned from "../src/clay/commands.json" with { type: "json" };
 import { classify } from "../src/clay/classes.ts";
 import type { ClayClass } from "../src/core/pipeline.ts";
 
@@ -47,4 +48,12 @@ test("a new group alone runs nothing (gated), and a typo under it is unknown", (
 
 test("1.39.0's new signals create --budget-id leaves signals create gated", () => {
   expect(classify(["signals", "create", "--type", "JobChange", "--budget-id", "b_1"], KNOWN_139).cls).toBe("gated");
+});
+
+test("the pinned catalog is 1.39.0's, and every command in it that runs anything has an explicit class", () => {
+  expect(pinned.version).toBe("1.39.0");
+  expect(pinned.commands).toEqual(catalog139.commands);
+  const runnable = pinned.commands.filter((c) => !pinned.commands.some((o) => o.startsWith(`${c} `)));
+  expect(runnable.filter((c) => classify(c.split(" ")).unknown)).toEqual([]);
+  for (const [cmd, cls] of Object.entries(EXPECTED)) expect([cmd, classify(cmd.split(" ")).cls]).toEqual([cmd, cls]);
 });

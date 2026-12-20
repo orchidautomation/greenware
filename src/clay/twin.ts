@@ -1101,8 +1101,10 @@ export class ClayTwin {
             return bad(invalidOption(key, "--preset", rawPreset, "--preset: " + readFailure(rawPreset, e)));
           }
           if (!isObject(preset)) return bad(invalidOption(key, "--preset", rawPreset, "--preset: must be a JSON object"));
-          if (preset.kind !== "people-onboarding" && preset.kind !== "hosted-form") {
-            return bad(invalidOption(key, "--preset", rawPreset, "--preset: Invalid discriminator value. Expected 'people-onboarding' | 'hosted-form'"));
+          // 1.39.0's recording adds onboarding-outbound (ORCHID-685); `--preset` stays gated whatever its kind.
+          const kinds = atLeast(1, 39) ? ["people-onboarding", "onboarding-outbound", "hosted-form"] : ["people-onboarding", "hosted-form"];
+          if (typeof preset.kind !== "string" || !kinds.includes(preset.kind)) {
+            return bad(invalidOption(key, "--preset", rawPreset, `--preset: Invalid discriminator value. Expected ${kinds.map((k) => `'${k}'`).join(" | ")}`));
           }
           return fail(80, "twin_unsupported", `Simulated Clay does not model the ${preset.kind} workflow preset`);
         }

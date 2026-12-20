@@ -45,9 +45,9 @@ for (const [cmd, cls] of Object.entries(EXPECTED)) {
   });
 }
 
-test("the pinned catalog is 1.32.0's, and every command in it that runs anything has an explicit class (ORCHID 574)", () => {
-  expect(pinned.version).toBe("1.32.0");
-  expect(pinned.commands).toEqual(catalog132.commands);
+test("every command the pinned catalog runs has an explicit class, and 1.32.0's additions keep theirs (ORCHID 574)", () => {
+  // The pin moved on to 1.39.0 (ORCHID-685), which removed none of 1.32.0's commands.
+  expect(catalog132.commands.filter((c) => !pinned.commands.includes(c))).toEqual([]);
   // A group (`clay workflows`) names no command and stays "needs a subcommand"; every leaf must classify.
   const runnable = pinned.commands.filter((c) => !pinned.commands.some((o) => o.startsWith(`${c} `)));
   expect(runnable.filter((c) => classify(c.split(" ")).unknown)).toEqual([]);
