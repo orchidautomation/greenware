@@ -606,7 +606,7 @@ Clay is holding a test run for approval and Verify may not approve credit spend.
 
 ### `approval_resubmit_requires_person` (exit 77)
 
-A stage agent passed Clay's `--approval <id>` (Clay CLI 1.39), which re-runs a command Clay held for approval. Only a person re-runs a held request. Nothing ran. Read the request in Clay (its id starts `aar_` and is in the stage's notes), decide it there, and if you approve it re-run the command yourself with `gw clay <command> --approval <id>`, which runs only what your own commands may run. Then `gw retry <client>/<play>`.
+A stage agent passed Clay's `--approval <id>` (Clay CLI 1.39), which re-runs a command Clay held for approval. A stage never re-runs a held request. Nothing ran. Read the request in Clay (its id starts `aar_` and is in the stage's notes) and decide it there. If the held command is a read, re-run it yourself with `gw clay <command> --approval <id>`, then `gw retry <client>/<play>`. Your own `gw clay` runs only reads, saved segments and schema fields, so a held test run, draft edit or gated command can't be re-run through Greenware yet: `gw test-data … run --approve` goes through `approvals approve`, which doesn't execute a resubmit-mode hold. Leave the play blocked and record the request; support for these holds is tracked separately.
 
 ### `go_live_no_spend` (exit 77)
 

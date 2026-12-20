@@ -1148,12 +1148,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
 
   // Clay CLI 1.39's global `--approval <id>` re-runs a command Clay held in "resubmit" mode under a person's approval.
   // The engine's approval paths read a held action's result from `approvals approve`, so a stage agent never re-runs
-  // one itself (ORCHID-685): a person does, with `gw clay`, where only their own classes apply.
+  // one itself (ORCHID-685). A person can re-run a held read with `gw clay`; Greenware has no re-run path yet for a
+  // held spend, build or gated command (ORCHID-686).
   if (o.stage !== "human" && !classified.help && args.some((a) => a === "--approval" || a.startsWith("--approval="))) {
     return deny(EXIT_DENIED, "approval_resubmit_requires_person", "a stage may not re-run a command Clay held for approval (--approval); a person decides held requests", {
       retryable: false,
       permittedStages: ["human"],
-      hint: "stop. Record the command and its approval request id (aar_…) in your artifact as a blocker; a person reviews the request in Clay and re-runs it with `gw clay … --approval <id>`",
+      hint: "stop. Record the command and its approval request id (aar_…) in your artifact as a blocker. A person decides the request in Clay; a held read they can re-run with `gw clay … --approval <id>`, but Greenware has no re-run path yet for a held test run, draft edit or gated command, so the play stays blocked",
     });
   }
   if (approval && o.stage === "verify" && !human) {
