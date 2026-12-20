@@ -284,10 +284,12 @@ test("a saved catalog that differs from the reviewed one is refused and nothing 
   expect(existsSync(join(out, "commands.json"))).toBe(false);
 }, 30_000);
 
-test("the pinned Clay plugin archive declares the pinned Clay CLI, so setup doesn't refuse it", () => {
+test("the pinned Clay plugin archive accepts the pinned Clay CLI, so setup doesn't refuse it", () => {
   // v0.19.0 moved commands.json to 1.32.0 and left the plugin at v2.41.0 (CLI 1.23.0): every install stopped at
-  // "Pinned Clay plugin expects CLI 1.23.0, not 1.32.0".
-  expect(PLUGIN_CLI).toBe(reviewed.version);
+  // "Pinned Clay plugin expects CLI 1.23.0, not 1.32.0". Setup's rule is cli-min-version <= the pinned CLI.
+  expect(isCompatibleCliVersion(reviewed.version, PLUGIN_CLI)).toBe(true);
+  // The plugin moves with the CLI: clay-cli-v1.39.0 declares 1.33.0 for CLI 1.39.0 (ORCHID-685).
+  expect(compareSemver(PLUGIN_CLI, "1.33.0")).toBeGreaterThanOrEqual(0);
 });
 
 test("refresh downloads only a pinned official archive and rejects different bytes before writing", async () => {
