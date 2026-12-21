@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`the board renders within 100×30: the Now panel's state and its next line show, nothing runs off 1`] = `
-" greenware · gw 0.20.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
+" greenware · gw 0.20.1 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
  1 Board  2 Inbox (0)  3 Gates (1)                                                                  
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
