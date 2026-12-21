@@ -650,6 +650,22 @@ describe("denial hints", () => {
     expect(denied("research", ["workflows", "create", "--name", "x"]).hint).toContain(`stages that may run it: ${permittedStages("build").join(", ")}`);
     expect(denied("plan", ["workflows", "runs", "test", "wf_1"]).hint).toContain(`stages that may run it: ${permittedStages("spend").join(", ")}`);
   });
+
+  test("a gated command Publish can't run names no stage; workflows publish still names Publish (ORCHID-693)", () => {
+    t = tempFactory();
+    const client = loadClient(t.f, "acme");
+    const call = (stage: "human" | "build" | "publish", args: string[]) => clayx(args, { factory: t.f, client, stage, mode: "twin" });
+    for (const stage of ["human", "build", "publish"] as const) {
+      const d = errorOf(call(stage, ["signals", "publish", "sig_1"])).details!;
+      expect(d).toMatchObject({ class: "gated", permittedStages: [] });
+      expect(d.hint).not.toContain("stages that may run it");
+      expect(d.hint).toContain("gw action");
+    }
+    expect(errorOf(call("build", ["workflows", "publish", "wf_1"])).details).toMatchObject({ class: "gated", permittedStages: ["publish"] });
+    expect(errorOf(call("build", ["workflows", "publish", "wf_1"])).details!.hint).toContain("stages that may run it: publish");
+    expect(call("human", ["signals", "publish", "--help"]).json).toMatchObject({ class: "gated", thisStageMayRun: false, permittedStages: [] });
+    expect(call("human", ["workflows", "publish", "--help"]).json).toMatchObject({ class: "gated", permittedStages: ["publish"] });
+  });
 });
 
 describe("--wait clamp", () => {

@@ -167,8 +167,17 @@ export function permittedStages(cls: ClayClass): Array<StageId | "human"> {
   return allowedClasses("human").includes(cls) ? [...out, "human"] : out;
 }
 
-function classHint(cls: ClayClass): string {
+/** The only gated commands the Publish stage itself may run; every other gated command is a person's (gw action). */
+const PUBLISH_STAGE_GATED = new Set(["workflows publish", "approvals approve"]);
+
+/** `permittedStages` for one command: Publish's gated class covers only PUBLISH_STAGE_GATED. */
+function permittedStagesFor(path: string[], cls: ClayClass): Array<StageId | "human"> {
   const stages = permittedStages(cls);
+  return cls === "gated" && !PUBLISH_STAGE_GATED.has(path.join(" ")) ? stages.filter((s) => s !== "publish") : stages;
+}
+
+function classHint(cls: ClayClass, path: string[]): string {
+  const stages = permittedStagesFor(path, cls);
   return cls === "read" || cls === "never" || !stages.length ? CLASS_HINTS[cls] : `${CLASS_HINTS[cls]} (stages that may run it: ${stages.join(", ")})`;
 }
 
@@ -186,7 +195,7 @@ function denial(o: ClayCallOptions, classified: Classified, exitCode: number, co
     command: `clay ${classified.path.join(" ")}`.trim(),
     class: classified.cls,
     allowedClasses: classesForCall(o),
-    permittedStages: permittedStages(classified.cls),
+    permittedStages: permittedStagesFor(classified.path, classified.cls),
     ...d,
   };
   return { exitCode, stdout: "", stderr: errorEnvelope(code, message, details), classified, denied: message };
@@ -1228,9 +1237,9 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   } else if (o.engineGoLive) {
     const why = goLiveEditDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "go_live_edit_denied", why, { retryable: false, hint: "Only Publish applies golive.md, after Gate B, to the approved draft." });
-  } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !["workflows publish", "approvals approve"].includes(classified.path.join(" "))) &&
+  } else if (classified.cls === "gated" && o.stage === "publish" && (args.includes("--") || !PUBLISH_STAGE_GATED.has(classified.path.join(" "))) &&
     !(o.engineSubmission && ["workflows groups publish-as-function", "routines create"].includes(classified.path.join(" ")))) {
-    return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: classHint("gated") });
+    return deny(EXIT_DENIED, "stage_permission_denied", "Publish only publishes the approved workflow; it cannot run person actions", { retryable: false, hint: classHint("gated", classified.path) });
   } else if (!allowed.includes(classified.cls) && !buildTest && !human) {
     return deny(
       EXIT_DENIED,
@@ -1243,8 +1252,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
           : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
-            ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls)}`
-            : classHint(classified.cls),
+            ? `people at the terminal may run read, segment and schema commands; ${classHint(classified.cls, classified.path)}`
+            : classHint(classified.cls, classified.path),
       },
     );
   }
@@ -1662,7 +1671,7 @@ function twinHelp(o: ClayCallOptions, classified: Classified): { exitCode: numbe
   const subcommands = subcommandsOf(path);
   const leaf = path.length > 0 && subcommands.length === 0;
   const cls = leaf ? classify(path).cls : undefined;
-  const stages = cls ? permittedStages(cls) : [];
+  const stages = cls ? permittedStagesFor(path, cls) : [];
   if (BUILD_TESTS.has(path.join(" "))) stages.unshift("build");
   const help = {
     command: `clay ${path.join(" ")}`.trim(),
