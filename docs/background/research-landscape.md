@@ -7,7 +7,7 @@ Compiled 2026-11-26 from web research, Clay's official repos and docs, and the i
 
 ## 1. Clay's official developer surface (verified)
 
-- **CLI.** `@clay-run/cli` (originally surveyed at v1.23.0; Greenware currently pins v1.32.0 alongside `clay-run/agent-plugins` v2.47.0), or the native binary. Install Clay's own plugin inside Claude Code with `/plugin marketplace add clay-run/agent-plugins` and `/plugin install clay@clay-plugins` (for standalone non-Greenware use — see the coexistence warning in [Claude Code plugin and skills](/guides/claude-code)). Launched 2026-07-09, generally available with the agent plugin on 2026-09-15.
+- **CLI.** `@clay-run/cli` (originally surveyed at v1.23.0; Greenware currently pins v1.39.0 alongside `clay-run/agent-plugins` `clay-cli-v1.39.0`), or the native binary. Install Clay's own plugin inside Claude Code with `/plugin marketplace add clay-run/agent-plugins` and `/plugin install clay@clay-plugins` (for standalone non-Greenware use — see the coexistence warning in [Claude Code plugin and skills](/guides/claude-code)). Launched 2026-07-09, generally available with the agent plugin on 2026-09-15.
   - Sources: [repo](https://github.com/clay-run/agent-plugins), [launch](https://community.clay.com/x/announcements/msg_AOMXLxnE9dgA/introducing-clays-api-and-cli-build-and-run-workfl), [University](https://university.clay.com/docs/clay-api-cli).
 - **Output is built for agents.** Results go to stdout as JSON and errors to stderr as an envelope. Exit codes: 2 validation, 3 auth, 4 rate limit (with `retryAfter`), 5 network, 6 not found. There is no interactive output.
 - **What it can build: Workflows.**

@@ -75,6 +75,11 @@ const GATED: string[][] = [
   ["audiences", "records", "write"],
   ["audiences", "export", "start"],
   ["sequences", "events", "export", "start"],
+  // Clay CLI 1.39 (ORCHID-685). A signal-guide preview runs the signal's draft on real records and names a signal,
+  // not a play's workflow, so spend scoping can't hold it; publishing turns the signal on. `workflows alerts slack
+  // set/clear` repoint every alert on a workflow and are gated through `workflows alerts` above.
+  ["signals", "preview"],
+  ["signals", "publish"],
 ];
 
 /** Gated although the last word reads like a read: it writes a file of another system's data (every email event, with --output). */
@@ -104,6 +109,11 @@ const READ_EXPLICIT: string[][] = [
   ["sequences", "usage"], // the workspace's Flex enrollment usage this billing month
   ["workflows", "get-outputs"], // a function draft's output schema and bindings
   ["workflows", "usage"], // a workflow's run usage against its plan's run limit
+  // Clay CLI 1.39 (ORCHID-685): a workspace user's linked Salesforce ids, and their manager and direct reports, the
+  // same people `users list` already returns. `workflows sources list/schema` and `workflows alerts slack get/list`
+  // classify as reads by their verbs.
+  ["users", "external-ids"],
+  ["users", "reporting-lines"],
 ];
 
 /** Costs credits or executes steps for real (a test run performs outside writes too). */

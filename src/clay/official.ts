@@ -5,14 +5,14 @@ import { PACKAGE_ROOT, stateDir } from "../core/factory.ts";
 export const CLAY_KNOWLEDGE = join(PACKAGE_ROOT, "knowledge", "clay-official");
 export const CLAY_SKILLS_PATH = "clay-official/agent-plugins/clay/skills";
 export const CLAY_SKILLS = join(PACKAGE_ROOT, "knowledge", CLAY_SKILLS_PATH);
-// clay-run/agent-plugins release v2.47.0. Move these with the Clay CLI pin (src/clay/commands.json): setup refuses
+// clay-run/agent-plugins release clay-cli-v1.39.0 (ORCHID-685). Move these with the Clay CLI pin (src/clay/commands.json): setup refuses
 // a plugin whose cli-min-version is newer than the pinned CLI, and a test checks PLUGIN_CLI against the catalog.
 export const PLUGIN_REPO = "clay-run/agent-plugins";
-export const PLUGIN_TAG = "v2.47.0";
-export const PLUGIN_COMMIT = "603c6f0f044c54720dc76ad60c7da97aec3e9dc1";
-export const PLUGIN_SHA = "f6317ba9e00428b96600fba833b4b32a5282ec4dbb1c7d544a6d97c750235856";
+export const PLUGIN_TAG = "clay-cli-v1.39.0";
+export const PLUGIN_COMMIT = "fe9cf1c443b41c6b8f7678086b46441ba7d21a24";
+export const PLUGIN_SHA = "1d53eb4b81dbacd393ff9120daccbe4632fbbddd683db7d0dd098a6c8bd4b592";
 /** The Clay CLI version the pinned plugin archive declares in clay/cli-min-version. */
-export const PLUGIN_CLI = "1.32.0";
+export const PLUGIN_CLI = "1.33.0";
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/;
 

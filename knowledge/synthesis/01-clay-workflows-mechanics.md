@@ -13,7 +13,7 @@ Ground truth for how Clay Workflows work mechanically, compiled from Clay's offi
 | `HOOK` | `clay-official/agent-plugins/clay/hooks/approve-cli.sh` |
 | `BLOG/` | `web/clay-and-kiln/` |
 
-**Conventions.** `[inferred]` marks a statement I derived and did not read directly. Where a flag or field shape is not documented, check `gw clay <cmd> --help`. Plugin version read: 2.47.0; its minimum CLI is 1.32.0 (`clay-official/agent-plugins/clay/cli-min-version`). Greenware checks the exact version in its generated command catalog. Some features are enabled per workspace (Classify, merge nodes, message nodes, rep tasks, list mode, native waterfalls, Find leads triggers, run analysis, account agents, saved views). Always handle a "not enabled" rejection the way each section says.
+**Conventions.** `[inferred]` marks a statement I derived and did not read directly. Where a flag or field shape is not documented, check `gw clay <cmd> --help`. Plugin version read: `clay-cli-v1.39.0`; its minimum CLI is 1.33.0 (`clay-official/agent-plugins/clay/cli-min-version`), and Greenware pins CLI 1.39.0. Greenware checks the exact version in its generated command catalog. Some features are enabled per workspace (Classify, merge nodes, message nodes, rep tasks, list mode, native waterfalls, Find leads triggers, run analysis, account agents, saved views). Always handle a "not enabled" rejection the way each section says.
 
 ---
 
@@ -59,7 +59,7 @@ Sources: `WF/SKILL.md`, `WF/publishing.md`, `S/workflows-snapshots/SKILL.md`, `D
 | **Schedules** (agent) | Recurring **agent prompts**, at most daily, at most 20 per workspace. Not the same as a scheduled workflow. | `clay schedules …`. Use a scheduled **trigger** to run a workflow on a cadence. (`S/schedules/SKILL.md`) |
 | **Search** | Finds net-new people and companies. Inside a workflow, a **Find leads** trigger (`action_source_scheduled`, `dataSource.kind: "cpj_criteria"`) runs a search and starts one run per hit, where the workspace has it enabled. | Yes, where enabled. **Gotcha:** `S/workflows-vs-tables/SKILL.md` still says "Workflows doesn't support search as a source yet." That is stale relative to the CLI help, which documents Find leads triggers. Treat it as workspace-gated. [inferred] |
 
-**Sizing a net-new search.** In [Clay's public search API](https://developers.clay.com/searches/advanced), `searches query-mode reference` gives the grammar; `create --query 'select from …'` returns only a search id and source type. It rejects count-mode queries. `run <searchId>` advances a quota-metered record iterator, even with `--limit 1`; it is not a preview. For an estimate use `gw clay searches preview create --entity-type people|companies --query '<matching select query>'`. The [official CLI 1.32.0](https://www.npmjs.com/package/@clay-run/cli/v/1.32.0) documents a Clay criteria preview with `totalCount` and sample rows. Greenware exposes only the count and does not permit paid Google Maps previews. Clay restricts preview creation to GTM Agent credentials: an unavailable estimate is unknown, not zero. For records already in Audiences use `audiences records search-count` instead.
+**Sizing a net-new search.** In [Clay's public search API](https://developers.clay.com/searches/advanced), `searches query-mode reference` gives the grammar; `create --query 'select from …'` returns only a search id and source type. It rejects count-mode queries. `run <searchId>` advances a quota-metered record iterator, even with `--limit 1`; it is not a preview. For an estimate use `gw clay searches preview create --entity-type people|companies --query '<matching select query>'`. The [official CLI 1.39.0](https://www.npmjs.com/package/@clay-run/cli/v/1.39.0) documents a Clay criteria preview with `totalCount` and sample rows. Greenware exposes only the count and does not permit paid Google Maps previews. Clay restricts preview creation to GTM Agent credentials: an unavailable estimate is unknown, not zero. For records already in Audiences use `audiences records search-count` instead.
 
 **Clay's escalation order for agents** (`S/clay/SKILL.md`): Audiences (free, already owned) → Search (net-new) → Routines (existing managed or custom function) → **Workflows** → Tables (read only). Clay's guidance for its own agent is to build a workflow "only when an existing routine genuinely can't do it": embedded code, batches over 100k rows, step-level run inspection, or stitching inputs from several sources. For a factory whose deliverable is a workflow, check first for a managed function or routine that can serve as a node inside the workflow.
 
@@ -386,6 +386,8 @@ Sources: `WF/SKILL.md` "Triggers", `WF/trigger-selection.md`, `WF/csv-triggers.m
 
 Triggers are created with `clay workflows triggers create <wfId> --input …`, the only trigger command that takes a workflow id. The output is a **confirmation**, `{resourceId, workflowNodeId, …}`. Read it back with `triggers get <resourceId>`. Do not send `id`, `webhookUrl` or `outputSchema`: they are read-only, so you cannot post a `get` payload back unchanged. Find trigger ids with `graph get` (`.summary.triggers[].id`). Both `triggers get` and `graph get` do **not** report trigger status; `triggers list --workflow-id <id> --scope live` does.
 
+Clay CLI 1.39 adds read-only `workflows sources list` (every source an `action_source_scheduled` trigger can run in this workspace, with availability, connected accounts and price) and `workflows sources schema <sourceKey>` (that source's action inputs and outputs; `--resolve-dynamic` runs the source's lookup on the account and can be held for approval). Read them before writing a source trigger instead of guessing a `dataSource`.
+
 ### 3.2 Choosing the trigger (Clay's rules)
 
 Source: `WF/trigger-selection.md`.
@@ -403,6 +405,7 @@ Source: `WF/trigger-selection.md`.
 - Do not substitute another source because the chosen one is unavailable. Explain the limit.
 - Signals: bind to the underlying `signal.id`. A segment filtered by recent signal events is a rolling window, not a reaction to each event.
 - For inbound lead routing, Clay's playbook recommends **webhook** as the default trigger (`S/workflows-inbound-lead-routing/SKILL.md`).
+- For routing to owners, Clay CLI 1.39 adds read-only `users external-ids [userId]` (a workspace user's Salesforce id, to match fields such as `sfdc_owner_id`) and `users reporting-lines [userId]` (their manager and direct reports from the Reps roster or synced Salesforce users). A `null` source means the hierarchy is unknown: ask for the names, never assume an empty team.
 - Search as a source: if Find leads is not enabled, Clay recommends sending the search to Audiences and triggering on the segment, or using a table (`S/workflows-vs-tables/SKILL.md`).
 
 ### 3.3 Wiring the first node
@@ -789,7 +792,7 @@ Sources: `S/cli/SKILL.md`, `CLI §approvals *`, `HOOK`, `WF/testing.md`, `WF/pub
 - Some commands answer `approval_required` (exit 1) **instead of running**. Nothing has happened yet. The error `details` carry an `actionApprovalRequestId` and display metadata.
 - **Standalone CLI:** tell the user what the request would do, then run `clay approvals approve <requestId>` or `clay approvals deny <requestId>` on their answer. `clay approvals get <id>` shows `offeredRule`.
 - **Managed Clay session** (inside Clay): the approval card is the question. Call `presentApprovalRequestToUser` with the id. The `clay approvals` commands are unavailable there.
-- **Never rerun the command after approval.** Approving executes it.
+- **Never rerun the command after approval.** Approving executes it. Clay CLI 1.39 adds a second mode: a hold whose `details.mode` is `"resubmit"` runs only when the approved command is re-run with the global `--approval <id>` (single use). In Greenware no stage may pass `--approval` (`approval_resubmit_requires_person`): record the command and its `aar_…` id as a blocker; a person decides it in Clay (Greenware can re-run only a held read for them).
 - **Ask once per decision.** Do not also ask in chat. A command that was held once in a session will be held again, so for "the rest of the batch", report the test results and run the command so the card asks.
 - `--always-allow` saves the `offeredRule` as a standing rule (scope `cli_user` for the CLI). Use it **only when the user asks**. Manage rules with `clay approvals rules list` and `clay approvals rules delete <ruleId>`.
 - `workflows delete` executes directly in a standalone CLI session but is held for approval in the Clay agent. If the approval result is lost, check state read-only; never re-request.
