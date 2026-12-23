@@ -2,69 +2,28 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { CLAY_SKILLS } from "../clay/official.ts";
-import { privateClayLauncher } from "../clay/bin.ts";
 import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import type { Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
+import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
+
+export { ENGINE_OWNED_PLAY_FILES } from "./stage-policy.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
 export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "WebFetch", "WebSearch"];
 
 /**
- * Files in a play folder only the engine writes: its signed records (state, approvals, setup, snapshot and the signed
- * size and count evidence) and its logs and the person's words. The Claude Code plugin's PreToolUse hook
- * (claude-plugin/hooks/signed-files.ts) guards the same list for a person's own sessions; a test keeps them in step.
- */
-export const ENGINE_OWNED_PLAY_FILES = [
-  "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json",
-] as const;
-
-/** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
-export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"] as const;
-
-/**
- * Deny rules for one stage: besides the static list, stage agents may never read or write the factory's
- * client folders (holdouts, Clay logins, ledgers), its private .greenware folder (the signing secret, the
- * gw shim) or factory.yaml, nor overwrite the engine-owned records in their own play folder.
- * Paths use Claude Code's `//` absolute-path form. An `Edit(path)` rule covers every built-in tool that
- * changes files (Write included); Claude Code warns that a path-scoped `Write(...)` rule never matches.
+ * One stage's deny rules in Claude Code's form: the shell and web denials every stage shares, then the stage's path
+ * rules (stage-policy.ts). Paths use Claude Code's `//` absolute-path form. An `Edit(path)` rule covers every built-in
+ * tool that changes files (Write included); Claude Code warns that a path-scoped `Write(...)` rule never matches.
  */
 export function stageDisallowedTools(ctx: StageContext): string[] {
-  const root = ctx.factory.root;
-  const abs = (p: string) => `/${p}`; // "/abs/path" -> "//abs/path"
-  const protectedPaths = [`${root}/clients/**`, `${root}/.greenware/**`, `${root}/factory.yaml`];
-  // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
-  // .clay-recheck.json lets the next attempt skip its agent; the engine signs it too, so a planted one is ignored.
-  const engineOwned = ENGINE_OWNED_PLAY_FILES.map((x) => `${ctx.dir}/${x}`);
-  return [
-    ...STAGE_DISALLOWED_TOOLS,
-    ...protectedPaths.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]),
-    ...engineOwned.map((p) => `Edit(${abs(p)})`),
-    // Claude Code reads its config and memory from the session's folder: an agent that wrote them would steer later stages.
-    ...[".claude/**", "CLAUDE.md", "CLAUDE.local.md"].map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
-    // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
-    // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
-    // or node_modules a later tool could resolve, anywhere in the folder.
-    ...BUN_PLANT_FILES.flatMap((p) => [p, `**/${p}`]).map((p) => `Edit(${abs(`${ctx.dir}/${p}`)})`),
-    // The person's answers: Clarify writes the questions, every later stage only reads them.
-    `Edit(${abs(`${ctx.dir}/questions-round-*.json`)})`,
-    ...(ctx.stage === "clarify" ? [] : [`Edit(${abs(`${ctx.dir}/questions.json`)})`]),
-    // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
-    // play's copy (a Verify of another play of the same client may be running next to this one).
-    ...(ctx.stage === "verify" ? [] : [`Read(${abs(`${root}/plays/**/.greenware/context/client/gold/**`)})`]),
-    // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
-    // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
-    `Edit(${abs(`${ctx.dir}/.greenware/context/**`)})`,
-    `Edit(${abs(`${CLAY_SKILLS}/**`)})`,
-    // Greenware's own Clay CLI (ORCHID 591): its launcher runs every Clay call, so no stage may rewrite it.
-    `Edit(${abs(`${dirname(dirname(privateClayLauncher()))}/**`)})`,
-  ];
+  // "/abs/path" -> "//abs/path"
+  return [...STAGE_DISALLOWED_TOOLS, ...stagePolicy(ctx).rules.map((r) => `${r.deny === "read" ? "Read" : "Edit"}(/${r.path})`)];
 }
 
 /**

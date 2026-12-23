@@ -3,7 +3,7 @@ import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
-import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings } from "../runner/headless.ts";
+import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { snapshotVersion } from "./blueprints.ts";
@@ -1027,36 +1027,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ? previousErrors.length ? feedbackNames.filter((name) => previousErrors.some((e) => e.startsWith(`${name} was not rewritten`))) : feedbackNames
     : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
-  // Claude Code merges `permissions.additionalDirectories` from the user's and managed settings, so a stage's
-  // own empty list cannot keep it inside its play folder. Refuse to run rather than leave the boundary silent.
-  if (!recheck) {
-    const widened = inheritedAdditionalDirectories();
-    if (widened.length) {
-      const where = widened.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
-      const why = `${def.title} did not run: Claude Code's settings give stage agents working directories outside their play folder (${where}), so one play could read or write another's files. Remove permissions.additionalDirectories from ${widened.length === 1 ? "that file" : "those files"}, then gw retry ${refString(play)}.`;
-      play = finishAttempt(f, ref, run, key, "blocked", [why]);
-      return setStatus(f, play, "blocked", why);
-    }
-    if (f.config.runner !== "scripted") {
-      // Stages load no settings files, but managed settings always apply, and their allow rules would auto-approve
-      // tools (a shell outside gw clay) in the stage's dontAsk mode (ORCHID-234). The scripted runner starts no
-      // Claude Code, so it skips this like the version check.
-      const managed = managedSettingsWidening();
-      if (managed.length) {
-        const where = managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
-        const why = `${def.title} did not run: Claude Code's managed settings would let stage agents use tools outside their rules (${where}), so a stage could run commands that skip gw clay. Ask whoever manages Claude Code on this machine to remove those permissions.allow rules or that defaultMode, then gw retry ${refString(play)}.`;
-        play = finishAttempt(f, ref, run, key, "blocked", [why]);
-        return setStatus(f, play, "blocked", why);
-      }
-      // Older Claude Code ignores both working-directory blocks instead of refusing them, so it must not run a stage.
-      const bin = f.config.runner === "herdr" ? "claude" : (process.env.GW_CLAUDE_BIN ?? "claude");
-      const old = claudeVersionBelowMinimum(claudeVersionLine(bin));
-      if (old) {
-        const why = `${def.title} did not run: Claude Code ${old} is older than ${MIN_CLAUDE_CODE_VERSION}, and older versions ignore the settings that keep a stage agent inside its play folder. Update Claude Code (run \`claude update\`), then gw retry ${refString(play)}.`;
-        play = finishAttempt(f, ref, run, key, "blocked", [why]);
-        return setStatus(f, play, "blocked", why);
-      }
-    }
+  // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
+  const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play));
+  if (problem) {
+    play = finishAttempt(f, ref, run, key, "blocked", [problem]);
+    return setStatus(f, play, "blocked", problem);
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -1150,7 +1125,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
-  if (!recheck) sweepStageSettings(f);
+  if (!recheck) sweepHarnessFiles(f);
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).

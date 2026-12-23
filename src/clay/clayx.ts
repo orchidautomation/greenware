@@ -25,7 +25,7 @@ import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, si
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
-import { BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/headless.ts";
+import { BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
