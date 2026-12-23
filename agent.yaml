@@ -23,9 +23,7 @@ risk:
     - src/clay/**                 # every Clay call (spend, writes, publish) passes through here
     - src/core/gates.ts           # human approval gates
     - src/core/integrity.ts       # signatures on engine-owned play records
-    - src/runner/headless.ts      # what a stage agent may run
-    - src/runner/herdr.ts         # interactive Herdr runner: writes the stage tool policy
-    - src/runner/claude-trust.ts  # writes Claude Code's folder trust
+    - src/runner/**               # what a stage agent may run, read and write; start-up checks; folder trust
     - claude-plugin/hooks/**      # runs on every user's machine
     - herdr-plugin/**             # runs in every user's Herdr
     - src/herdr/**                # the only module that talks to Herdr
@@ -47,9 +45,7 @@ risk:
     - src/cli/claycli.ts          # writes the clay launcher every gw clay call runs
     - src/core/gates.ts
     - src/core/integrity.ts
-    - src/runner/headless.ts
-    - src/runner/herdr.ts
-    - src/runner/claude-trust.ts
+    - src/runner/**
     - claude-plugin/hooks/**
     - herdr-plugin/**
     - src/herdr/**
