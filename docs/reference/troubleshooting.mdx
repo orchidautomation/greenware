@@ -672,7 +672,7 @@ The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have
 
 ### `downstream_writes_outside` (exit 77)
 
-`gw clay workflows nodes test <wf> <node> --source-run <run> --from-here` re-runs a node and everything after it, so a stage can re-test a fix without paying again for the nodes above it. Greenware reads the draft first, and refuses the call when a node on that path can write outside Clay (a CRM, sequencer, Slack or HTTP action) or is one it can't place (an agent with no recorded tool, an unknown node type), because the test would run writes nobody named:
+`gw clay workflows nodes test <wf> <node> --source-run <run> --from-here` re-runs a node and everything after it, so a stage can re-test a fix without paying again for the nodes above it. Greenware reads the draft first, and refuses the call when a node on that path can write outside Clay (a CRM, sequencer, Slack or HTTP action) or is one it can't prove stays inside Clay (any agent, a Use AI step other than Classify, a function call, an action that isn't on Greenware's reviewed list of Clay actions, an unknown node type), because the test would run writes nobody named:
 
 ```txt
 nodes test --from-here would also run "Notify AE" (wfn_…): calls send-slack-message, which can reach outside Clay
