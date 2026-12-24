@@ -167,8 +167,8 @@ test("a bump moves the pin, catalog and twin recording together and reports what
   expect(report).toContain("- gated: clay workflows widgets (clay workflows widgets needs a subcommand (fail closed))\n");
   expect(report).toContain("- read: clay workflows widgets list (read-only list) **REVIEW: class from its last word alone**\n");
   expect(report).toContain("Removed commands (1)\n- gated: clay workflows retired\n");
-  expect(report).toContain("Commands with changed flags (1)\n- read: clay workflows list (read-only list): added --all\n");
-  expect(report).toContain("3 marked REVIEW");
+  expect(report).toContain("Commands with changed flags (1)\n- read: clay workflows list (read-only list): added --all **REVIEW: new or changed flag on a command stages may run**\n");
+  expect(report).toContain("4 marked REVIEW");
   expect(report).toContain(`Docs and tests that still mention ${OLD} (3)\n- docs/install.mdx:2: The pin is ${OLD}.\n- docs/install.mdx:3: 9.1 added a flag`);
   expect(report).toContain("- test/pin.test.ts:1:");
   expect(report).not.toContain("src/other.ts");
@@ -290,6 +290,31 @@ test("a class is only taken as reviewed when a rule names the exact command", ()
   expect(why("workflows")).toBeNull(); // a bare group runs nothing
   // A digit in a name is part of it: the command is classed as itself, not as its group.
   expect(classify(["workflows", "widget2", "wf_1"], catalog).path).toEqual(["workflows", "widget2"]);
+});
+
+test("a new or changed flag is marked only on a command stages may run", () => {
+  const change = (path: string, cls: string, flags: object) => ({ path, cls, added: [], removed: [], changed: [], ...flags });
+  const report = renderBump({
+    from: OLD, skillsMoved: false, commands: ["folders create", "workflows list", "workflows publish"], mentions: [], written: [],
+    pin: { cli: NEW, skills: { tag: `clay-cli-v${NEW}`, commit: OLD_COMMIT, sha256: "0".repeat(64), cliMinVersion: NEW } },
+    diff: { from: OLD, to: NEW, added: [], removed: [], flags: [
+      change("workflows list", "read", { added: ["--all"] }),
+      change("workflows list", "read", { changed: [{ flag: "--limit", from: "--limit <n>", to: "--limit [n]" }] }),
+      change("workflows list", "read", { removed: ["--old"] }),
+      change("workflows publish", "gated", { added: ["--now"] }),
+      change("credits top-up", "never", { added: ["--now"] }),
+    ] },
+  } as Parameters<typeof renderBump>[0]);
+  const lines = report.split("\n").filter((l) => l.startsWith("- ") && l.includes("--"));
+  expect(lines.map((l) => l.includes("**REVIEW: new or changed flag on a command stages may run**"))).toEqual([true, true, false, false, false]);
+  expect(report).toContain("2 marked REVIEW");
+});
+
+test("a command added under publish-as-function isn't taken as reviewed", () => {
+  const catalog = new Set(["workflows", "workflows groups", "workflows groups publish-as-function", "workflows groups publish-as-function undo"]);
+  expect(review("workflows groups publish-as-function", catalog).review).toBeNull();
+  expect(review("workflows groups publish-as-function undo", catalog).review).toBe("class inherited from a rule for a shorter command");
+  expect(classify(["workflows", "groups", "publish-as-function", "undo"], catalog).cls).toBe("gated");
 });
 
 test("a patch release is matched only in full", () => {

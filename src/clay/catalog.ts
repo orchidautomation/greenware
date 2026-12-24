@@ -21,8 +21,8 @@ export function readClayVersion(bin: string): string | null {
 
 /**
  * The subcommands a help page lists under `Commands:`. A command's line has the list's smallest indent; a deeper one
- * continues a description. A command line without a name we can read is an error, never a command left out: what the
- * catalog doesn't list, nobody reviews.
+ * continues a description. A command line without a name we can read is an error, because nobody reviews a command the
+ * catalog leaves out. Commands after a blank line, or under a heading other than `Commands:`, are not seen.
  */
 function listedCommands(command: string, text: string): string[] {
   const group = text.match(/^Commands:[ \t]*\r?\n((?:[ \t][^\n]*\n?)*)/m)?.[1] ?? "";

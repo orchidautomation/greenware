@@ -287,7 +287,7 @@ function commandWords(args: string[]): string[] {
 }
 
 /**
- * Whatever follows a known command group and is neither a flag nor one of its subcommands (`workflows lst`,
+ * The word directly after a known command group when it isn't one of its subcommands (`workflows lst`,
  * `workflows List_2`): a group takes no argument of its own, and it would otherwise look like a real command to the
  * classifier.
  */
@@ -342,7 +342,7 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   // subcommands, so it can hide the real command from the path (`workflows groups -- publish-as-function`).
   if (args.includes("--")) return { cls: args.includes("searches") ? "never" : "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
   // Publishing a function is gated wherever its words appear, never classified from a shorter prefix.
-  if (args.includes("publish-as-function")) return { cls: "gated", basis: "exact", path, reason: "publishes a function" };
+  if (args.includes("publish-as-function")) return { cls: "gated", basis: path.join(" ") === "workflows groups publish-as-function" ? "exact" : "prefix", path, reason: "publishes a function" };
   if (path.length === 0 && args[0] !== "help") return { cls: "read", path, reason: "help/version", help: true };
   // `clay help <command…>` is the same request as `clay <command…> --help`.
   if (args[0] === "help") {
@@ -372,7 +372,7 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   m = match(SPEND);
   if (m) return { cls: "spend", basis: by(SPEND), path, reason: `clay ${m.join(" ")} runs steps or spends credits` };
   if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
-    return { cls: "gated", basis: "exact", path, reason: "publishes a function" };
+    return { cls: "gated", basis: path.join(" ") === "workflows groups publish-as-function" ? "exact" : "prefix", path, reason: "publishes a function" };
   }
   // Clay CLI 1.32: `workflows create --preset` builds a whole draft in one call (a source trigger, enrichments and, for
   // people-onboarding, a save to Audiences; or a hosted form), past Build's node-by-node path and the gated Audiences

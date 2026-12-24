@@ -564,8 +564,17 @@ describe("unknown commands", () => {
     expect(lst.code).toBe("unknown_command");
     expect(lst.details!.suggestions[0]).toBe("clay workflows list");
     // The refusal names the word that isn't a command, whatever its spelling, not the group before it.
-    const odd = errorOf(clayx(["workflows", "List_2"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
-    expect(odd.message).toStartWith("`clay workflows List_2` is not a Clay command.");
+    for (const [args, typed] of [
+      [["workflows", "List_2"], "clay workflows List_2"],
+      [["workflow", "list"], "clay workflow list"],
+      [["help", "workflows", "lst"], "clay help workflows lst"],
+      // An id after a mistyped command is an argument, not part of the command.
+      [["wurkflows", "wf_1"], "clay wurkflows"],
+      [["help", "wurkflows", "wf_1"], "clay help wurkflows"],
+    ] as const) {
+      const odd = errorOf(clayx([...args], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
+      expect(odd.message).toStartWith(`\`${typed}\` is not a Clay command.`);
+    }
     const bare = errorOf(clayx(["workflows"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
     expect(bare.code).toBe("unknown_command");
     expect(bare.details!.subcommands).toContain("list");

@@ -25,7 +25,7 @@ Locally, `bun run check:changed` runs the same selection (typecheck plus selecte
 bun scripts/bump-clay.ts 1.40.0      # about two minutes; needs the network, no Clay login
 ```
 
-It installs that CLI into a temporary folder (no lifecycle scripts, an empty `HOME`, none of your shell's Clay variables), builds and checks every file there, and copies them into place last. A failed step changes no tracked file and is named: `Step failed: Check the Clay skills archive. …`. The one exception is a kill (Ctrl-C, power loss) while the finished files are being renamed into place: some may have moved and others not. Restore them with git (`git restore src/clay fixtures/twin`, and delete any untracked `clay-<version>.json` or `*.bump.tmp` the run left there), then run it again. Running it for the version already pinned changes nothing tracked. The report always compares with the last commit, not the working tree, so running it a second time lists the same changes. It also refreshes the gitignored `knowledge/clay-official/cli-reference.md`.
+It installs that CLI into a temporary folder (no lifecycle scripts, an empty `HOME`, none of your shell's Clay variables), builds and checks every file there, and copies them into place last. A failed step changes no tracked file and is named: `Step failed: Check the Clay skills archive. …`. The one exception is a kill (Ctrl-C, power loss) while the finished files are being renamed into place: some may have moved and others not. Run the same command again and it finishes the move. Running it for the version already pinned changes nothing tracked. The report always compares with the last commit, not the working tree, so running it a second time lists the same changes. It also refreshes the gitignored `knowledge/clay-official/cli-reference.md`.
 
 **When the skills release is a new commit**, the command stops before downloading it, because Clay publishes no checksum for that archive. Check the commit it names against the Clay CLI watch issue, then pass that issue's "Tarball SHA-256":
 
@@ -37,10 +37,11 @@ The CLI is Clay's published code running as you: the empty `HOME` keeps a login 
 
 **Then review.** The report is printed, not saved, and the command never edits classes, docs or tests, commits, or opens a pull request:
 
-- Added and removed commands and those whose flags changed, each with its class and the reason. An added command marked `REVIEW` has no rule of its own in `src/clay/classes.ts`, so nobody has decided its class yet:
+- Added and removed commands and those whose flags changed, each with its class and the reason. `REVIEW` marks the ones whose class nobody has decided for what they can do now:
   - `no rule covers it`: it stays `gated` until a person adds a rule.
   - `class inherited from a rule for a shorter command`: a rule for `clay widgets` also gives its class to a new `clay widgets remove`, which may do something else entirely.
   - `class from its last word alone`: any command that ends in a word like `list` or `count` is a read unless a rule says otherwise.
+  - `new or changed flag on a command stages may run`: a new flag can make a read write, or a build step spend. Gated and never commands aren't marked for this, since a person already decides those.
 
   Read Clay's help for each one, and add a rule for the exact command when the class shown is wrong. Changed arguments and descriptions aren't compared.
 - Docs and tests that still mention the old version. Update the ones that state the pin; leave the ones that are history ("1.39 added …").

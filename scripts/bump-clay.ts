@@ -5,9 +5,10 @@
  *   bun scripts/bump-clay.ts <version> [--skills-sha256 <hex>]
  *
  * Everything is built and checked in a temporary folder and copied into place last, so a step that fails changes no
- * tracked file. Only a kill during that last copy can leave some files moved and others not: restore them with git and
- * run it again. "Before" is always the last commit, so a second run reports the same changes. It needs the network but no Clay login: the CLI is installed there without lifecycle scripts and runs
- * with an empty HOME and none of the shell's variables but PATH, and only its help and pre-network refusals are read.
+ * tracked file. Only a kill during that last copy can leave some files moved and others not: run it again and it
+ * finishes the move. "Before" is always the last commit, so a second run reports the same changes. It needs the network
+ * but no Clay login: the CLI is installed there without lifecycle scripts and runs with an empty HOME and none of the
+ * shell's variables but PATH, and only its help and pre-network refusals are read.
  * It never edits the classes, docs or tests, and never commits, pushes or opens a pull request.
  *
  * The skills archive is checked against a known SHA-256 before anything in it is read. For the commit already pinned
@@ -163,6 +164,7 @@ export function versionMentions(root: string, version: string): string[] {
 }
 
 const NO_RULE = "no rule covers it";
+const FLAG = "new or changed flag on a command stages may run";
 
 /**
  * Why `gw clay` would class a command as it does under `catalog`, and what a person still has to decide: null when a
@@ -211,12 +213,13 @@ export interface BumpResult {
 export function renderBump(r: BumpResult): string {
   const known = new Set(r.commands);
   let marked = 0;
-  const entry = (path: string, cls: string, detail?: string) => {
+  const entry = (path: string, cls: string, flags?: { detail: string; widened: boolean }) => {
     const { reason, review: why } = path ? review(path, known) : { reason: "global options", review: null };
-    // A command that only changed flags had its class reviewed when it was added, unless no rule covers it.
-    const mark = detail && why !== NO_RULE ? null : why;
+    // A known command's class was reviewed without the flags it gains now, and a flag can make a read write or a build
+    // step spend. Gated and never commands wait for a person whatever their flags.
+    const mark = !flags || why === NO_RULE ? why : flags.widened && !["gated", "never"].includes(cls) ? FLAG : null;
     if (mark) marked++;
-    return `- ${cls}: clay${path ? ` ${path}` : ""} (${reason})${detail ? `: ${detail}` : ""}${mark ? ` **REVIEW: ${mark}**` : ""}`;
+    return `- ${cls}: clay${path ? ` ${path}` : ""} (${reason})${flags ? `: ${flags.detail}` : ""}${mark ? ` **REVIEW: ${mark}**` : ""}`;
   };
   const section = (title: string, lines: string[]) => [`${title} (${lines.length})`, ...(lines.length ? lines : ["- none"]), ""];
   const out = [
@@ -226,14 +229,17 @@ export function renderBump(r: BumpResult): string {
     ...section("Files written", r.written.map((f) => `- ${f}${f === REFERENCE_FILE ? " (gitignored)" : ""}`)),
     ...section("Added commands", r.diff.added.map((c) => entry(c.path, c.cls))),
     ...section("Removed commands", r.diff.removed.map((c) => `- ${c.cls}: clay ${c.path}`)),
-    ...section("Commands with changed flags", r.diff.flags.map((c) => entry(c.path, c.cls, [
-      ...c.added.map((f) => `added ${f}`),
-      ...c.removed.map((f) => `removed ${f}`),
-      ...c.changed.map((x) => `${x.from} → ${x.to}`),
-    ].join(", ")))),
+    ...section("Commands with changed flags", r.diff.flags.map((c) => entry(c.path, c.cls, {
+      detail: [
+        ...c.added.map((f) => `added ${f}`),
+        ...c.removed.map((f) => `removed ${f}`),
+        ...c.changed.map((x) => `${x.from} → ${x.to}`),
+      ].join(", "),
+      widened: c.added.length + c.changed.length > 0,
+    }))),
   ];
   if (r.from !== r.pin.cli) out.push(...section(`Docs and tests that still mention ${r.from}`, r.mentions.map((m) => `- ${m}`)));
-  if (marked) out.push(`${marked} marked REVIEW: src/clay/classes.ts has no rule of their own for them. They get the class shown until a person adds one.`);
+  if (marked) out.push(`${marked} marked REVIEW: src/clay/classes.ts has no rule of their own for them, or their flags changed. They get the class shown until a person changes the rules.`);
   if (r.from !== r.pin.cli || r.written.some((f) => f !== REFERENCE_FILE)) out.push("Nothing is committed. Review every class above, update the docs and tests that aren't history, then run bun run check:changed.");
   return `${out.join("\n").trimEnd()}\n`;
 }
