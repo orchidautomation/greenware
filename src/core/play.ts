@@ -1,10 +1,12 @@
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic } from "./fsutil.ts";
-import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
+import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { printable } from "./printable.ts";
+import { refuseSecrets } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -34,6 +36,10 @@ export function resolveRef(f: Factory, text: string): PlayRef {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
   const hits = playDirs(f).filter((r) => r.id === norm);
   if (hits.length === 1) return hits[0]!;
+  if (!hits.length) {
+    const client = findClient(f, norm);
+    if (client) throw new FactoryError(`No play "${client}": that is a client. ${playsOf(f, client)}`);
+  }
   if (hits.length > 1) throw new FactoryError(`"${text}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
   throw new FactoryError(`No play "${text}". Use <client>/<play-id>; gw status lists every play.`);
 }
@@ -73,9 +79,14 @@ function noPlayError(f: Factory, ref: PlayRef): FactoryError {
   if (!existsSync(join(f.root, "clients", ref.client, "client.yaml"))) {
     return new FactoryError(`No play ${refString(ref)}: there is no client "${ref.client}" (gw client list shows them).`);
   }
-  const ids = playDirs(f, ref.client).map((r) => r.id);
+  return new FactoryError(`No play ${refString(ref)}. ${playsOf(f, ref.client)}`);
+}
+
+/** "acme has: la-01, la-02 (gw status acme)." */
+function playsOf(f: Factory, client: string): string {
+  const ids = playDirs(f, client).map((r) => r.id);
   const shown = ids.slice(0, 10).join(", ") + (ids.length > 10 ? `, … (${ids.length - 10} more)` : "");
-  return new FactoryError(`No play ${refString(ref)}. ${ids.length ? `${ref.client} has: ${shown}` : `${ref.client} has no plays yet`} (gw status ${ref.client}).`);
+  return `${ids.length ? `${client} has: ${shown}` : `${client} has no plays yet`} (gw status ${client}).`;
 }
 
 export function refString(ref: PlayRef): string {
@@ -183,8 +194,19 @@ export function playSlug(idea: string, max = 40): string {
   return i > 0 ? cut.slice(0, i) : s.slice(0, max);
 }
 
-export function createPlay(f: Factory, client: string, idea: string, opts: { id?: string } = {}): PlayState {
-  const c = loadClient(f, client); // validates the client exists
+/** Refuse text no play can start from, before anything is written: a stray "?", an emoji, or a pasted password or key. */
+export function checkIdea(idea: string, client = "<client>"): void {
+  refuseSecrets(idea, "This idea");
+  if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+}
+
+/** Starts a play from the person's own words, which are saved exactly as given. */
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string } = {}): PlayState {
+  checkIdea(idea, findClient(f, named) ?? undefined);
+  const problem = opts.id === undefined ? null : newIdProblem(opts.id);
+  if (problem) throw new UsageError(`"${printable(opts.id!)}" can't be a play id: ${problem}. Use --id ${slugify(opts.id!)}, or leave --id out and gw names the play from the idea.`);
+  const client = resolveClient(f, named); // validates the client exists
+  const c = loadClient(f, client);
   // Every stage after Gate A writes to the client's workspace; find out now, not after an approval.
   if (!c.clayWorkspaceId) {
     throw new FactoryError(
@@ -211,7 +233,7 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
     createdAt: ts,
     updatedAt: ts,
   });
-  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea.trim()}\n`);
+  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
   appendEvent(f, ref, "play.created", { idea });
   return state;

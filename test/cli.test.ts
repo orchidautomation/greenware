@@ -925,7 +925,7 @@ test("a client id `gw client add` would refuse is called invalid, with no `gw cl
   // A real client.yaml where ../acme would point from clients/: an invalid id must not reach it.
   mkdirSync(join(root, "acme"));
   writeFileSync(join(root, "acme", "client.yaml"), readFileSync(join(root, "clients", "acme", "client.yaml")));
-  for (const id of ["../acme", "a/b", "", "Acme"]) {
+  for (const id of ["../acme", "a/b", ""]) {
     const r = gw("status", id);
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
@@ -938,10 +938,10 @@ test("a client id `gw client add` would refuse is called invalid, with no `gw cl
     expect(json.code).toBe(1);
     expect(JSON.parse(json.out).error).toMatchObject({ code: "not_found", message: expect.stringContaining("isn't a valid client id") });
   }
-  // A valid id with no folder keeps the hint, because `gw client add` can create it.
+  // A valid id with no folder: the clients there are, then how to add it, because `gw client add` can.
   const missing = gw("status", "nosuch");
   expect(missing.code).toBe(1);
-  expect(missing.err).toBe('gw: Unknown client "nosuch". Run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting\n');
+  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting\n');
 }, 60_000);
 
 test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {
@@ -952,7 +952,7 @@ test("errors are one line: usage and schema errors exit 2, internal errors exit 
   expect(oneLine(gw("idea", "acme", "x", "--id", "My_Play").err)).toContain("play ids are lowercase letters, digits and dashes");
   const domain = gw("client", "add", "beta", "--domain", "not a domain");
   expect(domain.code).toBe(2);
-  expect(oneLine(domain.err)).toStartWith("gw: invalid domain: ");
+  expect(oneLine(domain.err)).toBe('gw: "not a domain" isn\'t a web domain; one looks like acme.com.');
   // Not a user mistake: a directory where a file should be.
   const internal = gw("client", "gold", "acme", "cw", "--csv", root);
   expect(internal.code).toBe(1);

@@ -9,12 +9,20 @@
  * is text, not a flag. Inside free text, a single-dash token that isn't one of the command's short flags
  * (`-n`, `-3`, `-`) is text too.
  *
+ * A lone `#` where an argument would start ends the command: gw prints `next: gw …   # why`, and an interactive zsh
+ * passes the comment on as arguments. A quoted value with a # in it, a flag's value and anything after `--` are kept.
+ *
+ * Long dashes and curly quotes that a chat app or a document put in place of `--` and `"` are named, with the command
+ * as it should be, wherever they would otherwise be saved as text or refused without saying why.
+ *
  * To add a flag: add its name to the command's `boolean`, `value`, `int` or `repeatable` list. To add a
  * command: add a SPECS entry. Reading a flag the spec doesn't declare throws (a programming error), so the
  * spec cannot drift from what main.ts reads.
  */
 import { FactoryError } from "../core/factory.ts";
+import { printable } from "../core/printable.ts";
 import { closest } from "./help.ts";
+import { gwCommand } from "./shell.ts";
 
 import { UsageError } from "../core/fsutil.ts";
 
@@ -165,6 +173,33 @@ function positiveInt(flag: string, v: string, command: string): number {
   return Number(v);
 }
 
+const LONG_DASH = /^[\u2010-\u2015\u2212]+-?([A-Za-z][A-Za-z0-9_-]*)(=.*)?$/s;
+const OPENS_CURLY = /^[“”„‟«]/;
+const CLOSES_CURLY = /[“”‟»]$/;
+/** Flags whose value is the person's own sentence: curly quotes there are theirs to use. */
+const PROSE = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
+
+/** A command as typed, with the dashes and quotes a shell reads: `—gate “A”` becomes `--gate A`. Only ever printed. */
+function straightened(command: string, spec: CommandSpec, argv: readonly string[]): string {
+  const out: string[] = [];
+  let open: string[] | null = null; // the words since a curly quote the shell split at spaces
+  for (const a of argv) {
+    if (a === "#") break;
+    if (open) open.push(a);
+    else if (OPENS_CURLY.test(a)) open = [a];
+    else {
+      const flag = LONG_DASH.exec(a);
+      out.push(flag && kindOf(spec, flag[1]!) ? `--${flag[1]}${flag[2] ?? ""}`.replace(/=[“”„‟«](.*)[“”‟»]$/s, "=$1") : a.replace(/^(--[a-z-]+=)[“”„‟«](.*)[“”‟»]$/s, "$1$2"));
+    }
+    if (open && CLOSES_CURLY.test(open.at(-1)!) && !(open.length === 1 && open[0]!.length === 1)) {
+      out.push(open.join(" ").slice(1, -1));
+      open = null;
+    }
+  }
+  if (open) out.push(open.join(" ").slice(1));
+  return `next: ${gwCommand([...command.split(" "), ...out])}`;
+}
+
 /**
  * Parse `argv` (everything after the command word, and after the subcommand for `client`/`herdr`) against
  * `spec`. `command` is used in messages (`gw approve`).
@@ -176,8 +211,12 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   const maxPos = spec.rest ? Infinity : spec.positionals.length;
   const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
 
+  const curly = (shown: string) =>
+    new UsageError(`${printable(shown)} has curly quotes, which the shell reads as letters; type straight ones (").\n${straightened(command, spec, argv)}`);
+
   const set = (name: string, display: string, value: string | undefined) => {
     const kind = kindOf(spec, name)!;
+    if (value !== undefined && !PROSE.has(name) && (OPENS_CURLY.test(value) || CLOSES_CURLY.test(value))) throw curly(`${display} ${value}`);
     if (kind === "boolean") {
       if (value !== undefined) throw new UsageError(`${display} takes no value (gw ${command})`);
       bools.add(name);
@@ -200,11 +239,14 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   };
 
   const addPositional = (a: string) => {
+    // “acme/la-01”: an id in curly quotes. Free text keeps the quotes it came with.
+    if (!inRest() && OPENS_CURLY.test(a) && CLOSES_CURLY.test(a) && a.length > 2) throw curly(a);
     positional.push(a);
   };
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
+    if (a === "#") break;
     if (a === "--") {
       for (const rest of argv.slice(i + 1)) addPositional(rest);
       break;
@@ -248,8 +290,14 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
       }
       throw unknown(a, a.replace(/^-+/, ""));
     }
+    const dashed = LONG_DASH.exec(a);
+    if (dashed && kindOf(spec, dashed[1]!)) {
+      throw new UsageError(`${printable(a.split("=")[0]!)} starts with a long dash, which gw reads as text; a flag starts with two hyphens (--${dashed[1]}).\n${straightened(command, spec, argv)}`);
+    }
     addPositional(a);
   }
+  // --comment “looks good”: the shell split the sentence at its spaces, so its end is left over here.
+  if (positional.length > maxPos && argv.some((a) => OPENS_CURLY.test(a.replace(/^--[a-z-]+=/, "")))) throw curly(positional.slice(maxPos).join(" "));
   if (positional.length > maxPos) throw extraPositionals(command, spec, positional.slice(maxPos));
 
   const check = (name: string, kinds: string[]) => {
@@ -285,6 +333,7 @@ function extraPositionals(command: string, spec: CommandSpec, extras: string[]):
  * subcommand; an unknown one throws a UsageError built by `unknownSub`.
  */
 export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (sub: string | undefined) => UsageError): Parsed {
+  if (argv[0] === "#") argv = [];
   if (SUBCOMMANDS.includes(cmd)) {
     const [sub, sub2, ...rest2] = argv;
     if (sub !== undefined && sub2 !== undefined) {

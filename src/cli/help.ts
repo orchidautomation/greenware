@@ -4,6 +4,7 @@
  */
 import { closest } from "../core/fsutil.ts";
 import { bold, dim, nextLine, termWidth, truncate, wrap } from "./format.ts";
+import { gwCommand } from "./shell.ts";
 
 export { closest };
 
@@ -37,9 +38,31 @@ export function commandNames(help: string): string[] {
   return [...new Set(entries(help).flatMap((e) => (e.words[0]!.startsWith("<") || e.words[0]!.startsWith("[") ? [] : e.words[0]!.split("|"))))];
 }
 
-/** The command a typo most likely meant (`stauts` → `status`), or null when nothing is close. */
+/** Words people try that gw calls something else. None is a gw command, and none is close enough to one to be a typo. */
+const OTHER_WORDS: Readonly<Record<string, string>> = {
+  new: "idea", create: "idea", play: "idea",
+  list: "status", ls: "status", plays: "status",
+  delete: "retire", remove: "retire", rm: "retire", archive: "retire",
+};
+
+/** The command a typo (`stauts` → `status`) or another word for it (`new` → `idea`) most likely meant, or null when nothing is close. */
 export function suggestCommand(help: string, typed: string): string | null {
-  return closest(typed, commandNames(help));
+  const other = Object.hasOwn(OTHER_WORDS, typed.toLowerCase()) ? OTHER_WORDS[typed.toLowerCase()]! : null;
+  return other ?? closest(typed, commandNames(help));
+}
+
+/** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. */
+export function otherWordCommand(argv: string[]): string | null {
+  const [cmd = "", ...typed] = argv;
+  if (!Object.hasOwn(OTHER_WORDS, cmd.toLowerCase())) return null;
+  const rest = typed.includes("#") ? typed.slice(0, typed.indexOf("#")) : typed;
+  const to = OTHER_WORDS[cmd.toLowerCase()]!;
+  if (rest[0] === "client" || rest[0] === "clients") {
+    if (to === "status") return "gw client list";
+    if (to === "idea") return `${gwCommand(["client", "add", ...rest.slice(1)])}${rest.length > 1 ? "" : " <id>"}`;
+  }
+  if (rest.length) return gwCommand([to, ...rest]);
+  return to === "idea" ? 'gw idea <client> "<raw idea>"' : to === "retire" ? "gw retire <client>/<play>" : "gw status";
 }
 
 /** A command's name in the overview: its words up to the first placeholder or flag (`client login`, `--version|-V`). */
@@ -134,9 +157,9 @@ export function usageErrorLines(help: string, message: string, argv: string[], s
   const usage = message.indexOf(" Usage:\n");
   if (usage < 0 && message.includes("\n")) return [message];
   let line = usage < 0 ? message : message.slice(0, usage);
-  let next: string | undefined;
+  let next = otherWordCommand(argv) ?? undefined;
   const see = line.match(/^(.*?)\s*See `(gw [^`]+)`\.$/);
-  if (see) [line, next] = [see[1]!, see[2]!];
+  if (see) [line, next] = [see[1]!, next ?? see[2]!];
   if (!next) {
     const [cmd, sub] = argv.filter((a) => !a.startsWith("-"));
     if (!cmd || !commandNames(help).includes(cmd)) next = "gw --help";

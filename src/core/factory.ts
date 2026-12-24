@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
-import { FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { printable, shellArg } from "./printable.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
@@ -139,9 +140,21 @@ export interface Factory {
   config: FactoryConfig;
 }
 
+/** A "there is no such thing" error whose own words don't say so to the CLI's error codes. */
+export class NotFoundError extends FactoryError {
+  readonly code = "not_found";
+}
+
+/** The person's home folder. Without HOME (some cron jobs, a bare `env -i`) a path under it would become a folder named "~". */
+export function homeDir(): string {
+  const home = process.env.HOME;
+  if (!home) throw new FactoryError("HOME isn't set, so gw can't tell where to keep its own files: set HOME to your home folder (or GREENWARE_STATE_DIR to a folder for gw) and run this again.");
+  return home;
+}
+
 /** Per-user Greenware state (the remembered factory, the Clay CLI install). GREENWARE_STATE_DIR overrides. */
 export function stateDir(): string {
-  return process.env.GREENWARE_STATE_DIR ?? join(process.env.HOME ?? "~", ".greenware");
+  return process.env.GREENWARE_STATE_DIR || join(homeDir(), ".greenware");
 }
 
 /** Remember `root` as the user's factory, so gw works from any folder. */
@@ -150,12 +163,33 @@ export function rememberFactory(root: string): void {
   writeAtomic(join(stateDir(), "factory"), `${resolve(root)}\n`);
 }
 
+function rememberedPath(): string | null {
+  const p = join(stateDir(), "factory");
+  return existsSync(p) ? readFileSync(p, "utf8").trim() || null : null;
+}
+
 /** The factory `gw init` or `gw start` last set up, if it still exists. */
 export function rememberedFactory(): string | null {
-  const p = join(stateDir(), "factory");
-  if (!existsSync(p)) return null;
-  const root = readFileSync(p, "utf8").trim();
+  const root = rememberedPath();
   return root && existsSync(join(root, "factory.yaml")) ? root : null;
+}
+
+/** Where the remembered factory was, when it isn't there any more (moved, renamed, on a disk that isn't mounted). */
+export function lostFactory(): string | null {
+  const root = rememberedPath();
+  return root && !existsSync(join(root, "factory.yaml")) ? root : null;
+}
+
+/** What to run when the remembered factory is gone. A renamed folder is usually still beside its old place: name it when there is exactly one. */
+export function lostFactoryMessage(was: string): string {
+  let beside: string[] = [];
+  try {
+    beside = readdirSync(dirname(was)).map((d) => join(dirname(was), d)).filter((d) => existsSync(join(d, "factory.yaml")));
+  } catch {
+    /* its parent is gone too */
+  }
+  const now = beside.length === 1 ? shellArg(beside[0]!) : "<its new folder>";
+  return `Your factory was at ${printable(was)}, but it isn't there now. If you moved it, point gw at its new place.\nnext: gw init ${now} --remember`;
 }
 
 /**
@@ -178,7 +212,11 @@ export function findFactoryRoot(start = process.cwd()): string | null {
 
 export function loadFactory(start?: string): Factory {
   const root = findFactoryRoot(start);
-  if (!root) throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
+  if (!root) {
+    const was = process.env.GW_HOME ? null : lostFactory();
+    if (was) throw new NotFoundError(lostFactoryMessage(was));
+    throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
+  }
   let config: FactoryConfig;
   try {
     config = FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8")));
@@ -223,8 +261,10 @@ export function setDiskRunner(root: string, runner: FactoryConfig["runner"]): vo
  * signing secret and per-stage context copies out.
  */
 export const FACTORY_GITIGNORE = `# Greenware factory: what to commit and what stays out, https://docs.greenware.sh/guides/factory-in-git
-# Clay logins (one per client)
+# Clay logins (one per client), under any name one was given
 clients/*/.clay/
+clients/*/.clay*/
+clients/*/clay-login/
 # Holdout data: often personal data, and only Verify may see it
 clients/*/gold/
 # Suppression lists (customer domains, do-not-contact emails): client data
@@ -233,6 +273,10 @@ clients/*/suppression/
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim
 .greenware/
+# Results: the people and companies a play found (the rest of deliverables/ is yours to commit)
+plays/*/*/deliverables/*.csv
+plays/*/*/deliverables/results.json
+plays/*/*/results.json
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)
@@ -241,7 +285,31 @@ onboarding/
 prereqs/
 .env
 .env.*
+# Half-written files
+*.tmp
 `;
+
+/**
+ * Write the factory's .gitignore. A file that is already there is the person's: it keeps every line, and only the
+ * patterns it lacks go at the end (last wins in git, so nothing above can let a login back in).
+ */
+function writeGitignore(path: string): void {
+  if (!existsSync(path)) return writeAtomic(path, FACTORY_GITIGNORE);
+  const text = readFileSync(path, "utf8");
+  const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
+  const missing: string[] = [];
+  let notes: string[] = [];
+  for (const line of FACTORY_GITIGNORE.split("\n").filter(Boolean)) {
+    if (line.startsWith("#")) {
+      notes.push(line);
+      continue;
+    }
+    // A pattern brings the comment above it; a comment whose patterns are all there already stays out.
+    if (!have.has(line)) missing.push(...notes.filter((n) => !have.has(n)), line);
+    notes = [];
+  }
+  if (missing.length) appendFileSync(path, `${text && !text.endsWith("\n") ? "\n" : ""}${text.trim() ? "\n" : ""}${missing.join("\n")}\n`);
+}
 
 export function initFactory(root: string, opts: { runner?: FactoryConfig["runner"]; clay?: FactoryConfig["clay"] } = {}): Factory {
   const path = join(root, "factory.yaml");
@@ -250,8 +318,9 @@ export function initFactory(root: string, opts: { runner?: FactoryConfig["runner
   const config = FactoryConfig.parse({ schema: "greenware.factory/v1", models: DEFAULT_MODELS, agents: { effort: DEFAULT_EFFORT }, ...opts });
   mkdirSync(join(root, "clients"), { recursive: true });
   mkdirSync(join(root, "plays"), { recursive: true });
+  // First: a folder with a factory.yaml counts as set up, so it must not exist before its logins are kept out of git.
+  writeGitignore(join(root, ".gitignore"));
   writeYaml(path, config);
-  writeAtomic(join(root, ".gitignore"), FACTORY_GITIGNORE);
   return { root, config };
 }
 
@@ -259,16 +328,63 @@ export function clientDir(f: Factory, id: string): string {
   return join(f.root, "clients", id);
 }
 
-export function loadClient(f: Factory, id: string): ClientConfig {
-  // An id `gw client add` would refuse can't name a client, so don't send anyone there; checking first also
-  // keeps an id like ../acme from reading a client.yaml outside clients/.
+/** The client a person named: its id in any letter case, or null. */
+export function findClient(f: Factory, typed: string): string | null {
+  const id = typed.trim().replace(/\/+$/, "").toLowerCase();
+  return listClients(f).find((c) => c === id) ?? null;
+}
+
+/** Every way a person may write a client: its display name, its id and its domain. Printable, longest first. */
+export function clientNames(f: Factory, id: string): string[] {
+  let client: ClientConfig | null = null;
+  try {
+    // Read directly: loadClient's own error asks for these names.
+    client = readYaml(join(clientDir(f, id), "client.yaml"), ClientConfig);
+  } catch {
+    /* unreadable: its folder name still counts */
+  }
+  const names = [client?.name, id, client?.domain].flatMap((n) => (n && printable(n) ? [printable(n)] : []));
+  return [...new Map(names.map((n) => [n.toLowerCase(), n])).values()].sort((a, b) => b.length - a.length);
+}
+
+/** The client a mistyped name most likely meant (`amce`, "Acme Corp", acme.com), or null when none is close. */
+export function nearestClient(f: Factory, typed: string): string | null {
+  const text = printable(typed).toLowerCase();
+  if (!text) return null;
+  const ids = listClients(f);
+  return ids.find((id) => clientNames(f, id).some((n) => n.toLowerCase() === text)) ?? closest(text, ids);
+}
+
+/** "acme, globex", cut to a readable number of them. */
+export function clientsInWords(ids: string[], max = 10): string {
+  return ids.length > max ? `${ids.slice(0, max).join(", ")} and ${ids.length - max} more (gw client list)` : ids.join(", ");
+}
+
+/** The client a command names, in any letter case. Unknown: the same error loadClient gives. */
+export function resolveClient(f: Factory, typed: string): string {
+  return findClient(f, typed) ?? loadClient(f, typed).id;
+}
+
+function unknownClient(f: Factory, id: string): FactoryError {
+  const shown = printable(id);
+  const near = nearestClient(f, id);
+  if (near) return new FactoryError(`Unknown client "${shown}". Did you mean ${near}?`);
+  // An id `gw client add` would refuse can't name a client, so don't send anyone there.
   if (!ClientConfig.shape.id.safeParse(id).success) {
-    throw new FactoryError(
-      `Unknown client "${id}": that isn't a valid client id. Client ids are lowercase letters, digits and dashes, starting with a letter or digit, e.g. "acme". \`gw client list\` shows your clients.`,
+    return new FactoryError(
+      `Unknown client "${shown}": that isn't a valid client id. Client ids are lowercase letters, digits and dashes, starting with a letter or digit, e.g. "acme". \`gw client list\` shows your clients.`,
     );
   }
+  const ids = listClients(f);
+  return new FactoryError(`Unknown client "${shown}". ${ids.length ? `Your clients: ${clientsInWords(ids)}` : "There are no clients yet"}. To add it, run \`gw client add ${id}\`.`);
+}
+
+/** The client's config. The id must be exact: paths are built from what the caller passed, so a typed name goes through resolveClient first. */
+export function loadClient(f: Factory, id: string): ClientConfig {
+  // Checking the id first keeps one like ../acme from reading a client.yaml outside clients/.
+  if (!ClientConfig.shape.id.safeParse(id).success) throw unknownClient(f, id);
   const path = join(clientDir(f, id), "client.yaml");
-  if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
+  if (!existsSync(path)) throw unknownClient(f, id);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
   // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
   // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.
@@ -300,7 +416,7 @@ export function listClients(f: Factory): string[] {
 }
 
 export function clayConfigHome(f: Factory, client: ClientConfig): string {
-  const p = client.clayConfigHome.replace(/^~(?=$|\/)/, process.env.HOME ?? "~");
+  const p = client.clayConfigHome.replace(/^~(?=$|\/)/, () => homeDir());
   return isAbsolute(p) ? p : join(clientDir(f, client.id), p);
 }
 
@@ -338,17 +454,67 @@ Agents read this file before every stage. Keep it short and factual. Mark unknow
 - Where each fact came from:
 `;
 
+/**
+ * Why a new client or play can't have this id, or null when it can. A play's lock, log and settings files are named
+ * `<client>--<play>`, so an id holding "--", or ending in "-", could name another client's files: a/b--c and a--b/c did.
+ * Ids that already exist still load; only new ones are held to this.
+ */
+export function newIdProblem(id: string): string | null {
+  if (!ClientConfig.shape.id.safeParse(id).success) return "ids are lowercase letters, digits and dashes, starting with a letter or digit";
+  if (id.includes("--") || id.endsWith("-")) return "an id can't hold two dashes in a row or end in a dash";
+  return null;
+}
+
+/** What an earlier client left behind, in a person's words, by the file or folder it is in. */
+const LEFTOVERS: readonly [RegExp, string][] = [
+  [/^\.clay|^clay-login$/, "a Clay login"],
+  [/^suppression$/, "suppression lists"],
+  [/^gold$/, "golden records"],
+  [/^ledger\.jsonl$/, "a spend ledger"],
+  [/^standards\./, "standards"],
+  [/^decisions\.|^answers\./, "decisions and answers"],
+  [/^CLAUDE\./, "client context"],
+];
+
+/**
+ * Refuse an id whose folders are still there from a client that is gone: a new one would silently sign in as it, reach
+ * and suppress by its lists, and spend on its ledger. Nothing is deleted or moved; the person decides.
+ */
+function refuseLeftovers(f: Factory, id: string, domain: string | undefined): void {
+  const entries = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).filter((n) => n !== ".DS_Store" && !(statSync(join(dir, n), { throwIfNoEntry: false })?.isDirectory() && !entries(join(dir, n)).length)) : []); // an empty folder holds nothing of theirs
+  const files = entries(clientDir(f, id));
+  const playsDir = join(f.root, "plays", id);
+  const plays = existsSync(playsDir);
+  if (!files.length && !plays) return;
+  const n = entries(playsDir).length;
+  const kinds = LEFTOVERS.filter(([name]) => files.some((x) => name.test(x))).map(([, what]) => what);
+  const found = [...(kinds.length || !files.length ? kinds : [`${files.length} ${files.length === 1 ? "file" : "files"}`]), ...(plays ? [`${n} ${n === 1 ? "play" : "plays"}`] : [])];
+  const where = [...(files.length ? [`clients/${id}`] : []), ...(plays ? [`plays/${id}`] : [])];
+  let free = 2;
+  while (existsSync(clientDir(f, `${id}-${free}`)) || existsSync(join(f.root, "plays", `${id}-${free}`))) free++;
+  throw new FactoryError(
+    `${where.join(" and ")} ${where.length > 1 ? "are" : "is"} left from an earlier client (${found.join(", ")}), and a new ${id} would take it over, so nothing was added. Move ${where.length > 1 ? "them" : "it"} out of the factory first, or use another id.\nnext: gw client add ${id}-${free} --domain ${domain ?? "<company.com>"}`,
+  );
+}
+
 export function addClient(
   f: Factory,
   input: { id: string; name?: string; domain?: string; clayWorkspaceId?: string | null; clayConfigHome?: string },
 ): ClientConfig {
-  const dir = clientDir(f, input.id);
+  const { id } = input;
+  const problem = newIdProblem(id);
+  if (problem) {
+    throw new UsageError(`"${printable(id)}" can't be a client id: ${problem}.\nnext: gw client add ${cleanClientId(id) || "<id>"} --domain <company.com>`);
+  }
+  const domain = input.domain ? clientDomain(input.domain, `gw client add ${id}`) : undefined;
+  const dir = clientDir(f, id);
   if (existsSync(join(dir, "client.yaml"))) throw new FactoryError(`Client "${input.id}" already exists.`);
+  refuseLeftovers(f, id, domain);
   const client = ClientConfig.parse({
     schema: "greenware.client/v1",
     id: input.id,
     name: input.name ?? input.id,
-    ...(input.domain ? { domain: normalizeDomain(input.domain) } : {}),
+    ...(domain ? { domain } : {}),
     clayWorkspaceId: input.clayWorkspaceId ?? null,
     ...(input.clayConfigHome ? { clayConfigHome: input.clayConfigHome } : {}),
   });
@@ -362,17 +528,48 @@ export function addClient(
   return client;
 }
 
-/** "https://www.Acme.com/pricing" -> "acme.com". */
+/** "https://www.Acme.com/pricing" -> "acme.com"; "münchen.de" -> "xn--mnchen-3ya.de", the form the web itself uses. */
 export function normalizeDomain(input: string): string {
-  return input
+  const host = input
     .trim()
     .toLowerCase()
     .replace(/^[a-z]+:\/\//, "")
     .replace(/[/?#].*$/, "")
     .replace(/^www\./, "");
+  if (!/[^\u0000-\u007f]/.test(host)) return host;
+  try {
+    return new URL(`http://${host}`).hostname;
+  } catch {
+    return host;
+  }
+}
+
+/** A typed domain as client.yaml stores it, or null when it isn't one ("acmecom", "not a domain"). */
+export function parseDomain(input: string): string | null {
+  const domain = normalizeDomain(input);
+  return ClientConfig.shape.domain.safeParse(domain).success ? domain : null;
+}
+
+/** parseDomain for a command: `command` is what to run again with a real one. */
+function clientDomain(input: string, command: string): string {
+  const domain = parseDomain(input);
+  if (!domain) throw new UsageError(`"${printable(input)}" isn't a web domain; one looks like acme.com.\nnext: ${command} --domain <company.com>`);
+  return domain;
+}
+
+/** What a person typed as a client id, made into one: "Beta Corp" -> "beta-corp", "Café" -> "cafe". Empty when nothing is left. */
+export function cleanClientId(typed: string): string {
+  return typed
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/ß/g, "ss")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 export function saveClient(f: Factory, client: ClientConfig): ClientConfig {
+  if (client.domain !== undefined) clientDomain(client.domain, `gw client research ${client.id}`);
   const next = ClientConfig.parse(client);
   writeYaml(join(clientDir(f, next.id), "client.yaml"), next);
   return next;

@@ -7,12 +7,24 @@ allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), 
 
 # Start a play
 
-Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
+Call `gw` plainly, as written here: no env prefix, `cd` or pipe (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match. The one redirect is step 4's heredoc.
 
 1. Find the client: if the user named one, use it. Otherwise run `gw client list`. If there is exactly one client, use it; if there are several, ask which one. If there are none, offer to set one up with the greenware-setup skill and stop.
 2. Run `gw client status <client>`. If it isn't ready, say what's missing (it prints the next command) and offer the greenware-guide or greenware-client skill. A play on an unready client stops more often.
 3. Keep the user's idea in their words, including the client's own phrasing if it came from a call. Don't expand or "improve" it: the Decompose and Clarify stages do that, and they ask what they need.
-4. Run `gw idea <client> "<idea>" --detach`.
+4. Start the play with the idea on stdin, in a quoted heredoc. On the command line the shell would change it (`"over $50M ARR"` is saved as `over 0M ARR`); between these lines it changes nothing:
+
+   ```bash
+   gw idea <client> - --detach <<'GREENWARE_IDEA'
+   <the idea, exactly as the user gave it>
+   GREENWARE_IDEA
+   ```
+
+   Keep the quotes around the first `GREENWARE_IDEA`, and start the idea's lines and the closing word at the left edge, with no indent.
+   - Compare the `idea:` line it prints with what the user said. If they differ, tell the user, and with their OK stop the play (`gw stop <client>/<play> --force --comment "<why>"`) and start it again.
+   - A line starting with `!` says the idea names another client, repeats a play or is only the client's name. Show it to the user and ask before you run the undo command on it.
+   - If gw refuses because the idea looks like it holds a password or key, nothing was saved. Tell the user what kind it named, without repeating the value, and ask for the idea without it. Never reword, split or disguise it to get it through. No agent needs the login: tools are connected in Clay.
+   - If it says the client is unknown, show the user the client it suggests and ask. Don't add a client they didn't ask for.
    - With the Herdr runner, this opens the play in its own Herdr tab and returns immediately.
    - With the headless runner, Decompose and Clarify take a few minutes, longer than a Bash call can wait, so `--detach` creates the play, starts the run in the background and prints `started <client>/<play> … next: gw wait <client>/<play>`. Then run `gw wait <client>/<play>` (give the Bash call a 10-minute timeout; `gw wait` gives up after 9 minutes on its own). While it exits 124, the run is still going: run it again. It returns when the play stops moving.
    - If `gw wait` exits 3, the play is blocked, manual or its run was interrupted: quote its `next` line and offer the greenware-unblock skill (an interrupted run recovers with `gw retry <client>/<play>`).

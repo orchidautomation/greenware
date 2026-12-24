@@ -27,10 +27,22 @@ The factory folder can have any name without `[`, `]` or `\` in its path: agents
 gw client add acme --domain acme.com
 ```
 
-The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits and dashes. Options:
+The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits and single dashes, starting and ending with a letter or digit (`beta-corp`, not `Beta Corp` or `beta--corp`). Afterwards you can type it in any case: `gw idea ACME "…"` finds `acme`. An id that can't be used is refused with the closest one that can:
+
+```txt
+$ gw client add "Beta Corp"
+gw: "Beta Corp" can't be a client id: ids are lowercase letters, digits and dashes, starting with a letter or digit.
+next: gw client add beta-corp --domain <company.com>
+```
+
+`gw start` offers the same id and goes on, and asks again for a domain it can't read. Ctrl-D at any of its questions means no: nothing is accepted or created.
+
+An id that an earlier client used is refused while that client's files or plays are still there, because the new one would inherit its Clay login, suppression lists and standards. Move the folders named in the message out of the factory, or pick another id; gw deletes nothing.
+
+Options:
 
 - `--name "Acme Corp"`: display name (defaults to the id).
-- `--domain acme.com`: the primary web domain research starts from.
+- `--domain acme.com`: the primary web domain research starts from. A domain with accents (`münchen.de`) is saved in the form browsers use (`xn--mnchen-3ya.de`).
 - `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all the first client needs; a second one uses `gw client login <id>` to get its own twin workspace.
 - `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`).
 
@@ -54,6 +66,8 @@ Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two client
   $ gw client add dupe --workspace-id ws_demo
   gw: Clay workspace ws_demo is already pinned to client kestrel; one workspace belongs to one client. Add dupe without --workspace-id and run gw client login dupe to sign it in to its own workspace. Nothing was added.
   ```
+
+Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found.
 
 From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call. A client whose `client.yaml` was copied or edited onto another client's workspace can make no Clay call at all (`workspace_shared`, exit 78), and `gw doctor` names both clients.
 
@@ -139,11 +153,11 @@ Resolve the **(confirm)** items in `CLAUDE.md` before the first play. Clarify an
 Standards are always-on rules every plan for this client must map: who counts as a customer, which companies and people never to reach, the default persona and ICP. The core keys are `customer.definition`, `reach.company.exclude`, `reach.person.exclude`, `persona.default` and `icp.company.default`.
 
 ```bash
-gw client standards acme             # what's in force
+gw client standards acme             # what's in force, and what research proposed
 gw client standards acme --accept    # adopt what research proposed (read it first)
 ```
 
-Research writes its proposal to `clients/acme/standards.proposed.json`; `--accept` turns each one into version 1 of a standard and removes the file. On the scripted twin, after `gw client research acme`:
+Research writes its proposal to `clients/acme/standards.proposed.json`; `gw client standards acme` lists what waits there, with the command that accepts it. `--accept` turns each one into version 1 of a standard and removes the file. On the scripted twin, after `gw client research acme`:
 
 ```txt
 $ gw client standards acme --accept
@@ -304,11 +318,11 @@ gw client precedent acme --forget seeds.closed_won   # remove an entry for good 
 
 ### Holdouts for Verify
 
-Labeled records Verify scores the build against, and that no other stage can read. Your CRM sync already lives in Clay Audiences, so save the cut as an audience and export it:
+Labeled records Verify scores the build against, and that no other stage can read. Your CRM sync already lives in Clay Audiences: in Clay, filter the companies to the cut you want (closed-won in the last 12 months, say) and save it as a segment. Then find its id, which starts with `audseg_`, and export it:
 
 ```bash
-gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
-gw client gold acme closed_won_12m --audience <audience-id>    # → clients/acme/gold/closed_won_12m.jsonl
+gw clay --client acme audiences list --entity-type companies     # the segment's id is next to its name
+gw client gold acme closed_won_12m --audience "<audience-id>"    # → clients/acme/gold/closed_won_12m.jsonl
 ```
 
 On a plan without Audiences, export from your CRM instead:
@@ -320,7 +334,7 @@ gw client gold acme closed_won_12m --csv closed-won.csv
 Each holdout comes from one source. Given both flags, `gw client gold` refuses rather than pick one:
 
 ```text
-$ gw client gold acme closed_won_12m --audience <audience-id> --csv closed-won.csv
+$ gw client gold acme closed_won_12m --audience "<audience-id>" --csv closed-won.csv
 gw: pass --audience <audience-id> or --csv <file>, not both (gw client gold acme closed_won_12m)
 next: gw help client gold
 docs: https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag
