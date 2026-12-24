@@ -17,6 +17,11 @@ export interface Classified {
   reason: string;
   /** A request for help text (`--help`, `-h`, a leading `help`, or no subcommand at all): never runs the command. */
   help?: boolean;
+  /**
+   * What the class rests on, for a command that would run: a rule for this exact command, a rule for a shorter one it
+   * starts with, its last word alone, or nothing (a bare group, or the fail-closed default).
+   */
+  basis?: "exact" | "prefix" | "verb" | "none";
   /** The words aren't a Clay command (or a group was given a subcommand it doesn't have). Always refused. */
   unknown?: boolean;
 }
@@ -268,24 +273,28 @@ export function subcommandsOf(path: string[], catalog: ReadonlySet<string> = KNO
   return [...out].sort();
 }
 
+/** A word that can be a Clay command's name. The generator of commands.json accepts no other (src/clay/catalog.ts). */
+export const COMMAND_NAME = /^[a-z][a-z0-9-]*$/;
+
 /** The leading words a person typed as a command (stops at the first flag or non-word argument). */
 function commandWords(args: string[]): string[] {
   const words: string[] = [];
   for (const a of args) {
-    if (a.startsWith("-") || !/^[a-z][a-z-]*$/.test(a)) break;
+    if (!COMMAND_NAME.test(a)) break;
     words.push(a);
   }
   return words;
 }
 
 /**
- * A word right after a known command group that is not one of its subcommands (`workflows lst`): the
- * group would otherwise look like a real command to the classifier.
+ * Whatever follows a known command group and is neither a flag nor one of its subcommands (`workflows lst`,
+ * `workflows List_2`): a group takes no argument of its own, and it would otherwise look like a real command to the
+ * classifier.
  */
 function straySubcommand(args: string[], path: string[], catalog: ReadonlySet<string> = KNOWN): string | null {
   if (!path.length) return null;
   const next = args[path.length];
-  if (next === undefined || !/^[a-z][a-z-]*$/.test(next)) return null;
+  if (next === undefined || next.startsWith("-")) return null;
   const subs = subcommandsOf(path, catalog);
   return subs.length && !subs.includes(next) ? next : null;
 }
@@ -333,7 +342,7 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   // subcommands, so it can hide the real command from the path (`workflows groups -- publish-as-function`).
   if (args.includes("--")) return { cls: args.includes("searches") ? "never" : "gated", path, reason: '"--" can hide the real subcommand (fail closed)' };
   // Publishing a function is gated wherever its words appear, never classified from a shorter prefix.
-  if (args.includes("publish-as-function")) return { cls: "gated", path, reason: "publishes a function" };
+  if (args.includes("publish-as-function")) return { cls: "gated", basis: "exact", path, reason: "publishes a function" };
   if (path.length === 0 && args[0] !== "help") return { cls: "read", path, reason: "help/version", help: true };
   // `clay help <command…>` is the same request as `clay <command…> --help`.
   if (args[0] === "help") {
@@ -347,31 +356,33 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
     return { cls: "read", path, reason: "help", help: true, ...(unknown ? { unknown } : {}) };
   }
   const match = (table: string[][]) => table.find((p) => startsWith(path, p));
+  // The first match gives the reason, but a table can also hold a rule for exactly this command further down.
+  const by = (table: string[][]) => (table.some((p) => p.length === path.length && startsWith(path, p)) ? "exact" as const : "prefix" as const);
   let m = match(NEVER);
-  if (m) return { cls: "never", path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
+  if (m) return { cls: "never", basis: by(NEVER), path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
   if (!isKnownCommand(path, catalog)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
   if (stray) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
-  if (GATED_DESPITE_VERB.has(path.join(" "))) return { cls: "gated", path, reason: `clay ${path.join(" ")} writes an export of sequence email events to a file` };
+  if (GATED_DESPITE_VERB.has(path.join(" "))) return { cls: "gated", basis: "exact", path, reason: `clay ${path.join(" ")} writes an export of sequence email events to a file` };
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);
-  if (m) return { cls: "read", path, reason: `read-only clay ${m.join(" ")}` };
+  if (m) return { cls: "read", basis: by(READ_EXPLICIT), path, reason: `read-only clay ${m.join(" ")}` };
   if (path[0] === "searches" && ["query-mode", "preview"].includes(path[1] ?? "") && path[2] === "create") {
-    return { cls: "sizing", path, reason: "starts a search without paging results; clayx returns only sizing metadata" };
+    return { cls: "sizing", basis: path.length === 3 ? "exact" : "prefix", path, reason: "starts a search without paging results; clayx returns only sizing metadata" };
   }
   m = match(SPEND);
-  if (m) return { cls: "spend", path, reason: `clay ${m.join(" ")} runs steps or spends credits` };
+  if (m) return { cls: "spend", basis: by(SPEND), path, reason: `clay ${m.join(" ")} runs steps or spends credits` };
   if (startsWith(path, ["workflows", "groups", "publish-as-function"])) {
-    return { cls: "gated", path, reason: "publishes a function" };
+    return { cls: "gated", basis: "exact", path, reason: "publishes a function" };
   }
   // Clay CLI 1.32: `workflows create --preset` builds a whole draft in one call (a source trigger, enrichments and, for
   // people-onboarding, a save to Audiences; or a hosted form), past Build's node-by-node path and the gated Audiences
   // writeback. A person decides that; a plain `workflows create` stays a draft edit.
   if (path.join(" ") === "workflows create" && args.slice(path.length).some((a) => a === "--preset" || a.startsWith("--preset="))) {
-    return { cls: "gated", path, reason: "clay workflows create --preset builds a whole draft from a preset (trigger, enrichments, an Audiences save) in one call; Build creates an empty draft and adds nodes" };
+    return { cls: "gated", basis: "exact", path, reason: "clay workflows create --preset builds a whole draft from a preset (trigger, enrichments, an Audiences save) in one call; Build creates an empty draft and adds nodes" };
   }
   if (path.join(" ") === "workflows update") {
     const other = args.slice(path.length).filter((a) => a.startsWith("-")).map((a) => a.split("=")[0]!).find((flag) => !STAGE_UPDATE_FLAGS.has(flag));
-    if (other) return { cls: "gated", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
+    if (other) return { cls: "gated", basis: "exact", path, reason: `clay workflows update ${other} is not a draft edit; Build may use --name, --description, --budget-id, --on-node-failure and --clear-on-node-failure` };
   }
   // Pausing or resuming a client's automation is a person's decision, like publishing: a draft edit must not
   // turn it back on. Every `--input` is inspected (not just the first): commander applies the last repeated
@@ -380,28 +391,28 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
     const resumes = args.some((a) => a === "--resume-paused-runs" || a.startsWith("--resume-paused-runs="));
     const status = inlineInputs(args).some((body) => Object.hasOwn(body, "status"));
     if (resumes || status) {
-      return { cls: "gated", path, reason: `clay workflows triggers update ${resumes ? "resumes a paused trigger and its runs" : "changes a trigger's status"}: a person decides when a client's automation pauses or resumes` };
+      return { cls: "gated", basis: "exact", path, reason: `clay workflows triggers update ${resumes ? "resumes a paused trigger and its runs" : "changes a trigger's status"}: a person decides when a client's automation pauses or resumes` };
     }
   }
   m = match(TESTDATA);
-  if (m) return { cls: "testdata", path, reason: `clay ${m.join(" ")} adds test rows to the draft's dataset` };
+  if (m) return { cls: "testdata", basis: by(TESTDATA), path, reason: `clay ${m.join(" ")} adds test rows to the draft's dataset` };
   m = match(BUILD);
-  if (m) return { cls: "build", path, reason: `clay ${m.join(" ")} edits a draft` };
+  if (m) return { cls: "build", basis: by(BUILD), path, reason: `clay ${m.join(" ")} edits a draft` };
   m = match(SEGMENT);
-  if (m) return { cls: "segment", path, reason: `clay ${m.join(" ")} saves a segment (free; no records change)` };
+  if (m) return { cls: "segment", basis: by(SEGMENT), path, reason: `clay ${m.join(" ")} saves a segment (free; no records change)` };
   m = match(SCHEMA);
-  if (m) return { cls: "schema", path, reason: `clay ${m.join(" ")} adds a field to the workspace schema` };
+  if (m) return { cls: "schema", basis: by(SCHEMA), path, reason: `clay ${m.join(" ")} adds a field to the workspace schema` };
   m = match(GATED);
   if (m) {
     const verb = path.at(-1) ?? "";
     // Read verbs under gated families (sequences list, webhooks list, schedules list) are reads.
-    if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
-    return { cls: "gated", path, reason: `clay ${m.join(" ")} changes something outside a draft` };
+    if (READ_VERBS.has(verb)) return { cls: "read", basis: "verb", path, reason: `read-only ${verb}` };
+    return { cls: "gated", basis: by(GATED), path, reason: `clay ${m.join(" ")} changes something outside a draft` };
   }
   const verb = path.at(-1) ?? "";
-  if (path.length === 1 && path[0] === "whoami") return { cls: "read", path, reason: "identity" };
-  if (READ_VERBS.has(verb)) return { cls: "read", path, reason: `read-only ${verb}` };
+  if (path.length === 1 && path[0] === "whoami") return { cls: "read", basis: "exact", path, reason: "identity" };
+  if (READ_VERBS.has(verb)) return { cls: "read", basis: "verb", path, reason: `read-only ${verb}` };
   // A bare group (`clay workflows`) names no command to run.
-  if (subcommandsOf(path, catalog).length) return { cls: "gated", path, reason: `clay ${path.join(" ")} needs a subcommand (fail closed)`, unknown: true };
-  return { cls: "gated", path, reason: "unclassified clay command (fail closed)" };
+  if (subcommandsOf(path, catalog).length) return { cls: "gated", basis: "none", path, reason: `clay ${path.join(" ")} needs a subcommand (fail closed)`, unknown: true };
+  return { cls: "gated", basis: "none", path, reason: "unclassified clay command (fail closed)" };
 }

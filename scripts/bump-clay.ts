@@ -5,7 +5,8 @@
  *   bun scripts/bump-clay.ts <version> [--skills-sha256 <hex>]
  *
  * Everything is built and checked in a temporary folder and copied into place last, so a step that fails changes no
- * tracked file. It needs the network but no Clay login: the CLI is installed there without lifecycle scripts and runs
+ * tracked file. Only a kill during that last copy can leave some files moved and others not: restore them with git and
+ * run it again. "Before" is always the last commit, so a second run reports the same changes. It needs the network but no Clay login: the CLI is installed there without lifecycle scripts and runs
  * with an empty HOME and none of the shell's variables but PATH, and only its help and pre-network refusals are read.
  * It never edits the classes, docs or tests, and never commits, pushes or opens a pull request.
  *
@@ -21,7 +22,7 @@ import { z } from "zod";
 import { classify } from "../src/clay/classes.ts";
 import { isCompatibleCliVersion, PLUGIN_REPO, validateTarSafety } from "../src/clay/official.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
-import { readJson, writeJson } from "../src/core/fsutil.ts";
+import { badFileError, readJson, writeJson } from "../src/core/fsutil.ts";
 import {
   type Catalog,
   type CatalogDiff,
@@ -161,12 +162,38 @@ export function versionMentions(root: string, version: string): string[] {
   });
 }
 
-/** How `gw clay` would class a command under `catalog`, and whether that is only the fail-closed default. */
-export function review(path: string, catalog: ReadonlySet<string>): { reason: string; uncovered: boolean } {
+const NO_RULE = "no rule covers it";
+
+/**
+ * Why `gw clay` would class a command as it does under `catalog`, and what a person still has to decide: null when a
+ * rule names this exact command, or when it is a bare group, which runs nothing.
+ */
+export function review(path: string, catalog: ReadonlySet<string>): { reason: string; review: string | null } {
   const c = classify(path.split(" "), catalog);
-  // A name classify can't read as a command (a digit in it) is classed as its parent group.
-  if (c.path.join(" ") !== path) return { reason: `read as "clay ${c.path.join(" ")}"`, uncovered: true };
-  return { reason: c.reason, uncovered: c.reason.startsWith("unclassified clay command") };
+  const why = {
+    exact: null,
+    prefix: "class inherited from a rule for a shorter command",
+    verb: "class from its last word alone",
+    none: c.unknown ? null : NO_RULE,
+  }[c.basis ?? "none"];
+  return { reason: c.reason, review: why };
+}
+
+/** A file as the last commit has it, so a rerun still compares with the pin the branch started from. */
+export function committedFile(root: string, file: string): string {
+  const r = spawnSync("git", ["show", `HEAD:./${file}`], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) throw new Error(`Could not run git to read the committed ${file} (${r.error.message}). Run this in a git checkout, with git installed`);
+  if (r.status !== 0) throw new Error(`Could not read ${file} from the last commit (${r.stderr.trim().split("\n")[0]}). Run this in a git checkout whose HEAD has that file`);
+  return r.stdout;
+}
+
+function committedJson<S extends z.ZodType>(root: string, file: string, schema: S): z.infer<S> {
+  const text = committedFile(root, file);
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch (e) {
+    throw badFileError(`${file} at HEAD`, e, "Commit a valid one first.");
+  }
 }
 
 export interface BumpResult {
@@ -177,24 +204,26 @@ export interface BumpResult {
   /** Commands of the new catalog, for the reasons in the report. */
   commands: string[];
   mentions: string[];
-  /** Files whose content changed. */
-  changed: string[];
+  /** Files this run wrote: none when an earlier run already did. */
+  written: string[];
 }
 
 export function renderBump(r: BumpResult): string {
   const known = new Set(r.commands);
-  let uncovered = 0;
+  let marked = 0;
   const entry = (path: string, cls: string, detail?: string) => {
-    const { reason, uncovered: none } = path ? review(path, known) : { reason: "global options", uncovered: false };
-    if (none) uncovered++;
-    return `- ${cls}: clay${path ? ` ${path}` : ""} (${reason})${detail ? `: ${detail}` : ""}${none ? " **REVIEW: no rule covers it**" : ""}`;
+    const { reason, review: why } = path ? review(path, known) : { reason: "global options", review: null };
+    // A command that only changed flags had its class reviewed when it was added, unless no rule covers it.
+    const mark = detail && why !== NO_RULE ? null : why;
+    if (mark) marked++;
+    return `- ${cls}: clay${path ? ` ${path}` : ""} (${reason})${detail ? `: ${detail}` : ""}${mark ? ` **REVIEW: ${mark}**` : ""}`;
   };
   const section = (title: string, lines: string[]) => [`${title} (${lines.length})`, ...(lines.length ? lines : ["- none"]), ""];
   const out = [
     r.from === r.pin.cli ? `Clay CLI ${r.pin.cli}: already pinned` : `Clay CLI ${r.from} → ${r.pin.cli}`,
     `Clay skills ${r.pin.skills.tag} at ${r.pin.skills.commit.slice(0, 7)} (${r.skillsMoved ? "new commit: review its changes" : "same commit as before"}), for Clay CLI ${r.pin.skills.cliMinVersion} or later`,
     "",
-    ...section("Files changed", r.changed.map((f) => `- ${f}${f === REFERENCE_FILE ? " (gitignored)" : ""}`)),
+    ...section("Files written", r.written.map((f) => `- ${f}${f === REFERENCE_FILE ? " (gitignored)" : ""}`)),
     ...section("Added commands", r.diff.added.map((c) => entry(c.path, c.cls))),
     ...section("Removed commands", r.diff.removed.map((c) => `- ${c.cls}: clay ${c.path}`)),
     ...section("Commands with changed flags", r.diff.flags.map((c) => entry(c.path, c.cls, [
@@ -204,8 +233,8 @@ export function renderBump(r: BumpResult): string {
     ].join(", ")))),
   ];
   if (r.from !== r.pin.cli) out.push(...section(`Docs and tests that still mention ${r.from}`, r.mentions.map((m) => `- ${m}`)));
-  if (uncovered) out.push(`${uncovered} marked REVIEW: src/clay/classes.ts has no rule for them, so they get the class shown until a person adds one.`);
-  if (r.changed.some((f) => f !== REFERENCE_FILE)) out.push("Nothing is committed. Review every class above, update the docs and tests that aren't history, then run bun run check:changed.");
+  if (marked) out.push(`${marked} marked REVIEW: src/clay/classes.ts has no rule of their own for them. They get the class shown until a person adds one.`);
+  if (r.from !== r.pin.cli || r.written.some((f) => f !== REFERENCE_FILE)) out.push("Nothing is committed. Review every class above, update the docs and tests that aren't history, then run bun run check:changed.");
   return `${out.join("\n").trimEnd()}\n`;
 }
 
@@ -238,9 +267,9 @@ export async function bumpClay(version: string, opts: BumpOptions = {}): Promise
     mkdirSync(home);
     const launcher = (v: string) => isolatedLauncher(install(v, join(tmp, `cli-${v}`), installEnv(home)), home);
 
-    const [current, previous] = await step("Read the current pin", () => [
-      readJson(join(root, PIN_FILE), PinSchema),
-      readJson(join(root, CATALOG_FILE), CatalogSchema) as Catalog,
+    const [current, previous] = await step("Read the committed pin", () => [
+      committedJson(root, PIN_FILE, PinSchema),
+      committedJson(root, CATALOG_FILE, CatalogSchema) as Catalog,
     ] as const);
 
     const tag = `clay-cli-v${version}`;
@@ -263,7 +292,8 @@ export async function bumpClay(version: string, opts: BumpOptions = {}): Promise
       const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
       if (actual !== sha256) throw new Error(`The archive of ${commit} has SHA-256 ${actual}, not ${sha256}`);
       validateTarSafety(bytes);
-      const { cliMinVersion } = await inspectPluginArchive(bytes, tag, commit);
+      const { cliMinVersion, skills: files } = await inspectPluginArchive(bytes, tag, commit);
+      if (!files.some((f) => /(?:^|\/)SKILL\.md$/.test(f))) throw new Error(`The archive of ${commit} has no skill files (clay/skills/**/SKILL.md)`);
       if (!cliMinVersion || !VERSION.test(cliMinVersion)) throw new Error(`${tag} declares no exact clay/cli-min-version (${JSON.stringify(cliMinVersion)})`);
       if (!isCompatibleCliVersion(version, cliMinVersion)) throw new Error(`${tag} needs Clay CLI ${cliMinVersion} or later, not ${version}`);
       return { tag, commit, sha256, cliMinVersion };
@@ -291,8 +321,8 @@ export async function bumpClay(version: string, opts: BumpOptions = {}): Promise
       const problems = pinProblems(out);
       if (problems.length) throw new Error(problems.join("; "));
     });
-    const changed = await step("Put the files in place", () => placeFiles(out, root, [PIN_FILE, CATALOG_FILE, twinFile(version), REFERENCE_FILE]));
-    return { from: current.cli, pin, skillsMoved: commit !== current.skills.commit, ...report, commands: next.catalog.commands, changed };
+    const written = await step("Put the files in place", () => placeFiles(out, root, [PIN_FILE, CATALOG_FILE, twinFile(version), REFERENCE_FILE]));
+    return { from: current.cli, pin, skillsMoved: commit !== current.skills.commit, ...report, commands: next.catalog.commands, written };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

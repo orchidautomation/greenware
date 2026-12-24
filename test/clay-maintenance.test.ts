@@ -295,6 +295,28 @@ test("the pinned Clay plugin archive accepts the pinned Clay CLI, so setup doesn
   expect(compareSemver(PLUGIN_CLI, "1.33.0")).toBeGreaterThanOrEqual(0);
 });
 
+test("a word after a command group that isn't one of its subcommands is refused, whatever it looks like (ORCHID-706)", () => {
+  const groups = reviewed.commands.filter((c) => reviewed.commands.some((o) => o.startsWith(`${c} `)));
+  expect(groups.length).toBeGreaterThan(50);
+  for (const group of groups) {
+    for (const word of ["widget", "widget2", "2widget", "widget_list", "widgetList", "Widget", "wf_1"]) {
+      const c = classify([...group.split(" "), word]);
+      expect([group, word, c.cls === "never" || (c.cls === "gated" && c.unknown === true)]).toEqual([group, word, true]);
+    }
+  }
+});
+
+test("an argument after a command that takes one never changes the command's class (ORCHID-706)", () => {
+  const leaves = reviewed.commands.filter((c) => !reviewed.commands.some((o) => o.startsWith(`${c} `)));
+  for (const leaf of leaves) {
+    const path = leaf.split(" ");
+    const alone = classify(path);
+    for (const arg of ["wf_1", "123", "abc123", "a1b2c3d4-0000-4000-8000-000000000000", "two words", "user@example.com"]) {
+      expect(classify([...path, arg])).toEqual(alone);
+    }
+  }
+});
+
 test("the pin agrees with the command catalog, the twin recording and the Clay skills' minimum CLI (ORCHID-706)", () => {
   // Move them together with scripts/bump-clay.ts; test/bump-clay.test.ts holds each way this check fails.
   expect(pinProblems(PACKAGE_ROOT)).toEqual([]);

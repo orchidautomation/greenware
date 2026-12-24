@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { bumpClay, type BumpOptions, type ClayPin, installEnv, main, pinProblems, placeFiles, renderBump, review, versionMentions } from "../scripts/bump-clay.ts";
+import { bumpClay, type BumpOptions, committedFile, type ClayPin, installEnv, main, pinProblems, placeFiles, renderBump, review, versionMentions } from "../scripts/bump-clay.ts";
 import { installClay } from "../scripts/clay-cli-watch.ts";
+import { classify } from "../src/clay/classes.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 
 const OLD = "9.1.0";
@@ -37,7 +38,7 @@ const git = (...args: string[]) => {
 /** Leaf commands and their options. Groups are implied. */
 type Commands = Record<string, string[]>;
 const BEFORE: Commands = { whoami: [], "workflows list": ["--limit <n>"], "workflows retired": [] };
-const AFTER: Commands = { whoami: [], "workflows list": ["--limit <n>", "--all"], "workflows frobnicate": [] };
+const AFTER: Commands = { whoami: [], "workflows list": ["--limit <n>", "--all"], "workflows frobnicate": [], "workflows widgets list": [], "app-accounts widget2": [] };
 
 function paths(commands: Commands): string[] {
   return [...new Set(Object.keys(commands).flatMap((c) => c.split(" ").map((_, i, words) => words.slice(0, i + 1).join(" "))))].sort();
@@ -48,7 +49,7 @@ function fakeClay(version: string, commands: Commands, probe = "validation_error
   const all = paths(commands);
   const cases = ["", ...all].map((path) => {
     const prefix = path ? `${path} ` : "";
-    const children = all.filter((c) => c.startsWith(prefix) && c !== path && !c.slice(prefix.length).includes(" ")).map((c) => `  ${c.slice(prefix.length)}  Description.`);
+    const children = all.filter((c) => c.startsWith(prefix) && c !== path && !c.slice(prefix.length).includes(" ")).map((c) => (c === "whoami" ? "  whoami" : `  ${c.slice(prefix.length)}  Description.\n    More about it.`));
     const options = (commands[path] ?? []).map((o) => `  ${o}  Description.`);
     return `'${prefix}--help') cat <<'HELP'
 Usage: clay${path ? ` ${path}` : ""} [options]
@@ -69,10 +70,10 @@ esac
   return bin;
 }
 
-function archive(commit: string, cliMinVersion: string): { bytes: Uint8Array<ArrayBuffer>; sha256: string } {
-  const stage = join(tmp, `stage-${commit}-${cliMinVersion}`);
+function archive(commit: string, cliMinVersion: string, skill = "SKILL.md"): { bytes: Uint8Array<ArrayBuffer>; sha256: string } {
+  const stage = join(tmp, `stage-${commit}-${cliMinVersion}-${skill}`);
   write(join(stage, `agent-plugins-${commit}`, "clay/cli-min-version"), `${cliMinVersion}\n`);
-  write(join(stage, `agent-plugins-${commit}`, "clay/skills/workflows/SKILL.md"), "# Workflows\n");
+  write(join(stage, `agent-plugins-${commit}`, "clay/skills/workflows", skill), "# Workflows\n");
   const tar = `${stage}.tar.gz`;
   expect(Bun.spawnSync(["tar", "-czf", tar, "-C", stage, `agent-plugins-${commit}`]).exitCode).toBe(0);
   const bytes = new Uint8Array(readFileSync(tar));
@@ -105,6 +106,7 @@ async function repository(): Promise<{ bytes: Uint8Array<ArrayBuffer>; pin: Clay
   write(join(root, "fixtures/clay-cli/reference.md"), `# ${OLD}\n`);
   git("init", "-q");
   git("add", ".");
+  git("commit", "-qm", "before the twin recording");
   await bumpClay(OLD, { root, install: fakeInstall(), download: github(OLD_COMMIT, bytes) });
   git("add", ".");
   git("commit", "-qm", "pinned");
@@ -124,7 +126,7 @@ async function expectNoChange(step: string, message: string, version: string, op
 test("a bump for the pinned version changes nothing", async () => {
   const { bytes } = await repository();
   const r = await bumpClay(OLD, { root, install: fakeInstall(), download: github(OLD_COMMIT, bytes) });
-  expect(r.changed).toEqual([]);
+  expect(r.written).toEqual([]);
   expect(git("status", "--porcelain")).toBe("");
   expect(renderBump(r)).toStartWith(`Clay CLI ${OLD}: already pinned`);
 }, 30_000);
@@ -159,10 +161,14 @@ test("a bump moves the pin, catalog and twin recording together and reports what
     cli: NEW, skills: { tag: `clay-cli-v${NEW}`, commit: NEW_COMMIT, sha256, cliMinVersion: "9.2.0" },
   });
   const report = renderBump(r);
-  expect(report).toContain("Added commands (1)\n- gated: clay workflows frobnicate (unclassified clay command (fail closed)) **REVIEW: no rule covers it**\n");
+  expect(report).toContain("Added commands (5)\n- gated: clay app-accounts (clay app-accounts changes something outside a draft)\n");
+  expect(report).toContain("- gated: clay app-accounts widget2 (clay app-accounts changes something outside a draft) **REVIEW: class inherited from a rule for a shorter command**\n");
+  expect(report).toContain("- gated: clay workflows frobnicate (unclassified clay command (fail closed)) **REVIEW: no rule covers it**\n");
+  expect(report).toContain("- gated: clay workflows widgets (clay workflows widgets needs a subcommand (fail closed))\n");
+  expect(report).toContain("- read: clay workflows widgets list (read-only list) **REVIEW: class from its last word alone**\n");
   expect(report).toContain("Removed commands (1)\n- gated: clay workflows retired\n");
   expect(report).toContain("Commands with changed flags (1)\n- read: clay workflows list (read-only list): added --all\n");
-  expect(report).toContain("1 marked REVIEW");
+  expect(report).toContain("3 marked REVIEW");
   expect(report).toContain(`Docs and tests that still mention ${OLD} (3)\n- docs/install.mdx:2: The pin is ${OLD}.\n- docs/install.mdx:3: 9.1 added a flag`);
   expect(report).toContain("- test/pin.test.ts:1:");
   expect(report).not.toContain("src/other.ts");
@@ -183,9 +189,13 @@ test("a bump that fails at any step changes no file and names the step", async (
   const newer = archive(NEW_COMMIT, "9.3.0");
   await expectNoChange("Check the Clay skills archive", `needs Clay CLI 9.3.0 or later, not ${NEW}`, NEW, { install, download: github(NEW_COMMIT, newer.bytes), skillsSha256: newer.sha256 });
 
+  const empty = archive(NEW_COMMIT, "9.2.0", "README.md");
+  await expectNoChange("Check the Clay skills archive", "has no skill files", NEW, { install, download: github(NEW_COMMIT, empty.bytes), skillsSha256: empty.sha256 });
+
   const download = github(OLD_COMMIT, bytes);
   await expectNoChange(`Install Clay CLI ${NEW}`, "no network", NEW, { download, install: () => { throw new Error("no network"); } });
   await expectNoChange("Generate the command catalog", `reports ${OLD}, not ${NEW}`, NEW, { download, install: () => fakeClay(OLD, BEFORE) });
+  await expectNoChange("Generate the command catalog", 'from this line of the help for clay workflows: "widget_list', NEW, { download, install: fakeInstall({ ...AFTER, "workflows widget_list": [] }) });
   await expectNoChange("Record the twin", "was not a pre-network validation error", NEW, { download, install: fakeInstall(AFTER, "auth_required") });
   // Something in the way of the last file: the ones before it aren't written either.
   mkdirSync(join(root, `fixtures/twin/clay-${NEW}.json`));
@@ -234,10 +244,52 @@ test("the pin check names the file that disagrees", () => {
   expect(problemsAfter("src/clay/pin.json", (p) => { p.skills.sha256 = "short"; })).toContain("src/clay/pin.json");
 });
 
-test("a command classify can't read by its own name is marked for review, whatever class its parent gives it", () => {
-  const catalog = new Set(["workflows", "workflows views", "workflows views v2"]);
-  expect(review("workflows views v2", catalog)).toEqual({ reason: 'read as "clay workflows views"', uncovered: true });
-  expect(review("workflows views", catalog).uncovered).toBe(false);
+test("a second run, after a complete or a half-placed one, still reports the changes since the last commit", async () => {
+  await repository();
+  const { bytes, sha256 } = archive(NEW_COMMIT, "9.2.0");
+  const run = () => bumpClay(NEW, { root, install: fakeInstall(), download: github(NEW_COMMIT, bytes), skillsSha256: sha256 });
+  const first = await run();
+  expect(first.diff.added).toHaveLength(5);
+  const status = git("status", "--porcelain");
+  const again = await run();
+  expect({ ...again, written: [] }).toEqual({ ...first, written: [] });
+  expect(again.written).toEqual([]);
+  expect(renderBump(again)).toContain(`Clay CLI ${OLD} → ${NEW}\nClay skills clay-cli-v${NEW} at ${NEW_COMMIT.slice(0, 7)} (new commit: review its changes)`);
+  expect(renderBump(again)).toContain("Nothing is committed.");
+
+  // Killed between renames: the pin moved, the rest didn't.
+  git("checkout", "-q", "--", "src/clay/commands.json");
+  rmSync(join(root, `fixtures/twin/clay-${NEW}.json`));
+  const resumed = await run();
+  expect({ ...resumed, written: [] }).toEqual({ ...first, written: [] });
+  expect(resumed.written).toEqual(["src/clay/commands.json", `fixtures/twin/clay-${NEW}.json`]);
+  expect(git("status", "--porcelain")).toBe(status);
+}, 60_000);
+
+test("without git, or a commit that has the pin, a bump says so", async () => {
+  mkdirSync(root);
+  const install = () => { throw new Error("reached the install"); };
+  await expect(bumpClay(NEW, { root, install })).rejects.toThrow(/^Step failed: Read the committed pin\. Could not read src\/clay\/pin\.json from the last commit \(.+\)\. Run this in a git checkout whose HEAD has that file/);
+  git("init", "-q");
+  expect(() => committedFile(root, "src/clay/pin.json")).toThrow("Could not read src/clay/pin.json from the last commit");
+  // A child process with an empty PATH: git can't be found.
+  const script = `const { committedFile } = await import(${JSON.stringify(join(PACKAGE_ROOT, "scripts/bump-clay.ts"))});
+try { committedFile(${JSON.stringify(root)}, "a.json"); } catch (e) { console.log(e.message); }`;
+  const r = Bun.spawnSync([process.execPath, "-e", script], { cwd: tmp, env: { HOME: tmp, PATH: join(tmp, "nothing") } });
+  expect(r.stdout.toString()).toStartWith("Could not run git to read the committed a.json");
+});
+
+test("a class is only taken as reviewed when a rule names the exact command", () => {
+  const catalog = new Set(["app-accounts", "app-accounts widget2", "app-accounts widget2 list", "folders", "folders create", "sequences", "sequences pause", "workflows", "workflows widget2"]);
+  const why = (path: string) => review(path, catalog).review;
+  expect(why("folders create")).toBeNull();
+  expect(why("sequences pause")).toBeNull(); // its own rule comes after the one for the whole group
+  expect(why("app-accounts widget2")).toBe("class inherited from a rule for a shorter command");
+  expect(why("app-accounts widget2 list")).toBe("class from its last word alone");
+  expect(why("workflows widget2")).toBe("no rule covers it");
+  expect(why("workflows")).toBeNull(); // a bare group runs nothing
+  // A digit in a name is part of it: the command is classed as itself, not as its group.
+  expect(classify(["workflows", "widget2", "wf_1"], catalog).path).toEqual(["workflows", "widget2"]);
 });
 
 test("a patch release is matched only in full", () => {
