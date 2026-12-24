@@ -124,6 +124,11 @@ function contextWorkspace(dir: string): string {
   return join(dir, ".greenware", "context", "client", "workspace.json");
 }
 
+/** What Research's audience resolution is completed from and judged against: the play folder and its snapshot of the client. */
+export function audienceResolutionInputs(dir: string): Parameters<typeof validateAudienceResolution> {
+  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)];
+}
+
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
 /** A mention that asks for no table: a negation, the table this replaces, or one the data comes from. */
 const UNASKED_TABLE = /\b(?:not|no|never|without|instead of|rather than|unlike|from|replac(?:es?|ing))\s+(?:(?:an?|any|the|their|our|existing|old|current)\s+){0,2}clay tables?\b/gi;
@@ -925,7 +930,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     case "research":
       checkHeadings(dir, "research.md", errors);
       errors.push(...validateRequirements(dir));
-      errors.push(...validateAudienceResolution(dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)));
+      errors.push(...validateAudienceResolution(...audienceResolutionInputs(dir)));
       break;
     case "spec": {
       checkHeadings(dir, "spec.md", errors);
