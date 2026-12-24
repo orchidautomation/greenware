@@ -89,6 +89,8 @@ describe("a play whose only trigger is a signal", () => {
     expect(new Set(rows.map((r) => r.inputs.fields.recordId))).toEqual(new Set([101, 102, 103]));
     expect(seen.prompts.verify).toContain("## Signal events Greenware made");
     for (const r of rows) expect(seen.prompts.verify).toContain(r.id);
+    // A made event on a real record must not be saved to it.
+    expect(seen.prompts.verify).toContain("must be in its test mode. If it isn't, don't run that path");
 
     const report = gateBReport(t.f, b);
     expect(report.realRecordsTested).toBe(0);
@@ -222,6 +224,29 @@ function filesHolding(text: string): string[] {
   });
   return walk(t.f.root);
 }
+
+test("Clay's own error is never passed on when it quotes a row", async () => {
+  const { ref, go } = await approved("quoted", { prereqs: watch(null) });
+  await advance(t.f, ref, { runner: go, maxSteps: 1 });
+  injectFault(t.f.root, { command: "workflows test-data add", kind: "error", exitCode: 1, code: "bad_request", message: "row 1 (ada@northwind.example) is not valid" });
+  const held = await advance(t.f, ref, { runner: go });
+  expect(held).toMatchObject({ stage: "verify", status: "blocked" });
+  expect(held.statusMessage).toContain("Verify couldn't add its test events: Clay refused 9 rows (bad_request). Nothing ran and nothing was spent.");
+  expect(held.statusMessage).toContain("gw retry acme/quoted tries again; or add your own: gw test-data acme/quoted add --signal-event <file>");
+  expect(filesHolding("ada@northwind.example")).toEqual([]);
+});
+
+test("an add whose answer is lost is recognised on the retry, not sent twice", async () => {
+  const { ref, go } = await approved("lost", { prereqs: watch(null) });
+  await advance(t.f, ref, { runner: go, maxSteps: 1 });
+  injectFault(t.f.root, { command: "workflows test-data add", kind: "timeout" });
+  const lost = await advance(t.f, ref, { runner: go });
+  expect(lost).toMatchObject({ stage: "verify", status: "blocked" });
+  expect(lost.statusMessage).toContain("Clay gave no answer to the add of 9 rows");
+  resetForRetry(t.f, ref);
+  expect((await advance(t.f, ref, { runner: go })).stage).toBe("gate_b");
+  expect(draftRows(ref)).toHaveLength(9);
+});
 
 describe("what an event holds", () => {
   const records = [{ id: 7, fields: { full_name: "Ada Park", email: "ada@old.example", company_name: "Old Co", domain: "old.example", job_title: "VP Finance" } }, { id: 8, fields: { full_name: "Ravi", domain: "peer.example", company_name: "Peer" } }];

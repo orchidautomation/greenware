@@ -224,8 +224,9 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
   if (!needsSignalEvents(f, play)) return null;
   const workflowId = snapshotOf(f, play)?.workflowId;
   if (!workflowId) return null; // Verify's own checks say what is missing
+  const send = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
   const call = (args: string[]) => {
-    const r = clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+    const r = send(args);
     if (r.exitCode !== 0) throwIfClayUnavailable(r);
     return r;
   };
@@ -299,7 +300,7 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
     const rows = fresh.filter((x) => x.triggerId === triggerId).map((x) => ({ inputs: x.made.inputs, label: x.label }));
     if (!rows.length) return `${MADE_EVENTS_STOP}the draft's test data is full (${MAX_ROWS} rows). Remove some with gw test-data ${refString(play)} delete --rows <ids> --confirm, then gw retry ${refString(play)}`;
     for (const batch of batches(rows)) {
-      const r = call(["workflows", "test-data", "add", workflowId, "--trigger", triggerId, "--rows", JSON.stringify(batch)]);
+      const r = send(["workflows", "test-data", "add", workflowId, "--trigger", triggerId, "--rows", JSON.stringify(batch)]);
       if (r.exitCode !== 0) return refusal(play, r, batch.length, batch);
     }
     datasets.set(triggerId, rowsOf(triggerId));
@@ -359,7 +360,7 @@ function refusal(play: PlayState, r: ClayCallResult, count: number, rows: readon
   rows.forEach((x) => walk(x.inputs));
   const quotes = [...sent].some((v) => message.toLowerCase().includes(v)) || /--rows/.test(message);
   const why = [code, quotes ? "" : message.slice(0, 200)].filter(Boolean).join(": ") || `exit ${r.exitCode}`;
-  return `${MADE_EVENTS_STOP}Clay refused ${count} rows (${why}). Nothing ran and nothing was spent. gw retry ${ref} tries again; or add your own: ${signalEventCommand(ref)}`;
+  return `${MADE_EVENTS_STOP}Clay ${r.exitCode === 81 ? "gave no answer to the add of" : "refused"} ${count} rows (${why}). Nothing ran and nothing was spent. gw retry ${ref} tries again; or add your own: ${signalEventCommand(ref)}`;
 }
 
 /** The records of the audience the signal watches: golden records first, then the first ones Clay lists. */
@@ -433,6 +434,7 @@ export function madeEventsPrompt(f: Factory, play: PlayState): string {
   return `\n\n## Signal events Greenware made\n\nThe draft listens to a signal, so Greenware added its test rows. They are ${what}: nobody observed them.${rec.why ? ` (${rec.why}.)` : ""}\n\n${[...by].map(([b, ids]) => `- ${b}: ${ids.join(", ")}`).join("\n")}\n
 - Run them, at least one from each line. \`test-data list\` shows them as \`manual\`.
 - Unlike other made-up rows, they can support a \`passed\` verdict, with the usual number of distinct rows. They are not real records: leave them out of \`realRecordsTested\`.
+- The events are not true, and the records are. Before you run a row, read what the draft writes: a step that would save the event's facts (a new employer, a stage) to a record, in Audiences or outside Clay, must be in its test mode. If it isn't, don't run that path: test the step with \`gw clay workflows nodes test <wf> <node> --inputs <file>\` and send the missing test mode back to Build in your fix list.
 - Write "${what}", never "real events". Don't copy a name or an email from a row into any file.
 - Add no rows to this trigger, and ask nobody for events.\n`;
 }
