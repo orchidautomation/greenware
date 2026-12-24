@@ -17,6 +17,14 @@ gw: No factory yet. Run `gw start` to set one up (or `gw init <folder>`).
 
 `gw` looks for `GW_HOME`, then a `factory.yaml` in the current folder or above, then the factory `gw init` remembered. Run `gw init ~/factory` once, or `cd` into your factory. If `GW_HOME` is set to a folder without a `factory.yaml`, unset it.
 
+### "Your factory was at …, but it isn't there now"
+
+The factory gw remembers was moved, renamed or deleted, or its disk isn't mounted. If you moved it, run the command on `next:` with its new folder: `gw init <its new folder> --remember` keeps the factory as it is and points gw at it. If it was deleted, `gw start` sets up a new one.
+
+### "HOME isn't set"
+
+gw keeps its own files in `~/.greenware`, and without `HOME` it can't tell where that is (cron, some containers and `env -i` start commands without it). Set it for the command: `HOME=/home/you gw run`, or set `GREENWARE_STATE_DIR` to a folder for gw's files.
+
 ### "factory.yaml … is invalid"
 
 A key has the wrong type or an unknown value. Compare it with the [configuration reference](/reference/configuration). The message names the first problem.
@@ -132,6 +140,8 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+
 ### `GW_CLAY must be one of live, twin` (exit 2)
 
 `GW_CLAY` and `GW_RUNNER` take only their exact values: `GW_CLAY` is `live` or `twin`; `GW_RUNNER` is `headless`, `herdr` or `scripted`. `TWIN`, `1` or `true` stop every command instead of quietly running live. Fix or unset the variable.
@@ -170,7 +180,21 @@ The folder was copied, restored or templated without changing `client.yaml`'s `i
 
 ### "Unknown client …: that isn't a valid client id"
 
-The client id you typed can't name a client: ids are lowercase letters, digits and dashes, starting with a letter or digit (`acme`, `acme-eu`), and `gw client add` refuses anything else. A path (`../acme`, `clients/acme`), a play ref where a client id goes (`acme/lookalikes-01`), uppercase or an empty argument all get this. Run `gw client list` for the ids you have and use one of those. A valid id with no folder gets `Unknown client "<id>". Run gw client add <id>.` instead, because that one `gw client add` can create.
+The client id you typed can't name a client: ids are lowercase letters, digits and dashes, starting with a letter or digit (`acme`, `acme-eu`), and `gw client add` refuses anything else. A path (`../acme`, `clients/acme`), a play ref where a client id goes (`acme/lookalikes-01`) or an empty argument all get this. Uppercase is fine: `ACME` finds `acme`. Run `gw client list` for the ids you have and use one of those.
+
+### "Unknown client …. Did you mean …?"
+
+No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
+
+### `gw client add` says an id still has an earlier client's files
+
+`clients/<id>/` isn't empty, or `plays/<id>/` exists, but no client has that id: an earlier client's folder was only partly removed. A new client there would inherit the old one's Clay login, standards or plays, so nothing is added. Move both folders out of the factory (or delete them, if git has them), or pick another id. gw doesn't delete them for you.
+
+### "This idea looks like it holds …, so nothing was saved"
+
+The text has something shaped like a password, an API key, a token, a private key or a link with a login in it. Ideas, answers and comments are saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and never prints it. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+
+If it's a false alarm, put the value in words ("the reset link", "their account id") and send it again.
 
 ### "Claude Code … is older than 2.1.314"
 

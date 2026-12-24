@@ -12,6 +12,7 @@ import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
+import { forReader } from "./next-words.ts";
 import { dim, green, headline, nextLine, red, termWidth, truncate, visibleLength, wrapCommand, wrapHanging, wrapReflow, yellow } from "./format.ts";
 
 /** `✓ <what was recorded>`, cut to the width. */
@@ -60,7 +61,7 @@ function reasonOf(play: PlayState, n: Next | undefined, max: number): string {
     .replace(/^Gate [AB]: /, "")
     .replace(/^Stopped by [^:]+: /, "")
     .replace(/ waiting for you\b/, "");
-  const engine = n?.reason ? headline(n.reason, max) : "";
+  const engine = n?.reason ? headline(forReader(n).reason, max) : "";
   if ((play.status === "manual" || play.status === "blocked") && engine) return engine;
   return msg ? headline(msg, max) : engine;
 }
@@ -81,7 +82,8 @@ export function whereLine(play: PlayState, n?: Next, width = termWidth()): strin
  * that fits stays on one line (`next: <reason> → <command>`); a longer reason wraps and the command stays
  * whole on its own line, still pasteable. With no command (a finished play) it points at `gw show`.
  */
-export function nextFor(play: PlayState, n: Next, width = termWidth()): string {
+export function nextFor(play: PlayState, step: Next, width = termWidth()): string {
+  const n = forReader(step);
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
   const alts = (n.alternatives ?? []).filter((a) => a.command);
   const hint = play.status === "gate" && !alts.length ? "or reject: see gw show" : undefined;

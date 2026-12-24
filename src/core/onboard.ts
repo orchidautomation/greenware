@@ -206,11 +206,11 @@ export function workspaceRefusal(client: ClientConfig, workspace: { id: string; 
 /** Words that say nothing about whose workspace it is. */
 const GENERIC_WORDS = new Set(["inc", "llc", "ltd", "corp", "co", "com", "io", "ai", "the", "and", "workspace", "team", "company", "group", "hq", "gtm", "clay"]);
 
-function words(s: string): string[] {
+function words(s: string, min = 3): string[] {
   return s
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+    .filter((w) => w.length >= min && !GENERIC_WORDS.has(w));
 }
 
 /**
@@ -222,8 +222,11 @@ export function workspaceMismatch(client: ClientConfig, workspaceName: string | 
   if (!workspaceName) return "Clay didn't say what this workspace is called";
   if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
   const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const clientWords = [...words(client.name), ...words(client.id), ...(client.domain ? words(client.domain.split(".")[0]!) : [])];
+  const names = [client.name, client.id, ...(client.domain ? [client.domain.split(".")[0]!] : [])];
+  const clientWords = names.flatMap((n) => words(n));
   if (clientWords.some((w) => flat.includes(w))) return null;
+  // A client with only a short name ("ab", "3M") matches it as a whole word: "ab" is in "AB Growth", never in "Fabrikam".
+  if (!clientWords.length && names.flatMap((n) => words(n, 1)).some((w) => words(workspaceName, 1).includes(w))) return null;
   return `"${workspaceName}" shares no name with ${client.name}${client.domain ? ` (${client.domain})` : ""}`;
 }
 

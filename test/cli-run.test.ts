@@ -208,7 +208,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");
   const text = gw("show", ref).out;
-  expect(text).toContain("why this next step: Gate A is the user's decision");
+  expect(text).toContain("why this next step: Gate A is your decision");
   expect(text).toContain(`review in ${join(root, "plays", "acme", "p-01")}: spec.md, contract.json, plan.md`);
   // A client with no standards gets no Standards section (ORCHID-265: the scripted plan maps only what the client has).
   expect(readFileSync(join(root, "plays", "acme", "p-01", "plan.md"), "utf8")).not.toMatch(/^## Standards/m);
@@ -300,7 +300,7 @@ test("--detach returns at once and gw wait then reports the play at Clarify (exi
   const w = gw("wait", ref, "--timeout", "60");
   expect(w.code).toBe(0);
   expect(w.out).toContain(`${ref}  Clarify · waiting_human`);
-  expect(w.out).toContain(`next: the user answers these`);
+  expect(w.out).toContain(`next: answer each one with gw answer ${ref} Qn`);
   const wj = json(gw("wait", ref, "--json").out);
   expect(wj).toMatchObject({ command: "wait", ref, to: { stage: "clarify", status: "waiting_human" }, next: { needsHuman: true } });
   // --no-run and --detach contradict each other.

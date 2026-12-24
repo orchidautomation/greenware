@@ -35,6 +35,9 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 - `--flag value` and `--flag=value` are the same (`gw init --clay=twin`).
 - A flag that takes a value always takes the next argument, even one starting with `--`.
 - `--` ends the options: everything after it is an argument (`gw answer acme/p1 Q1 -- "--no outbound"`).
+- A `#` on its own ends the command, so a `next: gw … # why` line pastes whole into zsh. In quotes it's text (`gw answer acme/p1 Q1 "# of employees"`).
+- A dash or quote that a chat app or notes app changed (`—gate A`, `--gate “A”`) is refused with the same command in plain characters. Inside an idea, an answer or a comment, curly quotes are your words and stay.
+- A client's id matches in any case (`gw status ACME`). A name no client has gets the closest one and the corrected command; gw never runs it for you.
 - Each command accepts only its own flags. An unknown one exits `2` and suggests the closest (`--commnet` → "did you mean `--comment`?"). Extra positional arguments are refused, except where a command takes free text (`idea`, `answer`, `client decide`).
 
 ## Output for scripts and agents
@@ -212,7 +215,7 @@ Without `--accept` it prints the draft and each replacement (with the original v
 gw client add <id> [--name <name>] [--domain <company.com>] [--workspace-id <id>] [--clay-config-home <path>]
 ```
 
-Adds a client. `--workspace-id` pins a Clay workspace up front (in twin mode, `ws_demo` is enough for the first client; `gw client login <id>` pins each later one to its own twin workspace). A workspace another client already pins is refused and nothing is added: one workspace belongs to one client; `--clay-config-home` sets where its isolated Clay login lives (default `clients/<id>/.clay`).
+Adds a client. An id is lowercase letters, digits and single dashes, and starts and ends with a letter or digit (`acme`, `acme-eu`). An id whose folder or plays an earlier client left behind is refused, so a new client never inherits another's standards, login or history. `--workspace-id` pins a Clay workspace up front (in twin mode, `ws_demo` is enough for the first client; `gw client login <id>` pins each later one to its own twin workspace). A workspace another client already pins is refused and nothing is added: one workspace belongs to one client; `--clay-config-home` sets where its isolated Clay login lives (default `clients/<id>/.clay`).
 
 ```bash
 gw client add acme --domain acme.com
@@ -374,7 +377,7 @@ gw client standard acme persona.buckets --rule "Pass the persona buckets to pers
 gw client standards <id> [--accept [--branch]]
 ```
 
-Lists the standards in force. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client decide
 
@@ -518,13 +521,22 @@ next: gw client research initech
 
 ```bash
 gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+gw idea <client> - [--id <play-id>] [--no-run | --detach] [--json]
 ```
 
 Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
 
 ```bash
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+pbpaste | gw idea acme -        # the clipboard, exactly (macOS)
+gw idea acme - < call-notes.txt
 ```
+
+The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted.
+
+One line warns, with the command that undoes the play, when the idea is only the client's name, repeats one of the client's plays word for word, or names another client. At a terminal, an idea that names another client asks which one it's for first. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
+
+Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it.
 
 ### gw run
 

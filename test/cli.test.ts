@@ -910,7 +910,7 @@ test("reads of a missing play or client fail instead of looking like success", (
     expect(r.code).toBe(1);
     // With --json the same error is also the one line on stdout, and stderr keeps its single `gw:` line.
     if (args.includes("--json")) {
-      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting" } });
+      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-" } });
       expect(r.err.trim().split("\n")).toHaveLength(1);
       expect(r.err).toStartWith('gw: Unknown client "nope"');
     } else {
@@ -941,15 +941,15 @@ test("a client id `gw client add` would refuse is called invalid, with no `gw cl
   // A valid id with no folder: the clients there are, then how to add it, because `gw client add` can.
   const missing = gw("status", "nosuch");
   expect(missing.code).toBe(1);
-  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting\n');
+  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-\n');
 }, 60_000);
 
 test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {
   const ref = twinPlay();
   const id = gw("client", "add", "Bad_Id");
   expect(id.code).toBe(2);
-  expect(oneLine(id.err)).toBe('gw: client ids are lowercase letters, digits and dashes, e.g. "acme"; got "Bad_Id"');
-  expect(oneLine(gw("idea", "acme", "x", "--id", "My_Play").err)).toContain("play ids are lowercase letters, digits and dashes");
+  expect(oneLine(id.err)).toBe('gw: "Bad_Id" can\'t be a client id: ids are lowercase letters, digits and dashes, starting with a letter or digit.');
+  expect(oneLine(gw("idea", "acme", "x", "--id", "My_Play").err)).toContain("ids are lowercase letters, digits and dashes");
   const domain = gw("client", "add", "beta", "--domain", "not a domain");
   expect(domain.code).toBe(2);
   expect(oneLine(domain.err)).toBe('gw: "not a domain" isn\'t a web domain; one looks like acme.com.');

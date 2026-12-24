@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
+import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
@@ -424,7 +424,7 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     const domainIn = ((await r.question("company domain (e.g. acme.com) › ")) ?? "").trim();
     if (!domainIn) return 0;
     const domain = normalizeDomain(domainIn);
-    const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
+    const suggested = cleanClientId(domain.split(".")[0]!);
     const id = ((await r.question(`client id [${suggested}] › `)) ?? "").trim() || suggested;
     if (!listClients(f).includes(id)) {
       const name = ((await r.question(`company name [${suggested}] › `)) ?? "").trim() || suggested;

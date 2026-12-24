@@ -16,13 +16,17 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 
 | Ignored | Why |
 |---|---|
-| `clients/*/.clay/` | Clay logins |
+| `clients/*/.clay/`, `clients/*/.clay*/`, `clients/*/clay-login/` | Clay logins, including one kept beside the client under another name |
 | `clients/*/gold/` | holdouts: often personal data, and only Verify may see them |
 | `clients/*/suppression/` | suppression lists for [workspaces without Audiences](/guides/no-audiences): customer and do-not-contact domains or emails |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
+| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
+
+In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made before one of these lines existed doesn't get it by itself: copy the line in.
 
 Commit everything else. In a factory with a few clients and plays, that's:
 
@@ -35,7 +39,7 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
-| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/`, `events.jsonl`, `state.json` and the signed `approvals/` |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
 
 Three kinds of file are neither ignored nor ready to commit as they are:
 
@@ -49,7 +53,7 @@ To check one path, use `git check-ignore -v <path>`. It prints the rule that kee
 - **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
 - **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
-- **If a client leaves,** archive the client folder in git history, delete it from the working tree, and remove its Clay login.
+- **If a client leaves,** archive the client folder in git history, delete `clients/<id>/` and `plays/<id>/` from the working tree, and remove its Clay login. While either folder is there, `gw client add <id>` refuses that id, so the next client can't inherit them.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.
 
 ## When main takes only pull requests

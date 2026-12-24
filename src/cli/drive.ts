@@ -15,6 +15,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
+import { forReader } from "./next-words.ts";
 import { playExitCode, playLine, runJson, runLines } from "./views.ts";
 
 /** Where output goes: text lines, or (with --json) one JSON object on stdout. */
@@ -38,7 +39,7 @@ export function emit(io: Io, r: Result): number {
 
 /** Text lines for the next step: the `next:` line, and where the files to review are. */
 export function nextLines(f: Factory, play: PlayState, n: Next): string[] {
-  const lines = [renderNext(n)];
+  const lines = [renderNext(forReader(n))];
   if (n.review?.length) lines.push(`review in ${playDir(f, play)}: ${n.review.join(", ")}`);
   return lines;
 }

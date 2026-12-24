@@ -11,7 +11,6 @@ import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort } from "../core/credits.ts";
-import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -19,10 +18,10 @@ import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, QuestionsFile, StageId } from "../core/schemas.ts";
-import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../core/schemas.ts";
+import { AGENT_STAGES } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
@@ -32,6 +31,11 @@ import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
+import { clientArg, ideaCommand } from "./idea-input.ts";
+import { forReader } from "./next-words.ts";
+import { proposedStandardsLines } from "./proposed-standards.ts";
+import { gateMissing, refuseSplitRef } from "./slips.ts";
+import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
@@ -60,6 +64,9 @@ Get started
       --remember just switches)
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
       start a play from a raw GTM idea
+      in the client's own words, saved exactly. A - in place of the idea reads
+      it from stdin (paste it, or pipe it in), so the shell can't change a $ or
+      a quote in it
 
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
@@ -206,6 +213,8 @@ Clients
   gw client add <id> [--name <name>] [--domain <company.com>]
         [--workspace-id <id>] [--clay-config-home <path>]
       add a client to the factory
+      ids are lowercase letters, digits and single dashes. Refused when an
+      earlier client's files or plays are still under that id
   gw client research <id> [--domain <company.com>] [--model <m>]
         [--skip-functions] [--accept-proposal | --discard-proposal]
         [--branch]
@@ -253,7 +262,7 @@ Clients
       (versioned; every plan must map it and meet its constraints)
   gw client standards <id> [--accept [--branch]]
       the client's standards
-      --accept adopts onboarding's proposals
+      in force, and any that onboarding proposed; --accept adopts those
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
       record a client decision
       (latest per key wins; agents read decisions.md)
@@ -482,18 +491,6 @@ function existingPlay(f: Factory, text: string): PlayRef {
   return ref;
 }
 
-const ID_HELP = "lowercase letters, digits and dashes";
-
-function clientIdArg(id: string): string {
-  if (!ClientConfig.shape.id.safeParse(id).success) throw new UsageError(`client ids are ${ID_HELP}, e.g. "acme"; got "${id}"`);
-  return id;
-}
-
-function playIdArg(id: string | undefined): string | undefined {
-  if (id !== undefined && !PlayStateSchema.shape.id.safeParse(id).success) throw new UsageError(`play ids are ${ID_HELP}, e.g. "lookalikes-01"; got "${id}"`);
-  return id;
-}
-
 function stageArg(v: string | undefined): StageId | undefined {
   if (v === undefined) return undefined;
   const s = v.toLowerCase();
@@ -531,7 +528,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const say = io.print;
   const block = (text: string, indent = "  ") => wrap(text, width, indent).join("\n");
   const run = inspectRun(f, play);
-  const next = nextStep(f, play, run);
+  const next = forReader(nextStep(f, play, run));
   const replan = gateReplan(f, play);
   say(bold(showHeadline(play, width, replan)));
   say("");
@@ -742,6 +739,7 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
   if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
+  refuseSplitRef(cmd, rest);
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
   const need = needFor(p.command);
@@ -947,25 +945,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   switch (cmd) {
     case "client":
       return clientCommand(f, p, need, io);
-    case "idea": {
-      const client = need(p.positional[0], "client");
-      const idea = need(p.text() || undefined, "idea text");
-      const go = runFlags(p);
-      const t0 = nowIso();
-      const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
-      const notOnboarded = readinessWarning(f, client);
-      const { dim, green, termWidth, truncate, yellow } = await import("./format.ts");
-      const { clientReadiness } = await import("../core/readiness.ts");
-      // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
-      const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
-      const warn = [
-        yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
-        dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
-        dim(`  gw client status ${client} lists what to do`),
-      ];
-      const lines = [`${green("✓")} Created ${refString(play)}`, ...(notOnboarded ? warn : [])];
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines });
-    }
+    case "idea":
+      return ideaCommand(f, p, io, { ...runFlags(p), id: p.str("id") });
     case "run": {
       const detach = p.bool("detach");
       if (usingHerdr(f)) {
@@ -1023,8 +1004,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       // The triage inbox (ORCHID-280): one list across clients, worst first. Never calls Clay: published workflows
       // come from the last gw check.
       const { inboxLine, listInbox } = await import("../core/inbox.ts");
-      const client = p.str("client");
-      if (client !== undefined) loadClient(f, client);
+      const client = clientArg(f, p.str("client"), argv);
       const action = p.positional[0];
       if (action !== undefined) {
         if (action !== "ack" && action !== "snooze") throw new UsageError(`gw inbox takes ack or snooze, not "${action}": gw inbox ack <key> --reason "<why>"`);
@@ -1083,10 +1063,9 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "check": {
       // The post-publish check (ORCHID-280): read-only Clay calls, cached for gw inbox.
       const { checkAll, checkClient } = await import("../core/check.ts");
-      const target = p.positional[0];
+      const target = clientArg(f, p.positional[0], argv);
       if (target !== undefined && p.bool("all")) throw new UsageError("gw check takes a client or --all, not both");
       if (target === undefined && !p.bool("all")) throw new UsageError(`gw check needs a client or --all: gw check --all, or gw check <client> (${listClients(f).join(", ") || "no clients yet"})`);
-      if (target !== undefined) loadClient(f, target);
       const results = target !== undefined ? [checkClient(f, target)] : checkAll(f);
       if (io.json) {
         io.emit(results);
@@ -1244,8 +1223,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "status": {
-      const client = p.positional[0];
-      if (client !== undefined) loadClient(f, client); // `gw status nope` is an unknown client, not an empty board
+      const client = clientArg(f, p.positional[0], argv); // `gw status nope` is an unknown client, not an empty board
       if (p.bool("watch")) {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
@@ -1424,6 +1402,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
+      if (p.str("gate") === undefined) throw gateMissing(f, before, cmd, rest);
       const gate = gateArg(p.str("gate"));
       if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
         throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
@@ -1559,8 +1538,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "board": {
       // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its
       // published workflows' last check and its onboarding gaps.
-      const client = p.str("client");
-      if (client !== undefined) loadClient(f, client);
+      const client = clientArg(f, p.str("client"), [cmd, ...rest]);
       if (p.bool("plain") || !process.stdout.isTTY) {
         const plays = listPlays(f, client);
         if (client === undefined) {
@@ -1662,7 +1640,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   /** Secondary prose, dimmed and wrapped to the terminal. */
   const note = (text: string) => console.log(dim(wrapHanging(text, termWidth()).join("\n")));
   if (sub === "add") {
-    const newId = clientIdArg(need(id, "client id"));
+    const newId = need(id, "client id");
     const pin = p.str("workspace-id");
     // One workspace = one client (ORCHID-243): refuse before the folder is written.
     const sharers = pin ? otherClientsPinning(f, pin, newId) : [];
@@ -1728,8 +1706,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const ids = listClients(f);
     throw new UsageError(`Missing client id: gw ${p.command} <id>.${ids.length ? ` Your clients: ${ids.join(", ")}.` : ""} See \`gw ${p.command} ${ids.length === 1 ? ids[0] : "<id>"}\`.`);
   }
-  const cid = id;
-  loadClient(f, cid);
+  const cid = clientArg(f, id, argv);
   // Only the subcommands that write client files declare --branch (src/cli/args.ts); the rest never read it.
   if (!onBranch && BRANCH_SUBCOMMANDS.has(sub) && p.bool("branch")) {
     const change = branchChange(sub, cid, p);
@@ -1851,7 +1828,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
     for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4).entries()) console.log(`${k ? "    " : "  · "}${l}`);
     console.log("");
-    console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
+    console.log(nextCommand(forPerson(first ? next.command : `gw idea ${cid} "<the ask, in the client's words>"`), first?.label.toLowerCase()));
     return 0;
   }
   if (sub === "refresh") {
@@ -2058,6 +2035,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       return 0;
     }
     const all = loadStandards(f, cid);
+    const proposed = proposedStandardsLines(f, cid, all.length);
+    if (!all.length && proposed) {
+      for (const line of proposed) console.log(line);
+      return 0;
+    }
     if (!all.length) {
       console.log(`${cid} has no standards yet.`);
       note(`Onboarding proposes them (gw client research ${cid}); or set one yourself:`);
@@ -2067,6 +2049,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(`${cid} has ${all.length} ${all.length === 1 ? "standard" : "standards"}; every plan must map each one.`);
     console.log(`\n${standardsTable(all)}\n`);
     note(`Full rules and implementations: ${shortPath(join(f.root, "clients", cid, "standards.md"))}`);
+    if (proposed) {
+      for (const line of ["", ...proposed]) console.log(line);
+      return 0;
+    }
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const missing = CORE_STANDARDS.find((k) => !all.some((x) => x.key === k));
     const bare = all.find((x) => !x.golden.length);
@@ -2213,7 +2199,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const { ttyAsker } = await import("./tty.ts");
       const r = ttyAsker();
       try {
-        ok = /^y(es)?$/i.test(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
+        ok = saidYes(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
       } finally {
         r.close();
       }
