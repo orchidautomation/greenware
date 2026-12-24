@@ -3,21 +3,13 @@ title: "Your factory in git"
 description: "Version your factory folder in its own private repository: what gw init keeps out, what to commit, and habits that work."
 ---
 
-There are two repositories, and they hold very different things.
+Your factory folder (for example `~/factory`) is worth versioning, because play artifacts are your audit trail ("what did we approve, and why?"). Keep it in its **own private repo**. It holds client context, so never make it public.
 
-## 1. The tool (this repo)
-- **Feature branches and draft PRs.** A branch per change (`greenware/sNN-<topic>`), stacked when one change needs another. The owner merges; agents never push to `main`, enable auto-merge, or rewrite pushed history without asking.
-- **Checks before every push:** `bun run check` (typecheck and tests). Anything touching `src/clay/**` or gates is Critical: run `/security-review` on the stack before a PR leaves draft.
-- **Never commit client data:** no Clay logins, holdouts, ledgers, `.env` files or client folders. Client names appear only as examples.
-- **Releases:** `scripts/release.sh vX.Y.Z` (maintainers) tags `main` and publishes a GitHub release with `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download. `greenware.sh` (the `site/` folder, on Vercel) redirects `curl` to the latest release's `install.sh` and browsers to this repo, so it never needs a redeploy for a release.
-- **Docs:** this site is `docs/` (content) and `docs-site/` (the Blume config). A push to `main` that touches either redeploys it; `cd docs-site && bun run validate` checks links first.
-
-## 2. Your factory folder (for example `~/factory`)
-It's worth versioning, because play artifacts are your audit trail ("what did we approve, and why?"). Keep it in its **own private repo**, separate from the tool.
+## Put your factory in a private repo
 
 ```bash
 cd ~/factory && git init && git add -A && git commit -m "factory: initial"
-gh repo create <you>/<agency>-factory --private --source . --push
+gh repo create "<you>/<agency>-factory" --private --source . --push
 ```
 
 `gw init` writes a `.gitignore` that keeps out:
@@ -65,16 +57,16 @@ To check one path, use `git check-ignore -v <path>`. It prints the rule that kee
 Many orgs protect a repo's `main` with a rule like "Changes must be made through a pull request". Then a client-level change (a standard, a decision, refreshed workspace facts) can't be pushed to `main`; it goes up as its own small pull request. `gw doctor` says so when the signed-in `gh` can see the rule:
 
 ```text
-✓ factory git                git@github.com:<org>/<agency>-factory.git · main takes changes only through pull requests: make client-level changes on their own branch with --branch (gw client decide <id> <key> "<value>" --branch), then push it and open a pull request
+  ✓ factory git                git@github.com:<org>/<agency>-factory.git · main takes changes only through pull requests: make client-level changes on their own branch with --branch (gw client decide <id> <key> "<value>" --branch), then push it and open a pull request
 ```
 
 Add `--branch` to the command. gw makes a `client/<id>/<change>` branch, writes and commits the change there, and switches you back, so `main`'s working tree is as it was. It prints the push and pull-request commands and never runs them:
 
 ```text
 $ gw client decide acme outreach.sequencer "instantly" --note "AEs already use it" --branch
-acme: outreach.sequencer = instantly (you, 2026-12-02). Every stage reads it from decisions.md.
+acme: outreach.sequencer = instantly (human, 2026-12-24). Every stage reads it from decisions.md.
 
-✓ Committed on client/acme/decide-outreach.sequencer (089c659): clients/acme/decisions.jsonl, clients/acme/decisions.md
+✓ Committed on client/acme/decide-outreach.sequencer (f0586fc): clients/acme/decisions.jsonl, clients/acme/decisions.md
   You're back on main, unchanged. To open the pull request (gw doesn't push):
   git push -u origin client/acme/decide-outreach.sequencer
   gh pr create --base main --head client/acme/decide-outreach.sequencer --fill
@@ -96,7 +88,7 @@ If the command itself fails, a branch with nothing on it is deleted and you're b
 A teammate, or your own second machine, needs three things git doesn't carry: the signing secret, a remembered factory and the Clay logins.
 
 ```bash
-git clone git@github.com:<you>/<agency>-factory.git ~/factory
+git clone "git@github.com:<you>/<agency>-factory.git" ~/factory
 cd ~/factory
 # 1. The secret: copy the original .greenware/secret from someone who already runs this factory,
 #    by a secure channel (a password manager, never git, chat or email), before any other gw command
@@ -111,7 +103,8 @@ gw doctor
 Without the secret, `gw status` warns about every play, and `gw doctor` fails `factory secret` once:
 
 ```txt
-✗ factory secret             the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. 3 plays can't be run here until it is back (kestrel/lookalikes-01, …).
+  ✗ factory secret             the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. 1 play can't be run here until it is back (kestrel/lookalikes-01).
+                               next: copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again
 ```
 
 Nothing replaces it for you: only a write the engine signs creates a secret, so no read (`gw status`, `gw show`, `gw doctor`) mints a new one that would make every existing record look edited.

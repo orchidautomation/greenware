@@ -5,7 +5,7 @@ description: Advanced Greenware recipes, end to end. Real GTM plays an expert wo
 
 These recipes show what experienced GTM engineers do with Greenware once the demo has run. Each one starts from the raw idea as you would type it after a client call. It then walks through the client setup the play needs, what Clarify will ask and good answers, what Gate A should show you, what Verify proves, the `gw` commands in order, the cost levers and the ways it goes wrong.
 
-Every company, domain and person in these pages is made up. The copy-paste assets the recipes use are in [`examples/`](https://github.com/orchidautomation/greenware/blob/main/examples/README.md).
+Every company, domain and person in these pages is made up. The files the recipes use (sample CSVs, scripts, settings) came with Greenware, in `~/.greenware/app/examples/`; you can also [read them on GitHub](https://github.com/orchidautomation/greenware/blob/main/examples/README.md). `gw update` replaces that folder, so copy a file out before you edit it. If you run Greenware from a clone, use the clone's `examples/` folder instead.
 
 ## Plays
 
@@ -36,32 +36,33 @@ Each play recipe builds on one of the shipped blueprints. Decompose picks the bl
 | [Driving Greenware from Claude Code](11-claude-code-skills.md) | The skills, what each may run, and a day run by talking |
 | [Model and effort tuning](12-model-and-effort-tuning.md) | Spending model tokens where judgment matters and saving them everywhere else |
 
-## How to read the labels
-
-Each recipe ends with a **Verification** note:
-
-- **Verified on the twin** means the recipe's `gw` commands were run in order on an isolated twin factory (`gw init <tmp> --clay twin --runner scripted`) and behaved as described. The note says what the twin could not exercise.
-- **Illustrative** means some or all of the recipe depends on something the twin doesn't simulate: live Clay, real Claude Code stage agents, Herdr, cron or a CI runner. The note names exactly what was not run.
-- **Checked with real stage agents** means Decompose and Clarify ran headless (`claude -p`) on a twin factory, so the reading, the blueprint matched and the questions quoted are what a real agent produced.
-
-The scripted runner replays one recorded play (closed-won lookalikes, or its no-Audiences variant) whatever idea you type. So on the twin, every recipe's reading says `blueprint lookalikes`, Clarify asks the lookalikes questions, and the plan and contract are the lookalikes ones. For the other plays, the commands are checked on the twin, but the graph, cost and contract shown come from the play's blueprint (`blueprints/<id>/blueprint.md`) and the field lessons (`knowledge/synthesis/05-field-lessons.md`), not from twin output.
-
 ## Try any recipe on the twin first
 
-No Clay account, no model calls, no credits:
+The twin is simulated Clay: no Clay account, no model calls, no credits. Set up a throwaway practice factory in one terminal, and run the recipe in that same terminal:
+
+<!-- walkthrough: practice-factory -->
 
 ```bash
 export GREENWARE_STATE_DIR=$(mktemp -d)   # keeps your real ~/.greenware untouched
-export GW_HOME=$(mktemp -d)               # a throwaway factory
-export GW_TWIN_WORKSPACE=seeded           # start the twin workspace with the audience the sample plays reuse
+export GW_HOME=$(mktemp -d)               # a throwaway factory, used by every gw command in this terminal
+export GW_TWIN_WORKSPACE=seeded           # start the simulated workspace with the audience the sample plays reuse
 gw init "$GW_HOME" --clay twin --runner scripted
 gw client add acme --workspace-id ws_demo
 ```
 
-`GW_HOME` pins every later `gw` call to that factory, and `GREENWARE_STATE_DIR` keeps `gw init` from replacing the factory your real `gw` remembers. `GW_TWIN_WORKSPACE=seeded` starts the twin workspace with the saved closed-won audience the sample plays reuse; without it the workspace is empty and their Gate A is refused. Unset all three to go back to your own factory. For [A workspace without Audiences](05-no-audiences.md), also `export GW_SCENARIO=no-audiences`.
+**Stay in that terminal.** The three `export` lines end with it. In a new terminal the same commands go to your own factory, which may be on live Clay. If you're not sure which one you're in, `gw doctor` says: its `factory` line reads `clay=twin` for the practice one.
 
-Three things the twin will ask of you that a real play may not:
+Without `GW_TWIN_WORKSPACE=seeded` the simulated workspace starts empty, and the sample plan stops because its saved audience isn't there. For [A workspace without Audiences](05-no-audiences.md), also run `export GW_SCENARIO=no-audiences`.
 
-- **Gate A needs a `closed_won` holdout.** The recorded plan's contract names `gold/closed_won.csv`. Import one (`gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv`), or approve with `--waive-gold "Twin demo has no holdouts"`.
-- **A waived holdout needs a reason at Gate B too.** If you waived it, approve Gate B with `--accept-unverified "<reason>"`.
-- **One factory per recipe.** Every scripted play builds the same twin workflow, so a second play in the same factory stops at Gate B until you name the first one with `--ack-live wf_twin1`. A fresh factory for each recipe avoids that.
+When you're done, go back to your own factory by closing the terminal, or with `unset GREENWARE_STATE_DIR GW_HOME GW_TWIN_WORKSPACE GW_SCENARIO`.
+
+### What a practice run shows
+
+The practice agents replay one recorded play, closed-won lookalikes, whatever idea you type. So every recipe's reading says `blueprint lookalikes`, Clarify asks the lookalikes questions, and the plan and contract are the lookalikes ones. You're practicing the commands and the decisions. The graph, cost and contract each recipe shows are what to expect for that play with real agents.
+
+Four things a practice run asks of you that a real play may not:
+
+- **Gate A needs a `closed_won` holdout** (past wins, kept aside to test the play against). Import the sample one (`gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv`), or approve with `--waive-gold "practice run"`.
+- **Gate B needs `--accept-unverified "practice run"`**, because the recorded test can't score that holdout, sample or not.
+- **Gate B needs `--ack-no-standards` for a client with no standards.** The flag says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any. A recipe that sets standards first doesn't need it.
+- **One factory per recipe.** Each practice play publishes a workflow of the same name, so a second one in the same factory stops at Gate B until you name the first with `--ack-live wf_twin1`. A fresh factory for each recipe avoids that.
