@@ -1,4 +1,5 @@
 import { gateReplan, replanSummary } from "../core/gate-replan.ts";
+import { spentLine } from "../core/credits.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { headline } from "../cli/format.ts";
@@ -90,7 +91,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
   if (["build", "verify", "audit"].includes(play.stage)) {
     lines.push({ text: "" }, ...contractChecklist(f, play));
-    lines.push({ text: `Credits spent in tests: ${Math.round(play.spend.actualCredits * 10) / 10} of ${f.config.maxCreditsPerPlay}`, tone: "dim" });
+    lines.push({ text: `Credits spent in tests: ${spentLine(f, play).replace(" credits", "")}`, tone: "dim" });
   }
   const activity = recentActivity(f, play, now);
   if (activity.length) lines.push({ text: "" }, ...activity);
