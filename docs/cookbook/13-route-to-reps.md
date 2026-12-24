@@ -320,7 +320,7 @@ delta.example          → Tell the team                               the CRM k
 shop.northwind.example → Tell the team                               the domain is blank, a sub-domain, or not one company's own. Check: nothing to open in the CRM
 ```
 
-Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. A record whose website is a page, such as `etsy.com/shop/acme`, is held too: it may be a shop on Etsy, not Etsy. Shortening that website to the company's own front page clears the hold. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
+Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. A record whose website is a page, such as `etsy.com/shop/acme`, is held too: it may be a shop on Etsy, not Etsy. If the page is on the company's own site, change the website to its front page. If it's on a platform, enter the company's real website, never the platform's. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
 
 A held company costs a person time, so report how many were held for each reason. Often one fix in the CRM, such as filling in missing websites, clears a whole group.
 
