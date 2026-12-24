@@ -132,12 +132,13 @@ test("the engine's own write never makes a file the agent left alone look rewrit
     edit("requirements.json", (s) => s)(dir);
     edit("audiences.json", (s) => s.replace('"chosen": "audseg_closedwon45d"', '"chosen": "new"'))(dir);
   });
-  const before = readFileSync(join(playDir(t.f, ref), "research.md"), "utf8");
+  const file = join(playDir(t.f, ref), "research.md");
+  const before = readFileSync(file, "utf8").replace(/\n### Audience resolution:[^\n]*\n(?:- [^\n]*\n)+/, "");
   for (const status of ["ready", "manual"]) {
     const p = await advance(t.f, ref, { runner: rechoose, maxSteps: 1 });
     expect(p).toMatchObject({ stage: "research", status });
     expect(errorsOf(p, "research")).toStartWith("research.md was not rewritten by this run");
-    expect(readFileSync(join(playDir(t.f, ref), "research.md"), "utf8")).toBe(before);
+    expect(readFileSync(file, "utf8")).toBe(before); // the engine's old rows are out, and none are added
   }
 });
 
@@ -207,4 +208,20 @@ test("a finished stage run again owes its files, also when an older gw sent it b
   const log = join(playDir(t.f, ref), "events.jsonl");
   writeFileSync(log, readFileSync(log, "utf8").split("\n").filter((l) => !l.includes('"retryFrom"')).join("\n"));
   expect(errorsOf(await advance(t.f, ref, { runner: nothing, maxSteps: 1 }), "plan")).toContain("plan.md was not rewritten by this run");
+});
+
+test("--from asks for every output, also after a rejection that named another file, until each is written", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Correct golive.md, the destination is wrong" });
+  expect(await advance(t.f, ref, { runner: agent(noRisks) })).toMatchObject({ stage: "research", status: "manual" });
+  resetForRetry(t.f, ref, "research");
+  let p = await advance(t.f, ref, { runner: agent(risks), maxSteps: 1 });
+  expect(errorsOf(p, "research")).toStartWith("requirements.json was not rewritten by this run");
+  p = await advance(t.f, ref, { runner: nothing, maxSteps: 1 });
+  expect(errorsOf(p, "research")).toStartWith("requirements.json was not rewritten by this run");
+  // A later rejection is the newer word: only what it names is owed again.
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Correct golive.md once more" });
+  expect(errorsOf(await advance(t.f, ref, { runner: nothing, maxSteps: 1 }), "research")).toBe("");
 });

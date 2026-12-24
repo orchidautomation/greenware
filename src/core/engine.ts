@@ -23,7 +23,7 @@ import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState,
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
-import { completeAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
+import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
 import {
   acquireLease,
   attemptChild,
@@ -205,15 +205,16 @@ function continuesVisit(events: PlayEvent[], stage: StageId): boolean {
 }
 
 /**
- * The outputs this attempt must write again. A new visit owes every one the person's feedback names (all of them when
- * it names none, or when they changed an answer since: that can touch any file). A later attempt of the same visit owes
- * only those no attempt has written since: they still carry the date stampOutputs gave them, however many retries ago.
+ * The outputs this attempt must write again. A new visit owes every one the person's feedback names, or all of them when
+ * it names none, or when they changed an answer or ran `gw retry --from` since: either can touch any file. A later
+ * attempt of the same visit owes only those no attempt has written since: they still carry the date stampOutputs gave
+ * them, however many retries ago.
  */
 function outputsToRewrite(f: Factory, play: PlayState, outputs: string[]): string[] {
   const events = readEvents(f, play);
   const decided = play.gateFeedback ? Date.parse(play.gateFeedback.at) : Number.NaN;
-  const answerChanged = events.some((e) => e.type === "question.answered" && e.data.replaced !== undefined && Date.parse(e.ts) > decided);
-  const names = play.gateFeedback && !answerChanged ? [...feedbackOutputNames(f, play, outputs)] : outputs;
+  const since = events.some((e) => isPersonEvent(e) && (e.data.replaced !== undefined || e.data.retryFrom !== undefined) && Date.parse(e.ts) > decided);
+  const names = play.gateFeedback && !since ? [...feedbackOutputNames(f, play, outputs)] : outputs;
   if (!continuesVisit(events, play.stage)) return names;
   const dir = playDir(f, play);
   const explained = unchangedReasons(dir);
@@ -1156,6 +1157,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepHarnessFiles(f);
+  // Last thing before the agent: until here a stop leaves the finished files whole. The files keep their dates, so what
+  // is owed stays owed; the stamps follow the content, so the engine's own change isn't taken for the agent's.
+  if (!recheck && play.stage === "research") {
+    const [dir, facts] = audienceResolutionInputs(ctx.dir);
+    takeBackAudienceResolution(dir, facts);
+    for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
+  }
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).

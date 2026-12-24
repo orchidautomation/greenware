@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { completeAudienceResolution, placeResolutionBlock, renderAudienceResolution, validateAudienceResolution } from "../src/core/audience-resolution.ts";
+import { completeAudienceResolution, placeResolutionBlock, removeResolutionBlock, renderAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "../src/core/audience-resolution.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { AudienceResolutionSchema, WorkspaceFactsSchema } from "../src/core/schemas.ts";
 import { wsFacts } from "./helpers.ts";
@@ -79,6 +79,32 @@ describe("sent back to the agent, with nothing written", () => {
     expect(refused([rest])).toEqual(missing);
     expect(refused(source({ target: null }))).toEqual(missing);
     for (const target of ["count from companies", {}, [US], { type: "DSL", query: "count from companies" }]) expect(refused(source({ target }))[0]).toContain("source needs target as a saved-audience filter AST (an object such as");
+  });
+
+  test("a target with something else nested in it names the part; real saved filters pass", () => {
+    const nested: Array<[unknown, string]> = [
+      ["industry = 'Software'", "target.items[1]"],
+      [{ type: "dsl", query: "x" }, "target.items[1]"],
+      [{ type: "GroupOp", combinationMode: "Or", items: [US, "x"] }, "target.items[1].items[1]"],
+      [{ type: "GroupOp", combinationMode: "Or", items: "x" }, "target.items[1].items"],
+      [{ type: "ColOp", key: "k", operator: "AnyItems", condition: "x" }, "target.items[1].condition"],
+    ];
+    for (const [node, at] of nested) expect(refused(source({ target: and(US, node) }))).toEqual([expect.stringContaining(`not a DSL query or a description: ${at} isn't one`)]);
+    // Every filter checked in under fixtures/, the real-plan corpus included.
+    const filters: unknown[] = [];
+    const collect = (v: unknown): void => {
+      if (Array.isArray(v)) return v.forEach(collect);
+      if (typeof v !== "object" || v === null) return;
+      if ((v as { type?: unknown }).type === "GroupOp") filters.push(v);
+      else Object.values(v).forEach(collect);
+    };
+    for (const file of new Bun.Glob("**/*.json").scanSync(join(PACKAGE_ROOT, "fixtures"))) {
+      const text = readFileSync(join(PACKAGE_ROOT, "fixtures", file), "utf8");
+      if (text.includes("GroupOp")) collect(JSON.parse(text));
+    }
+    expect(filters.length).toBeGreaterThan(2);
+    const activity = { type: "ColOp", key: "a", dataPath: ["activities", "t1"], operator: "AnyItems", condition: and(bin("status", "done")) };
+    for (const target of [...filters, and(US, activity)]) expect(complete(folder(source({ target, chosen: "new", reason: "a new list" })))).toEqual([]);
   });
 
   test("a missing expected, or one that isn't a count; null is an answer", () => {
@@ -170,20 +196,19 @@ describe("completed", () => {
     expect(read(dir, "research.md")).toBe(once);
   });
 
-  test("the validator refuses a resolution heading or choice the engine didn't write for this file", () => {
-    const dir = folder([SOURCE]);
-    expect(complete(dir)).toEqual([]);
-    const good = read(dir, "research.md");
+  test("a resolution heading or choice of the agent's own is refused by name, and deleting it is enough", () => {
     const stale = "- **chosen** 1. reuse Old list (audseg_old) 9 (+0 vs expected)";
-    const dup = "### Audience resolution: source (companies)";
-    for (const line of [stale, dup, "### Audience resolution: suppression (people)"]) {
-      writeFileSync(join(dir, "research.md"), `${good}\n${line}\n`);
-      expect(validate(dir)).toEqual([expect.stringContaining(`research.md has audience-resolution lines the engine didn't write for this audiences.json: ${JSON.stringify(line)}`)]);
-      writeFileSync(join(dir, "research.md"), `${good}\n\`\`\`\n${line}\n\`\`\`\n`); // quoted, not claimed
+    for (const line of [stale, "### Audience resolution: source (companies)", "### Audience resolution: suppression (people)"]) {
+      const dir = folder([SOURCE], RESEARCH.replace("- none", `- none\n${line}\n- 2. remix Older (audseg_2) 90`));
+      expect(complete(dir)).toEqual([]);
+      expect(validate(dir)).toEqual([`research.md has audience-resolution lines the engine didn't write: ${JSON.stringify(line)}. Delete each one, with any rows under it: the engine adds its own when Research finishes`]);
+      takeBackAudienceResolution(dir, FACTS);
+      writeFileSync(join(dir, "research.md"), read(dir, "research.md").replace(`${line}\n`, ""));
+      expect(complete(dir)).toEqual([]);
       expect(validate(dir)).toEqual([]);
-      writeFileSync(join(dir, "research.md"), `${good}\n${line}\n`);
-      expect(complete(dir)).toEqual([]); // the engine repairs it without the agent
-      expect(validate(dir)).toEqual([]);
+      const quoted = folder([SOURCE], RESEARCH.replace("- none", `- none\n\`\`\`\n${line}\n\`\`\``));
+      expect(complete(quoted)).toEqual([]);
+      expect(validate(quoted)).toEqual([]);
     }
   });
 
@@ -208,6 +233,17 @@ describe("completed", () => {
     expect(complete(dir, facts)).toEqual([]);
     expect(read(dir, "research.md")).toBe(once);
     expect(validate(dir, facts)).toEqual([]);
+  });
+
+  test("other line breaks in a name don't split what is written from what is checked or taken back", () => {
+    for (const br of ["\u2028", "\u2029", "\u0085", "\v", "\f", "\r"]) {
+      const facts = inventory([saved("audseg_odd", `US${br}wins`, and(US, SOFTWARE), 5), saved("audseg_us", `All${br}`, and(US), 9)]);
+      const dir = folder(source({ chosen: "audseg_odd", reason: `one${br}two` }));
+      expect(complete(dir, facts)).toEqual([]);
+      expect(validate(dir, facts)).toEqual([]);
+      takeBackAudienceResolution(dir, facts);
+      expect(read(dir, "research.md")).toBe(RESEARCH);
+    }
   });
 
   test("no inventory, or no audiences.json: nothing is written", () => {
@@ -236,62 +272,117 @@ describe("completed", () => {
   });
 });
 
+describe("taken back before Research runs again", () => {
+  const judgment = (dir: string) => JSON.parse(read(dir, "audiences.json"));
+
+  test("the agent finds its own research.md byte for byte, and its judgment without candidates", () => {
+    const own = { roles: [{ ...SOURCE, reason: "exactly this cut" }, { role: "suppression", entityType: "people", notApplicable: "none needed" }] };
+    const dir = folder({ roles: [{ ...own.roles[0], candidates: ["audseg_us"], verdict: "reuse" }, own.roles[1]] });
+    for (const n of ["audiences.json", "research.md"]) utimesSync(join(dir, n), 1000, 1000);
+    const dates = () => ["audiences.json", "research.md"].map((n) => statSync(join(dir, n)).mtimeMs);
+    expect(complete(dir)).toEqual([]);
+    const done = ["audiences.json", "research.md"].map((n) => read(dir, n));
+    takeBackAudienceResolution(dir, FACTS);
+    expect(judgment(dir)).toEqual(own);
+    expect(read(dir, "research.md")).toBe(RESEARCH);
+    // Neither step counts as the agent writing the file, and doing it twice changes nothing.
+    expect(dates()).toEqual([1_000_000, 1_000_000]);
+    const taken = read(dir, "audiences.json");
+    takeBackAudienceResolution(dir, FACTS);
+    expect([judgment(dir), read(dir, "audiences.json"), read(dir, "research.md")]).toEqual([own, taken, RESEARCH]);
+    expect(complete(dir)).toEqual([]);
+    expect(["audiences.json", "research.md"].map((n) => read(dir, n))).toEqual(done);
+    expect(dates()).toEqual([1_000_000, 1_000_000]);
+  });
+
+  test("stopped after research.md and before audiences.json, it is finished the next time", () => {
+    const dir = folder([SOURCE]);
+    expect(complete(dir)).toEqual([]);
+    writeFileSync(join(dir, "research.md"), RESEARCH);
+    takeBackAudienceResolution(dir, FACTS);
+    expect(judgment(dir)).toEqual({ roles: [SOURCE] });
+    expect(read(dir, "research.md")).toBe(RESEARCH);
+  });
+
+  test("a block that isn't exactly the engine's stays, and so does a file it never completed", () => {
+    const dir = folder([SOURCE]);
+    expect(complete(dir)).toEqual([]);
+    const edited = read(dir, "research.md").replace("- 2. remix", "- 2) remix");
+    writeFileSync(join(dir, "research.md"), edited);
+    takeBackAudienceResolution(dir, FACTS);
+    expect(read(dir, "research.md")).toBe(edited);
+    for (const text of ["{oops", JSON.stringify([SOURCE]), JSON.stringify({ roles: [{ ...SOURCE, candidates: [{ id: "audseg_us", verdict: "reuse" }] }] })]) {
+      const own = folder(text);
+      takeBackAudienceResolution(own, FACTS);
+      expect(read(own, "audiences.json")).toBe(text);
+    }
+  });
+
+  test("without an inventory nothing is taken back, since nothing would be put back", () => {
+    const dir = folder([SOURCE]);
+    expect(complete(dir)).toEqual([]);
+    const files = [read(dir, "audiences.json"), read(dir, "research.md")];
+    takeBackAudienceResolution(dir, inventory([]));
+    expect([read(dir, "audiences.json"), read(dir, "research.md")]).toEqual(files);
+  });
+
+  test("the agent's words right under the rows survive byte for byte", () => {
+    for (const words of [
+      "(+12 is two days of new records, so I kept it.)",
+      'Equal "Software" is exact-match in Clay, so 40 accounts tagged SaaS are left out.',
+      "AND I also checked the 12 extra ids by hand.",
+      "- not applicable: the people list, this play never emails.",
+      "- why not rank 1: I asked myself that too, and it is.",
+      "- 2. remix the target next quarter",
+    ]) {
+      const dir = folder([SOURCE]);
+      expect(complete(dir)).toEqual([]);
+      const done = read(dir, "research.md");
+      const last = "- 3. new: new audience from the target cut · expected 4,800\n";
+      expect(done).toContain(last);
+      writeFileSync(join(dir, "research.md"), done.replace(last, `${last}${words}\n`));
+      takeBackAudienceResolution(dir, FACTS);
+      const own = RESEARCH.replace("companies match.\n", `companies match.\n${words}\n`);
+      expect(read(dir, "research.md")).toBe(own);
+      expect(complete(dir)).toEqual([]);
+      expect(read(dir, "research.md")).toContain(`companies match.\n${words}\n\n### Audience resolution`);
+      expect(validate(dir)).toEqual([]);
+    }
+  });
+});
+
 describe("where the rows go in research.md", () => {
   const BLOCK = "### Audience resolution: source (companies)\n- target: all records · expected 3\n- **chosen** 1. new: new audience from the target cut · expected 3";
-  const OLD = "### Audience resolution: source (companies)\n- target: x · expected 9\n- 1. reuse Old (audseg_1) 9\n- why not rank 1: y";
-  /** Places the block, and checks a second run changes nothing. */
+  /** Places the block, and checks a second run changes nothing and taking it back gives the same bytes. */
   const place = (text: string) => {
     const out = placeResolutionBlock(text, BLOCK);
-    if (out !== null) expect(placeResolutionBlock(out, BLOCK)).toBe(out);
+    if (out !== null) {
+      expect(placeResolutionBlock(out, BLOCK)).toBe(out);
+      expect(removeResolutionBlock(out, BLOCK)).toBe(text);
+    }
     return out;
   };
 
   test("at the end of the section, leaving the rest alone", () => {
     expect(place("## Existing data\n- a  \n\n\n## Risks\n- r")).toBe(`## Existing data\n- a  \n\n${BLOCK}\n\n\n## Risks\n- r`);
-    expect(place("## Existing data\n- a\n## Risks\n")).toBe(`## Existing data\n- a\n\n${BLOCK}\n\n## Risks\n`);
-    expect(place("## Existing data\n- a")).toBe(`## Existing data\n- a\n\n${BLOCK}\n`);
+    expect(place("## Existing data\n- a\n## Risks\n")).toBe(`## Existing data\n- a\n\n${BLOCK}\n## Risks\n`);
+    expect(place("## Existing data\n- a")).toBe(`## Existing data\n- a\n\n${BLOCK}`);
   });
 
-  test("in place of an earlier block, keeping what the agent wrote around and under it", () => {
-    expect(place(`## Existing data\n- a\n\n${OLD}\n- note: checked by id\n\nmore\n\n## Risks\n`)).toBe(`## Existing data\n- a\n\n${BLOCK}\n- note: checked by id\n\nmore\n\n## Risks\n`);
-    expect(place(`## Existing data\n${OLD}\n\n${OLD.replace("source", "suppression")}\n`)).toBe(`## Existing data\n${BLOCK}\n`);
-    // One left in another section moves; there is never a second, contradicting copy.
-    expect(place(`## Client context\n${OLD}\n\n## Existing data\n- a\n`)).toBe(`## Client context\n\n## Existing data\n- a\n\n${BLOCK}\n`);
-  });
-
-  test("the whole earlier block goes, however it was spaced or wrapped, and the agent's words stay", () => {
-    const [h, target, chosen, why] = ["### Audience resolution: source (companies)", '- target: country Equal "US" AND industry Equal "Software" · expected 9', "- **chosen** 1. reuse Old (audseg_1) 9 (+0 vs expected)", "- why not rank 1: y"];
-    const other = '- 2. remix Older (audseg_2) 90 (+81 vs expected) · missing: industry Equal "Software"';
-    const done = (rest = "") => `## Existing data\n- a\n\n${BLOCK}\n${rest}\n## Risks\n- r\n`;
-    const from = (body: string) => place(`## Existing data\n- a\n\n${body}\n\n## Risks\n- r\n`);
-    expect(from([h, "", target, "", chosen, "", other].join("\n"))).toBe(done());
-    expect(from([h, "I sized both by id.", "", target, chosen, other].join("\n"))).toBe(done("\nI sized both by id.\n\n"));
-    expect(from([h, target, "Then I looked at the ids.", "", chosen, why].join("\n"))).toBe(done("\nThen I looked at the ids.\n\n"));
-    // Rows wrapped at different points.
-    expect(from([h, '- target: country Equal "US" AND', '  industry Equal "Software" · expected 9', "- **chosen** 1. reuse Old", "  (audseg_1) 9 (+0 vs expected)", "- 2. remix Older (audseg_2) 90 (+81 vs expected) · missing: industry", '  Equal "Software"'].join("\n"))).toBe(done());
-    // A note under a row, a note after one, and a list that only looks like one.
-    expect(from([h, chosen, "  I checked this by id.", `${other.split(" · ")[0]} - counted twice`, "- 1. new accounts go to AEs"].join("\n"))).toBe(done("\n  I checked this by id.\n- counted twice\n- 1. new accounts go to AEs\n"));
-    // A choice moved under another heading would contradict the new one.
-    expect(from(["### Notes", "- b", chosen].join("\n"))).toBe(`## Existing data\n- a\n\n### Notes\n- b\n\n${BLOCK}\n\n## Risks\n- r\n`);
-  });
-
-  test("a heading of the agent's own is not the engine's", () => {
-    const own = "### Audience resolution: how I chose\nBy id, not name.\n";
+  test("the agent's own headings and rows stay, whatever they look like", () => {
+    const own = "### Audience resolution: how I chose\nBy id, not name.\n- 1. reuse Old (audseg_1) 9 (+0 vs expected)\n- why not rank 1: y\n";
     expect(place(`## Existing data\n${own}\n## Risks\n`)).toBe(`## Existing data\n${own}\n${BLOCK}\n\n## Risks\n`);
-  });
-
-  test("a heading quoted in a closed fence stays a quote", () => {
-    const quote = "```md\n## Existing data\n- like this\n```";
-    expect(place(`## Client context\n${quote}\n\n## Existing data\n- a\n`)).toBe(`## Client context\n${quote}\n\n## Existing data\n- a\n\n${BLOCK}\n`);
   });
 
   test("line endings follow the file", () => {
     expect(place("## Existing data\r\n- a\r\n")).toBe(`## Existing data\r\n- a\r\n\r\n${BLOCK.replaceAll("\n", "\r\n")}\r\n`);
   });
 
-  test("a # inside a code fence is no heading", () => {
+  test("a # inside a code fence is no heading, and one quoted in a closed fence stays a quote", () => {
     const fence = "```bash\n# size the cut\ngw clay audiences list\n```";
     expect(place(`## Existing data\n${fence}\n\n## Risks\n`)).toBe(`## Existing data\n${fence}\n\n${BLOCK}\n\n## Risks\n`);
+    const quote = "```md\n## Existing data\n- like this\n```";
+    expect(place(`## Client context\n${quote}\n\n## Existing data\n- a\n`)).toBe(`## Client context\n${quote}\n\n## Existing data\n- a\n\n${BLOCK}\n`);
   });
 
   test("nowhere to put it: no heading, or a section the agent left empty", () => {

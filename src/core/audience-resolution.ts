@@ -6,9 +6,10 @@
  * Everything else is computed here, from the saved filter ASTs in the client's workspace.json (the ORCHID-417
  * inventory): the candidates, which predicates each is missing or has extra, its verdict, count, delta, standards,
  * plays and signals, and its rank. Never from prose, and never from a model's score. `completeAudienceResolution`
- * writes them when Research's agent finishes; the validator then recomputes each one and refuses a file that disagrees.
+ * writes them when Research's agent finishes, and `takeBackAudienceResolution` removes them before it runs again, so an
+ * agent only ever reads its own words. The validator recomputes each candidate and refuses a file that disagrees.
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { filterLines, normalizeRelativeDates } from "./audience-filter.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -199,7 +200,7 @@ export function candidateLine(c: AudienceCandidate, chosen: boolean): string {
 /** The research.md block for one role. The engine writes it; the validator looks for every line. */
 export function renderRole(r: AudienceRole): string[] {
   // One row is one line, whatever a saved audience's name or the agent's reason holds.
-  return roleLines(r).map((l) => l.replace(/\s*[\r\n]+\s*/g, " "));
+  return roleLines(r).map((l) => l.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
 }
 
 function roleLines(r: AudienceRole): string[] {
@@ -305,8 +306,8 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
     errors.push(`research.md doesn't carry the audience resolution from ${AUDIENCES_FILE}. The engine writes it under "## Existing data" when Research finishes: keep that heading, outside any code fence, with your own findings under it. Not there: ${absent.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${absent.length > 4 ? ` (+${absent.length - 4} more)` : ""}`);
     return errors;
   }
-  const stale = staleResolutionLines(text, renderAudienceResolution(res));
-  if (stale.length) errors.push(`research.md has audience-resolution lines the engine didn't write for this ${AUDIENCES_FILE}: ${stale.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${stale.length > 4 ? ` (+${stale.length - 4} more)` : ""}. Delete them: the engine's own rows are already there`);
+  const extra = unrenderedLines(text, renderAudienceResolution(res));
+  if (extra.length) errors.push(`research.md has audience-resolution lines the engine didn't write: ${extra.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${extra.length > 4 ? ` (+${extra.length - 4} more)` : ""}. Delete each one, with any rows under it: the engine adds its own when Research finishes`);
   return errors;
 }
 
@@ -336,6 +337,19 @@ function claimedVerdict(raw: Record<string, unknown>, candidates: unknown[], cho
 
 /** The node types of a saved-audience filter AST (`clay audiences create --help`). */
 const FILTER_NODES = ["GroupOp", "BinOp", "ColOp", "AggOp"];
+
+/** Where a target stops being a filter: the path of the first part of it that isn't a node Clay knows, or null. */
+function brokenNode(node: unknown, path: string): string | null {
+  if (!isRecord(node) || typeof node.type !== "string" || !FILTER_NODES.includes(node.type)) return path;
+  if (node.type === "GroupOp" && !Array.isArray(node.items)) return `${path}.items`;
+  const parts: Array<[string, unknown]> = Array.isArray(node.items) ? node.items.map((item, i) => [`${path}.items[${i}]`, item]) : [];
+  for (const k of ["condition", "expression"]) if (node[k] !== undefined) parts.push([`${path}.${k}`, node[k]]);
+  for (const [at, part] of parts) {
+    const broken = brokenNode(part, at);
+    if (broken) return broken;
+  }
+  return null;
+}
 
 /** Clay saves audiences of these two entity types only. */
 const AUDIENCE_ENTITY_TYPES = ["companies", "people"];
@@ -369,9 +383,10 @@ function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw
 
   if (entityType && !AUDIENCE_ENTITY_TYPES.includes(entityType)) refuse(`has entityType ${JSON.stringify(entityType)}, but saved audiences hold "companies" or "people"`);
   const target = raw.target;
-  const targetOk = isRecord(target) && typeof target.type === "string" && FILTER_NODES.includes(target.type);
+  const broken = given(target) ? brokenNode(target, "target") : "target";
+  const targetOk = !broken;
   if (!given(target)) refuse("needs target: the cut it runs on, as a saved-audience filter AST (or notApplicable with the reason)");
-  else if (!targetOk) refuse('needs target as a saved-audience filter AST (an object such as {"type":"GroupOp","combinationMode":"And","items":[…]}), not a DSL query or a description');
+  else if (!targetOk) refuse('needs target as a saved-audience filter AST (an object such as {"type":"GroupOp","combinationMode":"And","items":[…]}), not a DSL query or a description' + (broken === "target" ? "" : `: ${broken} isn't one`));
   const counted = typeof raw.expected === "number" && Number.isInteger(raw.expected) && raw.expected >= 0;
   if (raw.expected === undefined) refuse("needs expected: the target cut's count from search-count, or null when it couldn't be counted");
   else if (raw.expected !== null && !counted) refuse(`has expected ${JSON.stringify(raw.expected)}: write the target cut's count as a whole number, or null when it couldn't be counted`);
@@ -403,8 +418,6 @@ function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw
 }
 
 const splitLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-const ANY_HEADING = /^#{1,6}\s/;
-const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 /** A code fence, alone on its line or opened on a list item or a quote. */
 const FENCE = /^((?:\s|>|[-*+]\s|\d{1,9}[.)]\s)*)(`{3,}|~{3,})(.*)$/;
 
@@ -444,126 +457,99 @@ function fencedLines(lines: readonly string[]): boolean[] {
   return hidden ? pair(true) : inside;
 }
 
-/** The engine's own heading and rows, exactly as roleLines and candidateLine write them. */
-const BLOCK_HEADING = /^### Audience resolution: [a-z][a-z0-9_-]* \([^()\s]+\)$/;
-const ROW_START = /^\s*[-*] (?:target: |not applicable: |why not rank 1: |(?:\*\*chosen\*\* )?\d+\. (?:reuse |remix |new: ))/;
-const ROW_FORMS = [
-  /^[-*] target: .+ · expected (?:unknown|\d[\d,]*)/,
-  /^[-*] (?:\*\*chosen\*\* )?\d+\. (?:reuse|remix) .+? \((?:aud)?seg_\w+\) (?:count unknown|\d[\d,]*(?: \([+-]\d[\d,]* vs expected\))?)/,
-  /^[-*] (?:\*\*chosen\*\* )?\d+\. new: new audience from the target cut(?: · expected (?:unknown|\d[\d,]*))?/,
-  /^[-*] (?:not applicable|why not rank 1): .*$/,
-];
-const CHOSEN = /^\s*[-*] \*\*chosen\*\* /;
-/** A row cut mid-way by a line wrap, and the text a wrap can only have cut from one. */
-const CUT_ROW = /(?:·|;|\bAND|missing:|extra:)$/;
-const CUT_REST = /^(?:·|AND |entityType=|\([+-]\d|(?:(?:Not)?(?:Equal|Contain|ContainAny)|StartsWith|EndsWith|GreaterThan\w*|LessThan\w*|(?:Not)?Within\w+) ["[\d])/;
+const withoutEol = (line: string) => line.replace(/\r?\n$/, "");
 
-interface EngineLines {
-  from: number;
-  to: number;
-  heading: boolean;
-  /** The lines as one: what a wrapped row said. */
-  text: string;
-  /** What the agent wrote after the engine's part of the row, kept as its own bullet. */
-  note: string;
-}
-
-/**
- * The audience-resolution headings and rows in a research.md, wherever they are outside a code fence: rows count up to
- * the next heading, however they are spaced or wrapped, and a **chosen** row counts anywhere, since a second one
- * contradicts the first. Lines that only resemble them are the agent's. `rendered` is the block the engine writes now.
- */
-function engineLines(lines: readonly string[], rendered: readonly string[]): EngineLines[] {
+/** Where `block` stands in the lines, exactly as rendered and outside a code fence; -1 when it doesn't. */
+function findBlock(lines: readonly string[], block: string): number {
+  const rows = block.split("\n");
   const fenced = fencedLines(lines);
-  const known = new Set(rendered.map((l) => l.trim()));
-  const wraps = (i: number) => i < lines.length && !fenced[i] && !!lines[i]!.trim() && !LIST_ITEM.test(lines[i]!) && !/^\s*(?:#|>|\|)/.test(lines[i]!);
-  const out: EngineLines[] = [];
-  let inBlock = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (fenced[i]) continue;
-    const line = lines[i]!.trim();
-    if (ANY_HEADING.test(lines[i]!)) {
-      inBlock = BLOCK_HEADING.test(line) || known.has(line);
-      if (inBlock) out.push({ from: i, to: i + 1, heading: true, text: line, note: "" });
-      continue;
-    }
-    if (!ROW_START.test(lines[i]!) || !(inBlock || CHOSEN.test(lines[i]!))) continue;
-    let text = line;
-    let to = i + 1;
-    let end = known.has(text) ? text.length : -1;
-    while (end < 0) {
-      end = Math.max(-1, ...ROW_FORMS.map((f) => f.exec(text)?.[0].length ?? -1));
-      if (end >= 0 || !wraps(to) || to - i > 12) break;
-      text += ` ${lines[to++]!.trim()}`;
-    }
-    if (end < 0) continue;
-    const note = text.slice(end).trim();
-    if (!note || note.startsWith("·")) {
-      while (wraps(to) && (CUT_ROW.test(text) || CUT_REST.test(lines[to]!.trim()))) text += ` ${lines[to++]!.trim()}`;
-    }
-    out.push({ from: i, to, heading: false, text, note: !note || note.startsWith("·") ? "" : note.replace(/^[\s,:–—-]+/, "") });
-    i = to - 1;
-  }
-  return out;
+  return lines.findIndex((_, i) => rows.every((r, k) => i + k < lines.length && !fenced[i + k] && withoutEol(lines[i + k]!) === r));
 }
 
-/** The resolution headings and choices in research.md that aren't the rendered block's: an earlier or second one. */
-function staleResolutionLines(text: string, block: string): string[] {
-  const rendered = block.split("\n");
-  const left = rendered.map((l) => l.trim());
-  return engineLines(splitLines(text), rendered)
-    .filter((l) => l.heading || CHOSEN.test(l.text))
-    .filter((l) => {
-      const at = left.indexOf(l.text);
-      if (at >= 0) left.splice(at, 1);
-      return at < 0;
-    })
-    .map((l) => l.text);
+/** The forms only the engine writes. An agent's own line in one of them would read as a second resolution. */
+const ENGINE_FORM = /^\s*(?:### Audience resolution: [a-z][a-z0-9_-]* \([^()\s]+\)|[-*] \*\*chosen\*\* \d+\. (?:reuse|remix|new:) .*)\s*$/;
+
+/** The resolution headings and choices in research.md beyond the rendered block's own. */
+function unrenderedLines(text: string, block: string): string[] {
+  const lines = splitLines(text);
+  const fenced = fencedLines(lines);
+  const left = block.split("\n").map((l) => l.trim());
+  return lines.map((l) => l.trim()).filter((l, i) => {
+    if (fenced[i] || !ENGINE_FORM.test(l)) return false;
+    const at = left.indexOf(l);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }
 
 /**
- * research.md with the rendered block under `## Existing data`: in the place of the audience-resolution block already
- * there, else at the end of the section. Every earlier heading and row of the engine's goes; the agent's words stay.
- * Null when there is nowhere to put it: no such heading, or a section with nothing of the agent's in it, which the
- * stage's heading check must still see as empty.
+ * research.md with the rendered block at the end of `## Existing data`; every byte of the agent's stays. Unchanged when
+ * the block is already there. Null when there is nowhere to put it: no such heading, or a section with nothing of the
+ * agent's in it, which the stage's heading check must still see as empty.
  */
 export function placeResolutionBlock(text: string, block: string): string | null {
   const lines = splitLines(text);
+  if (findBlock(lines, block) >= 0) return text;
   const fenced = fencedLines(lines);
-  const blank = (i: number) => i < lines.length && !lines[i]!.trim();
   const start = lines.findIndex((l, i) => !fenced[i] && /^## Existing data\s*$/.test(l));
   if (start < 0) return null;
   const next = lines.findIndex((l, i) => i > start && !fenced[i] && /^#{1,2}\s/.test(l));
-  const end = next < 0 ? lines.length : next;
-
-  // Lines with only blank ones between them go together: the rows of one block, the roles of one resolution.
-  const earlier: EngineLines[] = [];
-  for (const l of engineLines(lines, block.split("\n"))) {
-    const last = earlier.at(-1);
-    if (last && !last.note && lines.slice(last.to, l.from).every((x) => !x.trim())) Object.assign(last, { to: l.to, note: l.note });
-    else earlier.push({ ...l });
-  }
-
+  let at = next < 0 ? lines.length : next;
+  while (at > start + 1 && !lines[at - 1]!.trim()) at--;
+  if (at === start + 1) return null;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const body = block.split("\n").join(eol);
-  const home = earlier.find((b) => b.heading && b.from > start && b.from < end);
-  const edits = earlier.map((b) => {
-    const note = b.note ? `- ${b.note}${eol}` : "";
-    if (b !== home) return { ...b, text: note };
-    // Text right under the last row would read as part of it.
-    const gap = !note && b.to < lines.length && !blank(b.to) && !LIST_ITEM.test(lines[b.to]!) && !ANY_HEADING.test(lines[b.to]!) ? eol : "";
-    const whole = body + eol + note + gap;
-    return { ...b, text: lines[b.to - 1]!.endsWith("\n") ? whole : whole.slice(0, -eol.length) };
-  });
-  if (!home) {
-    let at = end;
-    while (at > start + 1 && blank(at - 1)) at--;
-    if (at === start + 1) return null;
-    const before = lines[at - 1]!.endsWith("\n") ? eol : eol + eol;
-    edits.push({ from: at, to: at, heading: false, note: "", text: before + body + eol + (at < lines.length && !blank(at) ? eol : "") });
-  }
-  for (const e of edits.sort((a, b) => b.from - a.from)) lines.splice(e.from, e.to - e.from, e.text);
+  // A file that ends without a line break still does, so removeResolutionBlock can give back the same bytes.
+  lines.splice(at, 0, lines[at - 1]!.endsWith("\n") ? eol + body + eol : eol + eol + body);
   return lines.join("");
+}
+
+/** The exact reverse of placeResolutionBlock: the text without the block and the blank line put before it. */
+export function removeResolutionBlock(text: string, block: string): string {
+  const lines = splitLines(text);
+  const at = findBlock(lines, block);
+  if (at < 0) return text;
+  const to = at + block.split("\n").length;
+  const from = at > 0 && !withoutEol(lines[at - 1]!) ? at - 1 : at;
+  const before = lines.slice(0, from).join("");
+  return (from < at && !lines[to - 1]!.endsWith("\n") ? withoutEol(before) : before) + lines.slice(to).join("");
+}
+
+/**
+ * Write a file of the agent's back with the engine's part added or removed. The file keeps its date, in the same step:
+ * the date says when an agent last wrote it (engine.ts stampOutputs), which this must not change.
+ */
+function rewriteKeepingDate(path: string, content: string): void {
+  const { atime, mtime } = statSync(path);
+  const next = `${path}.engine.tmp`;
+  writeAtomic(next, content);
+  utimesSync(next, atime, mtime);
+  renameSync(next, path);
+}
+
+/**
+ * Before Research's agent runs again: take back what the engine added to its last run's files, so the agent finds its
+ * own words and choices and nothing computed from an older target or inventory. The block goes from research.md where
+ * it stands exactly as the kept audiences.json renders it; then the candidates go from that file. In that order, a run
+ * killed in between is taken up here again. Anything that doesn't match (an older Greenware's files, a person's edit)
+ * is left alone, for the validator to name.
+ */
+export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | null): void {
+  if (!hasAudienceInventory(facts) || regularFile(dir, AUDIENCES_FILE) !== "regular") return;
+  const path = join(dir, AUDIENCES_FILE);
+  let kept: AudienceResolution;
+  try {
+    kept = AudienceResolutionSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return; // never completed: all of it is the agent's
+  }
+  if (regularFile(dir, "research.md") === "regular") {
+    const file = join(dir, "research.md");
+    const text = readFileSync(file, "utf8");
+    const own = removeResolutionBlock(text, renderAudienceResolution(kept));
+    if (own !== text) rewriteKeepingDate(file, own);
+  }
+  rewriteKeepingDate(path, `${JSON.stringify({ roles: kept.roles.map(({ candidates: _, ...judgment }) => judgment) }, null, 2)}\n`);
 }
 
 /**
@@ -603,12 +589,12 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
 
   const after = `${JSON.stringify(parsed.data, null, 2)}\n`;
-  if (after !== before) writeAtomic(path, after);
+  if (after !== before) rewriteKeepingDate(path, after);
   if (research === "regular") {
     const file = join(dir, "research.md");
     const text = readFileSync(file, "utf8");
     const placed = placeResolutionBlock(text, renderAudienceResolution(parsed.data));
-    if (placed !== null && placed !== text) writeAtomic(file, placed);
+    if (placed !== null && placed !== text) rewriteKeepingDate(file, placed);
   }
   return [];
 }

@@ -1,7 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance } from "../src/core/engine.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
 import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
@@ -9,7 +9,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { AudienceResolutionSchema, type PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 // Research through the engine, with an agent that writes audiences.json the ways real models did (ORCHID-731). This file
 // imports nothing the fix added, so it also runs on an older checkout: there, each of these plays fails Research.
@@ -153,6 +153,15 @@ const withResearch = (change: (text: string) => string, audiences: unknown = { r
     return r;
   },
 });
+/** An agent that works on the files it finds: it writes research.md and requirements.json again as they are, then edits. */
+const edits = (edit: (dir: string) => void): Runner => ({
+  name: "model",
+  runStage: async (ctx) => {
+    rewriteOutputs(ctx.dir, ["research.md", "requirements.json"]);
+    edit(ctx.dir);
+    return { ok: true };
+  },
+});
 const count = (text: string, part: string) => text.split(part).length - 1;
 /** The lines from a `## ` heading to the next one. */
 const sectionOf = (text: string, heading: string) => text.split(/^(?=## )/m).find((s) => s.startsWith(`${heading}\n`)) ?? "";
@@ -172,9 +181,9 @@ for (const [kind, fence] of [["a fence on a list line", LIST_FENCE], ["a fence i
       p = await advance(t.f, ref, { runner: scripted });
       expect(p).toMatchObject({ stage: "gate_a", status: "gate" });
       decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Build a new audience, the saved one belongs to another team" });
-      // The agent keeps the file, with the engine's earlier rows in it, and changes its choice.
-      const kept = readFileSync(file, "utf8");
-      p = await advance(t.f, ref, { runner: withResearch(() => kept, { roles: [{ ...SOURCE, chosen: "new", reason: "another team owns it" }] }), maxSteps: 1 });
+      // The agent keeps its file as it finds it, and changes its choice.
+      const rechoose = edits((dir) => writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ ...SOURCE, chosen: "new", reason: "another team owns it" }] })));
+      p = await advance(t.f, ref, { runner: rechoose, maxSteps: 1 });
       expect(errorsOf(p)).toEqual([]);
       const after = readFileSync(file, "utf8");
       expect(count(after, "### Audience resolution: source (companies)")).toBe(1);
@@ -192,4 +201,98 @@ test("a verdict the inventory contradicts goes back to the agent once, naming wh
   const { candidates: _, ...without } = claim;
   p = await advance(t.f, ref, { runner: writes({ roles: [without] }), maxSteps: 1 });
   expect(errorsOf(p)).toEqual([]);
+});
+
+const files = (ref: PlayRef) => ["audiences.json", "research.md"].map((n) => readFileSync(join(playDir(t.f, ref), n), "utf8")) as [string, string];
+const crash: Runner = { name: "crash", runStage: async () => ({ ok: false, error: "claude exited 1" }) };
+const nothing: Runner = { name: "writes-nothing", runStage: async () => ({ ok: true }) };
+
+/** Research finished on SOURCE's `reuse`, and a person rejected Gate A back to it. */
+async function rejected(): Promise<PlayRef> {
+  const ref = await atResearch();
+  await advance(t.f, ref, { runner: writes({ roles: [SOURCE] }), maxSteps: 1 });
+  expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "gate_a", status: "gate" });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Only software companies" });
+  return ref;
+}
+
+test("the agent runs on its own words: no engine rows, candidates or verdicts", async () => {
+  const ref = await rejected();
+  let seen: [string, string] | undefined;
+  const p = await advance(t.f, ref, { runner: edits(() => void (seen = files(ref))), maxSteps: 1 });
+  expect(JSON.parse(seen![0])).toEqual({ roles: [SOURCE] });
+  expect(seen![1]).toBe(readFileSync(join(PACKAGE_ROOT, "fixtures/scripted/lookalikes/research/research.md"), "utf8"));
+  expect(errorsOf(p)).toEqual([]);
+});
+
+test("after a rejection, an agent that edits only the target passes on that attempt", async () => {
+  const ref = await rejected();
+  const p = await advance(t.f, ref, { maxSteps: 1, runner: edits((dir) => {
+    const file = JSON.parse(readFileSync(join(dir, "audiences.json"), "utf8"));
+    file.roles[0].target = and(US, WON, field("industry", "Software"));
+    writeFileSync(join(dir, "audiences.json"), JSON.stringify(file));
+  }) });
+  expect(errorsOf(p)).toEqual([]);
+  expect(files(ref)[1]).toContain('- **chosen** 1. remix US wins (audseg_won) 40 (-1 vs expected) · missing: account_entity_field_values.field.industry Equal "Software"');
+});
+
+test("when the client's saved filter changed, an agent that leaves audiences.json alone passes on that attempt", async () => {
+  const ref = await rejected();
+  const changed = { ...AUDIENCES, companies: AUDIENCES.companies.map((a) => (a.id === "audseg_won" ? { ...a, filter: and(WON, US, field("tier", "A")) } : a.id === "audseg_us" ? { ...a, filter: and(field("country", "Canada")) } : a)) };
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts({ audiences: changed })));
+  const p = await advance(t.f, ref, { runner: edits(() => {}), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual([]);
+  expect(files(ref)[1]).toContain("- **chosen** 1. remix US wins (audseg_won) 40 (-1 vs expected) · extra: account_entity_field_values.field.tier");
+  expect(count(files(ref)[1], "### Audience resolution:")).toBe(1);
+});
+
+test("a run that dies before or after its agent leaves files the next attempt finishes, never ones a later stage takes", async () => {
+  const ref = await atResearch();
+  // The agent finished, but the engine stopped before completing its files.
+  const diesAfter: Runner = { name: "dies", runStage: async (ctx) => (await writes({ roles: [SOURCE] }).runStage(ctx), { ok: false, error: "killed" }) };
+  expect(await advance(t.f, ref, { runner: diesAfter })).toMatchObject({ stage: "research", status: "blocked" });
+  expect(AudienceResolutionSchema.safeParse(JSON.parse(files(ref)[0])).success).toBe(false); // no reader takes it as finished
+  resetForRetry(t.f, ref);
+  expect(await advance(t.f, ref, { runner: nothing, maxSteps: 1 })).toMatchObject({ stage: "spec", status: "ready" });
+  const done = files(ref);
+  // Research again, and the run dies with the engine's part taken back and the agent not yet started.
+  await advance(t.f, ref, { runner: nothing });
+  resetForRetry(t.f, ref, "research");
+  const p = await advance(t.f, ref, { runner: crash });
+  expect(p).toMatchObject({ stage: "research", status: "blocked" });
+  expect(files(ref)[1]).not.toContain("### Audience resolution:");
+  expect(AudienceResolutionSchema.safeParse(JSON.parse(files(ref)[0])).success).toBe(false);
+  resetForRetry(t.f, ref);
+  // What was owed is still owed: the engine's change to the files doesn't count as writing them.
+  let next = await advance(t.f, ref, { runner: nothing, maxSteps: 1 });
+  expect(errorsOf(next).join("\n")).toContain("research.md was not rewritten by this run");
+  next = await advance(t.f, ref, { runner: edits(() => {}), maxSteps: 1 });
+  expect(next).toMatchObject({ stage: "spec", status: "ready" });
+  expect(files(ref)).toEqual(done);
+});
+
+test("files an older Greenware left: exact rows are taken back, others cost one retry that quotes them", async () => {
+  // As an agent wrote them under 0.21.0: every candidate field, and the rows pasted into research.md.
+  const ref = await rejected();
+  const [json, md] = files(ref);
+  writeFileSync(join(playDir(t.f, ref), "audiences.json"), JSON.stringify(JSON.parse(json)));
+  let p = await advance(t.f, ref, { runner: edits(() => {}), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual([]);
+  expect(files(ref)).toEqual([json, md]);
+
+  t.cleanup();
+  const other = await rejected();
+  const file = join(playDir(t.f, other), "research.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace("- 2. remix US companies", "- 2. remix US  companies"));
+  p = await advance(t.f, other, { runner: edits(() => {}), maxSteps: 1 });
+  const heading = "### Audience resolution: source (companies)";
+  const chosen = "- **chosen** 1. reuse US wins (audseg_won) 40 (-1 vs expected)";
+  expect(errorsOf(p)).toEqual([`research.md has audience-resolution lines the engine didn't write: ${JSON.stringify(heading)}, ${JSON.stringify(chosen)}. Delete each one, with any rows under it: the engine adds its own when Research finishes`]);
+  p = await advance(t.f, other, { maxSteps: 1, runner: edits((dir) => {
+    const text = readFileSync(join(dir, "research.md"), "utf8");
+    expect(count(text, heading)).toBe(1); // only the old one: the engine's fresh rows are out of the agent's way
+    writeFileSync(join(dir, "research.md"), text.replace(`${heading}\n`, "").replace(`${chosen}\n`, ""));
+  }) });
+  expect(errorsOf(p)).toEqual([]);
+  expect(p).toMatchObject({ stage: "spec", status: "ready" });
 });
