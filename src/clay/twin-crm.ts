@@ -9,7 +9,7 @@ import { isObject, simulatedId } from "./twin-simulate.ts";
  * `result: null` (`workflows actions test --help`: "null when it found nothing"); that a field of a dynamic container
  * is bound as `<container>|<field>` and a bare name drops the value at run time (`actions dynamic-fields --help`).
  * Not recorded: the output of an action that declares none, and what Salesforce, HubSpot and Slack refuse. Each answer
- * that rests on one says so in `assumed`, which the step's output shows as `simulatorAssumption`.
+ * that rests on one says so in `assumed`, which the step's output shows as `simulatorAssumption`; a refusal says so in its note.
  */
 
 type Value = string | number | boolean | null;
@@ -19,6 +19,8 @@ export interface Answer {
   /** What the action returned; null when a lookup found nothing. */
   result?: unknown;
   error?: string;
+  /** The other tool turned this one record down, for the person it names. Every other error is a missing input or a step set up wrong. */
+  declined?: true;
   note: string;
   assumed?: string;
 }
@@ -31,9 +33,16 @@ const NORTHWIND = id("001", 1);
 const GLOBEX = id("001", 2);
 const LARKSPUR = id("001", 3);
 
+const lead = (n: number, Company: string, site: string, OwnerId: string): Row => ({ Id: id("00Q", n), FirstName: null, LastName: "Unknown", Name: "Unknown", Company, Website: `https://www.${site}.example`, Email: null, Status: "Open", IsConverted: false, OwnerId });
+/** More accounts whose website holds "arc.example" than a lookup's LIMIT 50, all listed before the one that is arc.example. */
+const CROWD = 60;
+const account = (n: number, Name: string, Website: string, OwnerId: string | null): Row => ({ Id: id("001", n), Name, Website, OwnerId });
+
 /**
- * Initech has no account. Fernwood has no account but an open lead, and Larkspur an open task, so a duplicate check has
- * something to find. Websites carry `https://www.`, as CRM websites often do: an exact match on a bare domain finds none.
+ * What a duplicate or ownership check has to find. Initech has no account. Fernwood has no account but an open lead, and
+ * Larkspur an open task. Websites are written as CRMs hold them: an exact match on a bare domain finds none.
+ * - A longer domain that contains another: bolt.example finds only Thunderbolt; kite.example finds Redkite first, then itself.
+ * - Pinecrest has two accounts, Harbor no owner, and arc.example more near matches than a query should trust.
  */
 const TABLES: Record<string, () => Row[]> = {
   User: () => [REP, LEFT],
@@ -41,22 +50,38 @@ const TABLES: Record<string, () => Row[]> = {
     { Id: NORTHWIND, Name: "Northwind", Website: "https://www.northwind.example", OwnerId: REP.Id },
     { Id: GLOBEX, Name: "Globex", Website: "https://www.globex.example", OwnerId: LEFT.Id },
     { Id: LARKSPUR, Name: "Larkspur Supply", Website: "https://www.larkspur.example", OwnerId: REP.Id },
+    account(4, "Thunderbolt", "https://www.thunderbolt.example", REP.Id),
+    account(5, "Redkite", "https://www.redkite.example", LEFT.Id),
+    account(6, "Kite Labs", "http://kite.example/en", REP.Id),
+    account(7, "Pinecrest", "https://www.pinecrest.example", REP.Id),
+    account(8, "Pinecrest Europe", "eu.pinecrest.example", LEFT.Id),
+    account(9, "Harbor Goods", "https://harbor.example", null),
+    ...Array.from({ length: CROWD }, (_, i) => account(100 + i, `Branch ${i + 1}`, `https://www.branch${i + 1}arc.example`, REP.Id)),
+    account(10, "Arc", "https://www.arc.example", REP.Id),
   ],
   Contact: () => RECORDS.people.filter((p) => p.fields.company_domain !== "initech.example").map((p, i) => ({
     Id: id("003", i + 1), FirstName: p.fields.first_name!, LastName: p.fields.last_name!, Name: `${p.fields.first_name} ${p.fields.last_name}`, Email: p.fields.email!, Title: p.fields.job_title!,
     AccountId: p.fields.company_domain === "northwind.example" ? NORTHWIND : GLOBEX, OwnerId: p.fields.company_domain === "northwind.example" ? REP.Id : LEFT.Id,
   })),
-  Lead: () => [{ Id: id("00Q", 1), FirstName: null, LastName: "Unknown", Name: "Unknown", Company: "Fernwood Capital Tools", Website: "https://www.fernwood.example", Email: null, Status: "Open", IsConverted: false, OwnerId: REP.Id }],
-  Task: () => [{ Id: id("00T", 1), Subject: "Lookalike review: larkspur.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: LARKSPUR, WhoId: null, OwnerId: REP.Id }],
+  // Leads: one a rep still works, one with a task already, a near match of fern.example, two for one company, and one whose owner left.
+  Lead: () => [lead(1, "Fernwood Capital Tools", "fernwood", REP.Id), lead(2, "Tidewater", "tidewater", REP.Id), lead(3, "Glowfern", "glowfern", LEFT.Id), lead(4, "Marsh", "marsh", REP.Id), lead(5, "Marsh Group", "marsh", REP.Id), lead(6, "Quill", "quill", LEFT.Id)],
+  Task: () => [
+    { Id: id("00T", 1), Subject: "Lookalike review: larkspur.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: LARKSPUR, WhoId: null, OwnerId: REP.Id },
+    { Id: id("00T", 2), Subject: "Lookalike review: tidewater.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: null, WhoId: id("00Q", 2), OwnerId: REP.Id },
+  ],
   Opportunity: () => deals().map((d) => ({
     Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id!, StageName: d.fields.stage!,
     IsClosed: d.fields.is_closed!, IsWon: d.fields.is_won!, Amount: d.fields.amount!, CloseDate: d.fields.close_date!,
   })),
 };
 /** The relationships a SOQL query may follow, by the field that holds the related record's Id. */
-const RELATED: Record<string, { by: string; object: string }> = { owner: { by: "OwnerId", object: "User" }, account: { by: "AccountId", object: "Account" } };
+const RELATED = new Map([["owner", { by: "OwnerId", object: "User" }], ["account", { by: "AccountId", object: "Account" }]]);
+const CONSTANTS = new Map<string, Value>([["true", true], ["false", false], ["null", null]]);
 
+/** A missing input, or a step set up in a way that can't work. */
 class Refused extends Error {}
+/** ASSUMED: Salesforce, HubSpot or Slack turned this one record down, the only failure `onNodeFailure continue_empty` goes past. */
+class Declined extends Refused {}
 const notSimulated = (what: string) => new Refused(`Simulated Clay does not model ${what}. That says nothing about real Clay: check it in the client's workspace`);
 
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
@@ -83,17 +108,18 @@ function fieldOf(t: ReturnType<typeof table>, name: string): string {
 }
 
 /** Reads `Field` or `Owner.Field` from a row of a table, checking both names first. */
-function reader(t: ReturnType<typeof table>, name: string): { path: string[]; get: (row: Row) => Value } {
+function reader(t: ReturnType<typeof table>, name: string): { path: string[]; get: (row: Row) => Value; related?: (row: Row) => Row | undefined } {
   const [head, ...rest] = name.split(".");
   if (!rest.length) {
     const field = fieldOf(t, head!);
     return { path: [field], get: (row) => row[field] ?? null };
   }
-  const relation = RELATED[lower(head)];
+  const relation = RELATED.get(lower(head));
   if (!relation || rest.length > 1 || !named(t.fields, relation.by)) throw notSimulated(`${name} on ${t.object} (it follows Owner.<field> and Account.<field>)`);
   const other = table(relation.object);
   const field = fieldOf(other, rest[0]!);
-  return { path: [relation.object === "User" ? "Owner" : "Account", field], get: (row) => other.rows.find((r) => sameId(r.Id, row[relation.by]))?.[field] ?? null };
+  const related = (row: Row) => other.rows.find((r) => sameId(r.Id, row[relation.by]));
+  return { path: [relation.object === "User" ? "Owner" : "Account", field], related, get: (row) => related(row)?.[field] ?? null };
 }
 
 const WORDS = /\s*(?:('(?:[^'\\]|\\.)*')|(-?\d+(?:\.\d+)?)(?![\w-])|(!=|<>|<=|>=|=|<|>|\(|\)|,)|([A-Za-z_][\w.]*))/y;
@@ -138,7 +164,7 @@ function soql(query: string): Record<string, unknown>[] {
   const columns = names.map((n) => reader(t, n));
   const literal = (field: string): Value => {
     const w = all[at++];
-    const value = w?.string ?? w?.number ?? { true: true, false: false, null: null }[lower(w?.text)];
+    const value = w?.string ?? w?.number ?? CONSTANTS.get(lower(w?.text));
     if (value === undefined) throw notSimulated(`the value ${JSON.stringify(w?.text ?? "")} in a SOQL query (dates, bind variables and subqueries are left out)`);
     if (isIdField(field) && value !== null) assertId(value, field);
     return value;
@@ -183,8 +209,10 @@ function soql(query: string): Record<string, unknown>[] {
   if (at < all.length) throw notSimulated(`${JSON.stringify(all[at]!.text)} in a SOQL query. It answers SELECT fields FROM object WHERE field = value AND … LIMIT n, with =, !=, LIKE and IN`);
   return t.rows.filter((row) => tests.every((test) => test(row))).slice(0, limit).map((row) => {
     const out: Record<string, unknown> = {};
-    for (const { path, get } of columns) {
-      if (path.length === 1) out[path[0]!] = get(row);
+    for (const { path, get, related } of columns) {
+      // A record with no owner has no Owner, rather than one with empty fields.
+      if (!related) out[path[0]!] = get(row);
+      else if (!related(row)) out[path[0]!] = null;
       else out[path[0]!] = { ...(isObject(out[path[0]!]) ? (out[path[0]!] as object) : {}), [path[1]!]: get(row) };
     }
     return out;
@@ -208,25 +236,53 @@ const READ = "read from simulated Salesforce";
 const found = (rows: unknown[], note: string): Answer =>
   rows.length ? { result: { records: rows, totalSize: rows.length }, note: `${note}: ${rows.length} found`, assumed: SHAPE } : { result: null, note: `${note}: nothing found` };
 
-const PREFIX: Record<string, string> = { Account: "001", Contact: "003", User: "005", Opportunity: "006", Lead: "00Q", Task: "00T" };
+const PREFIX = new Map([["Account", "001"], ["Contact", "003"], ["User", "005"], ["Opportunity", "006"], ["Lead", "00Q"], ["Task", "00T"]]);
+/** What Salesforce itself requires of a new record (general knowledge of Salesforce, not recorded). */
+const REQUIRED = new Map([["Lead", ["LastName", "Company"]], ["Contact", ["LastName"]], ["Account", ["Name"]]]);
 const NOTHING_SENT = "simulated: nothing was sent or changed";
+
+/** The fields a write sets, by the name Salesforce gives them: it reads `ownerid` and `OwnerId` as one field. */
+function writtenFields(inputs: Inputs, object: string): Map<string, unknown> {
+  const known = [...(Object.hasOwn(TABLES, object) ? Object.keys(TABLES[object]!()[0]!) : []), "OwnerId", "AccountId", "WhatId", "WhoId"];
+  const out = new Map<string, unknown>();
+  for (const [given, value] of fieldsOf(inputs, "object_fields")) {
+    const name = known.find((k) => k.toLowerCase() === given.toLowerCase()) ?? given;
+    if (out.has(name)) throw new Refused(`${name} is bound twice, in different letter case. Keep object_fields|${name} and remove the other`);
+    out.set(name, value);
+  }
+  return out;
+}
+
+function assertOwner(value: unknown): void {
+  assertId(value, "OwnerId");
+  if (!String(value).startsWith("005")) throw new Refused(`OwnerId ${JSON.stringify(value)} is not a user: a User Id starts with 005, and simulated Salesforce holds no queues. Bind the owner's own Id (Owner.Id), not the account's`);
+  const user = [REP, LEFT].find((u) => sameId(u.Id, value));
+  if (!user) throw new Declined(`OwnerId ${JSON.stringify(value)} is no user in simulated Salesforce. Take the Id from the account's Owner.Id, or look the user up first`);
+  if (!user.IsActive) throw new Declined(`OwnerId is ${user.Name}, who is not active: Salesforce refuses to give a record to an inactive user. Look up the owner's IsActive first`);
+}
 
 function salesforceWrite(actionKey: string, inputs: Inputs): Answer {
   const type = String(inputs.object_type);
-  const object = named(PREFIX, type) ?? type;
-  const fields = Object.fromEntries(fieldsOf(inputs, "object_fields"));
-  if (Object.values(fields).every(blank)) throw new Refused("the write has no value in any object_fields|<field>, so it would save an empty record");
-  if (actionKey === "update-object") assertId(inputs.recordId, "recordId");
-  for (const [name, value] of Object.entries(fields)) if (/^(?:OwnerId|AccountId|WhatId|WhoId)$/.test(name) && !blank(value)) assertId(value, name);
-  if (LEFT.Id === fields.OwnerId || sameId(fields.OwnerId, LEFT.Id)) throw new Refused(`OwnerId is ${LEFT.Name}, who is not active: Salesforce refuses to give a record to an inactive user. Look up the owner's IsActive first`);
-  if (object === "Task" && String(fields.WhoId ?? "").startsWith("00Q") && !blank(fields.WhatId)) throw new Refused("the task names a lead in WhoId and a record in WhatId: Salesforce takes no WhatId on a lead's task");
-  const recordId = actionKey === "update-object" ? String(inputs.recordId) : `${PREFIX[object] ?? "a00"}NEW${simulatedId("", [object, fields]).slice(-9)}AAA`;
-  const notes = [NOTHING_SENT, ...(actionKey !== "update-object" && ["Task", "Lead", "Account", "Contact"].includes(object) && blank(fields.OwnerId) ? ["no OwnerId: Salesforce gives the record to whoever connected it to Clay"] : [])];
+  const object = [...PREFIX.keys()].find((k) => k.toLowerCase() === type.toLowerCase()) ?? type;
+  const fields = writtenFields(inputs, object);
+  const updates = actionKey === "update-object";
+  if ([...fields.values()].every(blank)) throw new Refused("the write has no value in any object_fields|<field>, so it would save an empty record");
+  if (updates) assertId(inputs.recordId, "recordId");
+  // An upsert here always creates: which record it would match depends on an external ID field the simulator doesn't hold.
+  const missing = (REQUIRED.get(object) ?? []).filter((f) => blank(fields.get(f)) && (!updates || fields.has(f)));
+  if (missing.length) throw new Refused(`Salesforce saves no ${object} without ${missing.join(" and ")}. Bind ${missing.map((f) => `object_fields|${f}`).join(" and ")}`);
+  if (!blank(fields.get("OwnerId"))) assertOwner(fields.get("OwnerId"));
+  for (const name of ["AccountId", "WhatId", "WhoId"]) if (!blank(fields.get(name))) assertId(fields.get(name), name);
+  const what = String(fields.get("WhatId") ?? "");
+  const who = String(fields.get("WhoId") ?? "");
+  if (who.trim() && !/^00[Q3]/.test(who)) throw new Refused("WhoId takes a lead or a contact. Bind an account or an opportunity as WhatId");
+  if (/^00[Q35]/.test(what)) throw new Refused("WhatId takes an account, an opportunity or another object, not a person. Bind a lead or a contact as WhoId");
+  if (who.startsWith("00Q") && what.trim()) throw new Refused("the task names a lead in WhoId and a record in WhatId: Salesforce takes no WhatId on a lead's task. Leave WhatId out");
+  const recordId = updates ? String(inputs.recordId) : `${PREFIX.get(object) ?? "a00"}NEW${simulatedId("", [object, [...fields]]).slice(-9)}AAA`;
+  const notes = [NOTHING_SENT, ...(!updates && ["Task", "Lead", "Account", "Contact"].includes(object) && blank(fields.get("OwnerId")) ? ["no OwnerId: Salesforce gives the record to whoever connected it to Clay"] : [])];
   return { result: { id: recordId, success: true, ...(actionKey === "upsert-object" ? { created: true } : {}) }, note: notes.join("; "), assumed: SHAPE };
 }
 
-/** HubSpot's number for an object type; the names Clay's own list gives them are not recorded. */
-const HUBSPOT_COMPANY = /^(?:0-2|compan(?:y|ies))$/i;
 const HUBSPOT_OWNERS = [
   { id: "9001", email: REP.Email, firstName: REP.FirstName, lastName: REP.LastName, userId: 9001, archived: false },
   { id: "9002", email: LEFT.Email, firstName: LEFT.FirstName, lastName: LEFT.LastName, userId: 9002, archived: true },
@@ -237,20 +293,46 @@ const HUBSPOT_COMPANIES = [
   { id: "8003", properties: { name: "Larkspur Supply", domain: "larkspur.example", hubspot_owner_id: null } },
 ];
 
+/** ASSUMED: tasks are read and written by these two actions like any other object, under HubSpot's own property names. */
+const HUBSPOT_TASKS = [{ id: "8101", properties: { hs_task_subject: "Lookalike review: larkspur.example", hs_task_status: "NOT_STARTED", hs_timestamp: "2026-12-01T09:00:00Z", hubspot_owner_id: "9001" } }];
+/** HubSpot's number for an object type; the names Clay's own list gives them are not recorded. */
+const HUBSPOT: { type: RegExp; one: string; rows: { id: string; properties: Record<string, string | null> }[] }[] = [
+  { type: /^(?:0-2|compan(?:y|ies))$/i, one: "company", rows: HUBSPOT_COMPANIES },
+  { type: /^(?:0-27|tasks?)$/i, one: "task", rows: HUBSPOT_TASKS },
+];
+
 function hubspotLookup(inputs: Inputs): Answer {
-  if (!HUBSPOT_COMPANY.test(String(inputs.objectTypeId))) throw notSimulated(`the HubSpot object type ${JSON.stringify(inputs.objectTypeId)} (it holds companies, 0-2)`);
-  const known = HUBSPOT_COMPANIES[0]!.properties;
+  const held = HUBSPOT.find((o) => o.type.test(String(inputs.objectTypeId)));
+  if (!held) throw notSimulated(`the HubSpot object type ${JSON.stringify(inputs.objectTypeId)} (it holds companies, 0-2, and tasks, 0-27)`);
+  const known = Object.keys(held.rows[0]!.properties);
   const wanted = searchBy(inputs, "fields").map(([name, value]) => {
-    if (!Object.hasOwn(known, name)) throw notSimulated(`the HubSpot company property ${name} (it holds ${Object.keys(known).join(", ")})`);
-    return [name as keyof typeof known, lower(value).trim()] as const;
+    if (!known.includes(name)) throw notSimulated(`the HubSpot ${held.one} property ${name} (it holds ${known.join(", ")})`);
+    return [name, lower(value).trim()] as const;
   });
   // Recorded: the domain filter is reduced to the root domain unless includeSubdomains is on.
-  const matches = (name: string, held: unknown, value: string) => lower(held) === value || (name === "domain" && inputs.includeSubdomains !== true && value.endsWith(`.${lower(held)}`));
+  const matches = (name: string, has: unknown, value: string) => lower(has) === value || (name === "domain" && inputs.includeSubdomains !== true && value.endsWith(`.${lower(has)}`));
   const limit = blank(inputs.limit) ? 10 : Number(inputs.limit);
-  const hits = HUBSPOT_COMPANIES.filter((c) => wanted.every(([k, v]) => matches(k, c.properties[k], v))).slice(0, limit)
+  const hits = held.rows.filter((c) => wanted.every(([k, v]) => matches(k, c.properties[k], v))).slice(0, limit)
     .map((c) => ({ ...c, properties: inputs.removeBlankValues === false ? c.properties : Object.fromEntries(Object.entries(c.properties).filter(([, v]) => !blank(v))) }));
   const note = "read from simulated HubSpot";
   return hits.length ? { result: { results: hits, total: hits.length }, note: `${note}: ${hits.length} found`, assumed: SHAPE } : { result: null, note: `${note}: nothing found` };
+}
+
+function hubspotCreate(inputs: Inputs): Answer {
+  const fields = fieldsOf(inputs, "fields");
+  if (fields.every(([, v]) => blank(v))) throw new Refused("the write has no value in any fields|<property>, so it would save an empty record. Bind each one as fields|<property>");
+  const task = HUBSPOT.find((o) => o.type.test(String(inputs.objectTypeId)))?.one === "task";
+  const value = (name: string) => fields.find(([k]) => k.toLowerCase() === name)?.[1];
+  const owner = value("hubspot_owner_id");
+  if (!blank(owner)) {
+    const known = HUBSPOT_OWNERS.find((o) => o.id === String(owner).trim());
+    if (!/^\d+$/.test(String(owner).trim())) throw new Refused(`hubspot_owner_id ${JSON.stringify(owner)} is not an owner id, which is a number. Find it by email with hubspot-find-owner`);
+    if (!known) throw new Declined(`hubspot_owner_id ${JSON.stringify(owner)} is no owner in simulated HubSpot. Take it from the company's hubspot_owner_id, or find it with hubspot-find-owner`);
+    if (known.archived) throw new Declined(`hubspot_owner_id is ${known.firstName} ${known.lastName}, who is archived: HubSpot gives no record to an archived owner. Check \`archived\` with hubspot-find-owner first`);
+  }
+  if (task && blank(value("hs_task_subject"))) throw new Refused("the task has no subject, so nobody can tell what it asks and a rerun can't find it. Bind fields|hs_task_subject");
+  const notes = [NOTHING_SENT, ...(blank(owner) ? ["no hubspot_owner_id: the record has no owner"] : []), ...(task && blank(value("hs_timestamp")) ? ["no hs_timestamp: HubSpot may require a task's due time, so confirm it in the client's workspace"] : [])];
+  return { result: { id: simulatedId("hubspot", inputs) }, note: notes.join("; "), assumed: SHAPE };
 }
 
 function hubspotOwner(inputs: Inputs): Answer {
@@ -273,12 +355,15 @@ function slackSend(actionKey: string, inputs: Inputs): Answer {
   const text = String(inputs.summary ?? "");
   if (actionKey === "send-message-to-channel-botname") return { result: { wasSent: true, channel: String(inputs.targetSlackChannel), message_ts: TS, thread_ts: null, request_ts: TS, message_text: text }, note: NOTHING_SENT };
   const to = lower(inputs.recipient).trim();
-  const user = SLACK_USERS.find((u) => lower(u.id) === to || lower(u.profile.email) === to);
-  if (user?.deleted) throw new Refused(`${user.real_name} is deactivated in simulated Slack, and Slack sends no message to a deactivated user. Look the person up first`);
-  return {
-    result: { wasSent: true, slack_user_id: user?.id ?? "U0SIMOTHER", channel: "D0SIM", ts: TS, message: { ts: TS, thread_ts: null, text } },
-    note: user ? NOTHING_SENT : `${NOTHING_SENT}; ${JSON.stringify(inputs.recipient)} is not in simulated Slack, so whether they can get it is not shown here`,
-  };
+  // Recorded: the recipient is an email or a user ID "matching the selected identifier type". The ID option's own value is not.
+  const by = lower(inputs.recipientType).trim();
+  const email = by === "email";
+  if (!email && !/id$/.test(by)) throw new Refused(`recipientType ${JSON.stringify(inputs.recipientType)} is neither an email nor a Slack user ID. Set it to "email" and send to the person's address`);
+  if (email !== to.includes("@")) throw new Refused(`recipientType is ${JSON.stringify(inputs.recipientType)} but the recipient ${JSON.stringify(inputs.recipient)} is ${email ? "not an email address" : "an email address"}. Make the two match`);
+  const user = SLACK_USERS.find((u) => lower(email ? u.profile.email : u.id) === to);
+  if (!user) throw new Declined(`${JSON.stringify(inputs.recipient)} is nobody in simulated Slack. Look the person up with slack-lookup-user-by-email first, and post to a channel when nobody is found`);
+  if (user.deleted) throw new Declined(`${user.real_name} is deactivated in simulated Slack, and Slack sends no message to a deactivated user. Look the person up first`);
+  return { result: { wasSent: true, slack_user_id: user.id, channel: "D0SIM", ts: TS, message: { ts: TS, thread_ts: null, text } }, note: NOTHING_SENT };
 }
 
 /** The answer of a recorded handoff action, or undefined for one this file has no records for. */
@@ -304,7 +389,7 @@ export function handoffAnswer(actionKey: string, inputs: Inputs): Answer | undef
       case "create-object": case "update-object": case "upsert-object": return salesforceWrite(actionKey, inputs);
       case "hubspot-lookup-object": return hubspotLookup(inputs);
       case "hubspot-find-owner": return hubspotOwner(inputs);
-      case "hubspot-create-object": return { result: { id: simulatedId("hubspot", inputs) }, note: NOTHING_SENT, assumed: SHAPE };
+      case "hubspot-create-object": return hubspotCreate(inputs);
       case "slack-lookup-user-by-email": {
         const user = SLACK_USERS.find((u) => lower(u.profile.email) === lower(inputs.email).trim());
         return { result: user ?? null, note: `read from simulated Slack: ${user ? "1 found" : "nothing found"}` };
@@ -316,6 +401,6 @@ export function handoffAnswer(actionKey: string, inputs: Inputs): Answer | undef
     return undefined;
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
-    return { error: e.message, note: "simulated Clay stopped this step; Clay's own wording is not recorded" };
+    return { error: e.message, ...(e instanceof Declined ? { declined: true } : {}), note: "simulated Clay stopped this step; Clay's own wording is not recorded" };
   }
 }

@@ -2,16 +2,44 @@
 
 Read this before replacing the handoff a person chose. A Salesforce task, a HubSpot task or a Slack message to the owner can nearly always be kept: the workflow looks up what it needs when it runs.
 
-Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fixtures/twin/recorded-handoff-actions.json`, 2026-12-24). **[CRM]** is general knowledge of the tool: confirm it in the client's workspace.
+Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fixtures/twin/recorded-handoff-actions.json`, 2026-12-24). **[CRM]** is general knowledge of the tool, **[assumed]** has no source yet: confirm both in the client's workspace.
+
+## What the graph must do in each case
+
+`07-handoffs-graph.md`, beside this file, has a tested Salesforce graph with the queries and code for every row. Read it in Plan and Build, and copy from it.
+
+| Case | The graph must |
+|---|---|
+| Blank or unsafe domain | hold it before any lookup |
+| Near match only | treat it as no account |
+| One exact match | go on with that record, not the first row |
+| Several exact matches, or the query's limit reached | hold it, listing the candidates |
+| No account | look for an open lead, then create one for the rep the client's rule names |
+| Open lead | give the task to the lead's own owner, on `WhoId` |
+| Open task already | stop: it is handed over |
+| No owner | hold it, never guess |
+| Inactive owner | hold it, naming who left |
+| Failed lookup | fail the run; never read it as "not found" |
+| Failed send | fail the run; write no "sent" marker |
+
+"Hold" means a person is told, with the reason.
 
 ## Rules for every handoff
-1. **Look up, don't ask.** An owner's name, email and whether they are active are lookups, not questions or to-dos for a person. Ask only for what no lookup holds: the fallback rep or channel, and whether new accounts may be created.
-2. **Lookup → conditional → write.** A lookup that finds nothing answers `$.result` = null and the step completes [recorded: `actions test --help`]. Branch on the found Id being `Empty`, with the not-found side as a real route. Set `onNodeFailure: continue_empty` if a failed lookup should take that route too.
-3. **Check the search value first.** A blank domain in `LIKE '%{{domain}}%'` matches every account [CRM].
-4. **Bind fields as `<container>|<field>`**: `object_fields|OwnerId`. A bare `OwnerId` is dropped at run time without an error [recorded: `actions dynamic-fields --help`]. List the client's fields with `actions dynamic-fields <pkg> <key> object_fields --type input --account <id> --inputs '{"object_type":"Task"}'`.
-5. **Most of these actions declare no output** [recorded], so the paths below are [CRM] or the simulator's. Simulated steps mark them `simulatorAssumption`. Read the real ones from `runs steps` of a test in the client's workspace before anything depends on them.
-6. **Test runs write for real.** Every write here reaches outside Clay, so it sits behind the live-run guard (05 P2). The lookups are reads.
-7. **Reruns repeat writes.** Look for the earlier record before each create.
+1. **Look up, don't ask.** An owner's name, email and whether they are active are lookups. Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
+2. **A search finds candidates; code decides.** `Website LIKE '%box.com%'` returns only `dropbox.com` when box.com isn't in the CRM.
+   - Before: a code step reduces the domain to a plain registrable one (05 lesson 13) and holds anything else: blank, a space, an apostrophe, a path, personal email (gmail.com), a shared host (myshopify.com).
+   - Query: select `Website`, `LIMIT 50`. Fifty rows back means the right one may be cut off: hold.
+   - After: a code step compares registrable domains exactly over all rows.
+3. **Names never go into a query as text.** Search by domain or Id. An apostrophe breaks the query, and two companies share a name.
+4. **A failed lookup is not "not found".** Pin the lookup's whole output (`$`) to the code step. Only `success` true with `result` null, or no records, means nothing was found; anything else raises an error. A null result is [recorded] for `actions test`; that a workflow step completes the same way is [assumed].
+5. **Leave `onNodeFailure` unset** for lookups and writes. `continue_empty` fits only a step whose empty answer is harmless, such as optional enrichment. Even then missing inputs, credits, account problems, misconfigured steps and Clay errors fail the run [recorded].
+6. **Bind fields as `<container>|<field>`**: `object_fields|OwnerId`. A bare `OwnerId` is dropped at run time without an error [recorded]. List the fields with `actions dynamic-fields <pkg> <key> object_fields --type input --account <id> --inputs '{"object_type":"Task"}'`.
+7. **Prove the output path before go-live.** Most of these actions declare no output [recorded], so `$.result.records[0]…` is [assumed]. If it differs live, every known account looks like "no account" and becomes a lead. The contract needs an assertion that one account known to be in the CRM reaches the task step in the client's workspace.
+8. **Test runs write for real.** Every write here reaches outside Clay, so it sits behind the live-run guard (05 P2).
+9. **Reruns repeat writes.** Look for the earlier record before each create, and write a marker only after a step has read that the send worked.
+
+## Who gets it
+The client's own routing rule comes first (`routing.owner`), then the account's owner. An open lead's owner gets its task. Use the seed deal's owner only when the client says so. No owner: hold. Check that whoever is chosen is active, the rule's rep too.
 
 ## Salesforce
 There is no "create task" action. Tasks, leads and accounts are all objects.
@@ -19,47 +47,34 @@ There is no "create task" action. Tasks, leads and accounts are all objects.
 | Job | Action [recorded] | Inputs |
 |---|---|---|
 | Look up by query | `salesforce-lookup-via-soql` | `soql_query` |
-| Look up by field | `salesforce-lookup-record-v2` | `object_type` (a fixed value), `dynamicFields\|<field>`, `exact_match` |
+| Look up by field | `salesforce-lookup-record-v2` | `object_type` (a fixed value), `dynamicFields\|<field>`, `exact_match`; a contains search unless that is on |
 | Look up by Id | `salesforce-lookup-by-id` | `object_type`, `dynamicFields\|<field>` |
-| Create | `create-object` | `object_type`, `object_fields\|<field>`, `duplicate_rule_override` |
+| Create | `create-object` | `object_type`, `object_fields\|<field>`; leave `duplicate_rule_override` off |
 | Update | `update-object` | `recordId`, `object_type`, `object_fields\|<field>` |
-| Create or update | `upsert-object` | `object_type`, `object_fields\|<field>`; needs an external ID field (01 §9.3) |
+| Create or update | `upsert-object` | needs an external ID field (01 §9.3) |
 
-- **Account and owner in one step** [CRM]: `SELECT Id, Name, Owner.Id, Owner.Name, Owner.Email, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 2`. Two rows mean an ambiguous match (`LIKE` also finds `notacme.com`): hold it, don't pick one.
-- **By field** is a contains search unless `exact_match` is on [recorded]. Exact on a bare domain misses `https://www.acme.com` [CRM].
-- **From a won deal**: the Audiences deal field `owner_id` holds the owner's User Id where it is synced from Salesforce [CRM]. Look it up: `SELECT Name, Email, IsActive FROM User WHERE Id = '{{owner_id}}'`.
-- **Task** [CRM]: `OwnerId` (the rep), `WhatId` (the account) or `WhoId` (a contact or lead; a lead's task takes no `WhatId`), `Subject`, `Description`, `ActivityDate`. With no `OwnerId` the task goes to whoever connected Salesforce. Salesforce refuses an inactive owner, so check `IsActive` first.
-- **No duplicate on a rerun**: put a stable marker in the subject, then look for `WhatId = … AND Subject = … AND IsClosed = false`. `duplicate_rule_override` turns off the client's own duplicate rules [recorded]: leave it off.
-- Escape an apostrophe in a SOQL value (`O\'Brien`), or search by Id or domain instead of a name [CRM].
-
-## A company with no CRM account
-A task needs a record to hang on. In this order:
-1. **A Lead** [CRM]: `create-object` with `object_type` Lead, `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website`, `OwnerId`. Look for an open lead first: `SELECT Id FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false`. Then the task, with `WhoId` = the lead's id.
-2. **A new Account**, only when the client says plays may create them.
-3. **A Slack message to the rep**, when the client wants neither.
-
-A new company has no owner: use the seed deal's owner, the client's routing rule (`routing.owner`) or the fallback rep. Never guess one.
+- **Account** [CRM]: `SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50`. An account with no website isn't found this way: say so in the spec.
+- **Open lead** [CRM]: the same on `Lead`, with `Company` for `Name` and `AND IsConverted = false`.
+- **New lead** [CRM]: `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website` (the next run finds it by this), `OwnerId`. Create an Account only when the client allows it.
+- **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce. An inactive owner is refused.
+- **Open task**: a stable subject, then `WhatId = … AND Subject = … AND IsClosed = false`; for a lead, `WhoId = …`.
 
 ## HubSpot
-- `hubspot-lookup-object`: `objectTypeId`, `fields|<property>` (`fields|domain` is reduced to the root domain), `limit` (10 by default). Blank properties are left out of the answer unless `removeBlankValues` is false [recorded], so an unowned company has no `hubspot_owner_id` at all.
-- `hubspot-find-owner`: `ownerId`, `email`, or both, which checks one against the other [recorded]. An owner who left is `archived`, or isn't found [CRM].
-- `hubspot-create-object` writes a task like any other object. Link it to the company with `associationFields|…`, or with `hubspot-create-association` afterwards [recorded]. Set `hubspot_owner_id`, or the task has no owner [CRM].
-- On a rerun, look the task up by a marker in its subject.
+- `hubspot-lookup-object`: `objectTypeId`, `fields|<property>`, `limit` (10 by default). `fields|domain` is reduced to the root domain. Blank properties are left out, so an unowned company has no `hubspot_owner_id` [recorded]. Compare and hold as above.
+- `hubspot-find-owner`: `ownerId`, `email`, or both [recorded]. An owner who left is `archived`, or isn't found [CRM].
+- **Task** [assumed: a task is like any other object]: `hubspot-create-object`, type `0-27`, with `fields|hs_task_subject` and `fields|hubspot_owner_id` (a number, not an email). It may need `fields|hs_timestamp`, its due time: confirm live. Look for the earlier one first by `fields|hs_task_subject`. Link it with `associationFields|…` or `hubspot-create-association`.
 
 ## Slack
-- `slack-send-message-to-dm`: `recipientType` ("email" by default), `recipient`, and `summary` or `formData`. An email is enough: no user ID is needed [recorded].
-- `slack-lookup-user-by-email` first: go on only when `$.result.id` is set and `$.result.deleted` is not true [recorded fields].
-- `send-message-to-channel-botname` posts to a channel, the natural fallback. It lists only channels the Clay app was added to [recorded].
-- Slack has no duplicate check: keep a sent marker on the record (05 P1) and test it before the send.
+- `slack-send-message-to-dm`: always set `recipientType`. With "email", `recipient` is the address [recorded]. Look the person up with `slack-lookup-user-by-email` first: go on only when `$.result.id` is set and `$.result.deleted` is not true.
+- `send-message-to-channel-botname` posts to a channel the Clay app was added to [recorded].
+- Sent means `$.result.wasSent` is true [recorded field]. No duplicate check is known [assumed]: keep a marker on the record (05 P1).
 
-## Outreach
-`outreach-create-task` needs `action`, `subject_type`, `subject_id` and `owner_id`. Both ids are Outreach's own numbers. Its definition names the lookups that give them: Lookup Prospect, and Lookup Mailbox by Email Address for the owner [recorded]. Find both in the client's catalog; a company with no prospect has nothing to put a task on.
-
-## Google Sheets
-`google-sheets-add-row-v2` takes a fixed spreadsheet URL and `columnMapping|<column>` [recorded]. It always adds, so look the row up first. A sheet reaches a rep only if someone opens it: use it when the person asked for one.
+## Outreach and Google Sheets
+- `outreach-create-task` needs Outreach's own numbers for `subject_id` and `owner_id`. Its definition names the lookups: Lookup Prospect, and Lookup Mailbox by Email Address [recorded]. Find both in the client's catalog.
+- `google-sheets-add-row-v2` always adds: look the row up first. Use a sheet only when the person asked for one.
 
 ## What a person must connect
-One connection per tool, with access for the account that runs the workflow: `gw clay app-accounts list --filter type=<type>`, and check the tenant (05 §16). Salesforce and HubSpot users need write access to the objects used; the Clay Slack app must be in the fallback channel; the sheet must be editable. A missing connection is a go-live task, not a reason to change the handoff.
+One connection per tool, with write access for the objects used: `gw clay app-accounts list --filter type=<type>`, and check the tenant (05 §16). A missing connection is a go-live task, not a reason to change the handoff.
 
 ## When a handoff can't be kept
-Search the catalog twice, by tool and by job (01 §9.3), and say what you searched. Then record it as its own ruling: the person's answer, what it would become, and why.
+Search the catalog twice, by tool and by job (01 §9.3). Then record it as its own ruling: the person's answer, what it would become, and why.
