@@ -141,6 +141,8 @@ bun run check             # typecheck + every test (10+ minutes)
 bun run check:changed     # typecheck + only the tests your change reaches
 ```
 
+The `gw` from `bun link` runs the clone's `src/cli/main.ts` directly, without the launcher the installer writes. It doesn't check the folder for a `tsconfig.json` or `jsconfig.json` and has no fixed Bun config, so Bun reads those files, `bunfig.toml` and `.env` from wherever you run it. Inside a play folder or the factory's `onboarding/` folder, use the installed `gw` ([why](/reference/security)).
+
 ## Check your setup: gw doctor
 
 ```bash

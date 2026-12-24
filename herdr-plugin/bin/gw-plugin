@@ -15,7 +15,7 @@ pause=${GW_PLUGIN_PAUSE:-3}
 case "$pause" in '' | . | *[!0-9.]* | *.*.*) pause=3 ;; esac
 fail() {
   [ "$startup" = yes ] && exit 0
-  echo "greenware: $1" >&2
+  printf '%s\n' "greenware: $1" >&2
   sleep "$pause"
   exit 1
 }
@@ -48,7 +48,9 @@ gw_planted() {
         if [ -e "$gw_f" ] || [ -L "$gw_f" ]; then gw_file=$gw_f; break; fi
       done
     fi
+    if [ -n "$gw_file" ] && [ "${gw_at##*/}" = onboarding ] && [ -e "${gw_at%/*}/factory.yaml" ]; then break; fi
     if [ -n "$gw_file" ] && [ -e "$gw_at/state.json" ]; then
+      [ -f "$gw_at/state.json" ] || break
       gw_rc=0
       grep -q 'greenware\.play/' "$gw_at/state.json" 2>/dev/null || gw_rc=$?
       [ "$gw_rc" = 1 ] || break
@@ -57,7 +59,7 @@ gw_planted() {
     gw_at=${gw_at%/*}
   done
   gw_file=$(printf '%s\n' "$gw_file" | LC_ALL=C sed -e ':a' -e '$!{' -e 'N' -e 'ba' -e '}' -e 's/[[:cntrl:]]/?/g')
-  gw_text="Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete $gw_file, then run the command again."
+  gw_text="Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete $gw_file, then run the command again."
 }
 if gw_planted; then fail "$gw_text"; fi
 # Greenware's own empty runtime config and no .env files: Bun reads both from its working directory, which may be a play

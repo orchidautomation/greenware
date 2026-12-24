@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addClient, clientDir, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
+import { addClient, anyCase, BUN_PATH_CONFIGS, clientDir, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
 import { shortlistFunctions } from "../src/core/functions.ts";
 import { allowedMcpConfig, collectClayFacts, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
 import { validateOnboarding } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { BUN_PLANT_FILES } from "../src/runner/stage-policy.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -224,6 +225,11 @@ test("the research agent gets files and the web, but no shell, and cannot touch 
     expect(denied).toContain(`Edit(/${t.f.root}/${p})`);
   }
   expect(denied.some((x) => x.startsWith("Write("))).toBe(false);
+  // Its work folder is under onboarding/: nothing there may change what Bun runs (any letter case) or steer a later agent.
+  const work = (p: string) => `Edit(/${t.f.root}/onboarding/**/${p})`;
+  for (const p of [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase), ".claude/**", "CLAUDE.local.md"]) expect(denied).toContain(work(p));
+  // The client context is this file: writing it is the agent's job.
+  expect(denied).not.toContain(work("CLAUDE.md"));
   expect(args).toContain("dontAsk");
   // Restricted: no user settings, only the named built-in tools exist; only the MCP servers passed in exist.
   expect(args).toContain("--restricted");
@@ -259,6 +265,7 @@ test("headless onboarding runs claude -p in the work folder with the rendered pr
   expect(settings.permissions.allow).not.toContain("Bash(python3:*)");
   expect(settings.permissions.deny).toContain("Bash");
   expect(settings.permissions.deny).toContain(`Read(/${t.f.root}/clients/**)`);
+  expect(settings.permissions.deny).toContain(`Edit(/${t.f.root}/onboarding/**/${anyCase("tsconfig.json")})`);
   // It can hold keys: written outside the work folder, and gone once the agent ends.
   const path = readFileSync(join(t.f.root, "claude-settings-path.txt"), "utf8").trim();
   expect(path.startsWith(join(t.f.root, ".greenware", "tmp"))).toBe(true);

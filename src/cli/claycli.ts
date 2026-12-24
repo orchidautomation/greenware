@@ -1,9 +1,9 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
-import { withoutBuildMetadata } from "../clay/catalog.ts";
-import { PACKAGE_ROOT, stateDir } from "../core/factory.ts";
+import { CLAY_START_DIR, clayFrom, readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
+import { stateDir } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { clayBin, privateClayLauncher } from "../clay/bin.ts";
 
@@ -14,19 +14,16 @@ export const CLAY_VERSION: string = catalog.version;
 export { clayBin } from "../clay/bin.ts";
 
 /**
- * Run the Clay CLI for something that uses no folder: a login, a workspace switch, a whoami, its version. The CLI runs
- * on Bun, which reads a tsconfig.json from its working folder, and the current one may be a play's, so it starts in
- * Greenware's own (ORCHID-720). A command that reads or writes files goes through clayx. A GW_CLAY_BIN given as a
- * relative path still counts from the current folder.
+ * Run the Clay CLI for something that uses no folder: a login, a workspace switch, a whoami. It starts in Greenware's
+ * own folder (CLAY_START_DIR says why). A command that reads or writes files goes through clayx.
  */
 export function runClay(args: string[], o: { env?: NodeJS.ProcessEnv; stdio?: "inherit"; timeout?: number } = {}, bin = clayBin()): SpawnSyncReturns<string> {
-  return spawnSync(bin.includes("/") ? resolve(bin) : bin, args, { env: process.env, ...o, encoding: "utf8", cwd: PACKAGE_ROOT });
+  return spawnSync(clayFrom(bin), args, { env: process.env, ...o, encoding: "utf8", cwd: CLAY_START_DIR });
 }
 
 /** The Clay CLI's version, or null when it isn't installed. */
 export function clayVersion(bin = clayBin()): string | null {
-  const r = runClay(["--version"], { timeout: 20_000 }, bin);
-  return r.status === 0 ? withoutBuildMetadata((r.stdout || r.stderr).trim()) || null : null;
+  return readClayVersion(bin);
 }
 
 /** Where the installer puts `gw` (GREENWARE_BIN, else ~/.local/bin). Greenware's Clay launcher no longer lives here. */
@@ -97,7 +94,7 @@ function isDynamicLauncher(text: string): boolean {
 function assertManagedOrAbsent(p: ClayPaths): void {
   const stat = lstatSync(p.launcher, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || !isManagedLauncher(readFileSync(p.launcher, "utf8"), p))) {
-    throw new Error(unmanagedLauncherMessage(p.launcher, stat.isFile() ? clayVersion(p.launcher) : null));
+    throw new Error(unmanagedLauncherMessage(p.launcher, stat.isFile() ? readClayVersion(p.launcher) : null));
   }
 }
 

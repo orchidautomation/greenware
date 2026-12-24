@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
@@ -27,8 +27,8 @@ const PLAY_STATE_MARK = "greenware.play/";
 
 /** The refusal's error code, in the envelope `gw clay` prints. */
 export const PLAY_CONFIG_CODE = "play_folder_config";
-export const PLAY_CONFIG_HINT = "no play needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it";
-const PLAY_CONFIG_WHY = "Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete";
+export const PLAY_CONFIG_HINT = "nothing in a play or onboarding folder needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it";
+const PLAY_CONFIG_WHY = "Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete";
 const PLAY_CONFIG_NEXT = "then run the command again";
 
 /** `next` is what follows deleting the file, when it isn't the same command again. */
@@ -37,9 +37,10 @@ export function playConfigMessage(file: string, next = PLAY_CONFIG_NEXT): string
 }
 
 /**
- * The tsconfig.json or jsconfig.json that Bun, started in `from`, would read from a play folder; null when there is
- * none. It looks from `from` up to the play folder, on real paths, as Bun does. One above the play folder (a factory
- * kept inside a TypeScript project) is the person's own and doesn't count. PLAY_GUARD_SH is the same rule in sh.
+ * The tsconfig.json or jsconfig.json that Bun, started in `from`, would read from a folder agents write in: a play's, or
+ * the factory's onboarding/ (client research and the function shortlist work there). Null when there is none. It looks
+ * from `from` up to that folder, on real paths, as Bun does. One above it (a factory kept inside a TypeScript project)
+ * is the person's own and doesn't count. PLAY_GUARD_SH is the same rule in sh.
  */
 export function playConfigFile(from: string): string | null {
   let dir: string;
@@ -51,7 +52,7 @@ export function playConfigFile(from: string): string | null {
   let found: string | null = null;
   for (;;) {
     found ??= pathConfigIn(dir);
-    if (found && isPlayFolder(dir)) return found;
+    if (found && (isPlayFolder(dir) || isOnboardingFolder(dir))) return found;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -73,11 +74,15 @@ function isPlayFolder(dir: string): boolean {
   const state = join(dir, "state.json");
   if (!existsSync(state)) return false;
   try {
+    if (!statSync(state).isFile()) return true;
     return readFileSync(state, "utf8").includes(PLAY_STATE_MARK);
   } catch {
     return true; // unreadable: assume it is one
   }
 }
+
+/** `<factory>/onboarding`, by the factory.yaml beside it. */
+const isOnboardingFolder = (dir: string): boolean => basename(dir) === "onboarding" && existsSync(join(dirname(dir), "factory.yaml"));
 
 /** `name` as a glob that matches it in any letter case: `[tT][sS]…`. */
 export const anyCase = (name: string): string => name.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
@@ -101,7 +106,9 @@ export const PLAY_GUARD_CHECK_SH = `gw_planted() {
         if [ -e "$gw_f" ] || [ -L "$gw_f" ]; then gw_file=$gw_f; break; fi
       done
     fi
+    if [ -n "$gw_file" ] && [ "\${gw_at##*/}" = onboarding ] && [ -e "\${gw_at%/*}/factory.yaml" ]; then break; fi
     if [ -n "$gw_file" ] && [ -e "$gw_at/state.json" ]; then
+      [ -f "$gw_at/state.json" ] || break
       gw_rc=0
       grep -q '${PLAY_STATE_MARK.replace(".", "\\.")}' "$gw_at/state.json" 2>/dev/null || gw_rc=$?
       [ "$gw_rc" = 1 ] || break

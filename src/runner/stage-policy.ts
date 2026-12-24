@@ -23,6 +23,13 @@ export const ENGINE_OWNED_PLAY_FILES = [
 export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**", ...BUN_PATH_CONFIGS] as const;
 
 /**
+ * The same, as globs an agent may not write at the top of its folder or below. Bun finds the last two in any letter
+ * case, and no flag turns them off (ORCHID-720), so every spelling is denied by name instead of resting on how a harness
+ * compares case. A stage and a client agent (core/onboard.ts) get the same list.
+ */
+export const BUN_PLANT_GLOBS: readonly string[] = [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase)].flatMap((p) => [p, `**/${p}`]);
+
+/**
  * Config and memory files an agent harness reads from the session's folder: an agent that wrote them would steer later
  * stages. `gw clay` refuses to write them too (clayx.ts). A new harness adds the ones it reads here.
  */
@@ -69,10 +76,7 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
     // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
     // or node_modules a later tool could resolve, anywhere in the folder.
-    ...BUN_PLANT_FILES.flatMap((p) => [p, `**/${p}`]).map((p) => write(inPlay(p))),
-    // Bun finds these two in any letter case, and no flag turns them off (ORCHID-720), so every spelling is denied by
-    // name instead of resting on how a harness compares case.
-    ...BUN_PATH_CONFIGS.map(anyCase).flatMap((p) => [p, `**/${p}`]).map((p) => write(inPlay(p))),
+    ...BUN_PLANT_GLOBS.map((p) => write(inPlay(p))),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),

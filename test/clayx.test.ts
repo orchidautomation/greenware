@@ -252,7 +252,7 @@ describe("a tsconfig.json or jsconfig.json in the play folder", () => {
     }));
   }
 
-  test("a person's call and the engine's version check are refused when gw itself runs in the play folder or below it", () => withClay((calls) => {
+  test("a person's call is refused when gw itself runs in the play folder or below it; the engine's version check runs elsewhere", () => withClay((calls) => {
     const play = createPlay(t.f, "acme", "lookalikes");
     const dir = playDir(t.f, play);
     mkdirSync(join(dir, "build", "deep"), { recursive: true });
@@ -261,11 +261,12 @@ describe("a tsconfig.json or jsconfig.json in the play folder", () => {
     try {
       process.chdir(join(dir, "build", "deep"));
       expect(errorOf(clayx(["workflows", "list"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "live" })).code).toBe("play_folder_config");
-      expect(clayPinProblem()).toContain(join("build", "tsconfig.json"));
+      expect(calls()).toEqual([]);
+      expect(clayPinProblem()).toBeNull();
+      expect(calls()).toEqual(["--version"]);
     } finally {
       process.chdir(cwd);
     }
-    expect(calls()).toEqual([]);
   }));
 
   test("a factory kept inside a TypeScript project still works", () => withClay((calls) => {

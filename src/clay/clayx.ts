@@ -357,13 +357,11 @@ function callDir(o: ClayCallOptions): string {
 }
 
 /**
- * The tsconfig.json or jsconfig.json in a play folder that stops this call (ORCHID-720): the Clay CLI runs on Bun, in
- * callDir, and its version check in gw's own folder. `prepare` refuses the call; `startRefusal` holds the line for
- * the calls that reach the CLI without it (metering, readbacks).
+ * The tsconfig.json or jsconfig.json that stops this call (ORCHID-720): the Clay CLI runs on Bun, in callDir.
+ * `prepare` refuses the call; `startRefusal` holds the line for the calls that reach the CLI without it (metering,
+ * readbacks).
  */
-function playConfigOf(o: ClayCallOptions): string | null {
-  return playConfigFile(callDir(o)) ?? playConfigFile(process.cwd());
-}
+const playConfigOf = (o: ClayCallOptions): string | null => playConfigFile(callDir(o));
 
 function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; stderr: string } | null {
   const file = playConfigOf(o);
@@ -1097,8 +1095,6 @@ function installedClayVersion(bin: string): string | null {
  * absent (its own error is clearer), or it reports no version.
  */
 export function clayPinProblem(bin = clayBin()): string | null {
-  const config = playConfigFile(process.cwd()); // where the version check would run
-  if (config) return playConfigMessage(config);
   const found = installedClayVersion(bin);
   return found && found !== known.version
     ? `Clay CLI ${found} is installed; Greenware's reviewed commands are for ${known.version}. A person runs \`gw doctor --fix\`, then \`gw retry\`.`

@@ -191,6 +191,14 @@ test("a tsconfig.json in the play folder: the driver says what to delete, starts
     const notes = reloads(f, play);
     expect(notes.map((e) => (e.data as { reload: string }).reload)).toEqual(["waiting"]);
     expect(activitySentence(notes[0]!)).toBe(waiting);
+    // Another gw update while it waits: this driver's code is still the old one, so the stage still waits.
+    const done = markUpdating();
+    await Bun.sleep(100);
+    expect([advanced, reloaded, loadPlay(f, play).status]).toEqual([0, 0, "ready"]);
+    expect(screen).toContain(next);
+    done();
+    await Bun.sleep(100);
+    expect([advanced, reloaded, reloads(f, play).length]).toEqual([0, 0, 1]);
     // Deleted: the same tab goes on by itself.
     rmSync(file);
     await run;

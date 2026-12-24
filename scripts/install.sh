@@ -92,7 +92,7 @@ VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 
 mkdir -p "$BIN_DIR"
 # The functions are PLAY_GUARD_SH in src/core/factory.ts (test/bun-start.test.ts keeps the copies the same): gw refuses to
-# start in a play folder that holds a tsconfig.json or jsconfig.json, which Bun would read (ORCHID-720).
+# start in a play or onboarding folder that holds a tsconfig.json or jsconfig.json, which Bun would read (ORCHID-720).
 {
   cat <<EOS
 #!/bin/sh
@@ -112,7 +112,9 @@ gw_planted() {
         if [ -e "$gw_f" ] || [ -L "$gw_f" ]; then gw_file=$gw_f; break; fi
       done
     fi
+    if [ -n "$gw_file" ] && [ "${gw_at##*/}" = onboarding ] && [ -e "${gw_at%/*}/factory.yaml" ]; then break; fi
     if [ -n "$gw_file" ] && [ -e "$gw_at/state.json" ]; then
+      [ -f "$gw_at/state.json" ] || break
       gw_rc=0
       grep -q 'greenware\.play/' "$gw_at/state.json" 2>/dev/null || gw_rc=$?
       [ "$gw_rc" = 1 ] || break
@@ -121,13 +123,13 @@ gw_planted() {
     gw_at=${gw_at%/*}
   done
   gw_file=$(printf '%s\n' "$gw_file" | LC_ALL=C sed -e ':a' -e '$!{' -e 'N' -e 'ba' -e '}' -e 's/[[:cntrl:]]/?/g')
-  gw_text="Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete $gw_file, then run the command again."
+  gw_text="Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete $gw_file, then run the command again."
 }
 gw_refuse() {
   case "${1:-}" in
     clay | clay-read)
       gw_text=$(printf '%s\n' "$gw_text" | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-      printf '{"error":{"code":"play_folder_config","message":"%s","details":{"retryable":false,"hint":"no play needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it"}}}\n' "$gw_text" >&2 ;;
+      printf '{"error":{"code":"play_folder_config","message":"%s","details":{"retryable":false,"hint":"nothing in a play or onboarding folder needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it"}}}\n' "$gw_text" >&2 ;;
     *) printf 'gw: %s\n' "$gw_text" >&2 ;;
   esac
   exit 77

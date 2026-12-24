@@ -449,7 +449,11 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const reloadIfUpdated = (): boolean => {
     if (!loaded || reloadFailed || advancing || pendingMaestro) return false;
     const now = codeStamp();
-    if (!now || sameStamp(now, loaded) || updateInProgress()) {
+    if (!now || updateInProgress()) {
+      seen = null; // a wait for an earlier update stays: this driver's code is still the old one
+      return false;
+    }
+    if (sameStamp(now, loaded)) {
       seen = null;
       reloadWaits = null;
       return false;

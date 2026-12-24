@@ -1,7 +1,7 @@
 import { managedSettingsWidening, RESTRICTED_SETTINGS, writeAgentSettings } from "../runner/headless.ts";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
-import { ensureShim, type Factory } from "../core/factory.ts";
+import { ensureShim, type Factory, shimExportCommand } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -206,6 +206,8 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   } catch {
     /* cosmetic */
   }
+  // As for a stage's pane (runner/herdr.ts): the login shell's startup files may put another gw first on PATH.
+  h.paneRun(paneId, shimExportCommand(f));
   try {
     await h.agentStart(name, "claude", paneId, maestroArgs(f, play), 60_000);
   } catch (e) {

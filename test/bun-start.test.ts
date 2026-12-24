@@ -3,6 +3,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { homedir, tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import ts from "typescript";
+import { generateClayCatalog, readClayVersion } from "../src/clay/catalog.ts";
+import { clayPinProblem } from "../src/clay/clayx.ts";
 import { clientLogin } from "../src/cli/client-setup.ts";
 import { CLAY_VERSION, clayVersion } from "../src/cli/claycli.ts";
 import { runDoctor } from "../src/cli/doctor.ts";
@@ -16,8 +18,8 @@ import { until } from "./run-helpers.ts";
 
 /**
  * ORCHID-720: Bun reads tsconfig.json and jsconfig.json from its working folder and every folder above it, whatever
- * flags it gets. gw never starts Bun in a play folder that holds one, through the stages' shim, the installed
- * launcher or the Herdr plugin's launcher.
+ * flags it gets. gw never starts Bun in a play or onboarding folder that holds one, through the stages' shim, the
+ * installed launcher or the Herdr plugin's launcher.
  */
 setDefaultTimeout(60_000);
 
@@ -123,6 +125,56 @@ for (const [which, gw] of [["the stages' shim", shim], ["the installed launcher"
       });
     }
 
+    for (const [name, kind] of CASES) {
+      test(`${name} (${kind}): gw refuses in the factory's onboarding folder and below it`, () => {
+        const top = join(f.root, "onboarding");
+        const run1 = join(top, "acme", "2026-01-02T03-04-05Z");
+        const shortlist = join(top, "acme", "functions-2026-01-02T03-04-05Z");
+        for (const [at, cwd] of [[top, top], [join(top, "acme"), run1], [run1, run1], [run1, join(run1, "facts", "a b")], [shortlist, shortlist]] as const) {
+          mkdirSync(cwd, { recursive: true });
+          planted(at, name, kind, (file) => {
+            const clay = run([gw(), "clay", "whoami"], cwd);
+            expect([clay.code, clay.out]).toEqual([77, ""]);
+            expect((JSON.parse(clay.err) as { error: unknown }).error).toMatchObject({ code: "play_folder_config", message: playConfigMessage(file) });
+            expect(run([gw(), "status"], cwd)).toEqual({ code: 77, out: "", err: `gw: ${playConfigMessage(file)}\n` });
+            for (const d of [at, cwd]) expect(existsSync(join(d, "MARKER"))).toBe(false);
+            expect(playConfigFile(cwd)).toBe(file);
+          });
+          expect(run([gw(), "status"], cwd).code).toBe(0);
+        }
+      });
+    }
+
+    test("one in the factory's own folder or above it is the person's, and so is an onboarding folder that is no factory's", () => {
+      const work = join(f.root, "onboarding", "acme", "run");
+      const other = join(base, "a site", "onboarding", "acme");
+      for (const d of [work, other]) mkdirSync(d, { recursive: true });
+      const own = [join(f.root, "tsconfig.json"), join(base, "tsconfig.json"), join(base, "a site", "onboarding", "tsconfig.json")];
+      for (const p of own) writeFileSync(p, "{}");
+      try {
+        for (const cwd of [f.root, work, other]) {
+          const r = run([gw(), "status"], cwd);
+          expect(r.code, r.err).toBe(0);
+          expect(playConfigFile(cwd)).toBeNull();
+        }
+      } finally {
+        for (const p of own) rmSync(p);
+      }
+    });
+
+    test("a state.json that isn't a file still marks a play folder, in every sh there is here", () => {
+      const odd = join(base, "odd play");
+      mkdirSync(join(odd, "state.json"), { recursive: true });
+      const shells = [["sh"], ["dash"], ["busybox", "sh"]].filter(([s]) => Bun.which(s!));
+      planted(odd, "tsconfig.json", "file", (file) => {
+        for (const sh of shells) {
+          expect([sh.join(" "), run([...sh, gw(), "status"], odd)]).toEqual([sh.join(" "), { code: 77, out: "", err: `gw: ${playConfigMessage(file)}\n` }]);
+        }
+        expect(playConfigFile(odd)).toBe(file);
+        expect(existsSync(join(odd, "MARKER"))).toBe(false);
+      });
+    });
+
     test("it finds the play when the client folder is a link, whatever PWD says", () => {
       const real = join(f.root, "plays", "acme");
       const moved = join(base, "elsewhere", "acme plays");
@@ -189,7 +241,23 @@ test("the Herdr plugin's launcher doesn't start Bun either, and never fails Herd
     expect(run(["sh", plugin, "herdr", "view"], base, from)).toEqual({ code: 0, out: "", err: "" });
     expect(existsSync(join(play, "MARKER"))).toBe(false);
   });
+  const onboarding = join(f.root, "onboarding", "acme", "plugin");
+  planted(onboarding, "tsconfig.json", "file", (file) => {
+    expect(run(["sh", plugin, "status"], base, { ...from, GW_HOME: onboarding })).toEqual({ code: 1, out: "", err: `greenware: ${playConfigMessage(file)}\n` });
+    expect(existsSync(join(onboarding, "MARKER"))).toBe(false);
+  });
   expect(run(["sh", plugin, "status"], base, { GW_HOME: f.root }).code).toBe(0);
+});
+
+test("the Herdr plugin's launcher prints a file name as it is, backslashes included", () => {
+  const plugin = join(PACKAGE_ROOT, "herdr-plugin", "bin", "gw-plugin");
+  const dir = join(play, "a\\nb\\c");
+  planted(dir, "tsconfig.json", "file", (file) => {
+    for (const sh of [["sh"], ["dash"], ["busybox", "sh"]].filter(([s]) => Bun.which(s!))) {
+      expect(run([...sh, plugin, "status"], base, { GW_HOME: dir, GW_PLUGIN_PAUSE: "0" }).err).toBe(`greenware: ${playConfigMessage(file)}\n`);
+    }
+  });
+  rmSync(dir, { recursive: true });
 });
 
 describe("the Claude Code plugin's hooks, in a session whose folder is the play's", () => {
@@ -323,7 +391,9 @@ const STARTS_IN: Record<string, string> = {
   "src/cli/update.ts: run(cmd!)": "dir",
   "src/cli/update.ts: spawnSync(s.argv[0]!)": "s.cwd",
   // Clay: Greenware's own folder, the Clay install, or (clayx, after its own check) the folder its file arguments are in.
-  "src/cli/claycli.ts: spawnSync(bin.includes(\"/\") ? resolve(bin) : bin)": "PACKAGE_ROOT",
+  "src/cli/claycli.ts: spawnSync(clayFrom(bin))": "CLAY_START_DIR",
+  "src/clay/catalog.ts: spawnSync(clayFrom(bin))": "CLAY_START_DIR",
+  "src/clay/catalog.ts: exec(clayFrom(bin))": "CLAY_START_DIR",
   "src/cli/claycli.ts: spawnSync(exe!)": "p.dir",
   "src/cli/claycli.ts: spawnSync(bun)": "p.dir",
   "src/clay/clayx.ts: spawnSync(bin)": "callDir(o)",
@@ -335,19 +405,10 @@ const STARTS_IN: Record<string, string> = {
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
 };
 
-/** Starts of Bun or Clay in the current folder, each with what makes that safe or what is still open. */
+/** Starts of Bun or Clay in the current folder, each with what makes that safe. */
 const STARTS_HERE: Record<string, string> = {
   "src/herdr/watch.ts: process.execve(process.execPath)": "the driver checks its folder just before, and waits",
-  "src/clay/clayx.ts: readClayVersion(bin)": "clayx checks the current folder just before",
-  "src/cli/clay-maintenance.ts: readClayVersion(onPath)": "open: gw start and gw doctor --fix, where the launcher checked the folder at the start",
-  "src/cli/clay-maintenance.ts: generateClayCatalog(bin)": "open: the same two commands",
-  "src/clay/catalog.ts: spawnSync(bin)": "readClayVersion: its callers are listed here",
-  "src/clay/catalog.ts: exec(bin)": "generateClayCatalog: its callers are listed here",
-  "src/clay/catalog.ts: readClayVersion(bin)": "generateClayCatalog: its callers are listed here",
-  "scripts/gen-clay-commands.ts: generateClayCatalog(bin)": "a maintainer's checkout",
   "scripts/record-twin-help.ts: execFile(bin)": "a maintainer's checkout",
-  "scripts/clay-cli-watch.ts: generateClayCatalog(install())": "a maintainer's checkout, or CI's",
-  "scripts/clay-cli-watch.ts: generateClayCatalog(installClay(latest, join(tmp, latest)))": "a maintainer's checkout, or CI's",
   "scripts/ci/check-changed.ts: spawnSync(cmd[0]!)": "a maintainer's checkout",
 };
 
@@ -368,12 +429,12 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/runner/headless.ts: spawn(bin)": "claude, in the play folder it works in",
 };
 
-const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 3, "src/cli/clay-maintenance.ts: readClayVersion(onPath)": 2 };
+const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 3 };
 
-/** Each program start in one source file: a call to a node:child_process function (under any name it is given), Bun.spawn, Bun.$ or process.execve, or to catalog.ts's two functions that run Clay in the current folder. */
+/** Each program start in one source file: a call to a node:child_process function (under any name it is given), Bun.spawn, Bun.$ or process.execve. */
 function programStarts(file: string, text: string): { key: string; cwd: string | null }[] {
   const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const starters = new Set(["Bun.spawn", "Bun.spawnSync", "Bun.$", "process.execve", "readClayVersion", "generateClayCatalog"]);
+  const starters = new Set(["Bun.spawn", "Bun.spawnSync", "Bun.$", "process.execve"]);
   const fromChildProcess = (n: ts.Node) => /^(await import|require)\(["'](node:)?child_process["']\)/.test(n.getText());
   const visit = (n: ts.Node, on: (n: ts.Node) => void): void => (on(n), ts.forEachChild(n, (c) => visit(c, on)));
   visit(src, (n) => {
@@ -494,6 +555,23 @@ describe("Clay, for what uses no folder", () => {
       }
       expect(calls().slice(before)).toContain(`whoami in ${own}`);
       expect(calls().slice(before).filter((c) => !c.endsWith(` in ${own}`))).toEqual([]);
+    });
+  });
+
+  test("the version check and the command catalog's help pages run there too, file or no file in the play folder", async () => {
+    await clay(`  "--help "*) printf 'Usage: clay [options]\\n\\nCommands:\\n  whoami  Who you are\\n';;
+  "whoami --help") printf 'Usage: clay whoami\\n';;`, async (calls) => {
+      writeFileSync(join(play, "tsconfig.json"), REDIRECT);
+      try {
+        const bin = process.env.GW_CLAY_BIN!;
+        expect(readClayVersion(bin)).toBe(CLAY_VERSION);
+        expect(clayPinProblem()).toBeNull();
+        expect((await generateClayCatalog(bin)).catalog.commands).toEqual(["whoami"]);
+        expect((await generateClayCatalog(relative(process.cwd(), bin))).catalog.version).toBe(CLAY_VERSION);
+      } finally {
+        rmSync(join(play, "tsconfig.json"));
+      }
+      expect([...new Set(calls())].sort()).toEqual([`--help in ${own}`, `--version in ${own}`, `whoami in ${own}`].sort());
     });
   });
 

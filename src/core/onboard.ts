@@ -14,6 +14,7 @@ import {
   STAGE_FILESYSTEM_SETTINGS,
   writeAgentSettings,
 } from "../runner/headless.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_GLOBS } from "../runner/stage-policy.ts";
 import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext, StageRunResult } from "../runner/types.ts";
@@ -453,13 +454,23 @@ export interface ClientAgent {
   allow: readonly string[];
   settingsFile: string;
   mcpConfigFile?: string;
+  /** The AGENT_CONFIG_FILES this agent is there to write; the rest are denied. */
+  writes?: ReadonlyArray<(typeof AGENT_CONFIG_FILES)[number]>;
 }
 
-/** A client agent's rules: no shell, and never the factory's client folders, private folder, config or plays. */
-function clientAgentRules(f: Factory, allow: readonly string[]): { allow: string[]; deny: string[] } {
+/**
+ * A client agent's rules: no shell, and never the factory's client folders, private folder, config or plays. Its work
+ * folder is under onboarding/, and there it may not write what a stage may not write in its play: the files that change
+ * what Bun runs, and an agent's config and memory files (ORCHID-720).
+ */
+function clientAgentRules(f: Factory, agent: ClientAgent): { allow: string[]; deny: string[] } {
   const abs = (p: string) => `/${p}`; // Claude Code's "//abs/path" form
   const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
-  return { allow: [...allow], deny: ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])] };
+  const steering = [...BUN_PLANT_GLOBS, ...AGENT_CONFIG_FILES.filter((p) => !agent.writes?.includes(p))].filter((p) => !p.startsWith("**/"));
+  return {
+    allow: [...agent.allow],
+    deny: ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`]), ...steering.map((p) => `Edit(${abs(`${f.root}/onboarding/**/${p}`)})`)],
+  };
 }
 
 /**
@@ -469,7 +480,7 @@ function clientAgentRules(f: Factory, allow: readonly string[]): { allow: string
  * handed to `--mcp-config` exist.
  */
 export function clientAgentArgs(f: Factory, agent: ClientAgent): string[] {
-  const rules = clientAgentRules(f, agent.allow);
+  const rules = clientAgentRules(f, agent);
   return [
     "-p",
     "--output-format",
@@ -522,7 +533,7 @@ export async function runClientAgent(
   const files = [agent.settingsFile, ...(agent.mcpConfigFile ? [agent.mcpConfigFile] : [])];
   try {
     mkdirSync(join(f.root, ".greenware", "tmp"), { recursive: true, mode: 0o700 });
-    writeAgentSettings(agent.settingsFile, { permissions: { ...STAGE_FILESYSTEM_SETTINGS, ...clientAgentRules(f, agent.allow) } });
+    writeAgentSettings(agent.settingsFile, { permissions: { ...STAGE_FILESYSTEM_SETTINGS, ...clientAgentRules(f, agent) } });
     return await runClaude({ args: clientAgentArgs(f, agent), env: {}, transientFiles: files, ...run });
   } finally {
     rmSync(agent.settingsFile, { force: true });
@@ -539,6 +550,7 @@ function researchAgent(f: Factory, model: string, mcpConfigFile?: string, settin
     allow: [...RESEARCH_ALLOWED_TOOLS, ...f.config.agents.mcpAllow],
     settingsFile,
     mcpConfigFile,
+    writes: ["CLAUDE.md"], // the client context, its main output
   };
 }
 

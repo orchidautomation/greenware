@@ -455,6 +455,10 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const split = c.find((x) => x[0] === "pane" && x[1] === "split")!;
     expect(split).toEqual(expect.arrayContaining(["w1:p1", "--direction", "right", "--ratio", "0.45"]));
     const maestroPaneId = starts[0]![starts[0]!.indexOf("--pane") + 1]!;
+    // Its `gw` is the factory's, whatever the login shell put on PATH.
+    const path = c.findIndex((x) => x[0] === "pane" && x[1] === "run" && x[2] === maestroPaneId && x[3] === shimExportCommand(t.f));
+    expect(path).toBeGreaterThan(-1);
+    expect(path).toBeLessThan(c.indexOf(starts[0]!));
     expect(c).toContainEqual(["pane", "swap", "--source-pane", "w1:p1", "--target-pane", maestroPaneId]); // maestro moved to the left
     const sent = c.filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === name).map((x) => x[3]!);
     expect(sent[0]).toContain("Introduce yourself");
