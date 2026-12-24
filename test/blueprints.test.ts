@@ -60,7 +60,7 @@ test("a factory lookalikes replaces the shipped one in that factory's play snaps
 
 test("a snapshot copies a factory blueprint's symlinked file as content, never as a link out of the play", () => {
   t = tempFactory();
-  addBlueprint(t.f.root, "renewal-risk", "# Blueprint: renewal risk (`renewal-risk`)\n");
+  addBlueprint(t.f.root, "renewal-risk", "# Blueprint: renewal risk (`renewal-risk`)\n\nRead [the notes](notes.md) first.\n");
   const outside = join(t.f.root, "outside.md");
   writeFileSync(outside, "shared notes\n");
   Bun.spawnSync(["ln", "-s", outside, join(factoryBlueprintsDir(t.f.root), "renewal-risk", "notes.md")]);
