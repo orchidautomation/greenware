@@ -4,7 +4,7 @@
  * test renderer at 80×24 and 200×50.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, copyFileSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
@@ -338,13 +338,14 @@ test("a plan changed while the board's approve prompt is open is not approved (O
 });
 
 /** The live board at a play's Gate A, with `words` typed after approve and refused. */
-async function refusedOnBoard(words: string) {
+async function refusedOnBoard(words: string, needsRuling?: string) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
+  if (needsRuling) writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), needsRuling);
   const { s, press, until } = await liveBoard();
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
@@ -355,7 +356,8 @@ async function refusedOnBoard(words: string) {
   await say(`approve, ${words}`);
   const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
   expect(frame).toContain(words);
-  expect(frame).toContain("as is · approve · reject · cancel");
+  expect(frame).toContain(needsRuling ? "reject · cancel" : "as is · approve · reject · cancel");
+  expect(frame.includes("as is ·")).toBe(!needsRuling);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   return { ref, say, until };
 }
@@ -375,6 +377,22 @@ test("approve after refused words on the board records that they were set aside 
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: setAside(WORDS) });
+});
+
+test("a ruling that decides nothing can't be approved past on the board, with as is or approve (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard("1: ?", "1. Keep the 25 cap per seed? Recommended: yes.\n");
+  await say("approve");
+  await until("leave a decision open");
+  await say("as is");
+  await until("isn't a plain yes");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  // The decision itself goes through, with the words before it on record.
+  await say("1: 25");
+  await until("your ruling goes along");
+  await say("approve");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
 });
 
 test("reject after refused words on the board sends them back, and cancel leaves the gate as it was (ORCHID-756)", async () => {

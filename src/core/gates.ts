@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
@@ -557,7 +557,7 @@ function whereNow(state: PlayState): string {
 type ApprovalFlags = Partial<Omit<GateDecision, "gate" | "decision" | "comment">>;
 
 /** `gw approve` with the flags already typed: the exact command that approves the gate as it stands, with `words` on record. */
-function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, words?: string): string {
+function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, words?: string, asIs = true): string {
   const text = (flag: string, value: string | undefined) => (value?.trim() ? [`${flag} ${quoteArg(oneLine(value))}`] : []);
   const each = (flag: string, values: string[] | undefined) => (values ?? []).map((v) => `${flag} ${/^[\w.:/-]+$/.test(v) ? v : quoteArg(oneLine(v))}`);
   return [
@@ -566,7 +566,7 @@ function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, wor
     ...text("--waive-gold", d.waiveGold), ...text("--accept-unverified", d.acceptUnverified), ...text("--accept-failed", d.acceptFailed),
     ...(d.ackNoStandards ? ["--ack-no-standards"] : []), ...each("--ack-live", d.ackLive), ...each("--ack-todo", d.ackTodos), ...each("--allow-table", d.allowTables), ...each("--update-audience", d.updateAudiences),
     ...each("--waive-field-budget", d.waiveFieldBudget ? [d.waiveFieldBudget] : []), ...each("--waive-field-map", d.waiveFieldMap ? [d.waiveFieldMap] : []), ...each("--expect", d.expectedArtifactHash ? [d.expectedArtifactHash] : []),
-    "--as-is",
+    ...(asIs ? ["--as-is"] : []),
   ].join(" ");
 }
 
@@ -614,33 +614,59 @@ const letStand = (asIs: GateDecision["asIs"], line: string): boolean => asIs ===
 interface SortedWords {
   rulings: string[];
   rest: string[];
+  /** The lines of `rest` that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
+  unsettled: Unsettled[];
+}
+interface Unsettled {
+  line: string;
+  /** The number or key the line starts with. */
+  name: string;
+  why: "open" | "script" | "clock";
 }
 
+/** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
+const ANSWER = String.raw`\s*(?:[:=]\s*(.*)|(as recommended\.?))$`;
 /** `1: …`, `Q2 = …`, `1-4 as recommended`. */
-const NUMBERED = /^((?:[qu]?\d+)(?:\s*[-–,&]\s*[qu]?\d+)*)\s*(?:[:=]\s*\S|as recommended\.?$)/i;
+const NUMBERED = new RegExp(String.raw`^((?:[qu]?\d+)(?:\s*[-–,&]\s*[qu]?\d+)*)${ANSWER}`, "i");
 /** `consent.eu: …`, `audseg_x: …`. */
-const KEYED = /^([a-z][\w-]*(?:[._][\w-]+)+)\s*(?:[:=]\s*\S|as recommended\.?$)/i;
+const KEYED = new RegExp(String.raw`^([a-z][\w-]*(?:[._][\w-]+)+)${ANSWER}`, "i");
+const NAMED = new RegExp(`^${ANSWER}`, "i");
+/** `10:00 Monday`, `1:25`: a time, or an answer typed without its space. gw doesn't guess which. */
+const CLOCK = /^\d{1,2}:[0-5]\d(?!\d)/;
 
 /**
  * Which lines rule on something Gate A left open: they name it first, by the number or key it has in needs-ruling.md,
  * requirements.json or the audience counts. A function's or routine's spec states its open decisions in prose, so there
  * any number does. A line gw can't place is `rest`, never a guess. So is a ruling that asks for a wait ("1: yes, once
- * legal signs"), which no approval can keep, unless the person said `--as-is`.
+ * legal signs"), which no approval can keep, unless the person said `--as-is`. So is one that settles nothing
+ * ("1: ?", "1: ask the client"), whatever they said: `--as-is` answers nothing that is open.
  */
 function sortWords(f: Factory, state: PlayState, gate: "A" | "B", words: string, pending: PendingRulings, asIs: GateDecision["asIs"] = false): SortedWords {
   const asked = pending.needsRuling ?? "";
   const names = [...pending.blocked.map((r) => r.key), ...keysLeftBlockedWithoutRuling(f, state), ...(pending.emptyCuts ?? []).map((c) => c.name)];
-  const isRuling = (line: string): boolean => {
-    if (gate !== "A" || (asksToWait(line) && !letStand(asIs, line))) return false;
-    if (/^(all )?as recommended\.?$/i.test(line)) return Boolean(asked) || pending.blocked.length > 0;
-    if (names.some((n) => line.startsWith(n) && /^\s*(?:[:=]\s*\S|as recommended\.?$)/i.test(line.slice(n.length)))) return true;
-    const ids = NUMBERED.exec(line)?.[1]!.toUpperCase().match(/[QU]?\d+/g);
-    if (ids) return buildsFunction(state.deliverable) || (Boolean(asked) && ids.every((id) => namesQuestion(asked, id)));
-    const key = KEYED.exec(line)?.[1];
-    return key !== undefined && (asked.includes(key) || Boolean(pending.unreadable));
+  /** What the line names that is open, and what it says about it; null when it names nothing open. */
+  const answerIn = (line: string): { name: string; answer: string } | null => {
+    if (/^(all )?as recommended\.?$/i.test(line)) return asked || pending.blocked.length ? { name: "", answer: line } : null;
+    for (const name of names) {
+      const said = line.startsWith(name) ? NAMED.exec(line.slice(name.length)) : null;
+      if (said) return { name, answer: said[1] ?? said[2]! };
+    }
+    const numbered = NUMBERED.exec(line);
+    const [, name, typed, recommended] = numbered ?? KEYED.exec(line) ?? [];
+    if (name === undefined) return null;
+    const ids = numbered && name.toUpperCase().match(/[QU]?\d+/g)!;
+    const open = ids ? buildsFunction(state.deliverable) || (asked && ids.every((id) => namesQuestion(asked, id))) : asked.includes(name) || pending.unreadable;
+    return open ? { name, answer: typed ?? recommended! } : null;
   };
-  const lines = linesOf(words);
-  return { rulings: lines.filter(isRuling), rest: lines.filter((l) => !isRuling(l)) };
+  const sorted: SortedWords = { rulings: [], rest: [], unsettled: [] };
+  for (const line of linesOf(words)) {
+    const said = gate === "A" ? answerIn(line) : null;
+    const why = said && (CLOCK.test(line) ? "clock" : unsettled(said.answer));
+    if (said && why) sorted.unsettled.push({ line, name: said.name, why });
+    if (said && !why && (!asksToWait(line) || letStand(asIs, line))) sorted.rulings.push(line);
+    else sorted.rest.push(line);
+  }
+  return sorted;
 }
 
 /**
@@ -672,8 +698,8 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   const words = comment?.trim() ?? "";
   const yes = !words || isYes(words);
   const sort = (pending: PendingRulings): SortedWords => {
-    const sorted = yes ? { rulings: [], rest: [] } : sortWords(f, state, gate, words, pending, flags.asIs);
-    if (sorted.rest.some((line) => !letStand(flags.asIs, line))) throw wordsRefused(f, state, gate, words, sorted, flags);
+    const sorted = yes ? { rulings: [], rest: [], unsettled: [] } : sortWords(f, state, gate, words, pending, flags.asIs);
+    if (sorted.unsettled.length || sorted.rest.some((line) => !letStand(flags.asIs, line))) throw wordsRefused(f, state, gate, words, sorted, flags);
     return sorted;
   };
   // Any audience cut may turn out to be empty; nothing else that can be ruled on depends on Clay.
@@ -703,6 +729,7 @@ function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void
 /** The refusal of words that aren't a yes or a ruling: what gw read, and the two commands to choose from. */
 function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: string, sorted: SortedWords, flags: ApprovalFlags): WordsRefused {
   refuseUnapprovable(f, state, gate);
+  if (sorted.unsettled.length) return unsettledRefused(state, gate, words, sorted.unsettled, flags);
   const now = pendingRulings(f, state);
   const undecided = gate === "A" && (hasPendingRulings(now) || keysLeftBlockedWithoutRuling(f, state).length > 0);
   const withAsIs = sortWords(f, state, gate, words, now, true);
@@ -715,6 +742,23 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     ? `To approve exactly what the gate shows, ${withAsIs.rulings.length ? "with your rulings going to Build and any other words only on record" : "with your words on record and changing nothing"}: ${approveCommand(state, gate, flags, words)}.`
     : `Gate A has decisions only you can make: ${describePending(now) || keysLeftBlockedWithoutRuling(f, state).join(", ")}. To approve, answer each on its own line: gw approve ${refString(state)} --gate A --comment "<number or key>: <your ruling>".`;
   return new WordsRefused(why, `${approve} To send it back with your words: ${vague}${rejectCommand(state, gate, words)}.`, words, canStand);
+}
+
+/** The refusal of a ruling that settles nothing: what is still open, and the command to settle it. Setting the words aside or letting them stand would leave it open, so neither is offered. */
+function unsettledRefused(state: PlayState, gate: "A" | "B", words: string, open: Unsettled[], flags: ApprovalFlags): WordsRefused {
+  const WHY = { open: "doesn't say what you decide", script: "is in a script gw can't read", clock: "reads as a clock time" };
+  const what = open.map((u) => `"${u.line}" ${WHY[u.why]}`).join(", ");
+  const names = [...new Set(open.map((u) => (/^[qu]?\d/i.test(u.name) ? `question ${u.name}` : u.name)))];
+  const asked = linesOf(words).map((line) => {
+    const u = open.find((o) => o.line === line);
+    return u ? `${u.name}: <your ruling>` : line;
+  });
+  return new WordsRefused(
+    `Nothing was approved: ${what}, so ${names.join(" and ")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.`,
+    `To approve, put your decision in: ${approveCommand(state, gate, flags, asked.join("\n"), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "")}.`,
+    words,
+    false,
+  );
 }
 
 /** A typed reason to approve past a gap that could mean "not yet", "only some of it" or "no" is refused like a comment. */
@@ -764,7 +808,7 @@ function approvalComment(state: PlayState, gate: "A" | "B", comment: string | un
 export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typed: string): { comment: string; say: string } | { refused: WordsRefused } | { refusal: string } | null {
   const words = typed.replace(/^\s*approved?\b[\s:,;.–—-]*/i, "").trim();
   // The start of the word, one key included, is a person typing it, not something to say.
-  if (!words || isYes(words) || "approve".startsWith(words.toLowerCase())) return null;
+  if (!words || isYes(words) || isYes(typed) || "approve".startsWith(words.toLowerCase())) return null;
   try {
     const { rulings, live } = readApproval(f, state, gate, words, {});
     // Only a preview: the approval reads the counts again.

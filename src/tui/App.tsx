@@ -261,13 +261,19 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const held = m.refused;
       if (held && ["r", "reject"].includes(typed)) return reject(m.ref, m.gate, held.words);
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
+      // Words that leave a decision open can't be approved past, here or in the popup.
+      if (held && !held.canStand && typed === "approve") {
+        setMode(m);
+        return say("Not approved: your words leave a decision open. Type your decision (its number or key, then what you decide), or reject or cancel.");
+      }
       const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
       if (!stands && typed !== "approve") {
         const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
         if (words && "refused" in words) return holdWords(m, words.refused);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
-        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment });
+        // A ruling answers what the words before it left open, so approve sets those aside again.
+        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment, refused: held && { ...held, canStand: true } });
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }

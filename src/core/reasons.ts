@@ -13,16 +13,19 @@ import { FactoryError } from "./factory.ts";
  * anything else by it.
  */
 const YESES = new Set(
-  `yes|y|yep|yeah|yup|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
-approve|approved|i approve|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
-lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|sounds good|all good|works for me|fine by me|+1
-go|go ahead|go for it|go live|do it|proceed|please proceed|ship it|publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
+  `yes|y|yep|yeah|yup|yes...|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
+approve|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
+lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|looks good to go|ok looks good|sounds good|sounds good to me|all good|great work|works for me|fine by me|+1
+go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|ship it|ship it now|publish|please publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
 👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
 sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
 );
 
 /** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
-const isOneYes = (text: string) => YESES.has(text.trim().toLowerCase().replace(/(?:[.。]|[!！]+)$/, ""));
+const isOneYes = (text: string) => {
+  const t = text.trim().toLowerCase();
+  return YESES.has(t) || YESES.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
+};
 
 /**
  * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
@@ -30,8 +33,8 @@ const isOneYes = (text: string) => YESES.has(text.trim().toLowerCase().replace(/
  */
 export function isYes(text: string): boolean {
   if (isOneYes(text)) return true;
-  // Thanks after a yes adds nothing; on its own it is no yes.
-  const parts = text.trim().replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
+  // Thanks, or one 🚀 or 🎉, after a yes adds nothing; on its own it is no yes.
+  const parts = text.trim().replace(/ ?(?:🚀|🎉)$/u, "").replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
   return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
 }
 
@@ -141,6 +144,22 @@ export function classifyReply(text: string): ReplyKind {
   return "confirm";
 }
 
+/** Decides nothing as a ruling, though it can answer a question ("Is it live?" "not yet"). */
+const UNDECIDED = /^(x+|tbc|to ?do|to be (decided|determined|confirmed)|maybe|perhaps|undecided|pending|not (yet|decided|decided yet)|no decision( yet)?|later|(ask|check with) \S+|noch nicht|pas encore|(todavía|aún) no)$/;
+
+/**
+ * Why a ruling's text settles nothing, or null when it does. `open`: a placeholder, no words or numbers, a question, or
+ * any part that says it isn't decided ("tbd", "25, ask the client"). `script`: letters gw's word lists can't read, which
+ * could say any of that. gw never guesses which, so neither is a ruling.
+ */
+export function unsettled(ruling: string): "open" | "script" | null {
+  const text = ruling.replaceAll("\u02bc", "'"); // an apostrophe some keyboards type, in no script of its own
+  if (isYes(text)) return null;
+  if (OTHER_SCRIPT.test(text)) return "script";
+  if (isPlaceholder(text) || /<your [^<>]*>/i.test(text) || !/[\p{L}\p{N}]/u.test(text) || /\?\W*$/.test(text)) return "open";
+  return text.split(/[.,:=;!?\n—–]+| - /).some((part) => classifyReply(part) === "open" || UNDECIDED.test(phrase(part))) ? "open" : null;
+}
+
 /** What a vague "it's wrong" is answered with, once: the four things a play can have wrong. */
 export const WHAT_IS_WRONG = "What is wrong: who it targets, what starts it, where results go, or what it costs?";
 
@@ -180,32 +199,39 @@ const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
 /** Asks for a wait. Also looked for in a ruling, which may set a limit but can't hold the approval it comes with. */
 const HOLDS =
   /\b(wait(s|ing)?|hold(s|ing)?|stop(s|ped|ping)?|paus(e|ed|ing)|halt|delay(ed)?|postponed?|until|untill|till?|once|pending|yet)\b|\b(do not|never|don\W?t) (\w+ )?(build|start|run|go|publish|ship|launch|approve|proceed)\b/;
-/** Sets a time, a condition or a limit, or says no. */
+/** Short month names count only beside a day: "may" and "mar" are words too. */
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+/** Sets a time, a condition or a limit, says who decides or where else to publish, or says no. */
 const LIMITS = new RegExp(
-  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
+  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
 );
-/** Says something is lacking, which a bare "no" or "without" doesn't: "no deals" could mean "leave the deals out". */
+/** Says something is lacking, which a bare "no" doesn't: "no deals" could mean "leave the deals out". */
 const LACKS = String.raw`do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|not enough`;
-const ABOUT = "any|a|enough|real|usable|clean|good|existing|client|customer|crm|deal|sample";
+const AMOUNT = "any|a|enough|real|usable|clean|good";
+const ABOUT = `${AMOUNT}|existing|client|customer|crm|deal|sample`;
 /** Marks data as test data. */
 const MARKS = "past|previous|historical|known|closed[- ]won|closed[- ]lost|won|labell?ed|test|gold|golden|holdout|backtest|outcome";
 const FOR_THIS = "(?: for this (?:play|pilot|client|demo))?";
+const LABELS = "(?:holdouts?|labels?|examples?|backtests?|gold|ground truth|history)";
 const GENERAL = "(?:data|samples?|records?|deals|domains)(?: set)?";
 const TAIL = `(?: exists?| available)?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`;
 /**
  * Which test data is missing ("no closed-won data yet", "we don't have labelled examples"): what these flags are for, so
  * it isn't a wait or a no. A word for test labels is enough. A general one ("deals", "records") also needs to be said as
- * lacking: by LACKS in front, by one of MARKS, or by "yet", "to test on", "exist" or "available" after it. Every word in
- * between is on a list, and the clause must end there ("no records to EMEA" is a limit); the rest of the reason is still
- * read.
+ * lacking: by LACKS in front, by one of MARKS, or by "yet", "to test on", "exist" or "available" after it. "without" never
+ * does that ("publish without customer data"), so it goes only with test labels, and not with whose they are. Every word in
+ * between is on a list, and the sentence or its clause must end there ("no records to EMEA", "no labels in the CRM - EMEA"
+ * are limits); the rest of the reason is still read.
  */
 const NO_TEST_DATA = new RegExp(
   `\\b(?:${[
-    `(?:${LACKS}|no|without)(?: (?:${ABOUT}|${MARKS}))* (?:holdouts?|labels?|examples?|backtests?|gold|ground truth|history)(?: (?:rows?|labels?|data|set))?(?: exists?| available)?(?: in (?:the|this|our|your|their) (?:crm|fixture|export|sample|workspace))?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`,
+    `without(?: (?:${AMOUNT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?${FOR_THIS}`,
+    `(?:${LACKS}|no)(?: (?:${ABOUT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?(?: exists?| available)?(?: in (?:the|this|our|your|their) (?:crm|fixture|export|sample|workspace))?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`,
     `(?:${LACKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
-    `(?:no|without)(?: (?:${ABOUT}))* (?:${MARKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
-    `(?:no|without)(?: (?:${ABOUT}))* ${GENERAL}(?= exists?\\b| available\\b| to test (?:on|with|against)\\b|${FOR_THIS} yet\\b)${TAIL}`,
-  ].join("|")})(?= *(?:$|[.,;:)]| - |[–—]))`,
+    `no(?: (?:${ABOUT}))* (?:${MARKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
+    `no(?: (?:${ABOUT}))* ${GENERAL} (?:exists?|available)${FOR_THIS}(?: yet)?`,
+    `no(?: (?:${AMOUNT}))* ${GENERAL}(?= to test (?:on|with|against)\\b|${FOR_THIS} yet\\b)${TAIL}`,
+  ].join("|")})(?= *(?:$|[.,;)]))`,
   "gm",
 );
 /** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
@@ -220,7 +246,7 @@ export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("
  */
 export function reasonInDoubt(text: string): boolean {
   const t = text.normalize("NFKC").toLowerCase().replace(NO_TEST_DATA, "data");
-  return !PLAIN_REASON.test(t) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
+  return !PLAIN_REASON.test(t) || MARKET.test(text) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
 }
 
 /** Region codes, matched as typed: "US" is a market, "tell us" isn't. */

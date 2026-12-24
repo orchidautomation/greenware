@@ -453,7 +453,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 
 **Reasons** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean.
 
-**In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside.
+**In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
 `--as-is` is yours to add. Greenware's skills tell an agent never to add it by itself, only after you've seen what the gate will do and said yes to exactly that.
 
@@ -481,6 +481,12 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 - On a function or routine plan, answer the spec's open decisions the same way, by number: `1: return null when nothing matches`.
 - A line that names nothing the gate asks about is refused, like any comment that isn't a yes. So are "ok", "yes" and "fine" while something is open: say what you decide.
 - A ruling that asks for a wait ("1: yes, once legal signs") is refused too, because Build starts right away.
+- A ruling that decides nothing is refused, with `--as-is` as well: "?", "tbd", "ask the client", a question, an emoji other than a yes, an unfilled `<your ruling>`, or a clock time such as `10:00 Monday` while question 10 is open. So is one in a script `gw` can't read, such as Japanese or Cyrillic (a plain yes like はい is fine). The play stays at the gate, and the message names what is still open:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: ask the client"
+gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>". To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
+```
 
 What is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment written before that can't pass as your ruling on it.
 

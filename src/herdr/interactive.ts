@@ -86,10 +86,23 @@ async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise
   say(`Your words: "${oneLine(e.words)}"`, bold);
   const back = rejection ? "[r]eject and review the replan yourself" : "[r]eject with your words";
   const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : "type as is to approve what this gate shows, your words on record";
-  const reply = word(await r.question(`${[...(e.canStand ? [stand] : []), back, "[c]ancel"].join(" · ")} › `));
-  if (["r", "reject"].includes(reply)) return "reject";
-  if (e.canStand && /^(approve )?as[ -]is$/.test(reply)) return "as-is";
-  return reply === "approve" && e.canStand && !e.isReason && !rejection ? "set-aside" : "cancel";
+  const canSetAside = e.canStand && !e.isReason && !rejection;
+  const keys = [
+    ...(e.canStand ? [rejection ? "as is: pre-approve the limit, your other words on record." : "as is: approve what this gate shows, your words on record."] : []),
+    ...(canSetAside ? ["approve: approve it, your words set aside."] : []),
+    rejection ? "r: send everything back and review the replan yourself." : "r: send the play back with your words.",
+    "c: leave the gate open.",
+  ].join(" ");
+  for (;;) {
+    const typed = await r.question(`${[...(e.canStand ? [stand] : []), back, "[c]ancel"].join(" · ")} › `);
+    const reply = word(typed);
+    if (["r", "reject"].includes(reply)) return "reject";
+    if (e.canStand && /^(approve )?as[ -]is$/.test(reply)) return "as-is";
+    if (canSetAside && reply === "approve") return "set-aside";
+    // Nothing typed, or the end of the input, leaves the gate open; anything else is asked again.
+    if (!reply || ["c", "cancel"].includes(reply) || isSkip(reply)) return "cancel";
+    say(`"${oneLine(typed!)}" isn't one of the choices, so nothing is decided yet. ${keys}`);
+  }
 }
 
 /** What a scope covers, for a person: "" (everything), "acme", "acme/la-01". */

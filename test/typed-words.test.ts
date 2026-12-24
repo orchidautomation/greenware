@@ -132,7 +132,8 @@ const clayCalls = () => readFileSync(join(playDir(t.f, REF), "events.jsonl"), "u
 
 const YES = [
   "yes", "Yes.", " YES!! ", "approved", "looks good", "LGTM", "ship it", "Ship it!", "publish", "publish it", "publish the draft", "go ahead", "Confirm", "ready to go", "No objections", "Tested and approved", "+1", "works for me",
-  "👍", "👍🏽", "✅", "parfait", "vale", "sí", "oui", "ja", "はい", "好。",
+  "👍", "👍🏽", "✅", "please publish", "Ship it now!", "go ahead and publish", "Looks good to go.", "sounds good to me", "ok looks good", "I approve this", "great work", "yes...", "ship it 🚀", "yes 🎉", "approved🎉", "looks good, publish it 🚀",
+  "parfait", "vale", "sí", "oui", "ja", "はい", "好。",
 ];
 /** Published on 37fad895. */
 const PUBLISHED = ["ok are we good to go", "yeah right", "so is this approved", "the client is right", "ok is this live", "so we publish now is that ok", "the copy looks good", "send it to me", "~~approve~~", "🙏", "🙂"];
@@ -144,7 +145,7 @@ const NOT_YES = [
   ...PUBLISHED, ...BUILT, ...NOTES,
   "hold off until the client signs", "wait", "not yet", "don't publish", "lgtm once the client signs", "ship it monday", "yes but only US", "yes, but not yet", "approved pending legal", "ok when the client approves", "looks great, but watch the credits", "Bob in finance wants his own copy",
   // The list is matched whole and as typed: a question, another quote or script, a hidden character or markup isn't on it.
-  "yes?", "approved?", "yes…", "yes...", "yes,", "yes yes no", "“yes”", "\"yes\"", "'approve'", "`ship it`", "*yes*", "~~yes~~", "> yes", "- yes", "y\u200bes", "yes\u200b", "\u202eyes", "yes\u0336", "уes", "ｙｅｓ", "yes 🛑", "👍👎", "👍 👍", "🫡", "❌", "✋", "yes:(", "да нет", "否", "いいえ", "yes\nbut only US", "approve\n\nnot", "--yes", "&yes;", "yes/no", "",
+  "yes?", "approved?", "yes…", "yes..", "yes....", "yes... but wait", "yes,", "yes yes no", "“yes”", "\"yes\"", "'approve'", "`ship it`", "*yes*", "~~yes~~", "> yes", "- yes", "y\u200bes", "yes\u200b", "\u202eyes", "yes\u0336", "уes", "ｙｅｓ", "yes 🛑", "🚀", "🎉", "yes 🚀🛑", "no 🎉", "wait 🚀", "yes 🔥", "yes 🚀 monday", "ok looks good to them", "great work but wait", "please publish monday", "👍👎", "👍 👍", "🫡", "❌", "✋", "yes:(", "да нет", "否", "いいえ", "yes\nbut only US", "approve\n\nnot", "--yes", "&yes;", "yes/no", "",
 ].filter(Boolean);
 
 test("as-is: a yes is one of a closed list, matched whole", () => {
@@ -237,6 +238,71 @@ test("as-is: it waives nothing else, and goes only with an approval", async () =
   }
 });
 
+const ASKED = "# Needs a ruling\n\n1. Keep the 25 cap per seed? Recommended: yes.\n10. Route by territory?\n\n`consent.eu` is open too.\n";
+/** Names an open question and leaves it open. */
+const UNDECIDED = [
+  "?", "??", "-", "...", "…", "!", "🛑", "❌", "👎", "x", "X", "ask the client", "I'll ask the client first", "not sure", "not sure, maybe EMEA", "25, ask the client", "idk", "tbd", "TBC", "tbd: tbd", "maybe", "undecided", "pending", "not yet", "noch nicht", "ask Sam",
+  "<your ruling>", "<your ruling>.", "keep it?", "EMEA only?", "",
+];
+/** In a script gw's word lists can't read. */
+const UNREAD = ["まだ", "нет", "아니요", "لا", "EMEA まだ"];
+
+test("as-is: a ruling that decides nothing is refused, says what is still open and prints the command, with --as-is too", async () => {
+  await atGateA(false);
+  writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), ASKED);
+  const calls = clayCalls();
+  const waiveGold = "Twin demo has no holdouts";
+  const approve = (comment: string, asIs?: boolean) => refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, waiveGold, asIs }));
+  for (const answer of [...UNDECIDED, ...UNREAD]) {
+    for (const [key, name] of [["1", "question 1"], ["consent.eu", "consent.eu"]] as const) {
+      for (const asIs of [undefined, true]) {
+        const said = approve(`${key}: ${answer}`, asIs);
+        expect([key, answer, said]).toEqual([key, answer, expect.stringContaining(`${name} still needs your decision, and approving starts Build right away.`)]);
+        expect(said).toContain(`To approve, put your decision in: gw approve ${NAME} --gate A --comment "${key}: <your ruling>" --waive-gold "${waiveGold}"${asIs ? " --as-is" : ""}. To send it back: gw reject ${NAME} --gate A --to plan --comment "<what is wrong>".`);
+      }
+    }
+  }
+  for (const answer of UNREAD) expect(approve(`1: ${answer}`)).toStartWith(`Nothing was approved: "1: ${answer}" is in a script gw can't read, so question 1 still needs`);
+  // A clock time isn't an answer to the question with the hour's number.
+  for (const time of ["10:00 Monday", "10:30", "10:00am", "1:25"]) expect(approve(time)).toStartWith(`Nothing was approved: "${time}" reads as a clock time, so question ${time.split(":")[0]} still needs`);
+  // The decisions that are there stay in the command, and don't carry the other one through.
+  for (const asIs of [undefined, true]) expect(approve("1: yes; 10: ?", asIs)).toContain(`--comment "1: yes; 10: <your ruling>"`);
+  expect(approve("1: ?; consent.eu: まだ")).toContain("question 1 and consent.eu still need your decision");
+  expect(clayCalls()).toBe(calls);
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  // The command as the reviewer ran it.
+  const r = cli("approve", NAME, "--gate", "A", "--waive-gold", waiveGold, "--comment", "1: ?");
+  expect([r.code, r.err]).toEqual([1, expect.stringContaining("question 1 still needs your decision")]);
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+});
+
+test("as-is: a short ruling that decides is still a ruling", async () => {
+  for (const comment of ["1: yes", "1: no", "1: 25", "1: keep it", "1: EMEA only", "1: reject", "1: 👍", "1: はい", "1: A", "1: as recommended", "1: donʼt filter", "1 = 25%", "consent.eu: no", "1: Zürich only"]) {
+    await atGateA();
+    writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), ASKED);
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment });
+    expect([comment, loadPlay(t.f, REF).stage]).toEqual([comment, "build"]);
+    expect(feedback()).toEndWith(`\n\n${comment}\n`);
+    t.cleanup();
+  }
+});
+
+test("as-is: the popup and the board refuse a ruling that decides nothing, and don't offer to approve with it", async () => {
+  await atGateA();
+  writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), ASKED);
+  for (const typed of ["1: ?", "1: まだ", "1: <your ruling>", "10:00 Monday"]) {
+    expect(approvalWords(t.f, loadPlay(t.f, REF), "A", typed)).toMatchObject({ refused: { canStand: false, why: expect.stringContaining("still needs your decision") } });
+    // At the first prompt, and at the one that asks for the rulings.
+    for (const before of [[], ["approve"]]) {
+      const { out, asked } = await popup(gatesPopup, [...before, typed, "as is", "approve", "c"]);
+      expect([typed, out]).toEqual([typed, expect.stringContaining("still needs your decision")]);
+      expect(asked.at(-1)).not.toContain("type as is");
+      expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+    }
+  }
+});
+
 test("as-is: a ruling names what it answers; the other lines are refused, or stay on record", async () => {
   await atGateA();
   writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "# Needs a ruling\n\n1. Which AE field routes the lead?\n2. Keep the EU rows? (Q1 said US)\n\nRecommended: AE owner; no. `consent.eu` is open too.\n");
@@ -276,11 +342,16 @@ const DOUBTFUL = [
   // Close to "the test data is missing", and not that.
   "no approval yet", "no data until Monday", "no data yet, hold", "no data yet?", "no data yet, ask Dana", "no closed-won data yet but wait", "no deals should go out yet", "no records to EMEA", "no deals to the UK", "no examples go out", "no deal", "no customers yet", "no data-sharing agreement yet", "no records in our CRM", "no data in the CRM", "no labels in the CRM until Monday", "no test rows", "no history in the CRM, ask Dana",
   // Could mean "leave those out": nothing says the data is lacking.
-  "no customer records", "no client data", "no client deals", "no deals", "no data", "no samples", "no domains", "no sample data", "no data for this play", "without customer data", "publish it, no customer records", "no deals to test Monday", "the client has no deals to the UK",
+  "no customer records", "no client data", "no client deals", "no deals", "no data", "no samples", "no domains", "no sample data", "no data for this play", "without customer data", "publish it, no customer records",
+  "publish without customer data", "send to all without existing deals", "without client labels in the workspace", "publish without existing customer records", "without closed-lost deals", "without labels in the CRM", "without data yet", "publish without past customer records", "no client data yet", "publish to all, no customer data yet", "no existing records yet",
+  // Nothing may follow the clause but the end of the sentence.
+  "no labels in the CRM - EMEA", "no labels in the CRM - german accounts", "no holdouts — german accounts", "no holdouts - EMEA", "no closed-won data – EMEA", "no labels in the CRM: EMEA",
+  // A date, a person or team who decides, somewhere else to publish, a market.
+  "go live 5 Jan", "go live Jan 5", "5th of Feb", "publish 12 Sept", "Dec 24th", "live 5-Jan", "3 Mar", "denied", "legal denied it", "Sam has to OK this", "they have to agree", "legal has it", "to staging", "publish to staging", "Publish to US accounts", "publish to German accounts", "EMEA", "no deals to test Monday", "the client has no deals to the UK",
 ];
 const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "No holdout in this fixture", "No holdout rows exist", "Pilot cohort, no labels in the CRM", "no holdouts in the fixture", "No holdout labels exist for this client", "Kundin hat keine Vergleichsdaten",
   // Said as lacking: in front, by the kind of data, or by how it ends.
-  "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "without closed-lost deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet",
+  "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet", "3 markets passed, the twin has no holdouts", "scored 12 separate rows, no data to test on",
 ];
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
@@ -350,7 +421,12 @@ test("as-is: the popup keeps refused words on screen, and the person chooses wha
     await popup(gatesPopup, keys);
     expect([keys, loadPlay(t.f, REF)]).toMatchObject([keys, { stage: "gate_a", status: "gate" }]);
   }
-  await popup(gatesPopup, [hold, "as is"]);
+  // A reply that isn't a choice is asked again, with what each one does; it never decides.
+  const again = await popup(gatesPopup, [hold, "yes", "y", "cancel"]);
+  expect(again.asked).toHaveLength(4);
+  expect(again.out).toContain('"yes" isn\'t one of the choices, so nothing is decided yet. as is: approve what this gate shows, your words on record. approve: approve it, your words set aside. r: send the play back with your words. c: leave the gate open.');
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  await popup(gatesPopup, [hold, "yes", "as is"]);
   expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", comment: hold });
   t.cleanup();
   await atGateA();
@@ -466,6 +542,10 @@ test("review 1: a cut that has only just become empty is shown first, and no com
     expect([feedback(), loadApproval(t.f, REF, "A")]).toEqual(["", null]);
     expect(pendingRulings(t.f, REF).emptyCuts?.map((c) => c.name)).toEqual([SOURCE]);
     if (comment === ON_EMPTY) {
+      for (const open of ["?", "tbd", "まだ"]) {
+        expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: `${SOURCE}: ${open}`, asIs: true })).toThrow(`${SOURCE} still needs your decision`);
+        expect([loadPlay(t.f, REF).stage, feedback()]).toEqual(["gate_a", ""]);
+      }
       // Shown now, so the same words are the ruling, though the count recorded before said the cut had records.
       const said: string[] = [];
       approve(said);
