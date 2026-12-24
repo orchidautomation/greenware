@@ -224,7 +224,7 @@ The client id you typed can't name a client: ids are lowercase letters, digits a
 
 ### "Unknown client …. Did you mean …?"
 
-No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. When the words do name one of your clients (`gw idea "acme: lookalikes off closed won"`), `next:` has it filled in; gw never runs it for you. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
+No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. A space, a dash and an underscore count as the same, so `Initech EU` finds `initech-eu`. When two clients fit equally well (they share a display name, say) it lists both and fills in neither; type the id you mean. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. When the words do name one of your clients (`gw idea "acme: lookalikes off closed won"`), `next:` has it filled in; gw never runs it for you. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
 
 ### `gw client add` says an id still has an earlier client's files
 
@@ -232,11 +232,34 @@ No client has that name. The error names the closest one or lists the ones you h
 
 ### "This idea looks like it holds …, so nothing was saved"
 
-The text has something shaped like a password, an API key, a token, a private key or a link with a login in it. Ideas, answers and comments are saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and never prints it. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. Only ideas are checked for now: answers, decisions and gate comments are saved as you type them, so keep logins out of those yourself. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
-If it's a false alarm, put the value in words ("the reset link", "their account id") and send it again.
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again:
+
+```text
+gw: This idea looks like it holds a password on line 1, so nothing was saved. …
+next: gw idea acme - --not-a-secret   # and the same idea again
+```
+
+### "The idea names …, another client here, so it is saved and not started"
+
+The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or the one that stops it and starts the same words for the other client. `gw run` with no play named starts every ready play, this one included, so settle it first.
+
+### `gw doctor` says git would commit files that hold client data or logins
+
+`gw doctor` asks git which of the factory's logins, secrets and client data it would commit. In a git repository a login or the signing secret is a failure; everything else, or a factory that isn't in git yet, is a note.
+
+- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line, and changes nothing else.
+- "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
+- ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
+- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
+- "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
+
+### "… would put …'s Clay login in …, where git would commit it"
+
+`gw client add --clay-config-home` was given a folder inside the factory that git doesn't ignore. Name it `.clay-<something>` (`--clay-config-home .clay-login`), or give a path outside the factory.
 
 ### "Claude Code … is older than 2.1.314"
 

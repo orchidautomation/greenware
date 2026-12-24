@@ -530,8 +530,8 @@ next: gw client research initech
 ### gw idea
 
 ```bash
-gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
-gw idea <client> - [--id <play-id>] [--no-run | --detach] [--json]
+gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
+gw idea <client> - [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
 ```
 
 Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
@@ -542,11 +542,18 @@ pbpaste | gw idea acme -        # the clipboard, exactly (macOS)
 gw idea acme - < call-notes.txt
 ```
 
-The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted.
+The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted. Only a `-` reads stdin: piped text without one is refused, and an empty idea is an error, so a loop over a file never hands one client's line to another.
 
-One line warns, with the command that undoes the play, when the idea is only the client's name, repeats one of the client's plays word for word, or names another client. At a terminal, an idea that names another client asks which one it's for first. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
+One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
 
-Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it.
+When the idea names another client, gw asks at a terminal which one it's for. With nobody there to ask (a pipe, a script, an agent, `--json`), the play is saved and not started, and gw prints both ways on: the command that runs it, and the one that moves the same words to the other client. `--json` has them in `held` (`clients`, `run` and `move`):
+
+```bash
+gw run acme/lookalikes-01        # it is for acme
+gw stop acme/lookalikes-01 --force --comment "meant for globex" && tail -n +3 plays/acme/lookalikes-01/idea.md | gw idea globex -        # it is for globex
+```
+
+Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it. A known key, a private key or a link with a login in it is always refused. When only a word such as "password" and a value beside it gave it away, gw names the line: at a terminal it asks whether to save it anyway (Enter is no), and elsewhere `--not-a-secret` does, once you have read that line.
 
 ### gw run
 

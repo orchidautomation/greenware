@@ -68,7 +68,7 @@ acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you (Cla
 next: answer each one with gw answer acme/lookalikes-01 Qn "…" (- takes its default) → gw questions acme/lookalikes-01
 ```
 
-`idea:` is what was saved: check it. In double quotes the shell reads `$50M` as `0M`, so paste anything with a `$` or quotes in it through stdin instead, where nothing changes it: `gw idea acme -`, then paste, Enter and Ctrl-D. Leave out passwords and API keys: gw refuses an idea that holds one. If it warns that the idea names another client or repeats a play, the same line has the command that undoes it.
+`idea:` is what was saved: check it. In double quotes the shell reads `$50M` as `0M`, so paste anything with a `$` or quotes in it through stdin instead, where nothing changes it: `gw idea acme -`, then paste, Enter and Ctrl-D. Leave out passwords and API keys: gw refuses an idea that holds one. If it warns that the idea repeats a play, the same line has the command that undoes it. If the idea names another client, gw asks which one it's for, or, with nobody at the terminal, saves it without starting it and prints both commands: run it here, or move it to that client.
 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 

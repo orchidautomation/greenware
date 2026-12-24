@@ -23,6 +23,7 @@ import { assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReadi
 import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, QuestionsFile, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
+import { shownBack } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
@@ -65,11 +66,13 @@ Get started
       gw remembers it (uses it from any folder) unless another factory is
       remembered already; --remember replaces that one (gw init <existing>
       --remember just switches)
-  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach]
+        [--not-a-secret] [--json]
       start a play from a raw GTM idea
       in the client's own words, saved exactly. A - in place of the idea reads
       it from stdin (paste it, or pipe it in), so the shell can't change a $ or
-      a quote in it
+      a quote in it. --not-a-secret: you read the line gw took for a password,
+      and it isn't one
 
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
@@ -2289,12 +2292,12 @@ function knownClients(): string[] {
 
 function unknownCommand(cmd: string): string {
   const s = suggestCommand(HELP, cmd);
-  return `Unknown command "${cmd}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
+  return `Unknown command "${shownBack(cmd)}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
 }
 
 function printCommandHelp(words: string[]): number {
   const h = commandHelp(HELP, words);
-  if (!h) throw new UsageError(`No command "${words.join(" ")}". See \`gw --help\`.`);
+  if (!h) throw new UsageError(`No command "${shownBack(words.join(" "))}". See \`gw --help\`.`);
   console.log(h);
   return 0;
 }
