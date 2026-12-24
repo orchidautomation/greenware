@@ -20,6 +20,7 @@ import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditional
 import { CLAY_KNOWLEDGE } from "../clay/official.ts";
 import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
 import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
+import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 
@@ -422,6 +423,7 @@ export function runDoctor(): Check[] {
   const config = herdr ? spawnSync(h.bin, ["config", "check"], { encoding: "utf8", timeout: 10_000 }) : null;
   const configCheck = herdrConfigCheck(config && !config.error ? config : null);
   if (configCheck) checks.push(configCheck);
+  checks.push(...skillChecks(skillFolders(), claude ? claudePlugins() : null));
 
   const root = findFactoryRoot();
   if (!root) {

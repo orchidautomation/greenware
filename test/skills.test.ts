@@ -20,6 +20,14 @@ test("no skill pre-approves a person-only confirmation: gw client login, suppres
   }
 });
 
+test("no skill pre-approves a gate decision, or a command that needs the user's OK first", () => {
+  for (const skill of readdirSync(SKILLS)) {
+    for (const pattern of allowedTools(skill)) {
+      expect(pattern, `${skill}: ${pattern}`).not.toMatch(/^Bash$|Bash\(gw \*|gw (approve|reject|accept|reopen|todo|retry|run|stop|action)\b/);
+    }
+  }
+});
+
 test("the client skills keep the safe client subcommands and tell Claude to hand a workspace mismatch to the user", () => {
   for (const skill of ["greenware-client", "greenware-setup"]) {
     const tools = allowedTools(skill);
@@ -95,7 +103,7 @@ test("the reference check catches a wrong command, subcommand, flag or argument"
   expect(refusal("gw action <client>/<play> signals resume <td_id>")).toContain("unexpected argument");
 });
 
-test("skills point at greenware-gates as a command the user types: Claude can't invoke it", () => {
+test("skills point at greenware-gates as a command the user types: no agent may start it", () => {
   const gates = readFileSync(join(SKILLS, "greenware-gates", "SKILL.md"), "utf8");
   expect(gates).toContain("disable-model-invocation: true");
   for (const skill of readdirSync(SKILLS).filter((s) => s !== "greenware-gates")) {
@@ -157,4 +165,46 @@ test("the skills route a play waiting on a suppression list to the user's termin
   }
   // gw export reads the play's [GREENWARE] result node; a workflow that writes to Audiences has none.
   expect(readFileSync(join(SKILLS, "greenware-unblock", "SKILL.md"), "utf8")).toContain("only when they go to a `[GREENWARE] result` node");
+});
+
+// The same skill files are read by Claude Code, Codex and OpenCode, so none may assume which one its reader is.
+const ASSUMES_CLAUDE = /\byou(?:'re| are)(?: running)?(?: in| inside)? Claude\b|\bas Claude Code, you\b|\bClaude can(?:'t|not)\b|\bso Claude Code asks\b|: Claude Code asks the user\b/i;
+
+test("no skill assumes its reader is Claude Code", () => {
+  for (const wrong of ["you are Claude Code, so this can't happen here", "You're running in Claude Code", "which Claude can't start on its own", "so Claude Code asks the user to allow it"]) {
+    expect(wrong).toMatch(ASSUMES_CLAUDE);
+  }
+  for (const skill of readdirSync(SKILLS)) {
+    const lines = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").split("\n").slice(1);
+    for (const line of lines) {
+      expect(line, skill).not.toMatch(ASSUMES_CLAUDE);
+      // The pre-approved patterns and the plugin's hooks exist only in Claude Code: text that leans on them says so.
+      if (!line.startsWith("allowed-tools:") && /allowed-tools|\bhook\b/.test(line)) expect(line, skill).toContain("Claude Code");
+    }
+  }
+  const setup = readFileSync(join(SKILLS, "greenware-setup", "SKILL.md"), "utf8");
+  expect(setup.split("\n").find((l) => l.includes("**Claude Code missing:**"))).toContain("https://code.claude.com");
+});
+
+// Codex ignores `disable-model-invocation` and reads its own file instead.
+test("a skill only a person may start says so to Codex too", () => {
+  const personOnly = readdirSync(SKILLS).filter((s) => /^disable-model-invocation: true$/m.test(readFileSync(join(SKILLS, s, "SKILL.md"), "utf8")));
+  expect(personOnly).toContain("greenware-gates");
+  for (const skill of personOnly) {
+    const codex = Bun.YAML.parse(readFileSync(join(SKILLS, skill, "agents", "openai.yaml"), "utf8")) as { policy?: { allow_implicit_invocation?: unknown } };
+    expect(codex.policy?.allow_implicit_invocation, skill).toBe(false);
+  }
+});
+
+// OpenCode 1 ignores both settings and OpenCode 2 still loads a hidden skill by its ID, so the text has to hold too.
+test("the gate review stops when the user didn't start it, and every ask-first rule holds without a permission prompt", () => {
+  expect(description("greenware-gates")).toContain("only the user can start this skill");
+  const gates = readFileSync(join(SKILLS, "greenware-gates", "SKILL.md"), "utf8");
+  expect(gates).toContain("**Only the user starts this review.**");
+  expect(gates).toContain("Never approve without the user's explicit go-ahead in this conversation");
+  expect(readFileSync(join(SKILLS, "greenware-unblock", "SKILL.md"), "utf8")).toContain("Never run them without the user's OK in this conversation");
+  for (const skill of ["greenware-gates", "greenware-unblock", "greenware-client", "greenware-setup"]) {
+    const rule = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").split("\n").find((l) => l.includes("pre-approved:"));
+    expect(rule, skill).toMatch(/ask the user before .* and wait for their yes, even if your agent would run it without asking/);
+  }
 });

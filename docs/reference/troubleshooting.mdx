@@ -52,6 +52,39 @@ If you used that launcher as your everyday `clay`, install Clay's CLI yourself. 
 
 Greenware found a file it didn't write at its own launcher path, `~/.greenware/clay-cli/bin/clay`, and left it alone. The message names the version it reports and the command that moves it aside so `gw doctor --fix` can install the pinned CLI there.
 
+### `gw doctor` says `~/.agents/skills` "doesn't match this gw"
+
+You linked Greenware's skills for Codex or OpenCode, and some links are missing (a release added a skill), broken (the folder they point to is gone) or belong to another copy of Greenware:
+
+```txt
+  ✗ skills (Codex, OpenCode)  /home/you/.agents/skills doesn't match this gw: 1 missing (greenware-guide)
+                              next: gw skills link
+```
+
+Run `gw skills link`. It creates the missing links and repoints Greenware's own; it touches nothing else. If you don't use those agents any more, `gw skills unlink` removes the links. "not linked (optional …)" is only a note. See [Codex and OpenCode](/guides/other-agents).
+
+### `gw doctor` says the `claude greenware plugin` is another version
+
+Claude Code's `greenware` plugin and your `gw` come from different releases, so its skills can name commands or flags your `gw` doesn't have. This happens when the `greenware` marketplace was added from somewhere else, such as GitHub: the installer leaves an existing one alone. The fix line reinstalls the plugin from the folder `gw` runs from:
+
+```bash
+claude plugin marketplace remove greenware && claude plugin marketplace add ~/.greenware/app && claude plugin install greenware@greenware
+```
+
+Then restart Claude Code or run `/reload-plugins`. From then on `gw upgrade` updates both.
+
+### `gw skills link` says "the name is taken"
+
+`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. To keep yours, do nothing: `gw doctor` shows it as a note.
+
+### "Can't link the skills into … "
+
+`~/.agents` or `~/.agents/skills` is a file, a link to a folder that doesn't exist, or a folder you can't write to; the message says which. Move it aside or fix its permissions, then run `gw skills link` again.
+
+### `gw skills link` "can't run inside a play stage"
+
+`gw skills link` and `gw skills unlink` change your home folder, so a stage agent can't run them. If you're at your own shell, `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is left over from an earlier session: unset them and run it again.
+
 ### `gw update` says "Greenware … is installed, but its Clay setup didn't finish"
 
 The update did install the new release; only the installer's last step, setting up the Clay CLI, stopped. The message above that line says why (for example no network for the Clay CLI download):

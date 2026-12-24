@@ -1,0 +1,94 @@
+---
+title: "Codex and OpenCode"
+description: "Use Greenware's skills from Codex and OpenCode: gw skills link makes them appear, gw updates them, and gw skills status says when they don't match your gw."
+sidebar:
+  icon: link
+---
+
+Greenware's skills aren't only for Claude Code. Codex and OpenCode both read skills from `~/.agents/skills`, so one command makes them available in both. The skills only call `gw`, so [install the CLI](/install) first.
+
+In Claude Code, use the [plugin](/guides/claude-code) instead. It brings the same skills, plus hooks the other agents don't have.
+
+## Link the skills
+
+```bash
+gw skills link
+```
+
+```txt
+✓ Linked 8 Greenware skills into ~/.agents/skills.
+  Codex and OpenCode read that folder; restart an open session to see them.
+```
+
+Start a new session and ask for what you want in your own words: "lookalikes off last 45 days of closed-won routed to AEs" is `greenware-idea`, "what needs me" is `greenware-inbox`. The [skills table](/guides/claude-code#skills) says what each one is for. Codex lists them with the plugin's name in front (`greenware:greenware-idea`); OpenCode lists them as `greenware-idea`.
+
+Each skill is a symbolic link into the folder your `gw` runs from (`~/.greenware/app` for an installed release). When you run `gw upgrade`, the same links show the new release's skills. If a release adds a skill, `gw skills status` lists it as missing until you run `gw skills link` again.
+
+`gw skills link` never replaces a file, folder or link it didn't create. If you already have a `greenware-idea` of your own, it says so, links the rest and exits 1:
+
+```txt
+✗ 1 of 8 Greenware skills not linked: the name is taken in ~/.agents/skills.
+  ~/.agents/skills/greenware-idea  not Greenware's; left as it is
+  Linked 7 others.
+  Codex and OpenCode read that folder; restart an open session to see them.
+next: gw skills link   # after you move or rename what's there
+```
+
+## Check they match your gw
+
+```bash
+gw skills status
+```
+
+```txt
+✗ The skills your agents see don't match this gw (0.20.1).
+
+✗ skills (Codex, OpenCode)
+  ~/.agents/skills doesn't match this gw: 1 broken (greenware)
+
+  greenware          broken
+  greenware-client   linked
+  greenware-gates    linked
+  greenware-guide    linked
+  greenware-idea     linked
+  greenware-inbox    linked
+  greenware-setup    linked
+  greenware-unblock  linked
+
+next: gw skills link
+```
+
+| State | What it means |
+| --- | --- |
+| `linked` | The agent reads this `gw`'s skill |
+| `missing` | No link yet, for example a skill a new release added |
+| `broken` | A Greenware link to a folder that's gone |
+| `other-install` | A Greenware link to another copy of Greenware, such as a checkout |
+| `conflict` | Something `gw` didn't create has the skill's name |
+
+`gw skills link` fixes `missing`, `broken` and `other-install`. When Claude Code has the `greenware` plugin, `gw skills status` compares its version with `gw`'s too. `gw doctor` reports the same things. If you never linked the skills, both say so as an optional note, not a problem.
+
+For scripts, `gw skills status --json` prints the same facts, and exits 1 when something doesn't match ([reference](/reference/cli#gw-skills-link-gw-skills-unlink-gw-skills-status)).
+
+## What's different from Claude Code
+
+:::caution[Codex and OpenCode use their own permissions]
+A skill's list of commands that run without asking is written for Claude Code. In Codex and OpenCode, your approval settings decide which `gw` commands run without asking. Keep approval on for `gw approve`, `gw reject`, `gw accept` and `gw reopen`, so a gate decision stays yours.
+:::
+
+- Only you start `greenware-gates`. In Codex, type `$` and pick it from the list; in OpenCode, type `/greenware-gates` (`@greenware-gates` in OpenCode 2). OpenCode can't fully stop its model from loading the skill, so there the skill itself tells the agent to stop if you didn't start it.
+- The plugin's hook that stops Claude editing [engine files](/guides/claude-code#engine-files-are-off-limits) doesn't run. A hand edit of a signed file still voids the play's approval.
+- There is no notice of a new release at the start of a session. `gw version --check` asks.
+- Greenware's own stage agents still run on Claude Code. The skills only change which agent you talk to.
+
+## Remove them
+
+```bash
+gw skills unlink
+```
+
+```txt
+✓ Removed 8 Greenware skill links from ~/.agents/skills.
+```
+
+It removes only Greenware's links. Your own skills, and anything `gw` didn't create, stay.

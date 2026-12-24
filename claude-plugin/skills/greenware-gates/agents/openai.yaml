@@ -1,0 +1,3 @@
+# Codex's form of SKILL.md's `disable-model-invocation: true`: only a person starts this skill.
+policy:
+  allow_implicit_invocation: false
