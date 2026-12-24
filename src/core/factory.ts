@@ -289,26 +289,41 @@ prereqs/
 *.tmp
 `;
 
+/** A pattern with a slash inside it means the same with one in front; git ignores spaces after either. */
+const ignorePattern = (line: string) => line.trim().replace(/^\/(?=[^/]+\/[^/])/, "");
+
+/** The lines of FACTORY_GITIGNORE this factory's .gitignore lacks: all of them when it has no such file. */
+export function missingIgnores(root: string): string[] {
+  const path = join(root, ".gitignore");
+  const have = new Set(existsSync(path) ? readFileSync(path, "utf8").split(/\r?\n/).map(ignorePattern) : []);
+  return FACTORY_GITIGNORE.split("\n").filter((line) => line && !line.startsWith("#") && !have.has(line));
+}
+
 /**
- * Write the factory's .gitignore. A file that is already there is the person's: it keeps every line, and only the
- * patterns it lacks go at the end (last wins in git, so nothing above can let a login back in).
+ * Give the factory's .gitignore the lines it lacks, and return them. A file that is already there is the person's: it
+ * keeps every byte, and the new lines go at the end (last wins in git, so nothing above can let a login back in).
  */
-function writeGitignore(path: string): void {
-  if (!existsSync(path)) return writeAtomic(path, FACTORY_GITIGNORE);
-  const text = readFileSync(path, "utf8");
-  const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
-  const missing: string[] = [];
-  let notes: string[] = [];
-  for (const line of FACTORY_GITIGNORE.split("\n").filter(Boolean)) {
-    if (line.startsWith("#")) {
-      notes.push(line);
-      continue;
+export function addMissingIgnores(root: string): string[] {
+  const path = join(root, ".gitignore");
+  const missing = missingIgnores(root);
+  if (!existsSync(path)) writeAtomic(path, FACTORY_GITIGNORE);
+  else if (missing.length) {
+    const text = readFileSync(path, "utf8");
+    const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
+    const add: string[] = [];
+    let notes: string[] = [];
+    for (const line of FACTORY_GITIGNORE.split("\n").filter(Boolean)) {
+      if (line.startsWith("#")) {
+        notes.push(line);
+        continue;
+      }
+      // A pattern brings the comment above it; a comment whose patterns are all there already stays out.
+      if (missing.includes(line)) add.push(...notes.filter((n) => !have.has(n)), line);
+      notes = [];
     }
-    // A pattern brings the comment above it; a comment whose patterns are all there already stays out.
-    if (!have.has(line)) missing.push(...notes.filter((n) => !have.has(n)), line);
-    notes = [];
+    appendFileSync(path, `${text && !text.endsWith("\n") ? "\n" : ""}${text.trim() ? "\n" : ""}${add.join("\n")}\n`);
   }
-  if (missing.length) appendFileSync(path, `${text && !text.endsWith("\n") ? "\n" : ""}${text.trim() ? "\n" : ""}${missing.join("\n")}\n`);
+  return missing;
 }
 
 export function initFactory(root: string, opts: { runner?: FactoryConfig["runner"]; clay?: FactoryConfig["clay"] } = {}): Factory {
@@ -319,7 +334,7 @@ export function initFactory(root: string, opts: { runner?: FactoryConfig["runner
   mkdirSync(join(root, "clients"), { recursive: true });
   mkdirSync(join(root, "plays"), { recursive: true });
   // First: a folder with a factory.yaml counts as set up, so it must not exist before its logins are kept out of git.
-  writeGitignore(join(root, ".gitignore"));
+  addMissingIgnores(root);
   writeYaml(path, config);
   return { root, config };
 }

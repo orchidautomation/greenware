@@ -30,6 +30,14 @@ const SHAPES: readonly [RegExp, string][] = [
   [new RegExp(`${START}(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=]{20,})`), "a Stripe key"],
   // The CRM most plays read: a private app token is what a client pastes when asked "how do we connect HubSpot?".
   [new RegExp(`${START}pat-[a-z]{2,4}[0-9]?-[0-9a-f]{8}-[0-9a-f]{4}-`), "a HubSpot access token"],
+  // Sales tools and the services around them. Apollo, Clay, Instantly, Smartlead, HeyReach, Outreach and ZoomInfo
+  // document no fixed prefix, so their keys are caught by the words beside them.
+  [new RegExp(`${START}SG\\.[A-Za-z0-9_-]{20,24}\\.[A-Za-z0-9_-]{39,50}`), "a SendGrid API key"],
+  [new RegExp(`${START}key-[a-z0-9]{32}(?![A-Za-z0-9])`), "a Mailgun API key"],
+  [new RegExp(`${START}(?:v2_)?ak_(?:[A-Za-z0-9]{1,40}_)?[0-9a-f]{64}`), "a Salesloft API key"],
+  [new RegExp(`${START}sk_[0-9a-f]{32}(?![A-Za-z0-9])`), "a Clearbit API key"],
+  [new RegExp(`${START}glpat-[A-Za-z0-9_-]{20,}`), "a GitLab token"],
+  [new RegExp(`${START}npm_[A-Za-z0-9]{36}`), "an npm token"],
   [new RegExp(`${START}eyJ[A-Za-z0-9_-]{8,4000}\\.[A-Za-z0-9_-]{8,8000}\\.[A-Za-z0-9_-]{8,}`), "a sign-in token (JWT)"],
 ];
 
@@ -38,14 +46,50 @@ const URL_LOGIN = /(?<![A-Za-z0-9])[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/?#:@]{0,200}:
 
 const BEARER = /(?<![A-Za-z0-9])bearer[ \t]{1,3}([A-Za-z0-9._~+/=-]{16,})/gi;
 
-/** `api key: …`, `HUBSPOT_API_KEY=…`, `client secret is …`. Not a bare "key" or "token": those name record ids and pricing. */
+/** Emphasis in pasted notes: `**API Key:** …`. */
+const STARS = "[*_]{0,3}";
+/** "is", ":" or "=", then the value: on the same line or the next, maybe quoted. */
+const GIVES = `${STARS}["']?(?:[ \\t]{1,3}(?:is|was)(?:[ \\t]{0,3}:)?[ \\t]{1,3}|[ \\t]{0,3}[:=][ \\t]{0,3})${STARS}(?:\\s{1,8})?["'“‘\`]?`;
+/** Or only a space, a dash, an arrow or a new line: `api key 9f8b…`. */
+const BESIDE = `${STARS}(?:[ \\t]{1,3}(?:[–—→>-]{1,2}[ \\t]{1,3})?|[ \\t]{0,3}\\r?\\n[ \\t]{0,8})["'“‘\`]?`;
+const FOR = "(?:[ \\t]{1,3}(?:for|to|on|of|from)[ \\t][^\\n.:;=]{1,40}?)?";
+const VALUE = "([^\\s\"'”’`,;&]{12,400})";
+
+/** `api key: …`, `HUBSPOT_API_KEY=…`, `client secret is …`, `security token …`. */
 const NAMED_KEY =
-  /(?:api|access|secret|auth|private)[ _-]?(?:key|token)|(?:client|app|api|shared|webhook)[ _-]?secret|refresh[ _-]?token/.source;
-const KEY_VALUE = new RegExp(`(?:${NAMED_KEY})["']?(?:[ \\t]{1,3}(?:is|was)[ \\t]{1,3}|[ \\t]{0,3}[:=][ \\t]{0,3})["'“‘\`]?([^\\s"'”’\`,;]{12,})`, "gi");
+  /(?:api|access|secret|auth|private|security)[ _-]?(?:key|token)|(?:client|app|api|shared|webhook)[ _-]?secret|refresh[ _-]?token/.source;
+const NAMED_KEY_VALUES = [new RegExp(`(?:${NAMED_KEY})${FOR}${GIVES}${VALUE}`, "gi"), new RegExp(`(?:${NAMED_KEY})${BESIDE}${VALUE}`, "gi"), new RegExp(`(?:${NAMED_KEY})[ \\t]{1,3}for[ \\t]{1,3}[^\\s.:;=]{1,30}${BESIDE}${VALUE}`, "gi")];
+
+/**
+ * A bare "key" or "token" also names record ids, pricing and "the key accounts", so it needs a long generated value.
+ * Not a link's own `?token=…`, which is how unsubscribe links and shared files look.
+ */
+const BARE_KEY = "(?<![A-Za-z0-9?&])(?:key|token)";
+const BARE_KEY_VALUES = [new RegExp(`${BARE_KEY}(?![^\\n:=]{0,40}\\b(?:commit|sha|hash)\\b)${FOR}${GIVES}${VALUE}`, "gi"), new RegExp(`${BARE_KEY}${BESIDE}${VALUE}`, "gi")];
 
 /** `password: …`, `password is …`, `password for the CRM = …`. The value is the next word, on the same line or the next. */
 const PASSWORD = new RegExp(
-  `(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|pwd)s?["']?(?:[ \\t]{1,3}(?:for|to|on|of)[ \\t][^\\n.:;=]{1,40}?)?(?:[ \\t]{1,3}(?:is|was|are)(?:[ \\t]{0,3}:)?[ \\t]{1,3}|[ \\t]{0,3}[:=][ \\t]{0,3})(\\r?\\n[ \\t]{0,8})?(["'“‘\`])?([^\\s"“”\`]{1,200})([^\\n]{0,40})`,
+  `(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|pwd|pw)s?${STARS}["']?(?:[ \\t]{1,3}(?:for|to|on|of)[ \\t][^\\n.:;=]{1,40}?)?(?:[ \\t]{1,3}(?:is|was|are)(?:[ \\t]{0,3}:)?[ \\t]{1,3}|[ \\t]{0,3}[:=][ \\t]{0,3})${STARS}[ \\t]{0,3}(\\r?\\n[ \\t]{0,8})?(["'“‘\`])?([^\\s"“”\`]{1,200})([^\\n]{0,40})`,
+  "gi",
+);
+
+/** `user: ops pass: …`. "Pass" alone is a play's word ("second pass: enrich"), so it counts only after a login's name. */
+const USER_PASS = /(?<![A-Za-z0-9])(?:user(?:[ _-]?(?:name|id))?|login|e-?mail|account)[ \t]{0,3}[:=][ \t]{0,3}[^\s]{1,100}[\s,;|/]{1,4}pass[ \t]{0,3}[:=][ \t]{0,3}(\S{4,200})/gi;
+
+/** `password …` and `login ops@acme.com …`, with only a space before the value. */
+const PASSWORD_BESIDE = /(?<![A-Za-z0-9])(?:pass(?:word|wd|phrase|code)|pwd|pw)[ \t]{1,3}["'“‘`]?(\S{8,200})/gi;
+const LOGIN_BESIDE = /(?<![A-Za-z0-9])(?:login|user(?:name)?|credentials|creds)[ \t]{0,3}(?:is|are|[:=])?[ \t]{0,3}[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}[ \t]{1,3}(\S{8,200})/gi;
+
+/** `ops@acme.com / …`: an address and, right after it, what may be its password. */
+const EMAIL_THEN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}[ \t]{0,3}[/:|][ \t]{0,3}(\S{8,200})/g;
+
+/** A meeting's own link, whose `?pwd=` only opens that meeting. People paste whole invites as ideas. */
+const MEETING_LINK =
+  /(?<![A-Za-z0-9.-])(?:https?:\/\/)?(?:[a-z0-9-]{1,63}\.){0,4}(?:zoom\.us|zoomgov\.com|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|gotomeeting\.com)\/[^\s<>"']{0,2000}/gi;
+const LINKED = "\u0000";
+/** The code that goes with a meeting: right after its link or its ID, or named as the meeting's. */
+const MEETING_CODE = new RegExp(
+  `(?:(?:${LINKED}|(?:meeting|webinar|conference)[ \\t]{1,3}(?:id|number)[*_]{0,3}[ \\t]{0,3}[:#]?[*_]{0,3}[ \\t]{0,3}\\d[\\d -]{6,18}\\d)[\\s|,;.()<>*_-]{0,16}|(?<![A-Za-z0-9])(?:meeting|webinar|recording|conference)[ \\t]{1,3})(?:passcode|password|pwd)[*_]{0,3}(?:[ \\t]{1,3}is[ \\t]{1,3}|[ \\t]{0,3}[:=][ \\t]{0,3})[*_]{0,3}[ \\t]{0,3}\\S{1,64}`,
   "gi",
 );
 
@@ -64,10 +108,30 @@ const NOT_A_PASSWORD = new Set(
 /** "password is 12-character", "2FA-protected", "SHA-256 hashed": digits, but a description. */
 const DESCRIBES = /^(?:\d+%$|\d+[-+]?(?:char|digit|letter|symbol|day|week|month|year|hour|minute|time|step|factor|word)|(?:2fa|mfa|sso|otp|totp|oauth2?|saml|sha-?\d+|md5|bcrypt|base64|1password|lastpass|okta)(?:$|[-/]))/i;
 
-/** A long run of letters and digits mixed together: what a generated token has and a hyphenated phrase or a name doesn't. */
-function looksGenerated(value: string): boolean {
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+/** Clay's own ids, which plays are full of: `wf_0t…`, `audseg_0t…`, `t_0s…`. */
+const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
+
+/** A run of `mixed` or more letters and digits together: what a generated token has and a hyphenated phrase or a name doesn't. */
+function looksGenerated(value: string, mixed = 10): boolean {
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value)) return false;
-  return value.split(/[^A-Za-z0-9]+/).some((run) => (run.length >= 10 && /[0-9]/.test(run) && /[A-Za-z]/.test(run)) || run.length >= 28);
+  return value.split(/[^A-Za-z0-9]+/).some((run) => (run.length >= mixed && /[0-9]/.test(run) && /[A-Za-z]/.test(run)) || run.length >= 28);
+}
+
+/** After "api key" and the like, an id-shaped value is the key. */
+const isNamedKey = (value: string) => looksGenerated(value) || UUID.test(value);
+/**
+ * After a bare "key" or "token": longer than a Salesforce id (18 characters), and no plain UUID or Clay id, because
+ * those are records.
+ */
+const isBareKey = (value: string) => !CLAY_ID.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
+
+/** Letters, digits, and either a symbol or both cases: `Summer2026!`, and not `VP`, `+1`, `$50M`, `marketing-2026`, a link or another address. */
+function strongPassword(raw: string): boolean {
+  const value = raw.replace(/[.,;:)\]'"’]+$/, "");
+  if (value.length < 8 || PLACEHOLDER.test(value) || /^[$~<>+(]?\$?\d+[^A-Za-z]*[kmb]?\b/i.test(value) || /:\/\/|@.+\.|^www\./i.test(value)) return false;
+  if (DESCRIBES.test(value)) return false;
+  return /[0-9]/.test(value) && /[A-Za-z]/.test(value) && (/[!@#$%^&*?]/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value) && !/[-/]/.test(value)));
 }
 
 function looksLikePassword(m: RegExpMatchArray): boolean {
@@ -92,9 +156,13 @@ export function secretKinds(text: string): string[] {
   if (!kinds.size) {
     // A key already named by its shape often sits behind one of these words too: say it once.
     for (const m of text.matchAll(BEARER)) if (looksGenerated(m[1]!)) kinds.add("a bearer token");
-    for (const m of text.matchAll(KEY_VALUE)) if (looksGenerated(m[1]!)) kinds.add("an API key or token");
+    for (const rule of NAMED_KEY_VALUES) for (const m of text.matchAll(rule)) if (isNamedKey(m[1]!)) kinds.add("an API key or token");
+    for (const rule of BARE_KEY_VALUES) for (const m of text.matchAll(rule)) if (isBareKey(m[1]!)) kinds.add("an API key or token");
   }
-  for (const m of text.matchAll(PASSWORD)) if (looksLikePassword(m)) kinds.add("a password");
+  // A meeting's link and code open one call, not an account.
+  const said = text.replace(MEETING_LINK, LINKED).replace(MEETING_CODE, " ");
+  for (const m of said.matchAll(PASSWORD)) if (looksLikePassword(m)) kinds.add("a password");
+  for (const rule of [USER_PASS, PASSWORD_BESIDE, LOGIN_BESIDE, EMAIL_THEN]) for (const m of said.matchAll(rule)) if (strongPassword(m[1]!)) kinds.add("a password");
   return [...kinds];
 }
 

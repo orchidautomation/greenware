@@ -116,17 +116,17 @@ interface NamedClient {
 /**
  * The factory's other clients that `idea` mentions by name, id or domain, as whole words. The client's own names are
  * taken out first, so acme-eu's idea about "Acme EU" doesn't also name acme. A name of three letters or fewer must
- * match its case: a client called AE isn't in "routed to aes".
+ * match its case: a client called AE isn't in "routed to aes". With no client, every one the idea names.
  */
-function otherClientsNamed(f: Factory, client: string, idea: string): NamedClient[] {
+function otherClientsNamed(f: Factory, client: string | null, idea: string): NamedClient[] {
   let text = printable(idea);
   const take = (name: string): string | undefined => {
-    const word = new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, name.length > 3 ? "giu" : "gu");
+    const word = new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, name.length > 3 ? "giu" : "gu");
     const written = text.match(word)?.[0];
     text = text.replace(word, " · ");
     return written;
   };
-  for (const name of clientNames(f, client)) take(name);
+  if (client) for (const name of clientNames(f, client)) take(name);
   const rest = listClients(f)
     .filter((id) => id !== client)
     .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
@@ -157,6 +157,20 @@ async function whichClient(asker: Asker, named: string, others: NamedClient[]): 
   }
 }
 
+/** The client the words start with, and the words after it: "acme: …", "for acme …", "Globex Corp - …". */
+function clientInFront(f: Factory, words: string): { client: string; idea: string } | null {
+  const names = listClients(f)
+    .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const { id, name } of names) {
+    const front = words.match(new RegExp(`^(?:for\\s+)?${escaped(name)}(?:\\s*[:,;]\\s*|\\s+[–—-]\\s+|\\s+|$)`, "iu"))?.[0];
+    if (front) return { client: id, idea: words.slice(front.length) };
+  }
+  return null;
+}
+
+const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function onlyClient(f: Factory): string | null {
   const ids = listClients(f);
   return ids.length === 1 ? ids[0]! : null;
@@ -174,21 +188,23 @@ function wrongClient(f: Factory, words: string[], piped: boolean): FactoryError 
   const ask = (client: string, idea: string) => (idea === "-" || (!idea && piped) ? `gw idea ${client} -` : idea ? ideaCommandLine(client, idea) : `gw idea ${client} ${ASK}`);
   if (!ids.length) return new NotFoundError(`There are no clients yet, so there is nowhere to start a play.\nnext: gw client add <id> --domain <company.com>`);
 
+  // gw idea "acme: lookalikes off closed won", gw idea for acme lookalikes …: the client is in there, in front.
+  const front = clientInFront(f, words.join(" ").trim());
+  if (front) return new NotFoundError(`The client goes first, ${/\s/.test(first.trim()) ? "outside the quotes" : "by itself"}.\nnext: ${ask(front.client, front.idea)}`);
   const near = nearestClient(f, first);
   if (near) return new NotFoundError(`Unknown client "${shown}". Did you mean ${near}?\nnext: ${ask(near, rest)}`);
-  // gw idea "acme lookalikes off closed won": the client is in there, inside the quotes.
-  const [lead = "", ...tail] = first.trim().split(/\s+/);
-  const inside = tail.length ? findClient(f, lead) : null;
-  if (inside) return new NotFoundError(`The client goes first, outside the quotes.\nnext: ${ask(inside, [first.trim().slice(lead.length).trim(), rest].filter(Boolean).join(" "))}`);
 
   const only = ids.length === 1 ? ids[0]! : null;
   const clients = only ? `Your client is ${only}.` : `Your clients: ${clientsInWords(ids)}.`;
   // One word, then the idea in its own quotes (or from stdin): the word was meant as a client.
   const meantClient = !/\s/.test(first.trim()) && (rest === "-" || (!rest && piped) || (others.length === 1 && /\s/.test(rest)));
   const idea = meantClient ? rest : words.join(" ").trim();
+  // Named further in, the words stay whole: only the person knows whether the name belongs to the idea.
+  const inside = meantClient ? [] : otherClientsNamed(f, null, idea);
+  const meant = only ?? (inside.length === 1 ? inside[0]!.id : "<client>");
   const add = meantClient && /^[a-z0-9-]+$/i.test(first) ? first.toLowerCase() : "<id>";
   return new NotFoundError(
-    `${meantClient ? `Unknown client "${shown}".` : `Name the client before the idea; "${truncate(shown, 40)}" isn't one.`} ${clients}\nnext: ${ask(only ?? "<client>", idea)}\n  or, for a new client: gw client add ${add} --domain <company.com>`,
+    `${meantClient ? `Unknown client "${shown}".` : `Name the client before the idea; "${truncate(shown, 40)}" isn't one.`} ${clients}\nnext: ${ask(meant, idea)}\n  or, for a new client: gw client add ${add} --domain <company.com>`,
   );
 }
 
