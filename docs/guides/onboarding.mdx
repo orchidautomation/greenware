@@ -19,6 +19,8 @@ gw client standards acme --accept        # after you've read the proposed standa
 gw client status acme                    # what's done, what's missing, the next command
 ```
 
+The factory folder can have any name without `[`, `]` or `\` in its path: agents don't start in one that has them ([why, and how to move a factory](/reference/troubleshooting#an-agent-doesnt-start-in-a-folder-whose-path-has-a-bracket-or-a-backslash)). Leave its `onboarding/` folder an ordinary folder: research and the function shortlist don't start when it, or a client's folder in it, is a link to somewhere else.
+
 ## 1. Add the client
 
 ```bash

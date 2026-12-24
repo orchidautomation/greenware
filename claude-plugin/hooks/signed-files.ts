@@ -231,7 +231,9 @@ interface HookInput {
 
 /** Why the tool call must be denied, or null to allow it. */
 export function decide(input: HookInput, env: NodeJS.ProcessEnv = process.env): string | null {
-  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  // The session's folder: the hook's JSON names it, else signed-files.sh passes it as PWD (this process runs in the
+  // plugin's own folder, ORCHID-720).
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : env.PWD || process.cwd();
   const tool = input.tool_name ?? "";
   const ti = input.tool_input ?? {};
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {

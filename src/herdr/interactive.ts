@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { spawnSync } from "node:child_process";
 import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
@@ -20,7 +19,7 @@ import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
-import { clayBin } from "../clay/bin.ts";
+import { runClay } from "../cli/claycli.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
@@ -410,7 +409,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
 
 /** Sign in to a client's isolated Clay login, in this pane, by the person at the keyboard. */
 function clayLogin(configHome: string): boolean {
-  const r = spawnSync(clayBin(), ["login", "--device"], { stdio: "inherit", env: { ...process.env, CLAY_CONFIG_HOME: configHome } });
+  const r = runClay(["login", "--device"], { stdio: "inherit", env: { ...process.env, CLAY_CONFIG_HOME: configHome } });
   return r.status === 0;
 }
 

@@ -91,12 +91,55 @@ rm -rf "$DEST.old"
 VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 
 mkdir -p "$BIN_DIR"
-cat > "$BIN_DIR/gw" <<EOS
+# The functions are PLAY_GUARD_SH in src/core/factory.ts (test/bun-start.test.ts keeps the copies the same): gw refuses to
+# start in a play or onboarding folder that holds a tsconfig.json or jsconfig.json, which Bun would read (ORCHID-720).
+{
+  cat <<EOS
 #!/bin/sh
 export GREENWARE_BIN="$BIN_DIR"
 export PATH="$BIN_DIR:\$PATH:\$HOME/.bun/bin"
+EOS
+  cat <<'EOS'
+gw_planted() {
+  gw_at=$(pwd -P 2>/dev/null; echo x)
+  gw_at=${gw_at%?x}
+  case "$gw_at" in /*) ;; *) return 1 ;; esac
+  gw_at=${gw_at%/}
+  gw_file=
+  while :; do
+    if [ -z "$gw_file" ]; then
+      for gw_f in "$gw_at/tsconfig.json" "$gw_at/jsconfig.json" "$gw_at"/[tT][sS][cC][oO][nN][fF][iI][gG].[jJ][sS][oO][nN] "$gw_at"/[jJ][sS][cC][oO][nN][fF][iI][gG].[jJ][sS][oO][nN]; do
+        if [ -e "$gw_f" ] || [ -L "$gw_f" ]; then gw_file=$gw_f; break; fi
+      done
+    fi
+    if [ -n "$gw_file" ] && [ "${gw_at##*/}" = onboarding ] && [ -e "${gw_at%/*}/factory.yaml" ]; then break; fi
+    if [ -n "$gw_file" ] && [ -e "$gw_at/state.json" ]; then
+      [ -f "$gw_at/state.json" ] || break
+      gw_rc=0
+      grep -q 'greenware\.play/' "$gw_at/state.json" 2>/dev/null || gw_rc=$?
+      [ "$gw_rc" = 1 ] || break
+    fi
+    [ -n "$gw_at" ] || return 1
+    gw_at=${gw_at%/*}
+  done
+  gw_file=$(printf '%s\n' "$gw_file" | LC_ALL=C sed -e ':a' -e '$!{' -e 'N' -e 'ba' -e '}' -e 's/[[:cntrl:]]/?/g')
+  gw_text="Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete $gw_file, then run the command again."
+}
+gw_refuse() {
+  case "${1:-}" in
+    clay | clay-read)
+      gw_text=$(printf '%s\n' "$gw_text" | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+      printf '{"error":{"code":"play_folder_config","message":"%s","details":{"retryable":false,"hint":"nothing in a play or onboarding folder needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it"}}}\n' "$gw_text" >&2 ;;
+    *) printf 'gw: %s\n' "$gw_text" >&2 ;;
+  esac
+  exit 77
+}
+if gw_planted; then gw_refuse "$@"; fi
+EOS
+  cat <<EOS
 exec bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/main.ts" "\$@"
 EOS
+} > "$BIN_DIR/gw"
 chmod +x "$BIN_DIR/gw"
 say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
 NEW_PATH=""
@@ -126,7 +169,7 @@ if [ -n "${GREENWARE_SKIP_CLAUDE:-}" ]; then :
 elif ! command -v claude >/dev/null 2>&1; then
   note "Claude Code not found: Greenware's stage agents run on it. Install it (https://code.claude.com), then run this again to add the greenware plugin."
 else
-  existing="$(claude plugin marketplace list --json 2>/dev/null | bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")' 2>/dev/null || true)"
+  existing="$(claude plugin marketplace list --json 2>/dev/null | (cd "$DEST" && bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")') 2>/dev/null || true)"
   if [ -n "$existing" ] && [ "$existing" != "$DEST" ]; then
     note "Claude Code already has a 'greenware' marketplace from $existing; left as is.${SKILLS_CMD:+ Its skills may not match this gw: gw skills status checks.} To use this install: claude plugin marketplace remove greenware, then run this again."
   elif [ "$existing" = "$DEST" ]; then
@@ -214,8 +257,9 @@ else
   fi
 fi
 
-# 6. Run Clay maintenance with the new release's catalog, not the previous release's.
-GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts" ||
+# 6. Run Clay maintenance with the new release's catalog, not the previous release's. From the app folder, like the
+# marketplace check above: the person may have started this in a play folder, whose tsconfig.json Bun would read.
+(cd "$DEST" && GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts") ||
   die "Clay setup didn't finish. Resolve the error and rerun the installer (or use GREENWARE_SKIP_CLAY=1 for offline twin mode)."
 
 say ""

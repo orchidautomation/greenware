@@ -170,7 +170,7 @@ clayConfigHome: .clay
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
 | `GREENWARE_STATE_DIR` | Per-user state: the remembered factory, the demo factory and the Clay CLI install (default `~/.greenware`) |
 | `GW_CLAUDE_BIN` | The Claude Code binary the headless runner starts (default `claude`, found on `PATH`). Give a full path under cron, whose `PATH` is minimal |
-| `GW_CLAY_BIN` | The Clay CLI binary (default `clay`) |
+| `GW_CLAY_BIN` | The Clay CLI binary (default: Greenware's own pinned launcher, `~/.greenware/clay-cli/bin/clay`). Give an absolute path |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
 | `GW_WAIT_IDLE_MS` | How long `gw wait` watches a ready play that nothing runs before it reports it (default `10000`, in milliseconds). The test suite shortens it |

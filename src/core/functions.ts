@@ -7,7 +7,7 @@ import type { StageContext } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from "./factory.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
-import { assertClientAgentIsolated, type ClientAgent, clientAgentArgs, clientAgentSettingsPath, runClientAgent } from "./onboard.ts";
+import { assertClientAgentFolder, assertClientAgentIsolated, type ClientAgent, clientAgentArgs, clientAgentSettingsPath, runClientAgent } from "./onboard.ts";
 import { bareId, type ContractCheck, compareContract, driftSummary, functionRef, isWorkflowFunction, REFRESH_FIX, schemaFields } from "./function-contracts.ts";
 import type { ClientConfig } from "./schemas.ts";
 
@@ -280,6 +280,9 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
   const cdir = clientDir(f, clientId);
   const workDir = join(f.root, "onboarding", clientId, `functions-${nowIso().replace(/[:.]/g, "-")}`);
   const contextDir = join(workDir, "context");
+  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
+  // Before anything is written there: the folder may be a link, even one to nowhere.
+  if (runner !== "scripted") assertClientAgentFolder(f, clientId);
   mkdirSync(contextDir, { recursive: true });
 
   log(`Reading ${clientId}'s Clay functions (read-only)…`);
@@ -300,9 +303,8 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
     return { workDir, installed: "unchanged", path: current, functions: catalog.functions.length };
   }
 
-  const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
-  // After the unchanged check, which starts no agent.
-  if (runner !== "scripted") assertClientAgentIsolated();
+  // Claude Code's settings and version matter only now: an unchanged shortlist starts no agent.
+  if (runner !== "scripted") assertClientAgentIsolated(f, clientId);
   cpSync(join(KNOWLEDGE_DIR), join(contextDir, "knowledge"), { recursive: true });
   const claudeMd = join(cdir, "CLAUDE.md");
   if (existsSync(claudeMd)) cpSync(claudeMd, join(contextDir, "CLAUDE.md"));

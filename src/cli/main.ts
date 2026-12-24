@@ -33,7 +33,7 @@ import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
-import { carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
+import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -1576,11 +1576,13 @@ async function main(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       const { spawnSync } = await import("node:child_process");
-      const { BUN_RUN_FLAGS, PACKAGE_ROOT } = await import("../core/factory.ts");
+      const { PACKAGE_ROOT } = await import("../core/factory.ts");
       const preload = Bun.resolveSync("@opentui/solid/preload", PACKAGE_ROOT);
-      const r = spawnSync(process.execPath, [...BUN_RUN_FLAGS, "--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")], {
+      const { argv, cwd, env } = bunProcess(f, ["--preload", preload, join(PACKAGE_ROOT, "src", "tui", "main.tsx")]);
+      const r = spawnSync(argv[0]!, argv.slice(1), {
+        cwd,
         stdio: "inherit",
-        env: { ...process.env, GW_HOME: f.root, ...(client !== undefined ? { GW_BOARD_CLIENT: client } : {}) },
+        env: { ...env, ...(client !== undefined ? { GW_BOARD_CLIENT: client } : {}) },
       });
       return r.status ?? 0;
     }

@@ -184,6 +184,42 @@ Stage agents and client agents (`gw client research`, `gw client functions`) loa
 
 Stage and client agents run in `dontAsk` mode: what their allow list doesn't name is denied. Claude Code merges managed settings' `permissions.allow` into every session, so a managed rule such as `Bash(python3:*)` would let an agent run a shell that skips `gw clay` and its Clay permissions; a managed `permissions.defaultMode` of `bypassPermissions` or `acceptEdits` would approve more than its rules. Agents can't opt out of managed settings, so `gw` blocks the stage — or stops the client agent with `The agent did not run: Claude Code's managed settings would let it use tools outside its rules (…)` — and names the file and each entry, for example `/etc/claude-code/managed-settings.json (allow Bash(python3:*))`. Ask whoever manages Claude Code on the machine to remove those entries (or scope them to the projects that need them), then `gw retry <client>/<play>` (or re-run the client command). `gw doctor` fails `claude managed permissions` for the same file. Rules in your own `~/.claude/settings.json` don't block anything: stages and client agents don't load that file (see [security](/reference/security#stage-agents-and-their-tools)).
 
+### An agent doesn't start in a folder whose path has a bracket or a backslash
+
+```txt
+Build did not run: the factory's folder /home/you/clients [2026]/factory has [, ] or \ in its path, and Claude Code's file rules don't match such a path, so a stage could change files only gw may write. Rename or move that folder, run gw init <new folder> --remember, then gw retry acme/lookalikes-01.
+```
+
+What an agent may not read or edit is a list of Claude Code file rules, and Claude Code reads a rule's path as a pattern. A square bracket or a backslash in a folder's name means something else there, so the rules could miss the real folder. `gw` starts no stage, client agent or maestro in that case, and `gw doctor` fails `factory folder name` (a note when the factory's runner is `scripted`, which starts no Claude Code). Every other sign is fine: spaces, `(1)`, `*`, `?`, `{a,b}`, quotes, commas, `~`, `#` and `!`.
+
+Rename or move the folder, tell `gw` where it is now, and retry:
+
+```bash
+mv "/home/you/clients [2026]" /home/you/clients-2026
+gw init /home/you/clients-2026/factory --remember   # keeps the factory as it is; gw uses it from any folder
+gw retry acme/lookalikes-01
+```
+
+If `GW_HOME` is set, point it at the new folder too: it wins over the remembered factory. If you use Herdr, run `gw herdr setup` again.
+
+The message names another folder when that one is the cause. A path shown with `(really …)` is a link, and the folder it leads to counts as well.
+
+| Folder | `gw doctor` line | What to do |
+| --- | --- | --- |
+| The play's folder: `plays/<client>` is a link that leads to such a folder | `play folder name` | Rename or move the folder the link leads to, and point the link at its new place |
+| Greenware's Clay skills folder, inside the Greenware install | `clay skills folder name` | Install Greenware in another folder: `curl -fsSL greenware.sh \| GREENWARE_HOME=<new folder> sh`, or move your checkout |
+| The folder of Greenware's own Clay CLI, inside `GREENWARE_STATE_DIR` | `clay cli folder name` | Set `GREENWARE_STATE_DIR` to an absolute path without those characters, then run `gw init --remember` and `gw doctor --fix` in the factory's folder. A relative `GREENWARE_STATE_DIR` is refused the same way (`isn't an absolute path`) |
+
+### "The agent did not run: its work folder … is really …"
+
+`gw client research` and `gw client functions` work in the factory's own `onboarding/` folder, and the rules that guard an agent's files hold only there. `gw` refuses to start the agent when `onboarding/`, or the client's folder in it, is a link to somewhere else, or a folder spelled another way (`Onboarding`, on a disk that ignores case):
+
+```txt
+gw: The agent did not run: its work folder /home/you/factory/onboarding is really /mnt/big/onboarding, and the rules that guard an agent's files hold only in /home/you/factory/onboarding. Put an ordinary folder named onboarding there instead (or move what is there away: gw makes a new one), then run the command again.
+```
+
+Move the link away, or rename the folder to `onboarding`, and run the command again. To keep the files on another disk, move the whole factory there: a link to the whole factory is fine.
+
 ### A stage can't sign in to Claude after updating Greenware
 
 Stages no longer load your `~/.claude/settings.json`. Your `claude /login` session keeps working, and `gw` carries the sign-in keys from that file into the stage (`apiKeyHelper`, the AWS and GCP refresh commands, `forceLoginMethod`, `forceLoginOrgUUID`, and provider `env` entries such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `AWS_REGION`). If your setup needs another setting, set it as an environment variable where `gw` (or, for Herdr stages, Herdr) runs instead: stage agents inherit that environment.
@@ -760,6 +796,32 @@ The audience was updated, the approval then failed, and putting the old filter b
 ### `unknown_command` (exit 77)
 
 No such Clay command: usually a typo. The message suggests the closest one. Fix it and run it again.
+
+When the message says "flags go after the full command", a flag sits between a command group and its subcommand. Write the whole command first, then its ids and flags:
+
+```txt
+$ gw clay workflows --intent "check the drafts" list
+{"error":{"code":"unknown_command","message":"`clay workflows --intent` is not a Clay command: flags go after the full command, as in `clay workflows <subcommand> --intent …`", …}}
+$ gw clay workflows list --intent "check the drafts"
+```
+
+### "Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json" (exit 77)
+
+`gw` and the Clay CLI run on Bun, and Bun reads a `tsconfig.json` or `jsconfig.json` from the folder it starts in and every folder above it. Neither a play nor client onboarding needs either file, so `gw`, `gw clay` and the Clay CLI don't start in a play folder, in the factory's `onboarding/` folder, or anywhere inside them, when there is one there. Nothing ran and nothing was sent to Clay.
+
+```txt
+$ gw status
+gw: Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete /home/you/factory/plays/acme/lookalikes-01/tsconfig.json, then run the command again.
+```
+
+Delete the file the message names (a link with that name counts too) and run the command again. If a stage stopped on it, `gw retry <client>/<play>` afterwards. From `gw clay`, the same message comes as an error with the code `play_folder_config`. Greenware's agents can't create or delete these files, so if you didn't put it there, look at what else changed in that folder before you go on.
+
+The same message can end differently:
+
+- **"then run gw run `<client>/<play>`"**: `gw` recorded what you did (an approval, an answer) but didn't start the play in the background. The play is still ready. Delete the file and run that command. The board says it shorter: `Not started: delete tsconfig.json in <client>/<play>'s folder, then run gw run <client>/<play>`.
+- **"and this tab loads the updated Greenware by itself"**: after `gw update`, the play's Herdr tab is waiting to load the new version. Herdr's list and the play's activity say "Waiting to load the updated Greenware" and name the file. The play is safe and its next stage waits. Delete the file and the tab carries on.
+
+A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory can live inside a TypeScript project.
 
 ### `twin_unsupported`
 

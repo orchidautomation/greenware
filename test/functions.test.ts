@@ -2,10 +2,11 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
-import { clientDir, loadClient } from "../src/core/factory.ts";
+import { anyCase, BUN_PATH_CONFIGS, clientDir, loadClient } from "../src/core/factory.ts";
 import { catalogPath, collectFunctions, type FunctionCatalog, functionRef, shortlistArgs, shortlistFunctions, validateShortlist } from "../src/core/functions.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_FILES } from "../src/runner/stage-policy.ts";
 import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 // The live-mode tests below run a fake `clay` subprocess; bun's 5 s default is tight on a busy machine.
@@ -148,6 +149,9 @@ test("the shortlist agent gets files only: no shell, no web, no MCP", () => {
     expect(denied).toContain(`Edit(/${t.f.root}/${p})`);
   }
   expect(denied.some((x) => x.startsWith("Write("))).toBe(false);
+  // Its work folder is under onboarding/: nothing there may change what Bun runs (any letter case) or steer a later agent.
+  const work = (p: string) => `Edit(/${t.f.root}/onboarding/**/${p})`;
+  for (const p of [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase), "factory.yaml", ...AGENT_CONFIG_FILES]) expect(denied).toContain(work(p));
 });
 
 test("plan validation rejects function ids that aren't in the client's catalog", () => {

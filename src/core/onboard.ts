@@ -1,19 +1,23 @@
 import { otherClientsPinning, sharedWorkspaceMessage } from "./workspace-owner.ts";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { clayx, clayxReads } from "../clay/clayx.ts";
 import {
   claudeVersionBelowMinimum,
   claudeVersionLine,
+  denyPathRule,
   inheritedAdditionalDirectories,
   managedSettingsWidening,
   MIN_CLAUDE_CODE_VERSION,
   RESTRICTED_SETTINGS,
   runClaude,
   STAGE_FILESYSTEM_SETTINGS,
+  unmatchableFolderText,
+  unmatchableRuleFolders,
   writeAgentSettings,
 } from "../runner/headless.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_GLOBS, FACTORY_FILE_GLOBS } from "../runner/stage-policy.ts";
 import { KNOWLEDGE_DIR, renderTemplate } from "../runner/prompt.ts";
 import { SCRIPTED_DIR } from "../runner/scripted.ts";
 import type { StageContext, StageRunResult } from "../runner/types.ts";
@@ -453,13 +457,22 @@ export interface ClientAgent {
   allow: readonly string[];
   settingsFile: string;
   mcpConfigFile?: string;
+  /** The AGENT_CONFIG_FILES this agent is there to write; the rest are denied. */
+  writes?: ReadonlyArray<(typeof AGENT_CONFIG_FILES)[number]>;
 }
 
-/** A client agent's rules: no shell, and never the factory's client folders, private folder, config or plays. */
-function clientAgentRules(f: Factory, allow: readonly string[]): { allow: string[]; deny: string[] } {
-  const abs = (p: string) => `/${p}`; // Claude Code's "//abs/path" form
+/**
+ * A client agent's rules: no shell, and never the factory's client folders, private folder, config or plays. Its work
+ * folder is under onboarding/, and there it may not write what a stage may not write in its play: the files that change
+ * what Bun runs, a factory.yaml, and an agent's config and memory files (ORCHID-720).
+ */
+function clientAgentRules(f: Factory, agent: ClientAgent): { allow: string[]; deny: string[] } {
   const guarded = [`${f.root}/clients/**`, `${f.root}/.greenware/**`, `${f.root}/factory.yaml`, `${f.root}/plays/**`];
-  return { allow: [...allow], deny: ["Bash", ...guarded.flatMap((p) => [`Read(${abs(p)})`, `Edit(${abs(p)})`])] };
+  const steering = [...BUN_PLANT_GLOBS, ...FACTORY_FILE_GLOBS, ...AGENT_CONFIG_FILES.filter((p) => !agent.writes?.includes(p))].filter((p) => !p.startsWith("**/"));
+  return {
+    allow: [...agent.allow],
+    deny: ["Bash", ...guarded.flatMap((p) => [denyPathRule("Read", p), denyPathRule("Edit", p)]), ...steering.map((p) => denyPathRule("Edit", `${f.root}/onboarding/**/${p}`))],
+  };
 }
 
 /**
@@ -469,7 +482,7 @@ function clientAgentRules(f: Factory, allow: readonly string[]): { allow: string
  * handed to `--mcp-config` exist.
  */
 export function clientAgentArgs(f: Factory, agent: ClientAgent): string[] {
-  const rules = clientAgentRules(f, agent.allow);
+  const rules = clientAgentRules(f, agent);
   return [
     "-p",
     "--output-format",
@@ -496,8 +509,41 @@ export function clientAgentArgs(f: Factory, agent: ClientAgent): string[] {
   ];
 }
 
-/** Refuses to start a client agent where Claude Code's settings or version would widen it, as a stage is refused. */
-export function assertClientAgentIsolated(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+/**
+ * Why a client agent's work folder isn't in the factory's own onboarding/, or null when it is. Its file rules and gw's
+ * check for planted files (playConfigFile) both go by that folder's real path, so a link that leads out of it, or an
+ * `Onboarding` on a disk that ignores case, would leave the agent's folder unguarded.
+ */
+function workFolderProblem(f: Factory, clientId: string): string | null {
+  const own = join(realpathSync.native(f.root), "onboarding");
+  for (const [path, inside] of [[join(f.root, "onboarding"), (p: string) => p === own], [join(f.root, "onboarding", clientId), (p: string) => p.startsWith(`${own}/`)]] as const) {
+    if (!lstatSync(path, { throwIfNoEntry: false })) continue; // gw makes it, in its place
+    let real: string | null = null;
+    try {
+      real = realpathSync.native(path);
+    } catch {
+      /* a link to nowhere */
+    }
+    if (real === null || !inside(real))
+      return `its work folder ${path} ${real === null ? "is a link that leads nowhere" : `is really ${real}`}, and the rules that guard an agent's files hold only in ${own}. Put an ordinary folder named ${basename(path)} there instead (or move what is there away: gw makes a new one)`;
+  }
+  return null;
+}
+
+/** Refuses a client agent whose folder its file rules wouldn't guard. gw checks this before it writes in that folder. */
+export function assertClientAgentFolder(f: Factory, clientId: string): void {
+  const folder = unmatchableRuleFolders(f.root)[0];
+  if (folder) {
+    const { why, fix } = unmatchableFolderText(folder);
+    throw new FactoryError(`The agent did not run: ${why}, so it could change files only gw may write. ${fix}, then run the command again.`);
+  }
+  const work = workFolderProblem(f, clientId);
+  if (work) throw new FactoryError(`The agent did not run: ${work}, then run the command again.`);
+}
+
+/** Refuses to start a client agent where its folder, or Claude Code's settings or version, would widen it, as a stage is refused. */
+export function assertClientAgentIsolated(f: Factory, clientId: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+  assertClientAgentFolder(f, clientId);
   const where = (found: Array<{ file: string; entries: string[] }>) => found.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
   const dirs = inheritedAdditionalDirectories(env, platform);
   if (dirs.length) {
@@ -522,7 +568,7 @@ export async function runClientAgent(
   const files = [agent.settingsFile, ...(agent.mcpConfigFile ? [agent.mcpConfigFile] : [])];
   try {
     mkdirSync(join(f.root, ".greenware", "tmp"), { recursive: true, mode: 0o700 });
-    writeAgentSettings(agent.settingsFile, { permissions: { ...STAGE_FILESYSTEM_SETTINGS, ...clientAgentRules(f, agent.allow) } });
+    writeAgentSettings(agent.settingsFile, { permissions: { ...STAGE_FILESYSTEM_SETTINGS, ...clientAgentRules(f, agent) } });
     return await runClaude({ args: clientAgentArgs(f, agent), env: {}, transientFiles: files, ...run });
   } finally {
     rmSync(agent.settingsFile, { force: true });
@@ -539,6 +585,7 @@ function researchAgent(f: Factory, model: string, mcpConfigFile?: string, settin
     allow: [...RESEARCH_ALLOWED_TOOLS, ...f.config.agents.mcpAllow],
     settingsFile,
     mcpConfigFile,
+    writes: ["CLAUDE.md"], // the client context, its main output
   };
 }
 
@@ -578,7 +625,7 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
 
   const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
   // Before any Clay read or web research: a machine that can't isolate the agent gets nothing started.
-  if (runner !== "scripted") assertClientAgentIsolated();
+  if (runner !== "scripted") assertClientAgentIsolated(f, clientId);
   log(`Checking the Clay login for ${clientId}…`);
   const pinnedBefore = client.clayWorkspaceId;
   const { client: pinned, workspace } = pinWorkspace(f, clientId);

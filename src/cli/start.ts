@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { addClient, BUN_RUN_FLAGS, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, PACKAGE_ROOT, rememberFactory } from "../core/factory.ts";
+import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, rememberFactory } from "../core/factory.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
@@ -11,6 +11,7 @@ import { clayBin, CLAY_VERSION, clayVersion, ensureClayCli } from "./claycli.ts"
 import { syncClayAssets } from "./clay-maintenance.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
+import { gwProcess } from "./drive.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
 import { ttyAsker } from "./tty.ts";
 
@@ -228,7 +229,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
 
 /** Start a play exactly as `gw idea` does (Herdr tab, or this terminal). */
 function startPlay(f: Factory, client: string, idea: string): void {
-  spawnSync(process.execPath, [...BUN_RUN_FLAGS, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "idea", client, idea], { stdio: "inherit", env: { ...process.env, GW_HOME: f.root } });
+  const { argv, cwd, env } = gwProcess(f, ["idea", client, idea]);
+  spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: "inherit", env });
 }
 
 /** The close of every run: the everyday commands (with the client filled in when there is one), then what to run next. */

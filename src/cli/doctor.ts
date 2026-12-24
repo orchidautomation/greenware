@@ -10,15 +10,15 @@ import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
-import { listPlaysWithProblems, playDir, refString } from "../core/play.ts";
+import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
 import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrTooOld, herdrTooOldMessage, parseHerdrVersion } from "../herdr/version.ts";
 import { folderTrusted } from "../runner/claude-trust.ts";
-import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening, staleStageSettings } from "../runner/headless.ts";
+import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening, staleStageSettings, unmatchableFolder, unmatchableFolderText, unmatchableRuleFolders } from "../runner/headless.ts";
 import { CLAY_KNOWLEDGE } from "../clay/official.ts";
-import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
+import { clayBin, CLAY_VERSION, clayVersion, runClay } from "./claycli.ts";
 import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
@@ -389,6 +389,30 @@ export function clayOfficialSkillsCheck(dir = CLAY_KNOWLEDGE, required = false):
   return { name, ok: required ? false : null, detail: reason, fix: "run gw doctor --fix to refresh the Clay catalog and official skills" };
 }
 
+/**
+ * Folders whose path Claude Code's file rules can't match (ORCHID-722): stages, client agents and maestros refuse to
+ * start there. A note for the scripted runner, which starts no Claude Code. A client's folder in plays/ may be a link,
+ * so each play is checked where it leads; plays behind one linked client folder are reported once.
+ */
+export function folderNameChecks(f: Factory): Check[] {
+  const names = { factory: "factory folder name", play: "play folder name", skills: "clay skills folder name", clay: "clay cli folder name" };
+  const found = unmatchableRuleFolders(f.root);
+  if (!found.some((x) => x.what === "factory")) {
+    const clients = new Set<string>();
+    for (const ref of playDirs(f)) {
+      if (clients.has(ref.client)) continue;
+      const client = unmatchableFolder("play", join(f.root, "plays", ref.client));
+      if (client) clients.add(ref.client);
+      const x = client ?? unmatchableFolder("play", playDir(f, ref));
+      if (x) found.push(x);
+    }
+  }
+  return found.map((x) => {
+    const { why, fix } = unmatchableFolderText(x);
+    return { name: names[x.what], ok: f.config.runner === "scripted" ? null : false, detail: `${why}: gw doesn't start an agent there`, fix: `${fix}, then gw doctor again` };
+  });
+}
+
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
 export function runDoctor(): Check[] {
   const checks: Check[] = [];
@@ -438,6 +462,7 @@ export function runDoctor(): Check[] {
     return checks;
   }
   checks.push({ name: "factory", ok: true, detail: `${f.root} · runner=${f.config.runner} · clay=${f.config.clay}` });
+  checks.push(...folderNameChecks(f));
   if (f.config.agents.mcpStages !== undefined) {
     checks.push({ name: "factory.yaml", ok: null, detail: "agents.mcpStages is retired and has no effect: play stages never load MCP", fix: "delete the agents.mcpStages key" });
   }
@@ -507,7 +532,7 @@ export function runDoctor(): Check[] {
       checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI first (under Clay above), then run gw doctor again" });
       continue;
     }
-    const r = spawnSync(bin, ["whoami"], { encoding: "utf8", env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 });
+    const r = runClay(["whoami"], { env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 }, bin);
     let ws: string | undefined;
     try {
       ws = (JSON.parse(r.stdout) as { workspace?: { id?: string } }).workspace?.id;

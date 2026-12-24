@@ -71,6 +71,16 @@ test("a write through a symlink into the factory is still the factory's file", (
   expect(decide({ tool_name: "Write", tool_input: { file_path: join(outside, "here", "setup.json") }, cwd: outside })).toContain("gw todo done acme/p-01");
 });
 
+test("without a folder in the hook's JSON, paths count from the session's PWD", () => {
+  const { play } = factory();
+  const edit = { tool_name: "Edit", tool_input: { file_path: "state.json" } };
+  expect(decide(edit, { PWD: play })).toContain("written only by the Greenware engine");
+  expect(decide({ tool_name: "Bash", tool_input: { command: "rm approvals/A.json" } }, { PWD: play })).toContain("written only by the Greenware engine");
+  // The JSON's own folder wins, and with neither it is this process's.
+  expect(decide({ ...edit, cwd: tmpdir() }, { PWD: play })).toBeNull();
+  expect(decide(edit, {})).toBeNull();
+});
+
 test("shell writes to an engine file are denied; reads, copies out and gw commands are not", () => {
   const { root, play } = factory();
   const denied = [

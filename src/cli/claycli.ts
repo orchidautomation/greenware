@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import catalog from "../clay/commands.json" with { type: "json" };
-import { readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
+import { CLAY_START_DIR, clayFrom, readClayVersion, withoutBuildMetadata } from "../clay/catalog.ts";
 import { stateDir } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { clayBin, privateClayLauncher } from "../clay/bin.ts";
@@ -12,6 +12,14 @@ export const CLAY_PACKAGE = "@clay-run/cli";
 export const CLAY_VERSION: string = catalog.version;
 
 export { clayBin } from "../clay/bin.ts";
+
+/**
+ * Run the Clay CLI for something that uses no folder: a login, a workspace switch, a whoami. It starts in Greenware's
+ * own folder (CLAY_START_DIR says why). A command that reads or writes files goes through clayx.
+ */
+export function runClay(args: string[], o: { env?: NodeJS.ProcessEnv; stdio?: "inherit"; timeout?: number } = {}, bin = clayBin()): SpawnSyncReturns<string> {
+  return spawnSync(clayFrom(bin), args, { env: process.env, ...o, encoding: "utf8", cwd: CLAY_START_DIR });
+}
 
 /** The Clay CLI's version, or null when it isn't installed. */
 export function clayVersion(bin = clayBin()): string | null {
@@ -95,7 +103,8 @@ function writePinnedLauncher(bun: string, p: ClayPaths): void {
   mkdirSync(p.dir, { recursive: true });
   writeAtomic(p.config, "# Greenware pins this empty Bun config for the Clay launcher so a bunfig.toml in the\n# folder `clay` runs from never loads (ORCHID-448). Keep it empty; `.env` files are skipped by flag.\n");
   const [exe, ...args] = launcherArgv(bun, p);
-  const probe = spawnSync(exe!, [...args, "--version"], { encoding: "utf8", timeout: 20_000 });
+  // From the install's own folder: this starts Bun directly, and the current folder may be a play's (ORCHID-720).
+  const probe = spawnSync(exe!, [...args, "--version"], { cwd: p.dir, encoding: "utf8", timeout: 20_000 });
   if (probe.status !== 0 || withoutBuildMetadata(probe.stdout.trim()) !== CLAY_VERSION) {
     throw new Error(`Installed ${CLAY_PACKAGE}@${CLAY_VERSION} did not report version ${CLAY_VERSION}`);
   }

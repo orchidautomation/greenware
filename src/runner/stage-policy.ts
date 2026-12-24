@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
+import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -19,7 +20,18 @@ export const ENGINE_OWNED_PLAY_FILES = [
 ] as const;
 
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
-export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"] as const;
+export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**", ...BUN_PATH_CONFIGS] as const;
+
+/**
+ * The same, as globs an agent may not write at the top of its folder or below. Bun finds the last two in any letter
+ * case, and no flag turns them off (ORCHID-720), so every spelling is denied by name instead of resting on how a harness
+ * compares case. A stage and a client agent (core/onboard.ts) get the same list.
+ */
+export const BUN_PLANT_GLOBS: readonly string[] = [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase)].flatMap((p) => [p, `**/${p}`]);
+
+/** The file that makes a folder a factory: gw, run in an agent's folder or below, would use the nearest one it finds going up. */
+export const FACTORY_FILE = "factory.yaml";
+export const FACTORY_FILE_GLOBS: readonly string[] = [FACTORY_FILE, `**/${FACTORY_FILE}`];
 
 /**
  * Config and memory files an agent harness reads from the session's folder: an agent that wrote them would steer later
@@ -68,13 +80,15 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
     // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
     // or node_modules a later tool could resolve, anywhere in the folder.
-    ...BUN_PLANT_FILES.flatMap((p) => [p, `**/${p}`]).map((p) => write(inPlay(p))),
+    ...BUN_PLANT_GLOBS.map((p) => write(inPlay(p))),
+    ...FACTORY_FILE_GLOBS.map((p) => write(inPlay(p))),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),
     // Holdouts: only Verify reads them, and only its own play's copy is ever in its folder. No other stage may read any
-    // play's copy (a Verify of another play of the same client may be running next to this one).
-    ...(ctx.stage === "verify" ? [] : [read(`${root}/plays/**/.greenware/context/client/gold/**`)]),
+    // play's copy (a Verify of another play of the same client may be running next to this one). This play's is named by
+    // its own folder too: when plays/<client> is a link, the first rule doesn't reach where it leads (ORCHID-722).
+    ...(ctx.stage === "verify" ? [] : [read(`${root}/plays/**/.greenware/context/client/gold/**`), read(inPlay(".greenware/context/client/gold/**"))]),
     // The context snapshot is what this stage is validated against (standards, workspace facts, decisions);
     // only the engine writes it. Other plays' snapshots are outside the working directory and already blocked.
     write(inPlay(".greenware/context/**")),

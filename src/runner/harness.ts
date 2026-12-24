@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import type { FactoryConfig } from "../core/schemas.ts";
-import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings } from "./headless.ts";
+import { claudeVersionBelowMinimum, claudeVersionLine, inheritedAdditionalDirectories, managedSettingsWidening, MIN_CLAUDE_CODE_VERSION, sweepStageSettings, unmatchableFolderText, unmatchableRuleFolders } from "./headless.ts";
 
 /**
  * What the engine asks about the program behind a runner, so it never names one itself: may a stage start, and what
@@ -23,9 +24,9 @@ function claudeBinary(runner: FactoryConfig["runner"]): string | null {
 
 /**
  * Why `runner` (factory.yaml `runner`) must not start a stage on this machine, or null when it may. `title` is the
- * stage's title and `ref` its play (`<client>/<play>`); the reason names both and what to do.
+ * stage's title, `ref` its play (`<client>/<play>`) and `root` the factory; the reason names both and what to do.
  */
-export function harnessProblem(runner: FactoryConfig["runner"], title: string, ref: string): string | null {
+export function harnessProblem(runner: FactoryConfig["runner"], title: string, ref: string, root: string): string | null {
   const files = (found: Array<{ file: string; entries: string[] }>) => found.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
   // Claude Code merges `permissions.additionalDirectories` from managed settings, so a stage's own empty list cannot
   // keep it inside its play folder. Refuse to run, whatever the runner, rather than leave the boundary silent.
@@ -35,6 +36,12 @@ export function harnessProblem(runner: FactoryConfig["runner"], title: string, r
   // A runner that starts no Claude Code (scripted) can't be widened by anything below.
   const claude = claudeBinary(runner);
   if (claude === null) return null;
+  // The stage's path rules must match the folders they name. A client's folder in plays/ can be a link to elsewhere.
+  const folder = unmatchableRuleFolders(root, join(root, "plays", ref))[0];
+  if (folder) {
+    const { why, fix } = unmatchableFolderText(folder);
+    return `${title} did not run: ${why}, so a stage could change files only gw may write. ${fix}, then gw retry ${ref}.`;
+  }
   // Stages load no settings files, but managed settings always apply, and their allow rules would auto-approve
   // tools (a shell outside gw clay) in the stage's dontAsk mode (ORCHID-234).
   const managed = managedSettingsWidening();

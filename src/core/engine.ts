@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
+import { clayBinEnv } from "../clay/bin.ts";
 import { clayPinProblem, clayx, ClayUnavailableError } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
@@ -78,6 +79,7 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
     GW_STAGE: play.stage,
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
     PATH: `${bin}:${process.env.PATH ?? ""}`,
+    ...clayBinEnv(),
   };
 }
 
@@ -1028,7 +1030,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
   const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
   // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
-  const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play));
+  const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root);
   if (problem) {
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);

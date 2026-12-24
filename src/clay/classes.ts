@@ -24,6 +24,8 @@ export interface Classified {
   basis?: "exact" | "prefix" | "verb" | "none";
   /** The words aren't a Clay command (or a group was given a subcommand it doesn't have). Always refused. */
   unknown?: boolean;
+  /** The flag that sits between a command group and its subcommand (`--intent`); such a call is always `unknown`. */
+  misplacedFlag?: string;
 }
 
 const NEVER: string[][] = [
@@ -299,6 +301,16 @@ function straySubcommand(args: string[], path: string[], catalog: ReadonlySet<st
   return subs.length && !subs.includes(next) ? next : null;
 }
 
+/**
+ * The flag directly after a command group (`sequences --intent x launch`), without its value. The Clay CLI reads past
+ * it to the subcommand, which `path` then doesn't name, and no group takes a flag of its own (Clay CLI 1.39.0 help:
+ * every group is `[command]` with only --help), so the call can't be classified (ORCHID-724).
+ */
+function flagInGroup(args: string[], path: string[], catalog: ReadonlySet<string> = KNOWN): string | null {
+  const next = args[path.length];
+  return next?.startsWith("-") && subcommandsOf(path, catalog).length ? next.split("=")[0]! : null;
+}
+
 function editDistance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -361,7 +373,10 @@ export function classify(args: string[], catalog: ReadonlySet<string> = KNOWN): 
   let m = match(NEVER);
   if (m) return { cls: "never", basis: by(NEVER), path, reason: `clay ${m.join(" ")} is never allowed from the factory` };
   if (!isKnownCommand(path, catalog)) return { cls: "gated", path, reason: "not a known clay command (fail closed)", unknown: true };
-  if (stray) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
+  // `never`: the subcommand it hides may be one, and nothing may run it as anything looser.
+  const flag = flagInGroup(args, path, catalog);
+  if (flag !== null) return { cls: "never", path, reason: `${flag} sits before the subcommand of clay ${path.join(" ")}: put flags after the full command (fail closed)`, unknown: true, misplacedFlag: flag };
+  if (stray !== null) return { cls: "gated", path, reason: `clay ${path.join(" ")} has no subcommand "${stray}" (fail closed)`, unknown: true };
   if (GATED_DESPITE_VERB.has(path.join(" "))) return { cls: "gated", basis: "exact", path, reason: `clay ${path.join(" ")} writes an export of sequence email events to a file` };
   // Specific build/spend prefixes win over broad gated ones (e.g. workflows groups create is build).
   m = match(READ_EXPLICIT);

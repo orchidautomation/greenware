@@ -1,15 +1,15 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAY_VERSION, installClayCli } from "../src/cli/claycli.ts";
-import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
-import { advance } from "../src/core/engine.ts";
-import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { claudeManagedRulesCheck, folderNameChecks } from "../src/cli/doctor.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
+import { addClient, BUN_RUN_FLAGS, ensureShim, type Factory, initFactory, PACKAGE_ROOT, PLAY_GUARD_SH } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { ensureMaestro, maestroArgs } from "../src/herdr/maestro.ts";
 import type { Herdr } from "../src/herdr/cli.ts";
-import { claudeArgs, managedSettingsWidening, stagePermissions } from "../src/runner/headless.ts";
+import { claudeArgs, HeadlessRunner, managedSettingsWidening, stagePermissions } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -24,7 +24,7 @@ afterEach(() => {
   t?.cleanup();
   t = undefined;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  for (const k of ["CLAUDE_CONFIG_DIR"]) {
+  for (const k of ["CLAUDE_CONFIG_DIR", "GW_CLAUDE_BIN", "GREENWARE_STATE_DIR"]) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
@@ -52,7 +52,7 @@ test("the gw shim pins Greenware's own Bun config and skips .env files", () => {
   const body = readFileSync(join(ensureShim(t.f), "gw"), "utf8");
   const config = join(PACKAGE_ROOT, "src", "runtime.bunfig.toml");
   expect(BUN_RUN_FLAGS).toEqual([`--config=${config}`, "--no-env-file"]);
-  expect(body).toBe(`#!/bin/sh\nexec bun "--config=${config}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
+  expect(body).toBe(`#!/bin/sh\n${PLAY_GUARD_SH}if gw_planted; then gw_refuse "$@"; fi\nexec bun "--config=${config}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
   // The config it pins sets nothing (it ships in src/, so every install has it).
   expect(readFileSync(config, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))).toEqual([]);
 });
@@ -185,9 +185,15 @@ test("stages may not write the files that steer Bun, anywhere in their play fold
   const dir = playDir(t.f, ref);
   const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, ref), stage: "build", dir, attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
   const deny = stagePermissions(ctx).deny;
-  for (const p of ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"]) {
+  for (const p of ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**", "tsconfig.json", "jsconfig.json"]) {
     expect(deny).toContain(`Edit(/${dir}/${p})`);
     expect(deny).toContain(`Edit(/${dir}/**/${p})`);
+  }
+  // The two Bun finds in any letter case are denied in any letter case, whatever case rule the harness matches with.
+  for (const name of ["TSCONFIG.JSON", "TsConfig.json", "JSconfig.Json"]) {
+    for (const at of [name, `build/deep/${name}`]) {
+      expect(deny.some((rule) => rule.startsWith("Edit(/") && new Bun.Glob(rule.slice(6, -1)).match(`${dir}/${at}`)), at).toBe(true);
+    }
   }
   // Herdr's settings file carries the same denies.
   const interactive = interactiveClaudeArgs(ctx);
@@ -330,4 +336,77 @@ test("the maestro never starts while managed settings would let it run commands 
   writeFileSync(join(config, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
   await expect(ensureMaestro(t.f, h, play, "w1:p1")).rejects.toThrow(/managed settings would let it run commands without asking.*allow Bash\(python3:\*\)/);
   expect(calls).toEqual([]);
+});
+
+// ORCHID-722: Claude Code's path rules don't match a folder whose path has a square bracket or a backslash.
+
+/** A factory at `<scratch>/<name>` with a client, and a Claude Code that only records that it started. */
+function factoryNamed(name: string, runner: "headless" | "herdr" | "scripted"): { f: Factory; started: () => boolean } {
+  const at = scratch("gw-folder-name-");
+  process.env.CLAUDE_CONFIG_DIR = join(at, "config");
+  process.env.GREENWARE_STATE_DIR = join(at, "state");
+  const claude = join(at, "claude");
+  writeFileSync(claude, `#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.357 (Claude Code)"; exit 0; }\ntouch '${join(at, "started")}'\n`, { mode: 0o755 });
+  process.env.GW_CLAUDE_BIN = claude;
+  const f = initFactory(join(at, name), { runner, clay: "twin" });
+  addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: "ws_demo" });
+  return { f, started: () => existsSync(join(at, "started")) };
+}
+
+test("a stage in a factory whose path Claude Code can't match ends blocked with no agent started, and runs after the folder is renamed", async () => {
+  const { f, started } = factoryNamed("fac[1]", "headless");
+  const ref = createPlay(f, "acme", "lookalikes");
+  const play = await advance(f, ref, { runner: new HeadlessRunner(process.env.GW_CLAUDE_BIN!), maxSteps: 1 });
+  expect(started()).toBe(false);
+  expect(play.status).toBe("blocked");
+  expect(play.statusMessage).toContain(`did not run: the factory's folder ${f.root} has [, ] or \\ in its path`);
+  expect(play.statusMessage).toContain(`Rename or move that folder, run gw init <new folder> --remember, then gw retry acme/${play.id}.`);
+  expect(play.attempts.map((a) => a.outcome)).toEqual(["blocked"]);
+  const moved = { ...f, root: join(f.root, "..", "fac-1") };
+  renameSync(f.root, moved.root);
+  resetForRetry(moved, ref);
+  await advance(moved, ref, { runner: new HeadlessRunner(process.env.GW_CLAUDE_BIN!), maxSteps: 1 });
+  expect(started()).toBe(true);
+});
+
+test("the maestro never starts in such a factory, or for a play whose client folder leads to one", async () => {
+  const calls: string[] = [];
+  const h = new Proxy({}, {
+    get: (_o, name: string) => (name === "agentGet" ? () => null : (...args: unknown[]) => { calls.push(name); return name === "paneSplit" ? "w1:p2" : undefined; }),
+  }) as unknown as Herdr;
+  const { f } = factoryNamed("fac[1]", "herdr");
+  const play = loadPlay(f, createPlay(f, "acme", "lookalikes"));
+  await expect(ensureMaestro(f, h, play, "w1:p1")).rejects.toThrow(`the maestro did not start: the factory's folder ${f.root} has [, ] or \\ in its path`);
+  expect(() => maestroArgs(f, play)).toThrow("Claude Code would not match");
+  const plain = factoryNamed("fac", "herdr").f;
+  const ref = createPlay(plain, "acme", "lookalikes");
+  const linked = loadPlay(plain, ref);
+  const out = join(scratch("gw-elsewhere-"), "acme[1]");
+  renameSync(join(plain.root, "plays", "acme"), out);
+  symlinkSync(out, join(plain.root, "plays", "acme"));
+  await expect(ensureMaestro(plain, h, linked, "w1:p1")).rejects.toThrow(`the maestro did not start: the play's folder ${playDir(plain, ref)} (really ${join(realpathSync(out), ref.id)})`);
+  expect(calls).toEqual([]);
+});
+
+test("gw doctor names a folder Claude Code can't match and says to rename it: a failure for headless and herdr, a note for scripted", () => {
+  for (const [runner, ok] of [["headless", false], ["herdr", false], ["scripted", null]] as const) {
+    const { f } = factoryNamed("fac[1]", runner);
+    createPlay(f, "acme", "lookalikes");
+    expect(folderNameChecks(f)).toEqual([{
+      name: "factory folder name",
+      ok,
+      detail: `the factory's folder ${f.root} has [, ] or \\ in its path, and Claude Code's file rules don't match such a path: gw doesn't start an agent there`,
+      fix: "Rename or move that folder, run gw init <new folder> --remember, then gw doctor again",
+    }]);
+  }
+  const { f } = factoryNamed("fac (1)", "headless");
+  createPlay(f, "acme", "lookalikes");
+  createPlay(f, "acme", "routing");
+  expect(folderNameChecks(f)).toEqual([]);
+  // The state folder, and a linked client folder: once, however many plays it holds.
+  process.env.GREENWARE_STATE_DIR = join(f.root, "..", "state[1]");
+  const out = join(scratch("gw-elsewhere-"), "acme[1]");
+  renameSync(join(f.root, "plays", "acme"), out);
+  symlinkSync(out, join(f.root, "plays", "acme"));
+  expect(folderNameChecks(f).map((c) => [c.name, c.ok])).toEqual([["clay cli folder name", false], ["play folder name", false]]);
 });

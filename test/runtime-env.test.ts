@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -83,6 +83,36 @@ describe("an exported GW_CLIENT can't leak into a stage (GREE-17 #6)", () => {
     expect(splits.length).toBeGreaterThanOrEqual(2);
     for (const s of splits) expect(s.join(" ")).toContain("GW_CLIENT=acme");
   });
+});
+
+test("Herdr stage panes and the maestro get the play folder as gw names it for PWD, in a linked factory too", async () => {
+  for (const linked of [false, true]) {
+    t = tempFactory();
+    const log = join(t.f.root, "herdr-calls.log");
+    writeFileSync(log, "");
+    process.env.FAKE_HERDR_LOG = log;
+    process.env.FAKE_HERDR_SCRIPT = "{}";
+    let f = t.f;
+    if (linked) {
+      f = { ...t.f, root: join(scratchDir(), "factory") };
+      symlinkSync(t.f.root, f.root);
+    }
+    const play = createPlay(f, "acme", "lookalikes off closed-won");
+    const herdr = new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") });
+    await runWatch(f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 1, intervalMs: 5, render: () => {} });
+    const splits = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]).filter((c) => c[0] === "pane" && c[1] === "split");
+    const pwd = (c: string[]) => c.filter((a) => a.startsWith("PWD="));
+    const maestro = splits();
+    expect(maestro.length).toBeGreaterThanOrEqual(1);
+    const stages = new HerdrRunner(herdr);
+    // Whatever the stage's own env says.
+    await advance(f, play, { runner: { name: "herdr", runStage: (ctx) => stages.runStage({ ...ctx, env: { ...ctx.env, PWD: "/elsewhere" } }) }, maxSteps: 1 });
+    const stage = splits().slice(maestro.length);
+    expect(stage.length).toBeGreaterThanOrEqual(1);
+    const want = [`PWD=${join(f.root, "plays", "acme", play.id)}`];
+    expect({ maestro: maestro.map(pwd), stage: stage.map(pwd) }).toEqual({ maestro: maestro.map(() => want), stage: stage.map(() => want) });
+    t.cleanup();
+  }
 });
 
 describe("a factory moved through git has no signing secret (GREE-17 #5)", () => {

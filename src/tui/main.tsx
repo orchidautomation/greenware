@@ -2,10 +2,11 @@
 // The Greenware board. Launched by `gw board` (which adds the OpenTUI Solid preload).
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { render, useRenderer } from "@opentui/solid";
+import { gwProcess } from "../cli/drive.ts";
 import { resetForRetry } from "../core/engine.ts";
-import { BUN_RUN_FLAGS, loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { loadFactory, playConfigFile } from "../core/factory.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { herdrFor, viewerState } from "../herdr/layout.ts";
@@ -22,14 +23,15 @@ function kick(ref: { client: string; id: string }) {
     if (viewer === "gone" || viewer === "dead") openPlay(f, play);
     return;
   }
+  // The play stays ready. The board shows an error on one line for a few seconds, so this one leads with what to do;
+  // gw run says the rest.
+  const config = playConfigFile(playDir(f, play));
+  if (config) throw new Error(`Not started: delete ${basename(config)} in ${refString(play)}'s folder, then run gw run ${refString(play)}`);
+  const { argv, cwd, env } = gwProcess(f, ["run", refString(play)], play);
   const dir = join(playDir(f, play), ".greenware");
   mkdirSync(dir, { recursive: true });
   const out = openSync(join(dir, "run.log"), "a");
-  const child = spawn(process.execPath, [...BUN_RUN_FLAGS, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "run", refString(play)], {
-    detached: true,
-    stdio: ["ignore", out, out],
-    env: { ...process.env, GW_HOME: f.root },
-  });
+  const child = spawn(argv[0]!, argv.slice(1), { cwd, detached: true, stdio: ["ignore", out, out], env });
   child.unref();
 }
 

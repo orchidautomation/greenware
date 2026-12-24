@@ -1,8 +1,18 @@
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
+import { resolve } from "node:path";
+import { PACKAGE_ROOT } from "../core/factory.ts";
 import { COMMAND_NAME } from "./classes.ts";
 
 const exec = promisify(execFile);
+
+/**
+ * Where the Clay CLI starts for what uses no folder: its version and help here, and runClay's logins (cli/claycli.ts).
+ * It runs on Bun, which reads a tsconfig.json from its working folder, and the current one may be a play's, so it starts
+ * in Greenware's own (ORCHID-720). A binary given as a relative path still counts from the current folder.
+ */
+export const CLAY_START_DIR = PACKAGE_ROOT;
+export const clayFrom = (bin: string): string => (bin.includes("/") ? resolve(bin) : bin);
 
 /**
  * A version without semver build metadata: `1.23.0+da85d35baf93` is release 1.23.0 (build metadata never makes a
@@ -15,7 +25,7 @@ export function withoutBuildMetadata(version: string): string {
 
 /** The Clay CLI's version, as compared with the reviewed catalog's (build metadata dropped); null when it reports none. */
 export function readClayVersion(bin: string): string | null {
-  const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
+  const r = spawnSync(clayFrom(bin), ["--version"], { cwd: CLAY_START_DIR, encoding: "utf8", timeout: 20_000 });
   return r.status === 0 ? withoutBuildMetadata((r.stdout || r.stderr).trim()) || null : null;
 }
 
@@ -48,7 +58,7 @@ export async function generateClayCatalog(bin: string) {
     i += batch.length;
     const pages = await Promise.all(batch.map(async (path) => {
       const command = ["clay", ...path].join(" ");
-      const { stdout, stderr } = await exec(bin, [...path, "--help"], { timeout: 20_000 }).catch((e: unknown) => {
+      const { stdout, stderr } = await exec(clayFrom(bin), [...path, "--help"], { cwd: CLAY_START_DIR, timeout: 20_000 }).catch((e: unknown) => {
         throw new Error(`Could not read help for ${command}`, { cause: e });
       });
       const text = (stdout || stderr).trim();

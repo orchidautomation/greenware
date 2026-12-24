@@ -1,7 +1,7 @@
-import { managedSettingsWidening, RESTRICTED_SETTINGS, writeAgentSettings } from "../runner/headless.ts";
+import { denyPathRule, managedSettingsWidening, RESTRICTED_SETTINGS, unmatchableFolderText, unmatchableRuleFolders, writeAgentSettings } from "../runner/headless.ts";
 import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
-import { ensureShim, type Factory } from "../core/factory.ts";
+import { ensureShim, type Factory, shimExportCommand } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -64,7 +64,6 @@ export function maestroBrief(f: Factory, play: PlayState): string {
  * private .greenware folder: Herdr refuses multi-line agent arguments, and stage agents can't edit there.
  */
 export function maestroArgs(f: Factory, play: PlayState): string[] {
-  const abs = (p: string) => `/${p}`; // "/abs/path" -> "//abs/path"
   const deniedReads = [`${f.root}/.greenware/**`, `${f.root}/clients/*/.clay/**`, `${f.root}/clients/*/gold/**`];
   const dir = join(f.root, ".greenware", "maestro", `${play.client}--${play.id}`);
   const brief = join(dir, "brief.md");
@@ -72,7 +71,7 @@ export function maestroArgs(f: Factory, play: PlayState): string[] {
   writeAtomic(brief, `${maestroBrief(f, play)}\n`);
   // Ask rules beat allow rules, including a "don't ask again" the user clicks later. The rule lists live
   // here, not on the command line: Herdr types that line into a shell, which may cut it at 1024 bytes.
-  const deny = ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => `Read(${abs(p)})`)];
+  const deny = ["Edit", "Write", "NotebookEdit", "WebFetch", "Bash(clay *)", "Bash(gw clay *)", "Bash(gw clay:*)", "Bash(curl *)", ...deniedReads.map((p) => denyPathRule("Read", p))];
   const settings = agentSettings(f, "maestro");
   // No user hooks: another plugin's injected instructions made the maestro chain its own commands onto gw ones,
   // which then matched no allow rule and asked the person to approve each one (ORCHID-277).
@@ -193,9 +192,15 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   if (managed.length) {
     throw new Error(`the maestro did not start: Claude Code's managed settings would let it run commands without asking (${managed.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ")}); ask whoever manages Claude Code on this machine to remove them`);
   }
+  // Its read rules must match the folders they name, as a stage's must (harness.ts).
+  const folder = unmatchableRuleFolders(f.root, playDir(f, play))[0];
+  if (folder) {
+    const { why, fix } = unmatchableFolderText(folder);
+    throw new Error(`the maestro did not start: ${why}. ${fix}`);
+  }
   // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
   // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
-  const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}` } });
+  const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}`, PWD: playDir(f, play) } });
   try {
     h.paneSwap(viewerPaneId, paneId);
   } catch {
@@ -206,6 +211,8 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   } catch {
     /* cosmetic */
   }
+  // As for a stage's pane (runner/herdr.ts): the login shell's startup files may put another gw first on PATH.
+  h.paneRun(paneId, shimExportCommand(f));
   try {
     await h.agentStart(name, "claude", paneId, maestroArgs(f, play), 60_000);
   } catch (e) {

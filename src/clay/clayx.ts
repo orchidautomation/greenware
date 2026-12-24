@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
+import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PLAY_CONFIG_CODE, PLAY_CONFIG_HINT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
@@ -25,7 +25,7 @@ import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, si
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
-import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
@@ -356,6 +356,18 @@ function callDir(o: ClayCallOptions): string {
   return o.play && o.stage !== "human" ? playDir(o.factory, o.play) : process.cwd();
 }
 
+/**
+ * The tsconfig.json or jsconfig.json that stops this call (ORCHID-720): the Clay CLI runs on Bun, in callDir.
+ * `prepare` refuses the call; `startRefusal` holds the line for the calls that reach the CLI without it (metering,
+ * readbacks).
+ */
+const playConfigOf = (o: ClayCallOptions): string | null => playConfigFile(callDir(o));
+
+function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; stderr: string } | null {
+  const file = playConfigOf(o);
+  return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
+}
+
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
@@ -389,6 +401,8 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     const err = rec.stderr === undefined ? "" : `${JSON.stringify(rec.stderr)}\n`;
     return { exitCode: code, stdout: out, stderr: err };
   }
+  const refused = startRefusal(o);
+  if (refused) return refused;
   const bin = clayBin();
   const r = spawnSync(bin, args, {
     cwd: callDir(o),
@@ -584,8 +598,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
 }
 
 /**
- * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun or Claude Code
- * load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
+ * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun, Claude Code or gw
+ * itself load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
  * same files stageDisallowedTools denies to a stage's Edit tool. Case and compatibility forms are folded, as a
  * macOS folder folds them (`STATE.JSON` and `bun\uFB01g.toml` name the same files).
  */
@@ -599,7 +613,7 @@ function protectedInPlay(rel: string): boolean {
     const dir = p.slice(0, -3);
     return path === dir || path.startsWith(`${dir}/`);
   };
-  const planted = BUN_PLANT_FILES.some((pattern) => {
+  const planted = [...BUN_PLANT_FILES, FACTORY_FILE].some((pattern) => {
     const p = pattern.toLowerCase();
     if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
     return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;
@@ -1115,9 +1129,23 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let heldFromSource = false;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
+  // Before anything starts the CLI, help and the version check included. The twin refuses it too, as live would.
+  const config = playConfigOf(o);
+  if (config) return deny(EXIT_DENIED, PLAY_CONFIG_CODE, playConfigMessage(config), { retryable: false, permittedStages: [], hint: PLAY_CONFIG_HINT });
+
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
   // help included, so nothing runs. Unlike a permission denial, fixing the words is the right next step.
   if (classified.unknown) {
+    if (classified.misplacedFlag !== undefined) {
+      const flag = classified.misplacedFlag.slice(0, 40);
+      return deny(EXIT_DENIED, "unknown_command", `\`clay ${command} ${flag}\` is not a Clay command: flags go after the full command, as in \`clay ${command} <subcommand> ${flag} …\``, {
+        retryable: true,
+        permittedStages: [],
+        suggestions: [],
+        subcommands: subcommandsOf(classified.path),
+        hint: `put the subcommand right after \`clay ${command}\`, then its ids and flags; \`gw clay ${command} --help\` lists the subcommands`,
+      });
+    }
     const lead = args.findIndex((a) => a.startsWith("-"));
     // After a real group the wrong word is the next one. Otherwise the path already holds it, and what follows is an argument.
     const words = classified.path.length + (args[0] === "help" ? 1 : 0) + (isKnownCommand(classified.path) ? 1 : 0);
@@ -2121,6 +2149,8 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
 
 function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   if (o.mode === "twin") return Promise.resolve(exec(args, o));
+  const refused = startRefusal(o);
+  if (refused) return Promise.resolve(refused);
   const bin = clayBin();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
   return new Promise((finish) => {

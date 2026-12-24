@@ -1,11 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { addClient, clientDir, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
-import { shortlistFunctions } from "../src/core/functions.ts";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { addClient, anyCase, BUN_PATH_CONFIGS, clientDir, initFactory, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
+import { shortlistArgs, shortlistFunctions } from "../src/core/functions.ts";
 import { allowedMcpConfig, collectClayFacts, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
 import { validateOnboarding } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import { BUN_PLANT_FILES } from "../src/runner/stage-policy.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -224,6 +226,11 @@ test("the research agent gets files and the web, but no shell, and cannot touch 
     expect(denied).toContain(`Edit(/${t.f.root}/${p})`);
   }
   expect(denied.some((x) => x.startsWith("Write("))).toBe(false);
+  // Its work folder is under onboarding/: nothing there may change what Bun runs (any letter case) or steer a later agent.
+  const work = (p: string) => `Edit(/${t.f.root}/onboarding/**/${p})`;
+  for (const p of [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase), "factory.yaml", ".claude/**", "CLAUDE.local.md"]) expect(denied).toContain(work(p));
+  // The client context is this file: writing it is the agent's job.
+  expect(denied).not.toContain(work("CLAUDE.md"));
   expect(args).toContain("dontAsk");
   // Restricted: no user settings, only the named built-in tools exist; only the MCP servers passed in exist.
   expect(args).toContain("--restricted");
@@ -259,6 +266,7 @@ test("headless onboarding runs claude -p in the work folder with the rendered pr
   expect(settings.permissions.allow).not.toContain("Bash(python3:*)");
   expect(settings.permissions.deny).toContain("Bash");
   expect(settings.permissions.deny).toContain(`Read(/${t.f.root}/clients/**)`);
+  expect(settings.permissions.deny).toContain(`Edit(/${t.f.root}/onboarding/**/${anyCase("tsconfig.json")})`);
   // It can hold keys: written outside the work folder, and gone once the agent ends.
   const path = readFileSync(join(t.f.root, "claude-settings-path.txt"), "utf8").trim();
   expect(path.startsWith(join(t.f.root, ".greenware", "tmp"))).toBe(true);
@@ -276,8 +284,76 @@ test("a machine whose settings or Claude Code version would widen the agent star
     fakeClaude(version);
     await expect(onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" })).rejects.toThrow(message);
     await expect(shortlistFunctions(t.f, "acme", { runner: "headless" })).rejects.toThrow(message);
+    // An unchanged shortlist starts no agent, so the same machine keeps it.
+    await shortlistFunctions(t.f, "acme", { runner: "scripted" });
+    expect((await shortlistFunctions(t.f, "acme", { runner: "headless" })).installed).toBe("unchanged");
     expect(existsSync(join(t.f.root, "claude-args.txt"))).toBe(false);
     t.cleanup();
+  }
+});
+
+test("a factory folder that Claude Code's rules can't match starts no research and no shortlist agent (ORCHID-722)", async () => {
+  for (const name of ["fac[1]", "fac\\1"]) {
+    t = tempFactory();
+    claudeConfig();
+    fakeClaude();
+    const root = join(t.f.root, name);
+    const f = initFactory(root, { runner: "headless", clay: "twin" });
+    addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: "ws_demo" });
+    const message = `The agent did not run: the factory's folder ${root} has [, ] or \\ in its path, and Claude Code's file rules don't match such a path, so it could change files only gw may write. Rename or move that folder, run gw init <new folder> --remember, then run the command again.`;
+    await expect(onboardClient(f, "acme", { domain: "acme.example" })).rejects.toThrow(message);
+    await expect(shortlistFunctions(f, "acme")).rejects.toThrow(message);
+    expect(existsSync(join(t.f.root, "claude-args.txt"))).toBe(false);
+    // The backstop, for a caller that skipped the check.
+    expect(() => researchArgs(f, "opus")).toThrow("Claude Code would not match");
+    expect(() => shortlistArgs(f, "opus")).toThrow("Claude Code would not match");
+    t.cleanup();
+  }
+});
+
+test("client agents start only in the factory's own onboarding folder, not where a link or another spelling leads", async () => {
+  t = tempFactory();
+  claudeConfig();
+  fakeClaude();
+  const { root } = t.f;
+  const real = realpathSync(root);
+  const own = join(root, "onboarding");
+  const client = join(own, "acme");
+  const out = mkdtempSync(join(tmpdir(), "gw-elsewhere-"));
+  const started = () => existsSync(join(root, "claude-args.txt"));
+  const refused = async (path: string, leads: string) => {
+    const message = `The agent did not run: its work folder ${path} ${leads}, and the rules that guard an agent's files hold only in ${join(real, "onboarding")}. Put an ordinary folder named ${basename(path)} there instead`;
+    await expect(onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" })).rejects.toThrow(message);
+    await expect(shortlistFunctions(t.f, "acme", { runner: "headless" })).rejects.toThrow(message);
+    expect(started()).toBe(false);
+  };
+  try {
+    symlinkSync(out, own);
+    await refused(own, `is really ${realpathSync(out)}`);
+    rmSync(own);
+    // What a disk that ignores case does: the name gw uses reaches a folder spelled another way.
+    mkdirSync(join(root, "Onboarding"));
+    symlinkSync("Onboarding", own);
+    await refused(own, `is really ${join(real, "Onboarding")}`);
+    rmSync(own);
+    mkdirSync(own);
+    symlinkSync(out, client);
+    await refused(client, `is really ${realpathSync(out)}`);
+    rmSync(client);
+    symlinkSync(join(out, "gone"), client);
+    await expect(onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" })).rejects.toThrow(`its work folder ${client} is a link that leads nowhere`);
+    // The shortlist makes its folder early: it's refused before that, and before any Clay read.
+    const said: string[] = [];
+    await expect(shortlistFunctions(t.f, "acme", { runner: "headless", log: (l) => said.push(l) })).rejects.toThrow(`The agent did not run: its work folder ${client} is a link that leads nowhere`);
+    expect(said).toEqual([]);
+    rmSync(client);
+    // The whole factory reached through a link is fine.
+    const link = join(out, "factory");
+    symlinkSync(root, link);
+    expect((await onboardClient({ ...t.f, root: link }, "acme", { domain: "acme.example", runner: "headless" })).costUsd).toBe(1.25);
+    expect(started()).toBe(true);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
   }
 });
 
