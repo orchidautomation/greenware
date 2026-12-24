@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, clayxTestData, EXIT_BUDGET } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
@@ -8,6 +8,7 @@ import { showJson } from "../src/cli/views.ts";
 import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
+import { readMeter } from "../src/core/meter.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -799,6 +800,27 @@ describe("second review, the rest", () => {
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     expect(d.spent()).toMatchObject({ total: 8, assumed: 0, others: { runs: 1, credits: 400 } });
   });
+});
+
+test("a ledger changed in place is read again, even at the same size and file time", async () => {
+  const d = live();
+  const { id } = d.row({ status: "completed", data: 5 });
+  const path = ledgerPath(t.f, "acme");
+  const cost = () => readMeter(t.f, d.play, "live").runs.get(id)!.cost!.data;
+  const change = (from: number, to: number) => {
+    const { atime, mtime } = statSync(path);
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(`"data":${from}`, `"data":${to}`));
+    utimesSync(path, atime, mtime);
+  };
+  utimesSync(path, new Date(), new Date(Date.now() - 60_000));
+  expect(cost()).toBe(5);
+  change(5, 6);
+  expect(cost()).toBe(6);
+  // Also once the file has been quiet long enough for the lines to be kept, as after a restore that keeps file times.
+  await Bun.sleep(2_100);
+  expect(cost()).toBe(6);
+  change(6, 7);
+  expect(cost()).toBe(7);
 });
 
 test("an ordinary healthy play is never stopped by any hold: one row, then batches, a segment call and a node test", () => {

@@ -175,14 +175,23 @@ interface MeterLine {
   run?: { id: string; workflowId: string; status: string; cost: RunCost | null; createdAt?: string; final?: true; pauseRefused?: true };
 }
 
-const cache = new Map<string, { size: number; mtimeMs: number; lines: MeterLine[] }>();
+const cache = new Map<string, { file: string; lines: MeterLine[] }>();
+/** A file changed this recently may change again without its times showing it. */
+const QUIET_MS = 2_000;
 
-/** The ledger's metering lines. The board asks for every play every second, so an unchanged file is parsed once. */
+/**
+ * The ledger's metering lines. The board asks for every play every second, so an unchanged file is parsed once. gw only
+ * appends, but a person's edit, a git checkout or a restored backup replaces it, maybe at the same size and with its old
+ * modification time. So the lines are kept only for a file that has been quiet for a moment, and only while it is the
+ * same file with the same change time, which no tool can set.
+ */
 function meterLines(path: string): MeterLine[] {
   if (!existsSync(path)) return [];
-  const { size, mtimeMs } = statSync(path);
+  const { ino, size, mtimeMs, ctimeMs } = statSync(path);
+  const file = [ino, size, mtimeMs, ctimeMs].join(" ");
+  const quiet = Date.now() - Math.max(mtimeMs, ctimeMs) > QUIET_MS;
   const hit = cache.get(path);
-  if (hit?.size === size && hit.mtimeMs === mtimeMs) return hit.lines;
+  if (hit?.file === file) return hit.lines;
   const lines: MeterLine[] = [];
   for (const text of readFileSync(path, "utf8").split("\n")) {
     if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"class":"spend"')) continue;
@@ -193,7 +202,8 @@ function meterLines(path: string): MeterLine[] {
       /* a line cut short by a killed process */
     }
   }
-  cache.set(path, { size, mtimeMs, lines });
+  if (quiet) cache.set(path, { file, lines });
+  else cache.delete(path);
   return lines;
 }
 
