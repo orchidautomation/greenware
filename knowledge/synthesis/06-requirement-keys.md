@@ -31,8 +31,8 @@ Research breaks each decision into requirements under these keys, so an answer f
 - `consent.<region>`: legal basis to contact or gift → the client's legal → a real blocker in the EU; recommend the safest channel.
 
 ## Money and time
-- `budget.play` / `budget.credits`: caps per run and per month → standard + decision → count **data + action** credits (05 §1).
-- `schedule.cadence`: how often, how many per run → Gate A → batch × schedule × worst-case cost must fit the caps.
+- `budget.play` / `budget.credits`: a cap per run or per month, only when a person set one (a client standard or decision, or the idea says so) → never ask for one and never `blocked` for want of one; absent, leave the key out → counts **data + action** credits (05 §1), measured by Verify and compared at Gate B.
+- `schedule.cadence`: how often, how many per run → Gate A → batch × schedule sets the volume; Gate B multiplies it by what a run measured.
 - `send.channel` / `budget.per_send`: what gets sent, and the cost per send → the client → physical sends need addresses and customs.
 
 ## Which keys become client precedent

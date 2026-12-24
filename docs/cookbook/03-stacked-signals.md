@@ -39,7 +39,7 @@ gw client gold acme icp_control --audience "<id of a random ICP sample segment>"
 
 ## What Clarify asks, and good answers
 
-Question numbers come from Clarify, so match by meaning, not by number. A real Clarify with no standards set asked four questions (which accounts to watch, the monthly credit ceiling, who the draft is written to, what to suppress) and answered eight itself. Read the ones it answered: it took "3 buying signals" literally as "all 3 distinct types, each within 30 days" and cited the idea. If you want weighted points instead, overwrite that answer with yours (`gw answer acme/heat-01 Qn "…"`, where `Qn` is the question `gw questions` shows about the threshold).
+Question numbers come from Clarify, so match by meaning, not by number. A real Clarify with no standards set asked three questions (which accounts to watch, who the draft is written to, what to suppress) and answered eight itself. Read the ones it answered: it took "3 buying signals" literally as "all 3 distinct types, each within 30 days" and cited the idea. If you want weighted points instead, overwrite that answer with yours (`gw answer acme/heat-01 Qn "…"`, where `Qn` is the question `gw questions` shows about the threshold).
 
 | Question | Good answer |
 |---|---|

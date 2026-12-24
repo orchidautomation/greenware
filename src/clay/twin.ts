@@ -7,7 +7,7 @@ import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
-import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
+import { type FaultRule, faultError, loadTwinConfig, nextFault, nextRunCost, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
 import { invalidOption as invalidOptionOf, PINNED_CLAY_VERSION, type ParsedArgs, parseClayArgs, recordedCommands } from "./twin-args.ts";
@@ -1155,7 +1155,7 @@ export class ClayTwin {
   /** What a read of the run shows at the current clock: pending, then running, then its recorded outcome. */
   private runView(s: State, run: z.infer<typeof Run>) {
     if (run.readyAt === undefined || s.clock >= run.readyAt) return { settled: true, status: run.status, error: run.error, data: run.dataCreditsUsed, action: run.actionCreditsUsed };
-    return { settled: false, status: s.clock <= (run.queuedAt ?? 0) ? "pending" : "running", error: undefined, data: 0, action: 0 };
+    return { settled: false, status: s.clock <= (run.queuedAt ?? 0) ? "pending" : "running", error: undefined, ...(loadTwinConfig(this.root).costWhileRunning ? { data: run.dataCreditsUsed, action: run.actionCreditsUsed } : { data: 0, action: 0 }) };
   }
 
   /**
@@ -1902,6 +1902,7 @@ export class ClayTwin {
             failedRows.push({ id });
             continue;
           }
+          const cost = nextRunCost(this.root) ?? est;
           const broken = errors.length > 0 || warnings.some((x) => x.code === "default_target_node_id");
           const run = {
             id: this.id(s, "wfr"),
@@ -1911,8 +1912,8 @@ export class ClayTwin {
             startedAt: new Date().toISOString(),
             status: broken ? "failed" : "completed",
             error: errors[0]?.message ?? (broken ? "no default route connected" : undefined),
-            dataCreditsUsed: broken ? 0 : est.data,
-            actionCreditsUsed: broken ? 0 : est.action,
+            dataCreditsUsed: broken ? 0 : cost.data,
+            actionCreditsUsed: broken ? 0 : cost.action,
             ...this.timing(s),
           };
           s.runs[run.id] = run;
@@ -1947,10 +1948,18 @@ export class ClayTwin {
         if (wait !== undefined && !/^[1-9]\d*$/.test(wait)) return bad("--wait <seconds> is not a positive integer");
         const run = s.runs[runId];
         if (!run) return fail(6, "not_found", `No run ${runId}`);
-        if (args.includes("--wait")) this.tick(s, run.readyAt);
+        if (args.includes("--wait")) this.tick(s, wait === undefined ? run.readyAt : Math.min(run.readyAt ?? s.clock, s.clock + Number(wait)));
         const result = this.runResult(s, run, parsed!);
         if (!args.includes("--wait")) this.tick(s);
         return ok(result);
+      }
+      case "workflows runs pause": {
+        const run = s.runs[pos[1] ?? ""];
+        if (!run || run.workflowId !== pos[0]) return fail(6, "not_found", `No run ${pos[1]} on workflow ${pos[0]}`);
+        const view = this.runView(s, run);
+        if (view.settled) return bad(`Run ${run.id} is already ${view.status}`);
+        s.runs[run.id] = { ...run, status: "paused", readyAt: undefined, dataCreditsUsed: view.data, actionCreditsUsed: view.action };
+        return done(ok({ runId: run.id, status: "paused" }));
       }
       case "workflows runs list": {
         const limit = flag(args, "limit");
@@ -1962,7 +1971,7 @@ export class ClayTwin {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         const snapshotId = flag(args, "snapshot-id");
-        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
+        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId) && !(Date.parse(r.startedAt ?? "") <= Date.parse(flag(args, "created-after") ?? ""))).reverse();
         const from = Number(flag(args, "cursor") ?? 0);
         const page = runs.slice(from, from + Number(limit ?? 50));
         const body = {

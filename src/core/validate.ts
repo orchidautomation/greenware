@@ -16,7 +16,7 @@ import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
-import { signalPriceErrors } from "./credits.ts";
+import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import { foldName, saysNothing } from "./lenient.ts";
@@ -32,7 +32,7 @@ export const REQUIRED_HEADINGS: Record<string, string[]> = {
   "breakdown.md": ["## Job", "## Trigger", "## Inputs", "## Decisions", "## Outputs", "## Destinations", "## Unknowns", "## Blueprint match"],
   "research.md": ["## Client context", "## Existing data", "## Decision field profiles", "## Activities and signals", "## Workspace catalog", "## Prior builds", "## Corpus notes", "## Risks"],
   "spec.md": ["## Goal", "## Scope", "## Acceptance criteria", "## Out of scope", "## Assumptions"],
-  "plan.md": ["## Blueprint", "## Audiences", "## Function reuse", "## Primitives", "## Graph", "## Gates", "## Cost estimate", "## Risks", "## Build steps"],
+  "plan.md": ["## Blueprint", "## Audiences", "## Function reuse", "## Primitives", "## Graph", "## Gates", "## Risks", "## Build steps"],
   "build.md": ["## Built", "## Deviations from plan", "## Open issues"],
   "verification.md": ["## Summary", "## Assertions", "## Real records tested", "## Cost observed", "## Fix list"],
   "audit.md": ["## Credits", "## Simplify", "## Prompts", "## Style", "## Verdict"],
@@ -911,7 +911,8 @@ function contractAssertions(dir: string): Array<{ id: string; tool: string; kind
   if (!raw || !Array.isArray(raw.assertions)) return [];
   return raw.assertions.flatMap((a) => {
     const parsed = Assertion.safeParse(a);
-    return parsed.success ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
+    // The engine compares a cost cap with metered spend itself, so it needs no test rows.
+    return parsed.success && !costCap(parsed.data.statement) ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
   });
 }
 
@@ -1048,7 +1049,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         const ids = c.assertions.map((a) => a.id);
         if (new Set(ids).size !== ids.length) errors.push("contract.json: assertion ids must be unique");
         if (!atGate && c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
-        if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
+        if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode && !costCap(a.statement)) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
         if (play && c.play !== play) errors.push(`contract.json: play is "${c.play}", but this play is "${play}"`);
         for (const a of c.assertions) if (a.kind === "holdout" && !a.threshold?.trim()) errors.push(`contract.json: holdout ${a.id} needs a threshold (the score Verify must reach, like "recall@20% >= 0.60")`);
@@ -1098,7 +1099,6 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (planText) {
         errors.push(...checkStandards(dir, planText, "plan.md"));
-        errors.push(...signalPriceErrors(planText));
       }
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
@@ -1154,7 +1154,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "audit":
       checkHeadings(dir, "audit.md", errors);
-      const audit = checkJson(dir, "audit.json", AuditRecord, errors);
+      const written = checkJson(dir, "audit.json", AuditRecord, errors);
+      const audit = written && adviseOnCredits(written).audit;
       if (audit?.verdict === "pass" && audit.findings.some((x) => x.severity === "blocker")) {
         errors.push('audit.json: the verdict is "pass" but a finding is a blocker. A blocker means "changes_requested"; lower its severity only if it is not one');
       }

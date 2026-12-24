@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
+import { costCap } from "./credits.ts";
 import { goLiveEdits } from "./golive.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { playDir, refString } from "./play.ts";
@@ -19,7 +20,7 @@ export function assertionsWithoutPathNode(f: Factory, play: PlayState): string[]
   const path = join(playDir(f, play), "contract.json");
   if (!existsSync(path)) return null;
   try {
-    const missing = Contract.parse(JSON.parse(readFileSync(path, "utf8"))).assertions.filter((a) => !a.pathNode).map((a) => a.id);
+    const missing = Contract.parse(JSON.parse(readFileSync(path, "utf8"))).assertions.filter((a) => !a.pathNode && !costCap(a.statement)).map((a) => a.id);
     return missing.length ? missing : null;
   } catch {
     return null;

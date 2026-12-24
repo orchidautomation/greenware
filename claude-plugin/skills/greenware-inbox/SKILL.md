@@ -13,7 +13,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
 3. Tell the user what needs them, worst first, one line each in plain words with the `next` command. What each kind means and what to offer:
    - `broken` (a published workflow's runs fail): its `next` reads the failed run (`gw clay … workflows runs get …`); run it and explain the error. Fixing the workflow is a change play (the greenware-idea skill).
    - `off` (unpublished or paused in Clay) and `drift` (edited in Clay since Gate B): ask whether it was intended. Greenware can't republish or undo an edit in Clay; a change play brings an edit under the contract.
-   - `spend` (runs cost well over the Gate A estimate) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
+   - `spend` (runs cost well over what the tests measured) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
    - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: tell the user to type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`); never start it yourself. `waiting` on questions: answer them with the steps below.
    - `stale` (role briefs out of date): give its `next` command.
 4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason "<their reason>"` (or `gw inbox snooze <key> --for 3d --reason "…"`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.

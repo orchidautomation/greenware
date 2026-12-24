@@ -4,7 +4,7 @@ import { clearFaults, injectFault, setRunTicks } from "../src/clay/twin-faults.t
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, metered } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -106,12 +106,13 @@ describe("injected failures", () => {
   test("failed_rows: the call exits 0 but starts no run for the failed rows", () => {
     t = tempFactory();
     const { wf, rows } = workflowWithRows();
+    c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify"); // one row first: it sizes the next call
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: [rows[1]!] });
     const r = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect(r.code).toBe(0);
     expect(r.json.failedRows).toEqual([{ id: rows[1] }]);
     expect(r.json.data.map((d: { row: { id: string } }) => d.row.id)).toEqual([rows[0], rows[2]]);
-    expect((c(["workflows", "runs", "list", wf]).json.data as unknown[]).length).toBe(2);
+    expect((c(["workflows", "runs", "list", wf]).json.data as unknown[]).length).toBe(3);
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: 2 });
     const counted = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect([counted.json.failedRows.length, counted.json.data.length]).toEqual([2, 1]);
@@ -199,7 +200,7 @@ describe("the run clock", () => {
     setRunTicks(t.f.root, 3);
     const runId = c(["workflows", "nodes", "test", wf, node, "--inputs", "{}"]).json.runId as string;
     expect(c(["workflows", "runs", "get", runId], "verify").json).toMatchObject({ status: "running", dataCreditsUsed: 0 });
-    expect(loadPlay(t.f, play!).spend.actualCredits).toBe(0);
+    expect(metered(t.f, play!).credits).toBe(0);
   });
 
   test("GW_TWIN_RUN_TICKS sets the default, the config file overrides it, and zero is synchronous", () => {

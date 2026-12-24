@@ -134,16 +134,17 @@ const PRICED_RUNS = 20;
 const times = (r: number) => (r < 10 ? r.toFixed(1) : String(Math.round(r)));
 
 /**
- * Spend against what Gate A approved. A run is one workflow run for one input record (the unit Clay's
- * estimate-credits prices), so two comparisons: what the runs since publish cost against the per-run estimate
- * times the runs observed, and that total against the monthly estimate, prorated over the window (at least a week,
- * so one early batch isn't read as a month's overspend). The worse of the two is reported. A fan-out graph's per-run
- * figure is a floor, so only a stated maximum gives one to compare against.
+ * Spend against what the test runs measured (or, for a play none was measured for, Clay's estimate). A run is one
+ * workflow run for one input record, so two comparisons: what the runs since publish cost against the per-run figure
+ * times the runs observed, and that total against the monthly figure, prorated over the window (at least a week,
+ * so one early batch isn't read as a month's overspend). The worse of the two is reported. The estimate of a
+ * fan-out graph is a per-item floor, so there is nothing to compare a run with until one was measured.
  */
 function spendItem(f: Factory, read: (args: string[]) => unknown, play: PlayState, pub: Published, runs: Run[], now: Date): Pick<InboxItem, "title" | "facts" | "detail"> | null {
   const est = creditEstimate(f, play);
   if (!est) return null;
-  const perRun = est.atLeast ? est.worstCase : est.total;
+  const perRun = est.atLeast ? null : est.total;
+  const measured = est.source === "measured";
   const from = Math.max(Date.parse(pub.publishedAt), now.getTime() - 30 * DAY);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
   if (!window.length || (!perRun && !est.perMonth)) return null;
@@ -154,8 +155,8 @@ function spendItem(f: Factory, read: (args: string[]) => unknown, play: PlayStat
   const spent = Math.round((priced.reduce((a, b) => a + b, 0) / priced.length) * window.length);
   const days = Math.max(7, (now.getTime() - from) / DAY);
   const checks = [
-    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${window.length} run${window.length === 1 ? "" : "s"} cost ~${spent} credits, ${times(r)}× the ~${perRun}/run estimate` } : null,
-    est.perMonth ? { ratio: spent / ((est.perMonth * Math.min(days, 30)) / 30), title: (r: number) => `~${spent} credits since ${day(new Date(from).toISOString())}, ${times(r)}× the ~${est.perMonth}/month estimate` } : null,
+    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${window.length} run${window.length === 1 ? "" : "s"} cost ~${spent} credits, ${times(r)}× the ~${perRun}/run ${measured ? "measured in tests" : "estimate"}` } : null,
+    est.perMonth ? { ratio: spent / ((est.perMonth * Math.min(days, 30)) / 30), title: (r: number) => `~${spent} credits since ${day(new Date(from).toISOString())}, ${times(r)}× the ~${est.perMonth}/month ${measured ? "projected from tests" : "estimate"}` } : null,
   ].filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.ratio));
   const worst = checks.sort((a, b) => b.ratio - a.ratio)[0];
   if (!worst || worst.ratio < SPEND_RATIO) return null;

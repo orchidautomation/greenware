@@ -115,7 +115,7 @@ test("spend: runs cost well over the per-run estimate", () => {
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 4.0× the ~${est.total}/run estimate`);
+  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 4.0× the ~${est.total}/run measured in tests`);
   expect(item!.next).toBe(`gw clay --client acme workflows analysis runs ${wf}`);
 });
 
@@ -127,7 +127,7 @@ test("spend: each run on estimate, but far more runs than the month was planned 
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toMatch(new RegExp(`credits since \\d{4}-\\d\\d-\\d\\d, \\d+(\\.\\d)?× the ~${est.perMonth}/month estimate$`));
+  expect(item!.title).toMatch(new RegExp(`credits since \\d{4}-\\d\\d-\\d\\d, \\d+(\\.\\d)?× the ~${est.perMonth}/month projected from tests$`));
 });
 
 test("spend: runs on estimate within the month's volume raise nothing", () => {

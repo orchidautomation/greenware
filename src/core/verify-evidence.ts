@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
@@ -116,7 +117,7 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   const triggers = loadPrereqs(playDir(f, play))?.triggers ?? [];
   if (!triggers.some((t) => t.type === SIGNAL_EVENT_TRIGGER)) return false;
   if (countableTriggers(triggers.filter((t) => t.type !== SIGNAL_EVENT_TRIGGER)).length) return false;
-  return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !NODE_TEST_TOOL.test(a.tool));
+  return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
 }
 
 /** How the engine's Verify stop for missing signal events starts; `next.ts` reads it. */

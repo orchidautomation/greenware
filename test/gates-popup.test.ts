@@ -83,10 +83,9 @@ test("one key never approves in the gates popup: a bare a asks for the whole wor
   expect(lines.join("\n")).toContain("Type approve in full");
 }, 30_000);
 
-test("the gates popup shows the credit-ceiling warning the board shows, before the person approves", async () => {
+test("a plan whose figures pass the credit limit warns of nothing at Gate A: the popup states the one limit on real spend (ORCHID-740)", async () => {
   const ref = await atGateA();
-  // The scripted plan costs ~40 credits/run; Verify must test 3 real rows, so a 100-credit ceiling can't cover it.
-  t.f.config.maxCreditsPerPlay = 100;
+  t.f.config.maxCreditsPerPlay = 30; // the scripted plan guesses ~40 credits a run
   const log = console.log;
   const lines: string[] = [];
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
@@ -96,6 +95,7 @@ test("the gates popup shows the credit-ceiling warning the board shows, before t
     console.log = log;
   }
   const out = lines.join("\n");
-  expect(out).toContain("Verify would be refused before it finishes");
+  expect(out).not.toMatch(/Warning|refused before/);
+  expect(out.replace(/\s+/g, " ")).toContain("30 metered credits for the whole play");
   expect(loadPlay(t.f, ref).status).toBe("gate");
 }, 30_000);

@@ -50,7 +50,7 @@ gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"
 ```
 
-`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (the plan's `Estimate:` line may be re-priced with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when the plan needs a decision of its own from you: gold data is missing, a requirement is still blocked, or the plan asks for extra fields, a field-map exception, an existing table, a new signal or a to-do only you can do. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
+`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (an `Estimate:` line, when the plan has one, may change with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when the plan needs a decision of its own from you: gold data is missing, a requirement is still blocked, or the plan asks for extra fields, a field-map exception, an existing table, a new signal or a to-do only you can do. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
 
 ```bash
 gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -101,10 +101,10 @@ gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the C
 
 Sometimes the problem shows up late. Verify finds the approved contract was wrong, or the budget runs out. `gw reopen` voids the passed gate with a signed `rejected` record that gives your reason, writes your rulings as feedback, and sends the play back to Plan (Gate A) or Build (Gate B).
 
-Say the factory's `maxCreditsPerPlay` is 10. Gate A warns that Verify would be refused. If you approve anyway, Verify's test run is refused before it starts, because its estimate would cross that hard cap, and the play stops as `blocked`:
+On the twin, with `maxCreditsPerPlay: 10`, Verify's first test row runs, because nothing has been measured yet. It costs more than the limit, so nothing else starts:
 
 ```text
-this call starts 3 runs at about 15 credits each (45 in all), but only 10 of the play's 10 credits are left
+{"error":{"code":"budget_exhausted","message":"play acme/rule-03 has spent 15 of its 10 credit budget; ask a human to raise maxCreditsPerPlay"}}
 ```
 
 Reopen Gate A with your ruling:
@@ -113,13 +113,13 @@ Reopen Gate A with your ruling:
 gw reopen acme/rule-03 --gate A --comment "Fit threshold 65; keep the cap"
 ```
 
-The play replans and stops at Gate A for your review. Approve the new plan there, and Build and Verify run again. With the cap still at 10, Verify blocks again: a new plan can't fix a cap that is too low for any test. Raise `maxCreditsPerPlay` in `factory.yaml`, then pick the play up where it stopped:
+The play replans and stops at Gate A for your review. Approve the new plan there, and Build and Verify run again. Here Verify blocks again: the limit is already spent, and a new plan doesn't give credits back. Raise `maxCreditsPerPlay` in `factory.yaml`, then pick the play up where it stopped:
 
 ```bash
 gw retry acme/rule-03
 ```
 
-The cap is checked before each spend-class Clay call, so one call can take a play past it. The next one is refused.
+The limit is on what Clay metered, checked before each spend-class call, so the run that crosses it still finishes. The next one is refused.
 
 ### When reopen refuses
 

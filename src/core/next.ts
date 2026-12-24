@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
-import { planFansOut } from "./credits.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -265,7 +264,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const todos = pendingBuildTodos(f, play);
         const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
         const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
-        const fanOutNote = planFansOut(f, play) ? "; the plan fans out, so its estimate is a per-item floor: ask the user for the most items one input fans out to and pass it as --max-fanout <N>, or Verify's test runs are refused" : "";
         const review = gateReviewFiles(f, play, "A");
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
         // the waivers or rulings: lead with the replan instead of a command that can only be refused.
@@ -285,7 +283,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             action: "rule",
             command: `gw approve ${ref} --gate A${tableFlags}${todoFlags} --comment "<the user's rulings>"${waiver}`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${todoNote}${fanOutNote}`,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${todoNote}`,
             review,
             alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>"`, needsHuman: true, reason: "replan with the rulings, then review the replan at Gate A" }],
           };
@@ -294,7 +292,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "approve_gate",
           command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}${fanOutNote}`,
+          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
           review,
           alternatives: [reject],
         };

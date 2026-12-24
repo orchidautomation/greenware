@@ -231,7 +231,7 @@ Do it in Clay, then approve with `--ack-todo signal.news`. The flag records that
 
 ```txt
 $ gw approve acme/news-lookalikes-01 --gate A --ack-todo signal.news
-✓ Approved Gate A for acme/news-lookalikes-01 (cost ~40 credits a run)
+✓ Approved Gate A for acme/news-lookalikes-01
 acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
   · do this: Create the Audiences News signal, paused, in Clay
   · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
@@ -337,10 +337,11 @@ Gate A reads each audience cut's live size before you decide (free reads) and sh
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
-Read `spec.md`, `contract.json`, `plan.md` (the graph, its credit cost and the function reuse table), `workflow.mmd`, `prereqs.json` (including its `triggers`: each `name`, `need`, Clay `type` and the `recordOrigin` of its test rows; a plan without them is refused), `requirements.json` and `golive.md` if there is one. A `golive.md` trigger edit names the plan trigger when the plan declares two of the same type: `- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}`. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the cost per run (one workflow run for one input record; the batch volume is in the monthly figure) next to the hard credit ceiling, and the fields, audiences and records approving creates in the workspace. If the plan fans out (repeat, map or fork), its figure is "at least" a per-item floor; tell Greenware the most items one input fans out to with `gw approve … --max-fanout <N>`, or Verify's test runs on that graph are refused. If the play creates a Clay signal (a News, JobPost or intent watch), its charges are billed per result or per record checked, apart from any run, and Clay shows no signal price until the signal exists, so the plan can't state one and the review says so on its own line instead of quoting a second figure:
+Read `spec.md`, `contract.json`, `plan.md` (the graph, its paid steps and the function reuse table), `workflow.mmd`, `prereqs.json` (including its `triggers`: each `name`, `need`, Clay `type` and the `recordOrigin` of its test rows; a plan without them is refused), `requirements.json` and `golive.md` if there is one. A `golive.md` trigger edit names the plan trigger when the plan declares two of the same type: `- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}`. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the planner's guess at the cost, when it gives one, the one limit on what test runs may spend, and the fields, audiences and records approving creates in the workspace. Nothing is refused on a guess: Verify runs one row first, measures it, and sizes the rest from it, also when the plan fans out. Gate B shows what was measured. If the play creates a Clay signal (a News, JobPost or intent watch), its charges are billed per result or per record checked, apart from any run, and Clay shows no signal price until the signal exists, so the plan can't state one and the review says so on its own line instead of quoting a second figure:
 
 ```txt
-cost: ~2.5/run planned · 250/month planned · hard ceiling 500 credits for the whole play
+cost: ~2.5/run · 250/month planned, a guess: nothing is refused on it
+test limit: 500 metered credits for the whole play, one row first. Clay may not report a run's cost until it ends, so tests can go over by one run (more if rows run together cost more than any run before them)
 signal: News, price per result unknown until the signal is created (Clay shows no signal price before then). It is not in the per-run cost, and the 500-credit ceiling doesn't meter it (the ceiling caps the play's workflow test runs); create the signal paused, read its price in Clay, then decide whether to resume it
 ```
 
@@ -483,7 +484,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 ## Build, Verify, Audit
 
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
-- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, runs tests that fit inside the play's hard credit ceiling (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
+- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, the play goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B. A function behind a client write switch (see [Functions that write to a system of record](/guides/onboarding#functions-that-write-to-a-system-of-record)) is tested in dry run only; turning its writes on is one of those `golive.md` edits, and its first bounded live run, a few named records after Publish, is yours.
@@ -497,7 +498,7 @@ acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at sna
 next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/lookalikes-01 --gate B
 ```
 
-`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the draft's cost as data, action and total credits ("at least" for a fan-out graph), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
+`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
 
 ```bash
 gw approve acme/lookalikes-01 --gate B
@@ -795,7 +796,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | State | Now shows | Color |
 | --- | --- | --- |
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
-| Gate A | the Clay target, the cost per run and per month against the ceiling, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
+| Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
@@ -835,8 +836,8 @@ At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
 │▸ acme/la-01                            ││                                                        │
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
 │  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
-│                                        ││cost: ~40/run planned · 1300/month planned · hard       │
-│  acme/inbound-01                       ││ceiling 500 credits for the whole play                  │
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
+│  acme/inbound-01                       ││refused on it                                           │
 │  ✓?·········· Clarify · 2 of 12        ││Approving Gate A creates, in the client's Clay workspace│
 │  0m · waiting on you · 2 questions     ││(prereqs.json):                                         │
 │                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
@@ -980,7 +981,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
 | `off` | the workflow is unpublished, or every trigger is paused |
 | `drift` | someone edited it in Clay: the live published snapshot isn't the one Gate B approved; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
-| `spend` | actual credits are 1.5× or more over the Gate A estimate |
+| `spend` | actual credits are 1.5× or more over what the tests measured |
 | `quiet` | a scheduled trigger has missed 2 of its periods |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |

@@ -373,9 +373,9 @@ Sources: `WF/SKILL.md` "Triggers", `WF/trigger-selection.md`, `WF/csv-triggers.m
 |---|---|---|---|---|
 | `manual` | `runs test`, a routine run, or the API | `inputSchema` | Yes | `runs test --inputs`; test-data |
 | `webhook` | A POST to `webhookUrl` | `inputSchema` (JSON Schema) | Yes | test-data (AI rows or manual rows); real POST |
-| `csv_upload` | `triggers csv run` | (none) | Yes, `{"triggerType":"csv_upload"}` | `runs test --trigger`; test-data |
+| `csv_upload` | `triggers csv run` | (none) | Yes, `{"triggerType":"csv_upload"}` | test-data (`runs test --trigger` and `triggers csv run` never name their runs, so Greenware refuses them) |
 | `scheduled` | Each tick (no entity context) | `scheduleConfig` | Yes | No test dataset. Use a manual run. |
-| `audience_segment` | Segment **membership changes** | `segmentId`, `entityType` (`CONTACT` or `ACCOUNT`) | Yes | `runs test --audience-segment <id> --limit ≤10` (draft) |
+| `audience_segment` | Segment **membership changes** | `segmentId`, `entityType` (`CONTACT` or `ACCOUNT`) | Yes | `test-data seed`, then `test-data run --rows`. Clay also has `runs test --audience-segment <id> --limit ≤10`, which never names its runs, so Greenware refuses it here |
 | `audience_scheduled` | A schedule over a segment | segment fields + `scheduleConfig` (+ `batchProcessing`) | Yes | as for `audience_segment` |
 | `audience_signal` | Each signal event | `signalId` (`sig_…`), `entityType` | Yes, one trigger per signal | test-data |
 | `action_source_scheduled` ("Find leads") | A Clay search finds records, on request or on a schedule | `dataSource: {kind:"cpj_criteria", entityType, dslQuery}`, optional `scheduleConfig` | Yes, where enabled | `test-data seed` then `test-data run`. `--trigger` always runs **live**. |
@@ -471,7 +471,7 @@ Source: `CLI §workflows test-data *`.
 | `test-data list <wf> [--trigger]` | Show the dataset rows | Row `origin`: `search`, `csv`, `record`, `run`, `ai`, `manual` |
 | `test-data seed <wf> [--trigger]` | Fill an **empty** dataset once from the source | About 10 search hits (may spend search credits), the first CSV rows, the first segment records, or **AI rows** for manual and webhook triggers. `seeded:false` with empty data means the source found nothing. |
 | `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". An `audience_signal` trigger's real events are added by a person with `gw test-data <client>/<play> add --signal-event <file>`, never by a stage. |
-| `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with 2–3 rows.** Can need approval. |
+| `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with one row:** Greenware refuses more until a run of the draft has finished. Can need approval. |
 | `gw test-data <client>/<play> delete --rows … --confirm` | A person removes named rows from their draft | Verify asks the person and reads the dataset back. Clay may ask for its own approval. |
 
 **QA rule:** rows with `origin: "ai"` and inputs you made up yourself **do not count** as real-record verification (§6).
@@ -607,7 +607,7 @@ gw clay workflows versions list <wf>                     # published versions (V
 
 ### Verify (spends credits or executes steps)
 
-Full tests run in Verify, and each is priced (estimate times runs) before it starts against the play's hard ceiling on combined data and action credits; unbounded calls are refused. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
+Full tests run in Verify, against one hard limit on the combined data and action credits Clay metered for the play. The first call on a draft runs one row; later ones are sized from the costliest run measured. No estimate is checked; unbounded calls are refused. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
 
 ```bash
 # ── 9. Unit checks ────────────────────────────────────────────────────────
@@ -622,7 +622,7 @@ gw clay workflows nodes test <wf> <nodeId> --source-run <runId> --from-here   # 
 # ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
 gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
 #   or: gw clay workflows runs test <wf> --inputs real-record.json
-#   or: gw clay workflows runs test <wf> --audience-segment <segId> --record-ids 8814
+#   an audience member: gw clay workflows test-data add <wf> --trigger <trg> --rows '[{"recordId":8814}]' first
 gw clay workflows runs get <runId> --wait 90 --verbose   # put --wait after positional args; still running → poll again later
 
 # ── 12. Inspect (read-only; any stage) ────────────────────────────────────
@@ -718,7 +718,7 @@ Source: `cost-and-budget.md`.
 - When the user asked for the run, start the test batch without asking and say that you are checking a few records first. Ask first only if the whole run needs significant-spend confirmation (§7) or the test has outside effects.
 - After the test, report results and failures, then ask whether to run the rest, giving the remaining count. Run only the records not yet processed, unless the operation changed after the test, in which case include the test records again and say so.
 - **Find leads** cannot start part of its matches. Test it on `test-data`, and treat going live as running the rest.
-- Audience enrichment default: `runs test <wf> --audience-segment <seg> --limit 10` on the draft, then separate approval, then publish. "Publish and run" means publish, then `--limit 10 --live`.
+- Audience enrichment default: `test-data seed <wf> --trigger <trg>`, then `test-data run <wf> --trigger <trg> --rows <row ids>` on the draft (Greenware refuses `runs test --audience-segment`, because Clay never names its runs), then separate approval, then publish. "Publish and run" means publish, then `--limit 10 --live`.
 - Claygent batches: validate, then test **one** representative record, then preflight cost, then publish if the source needs it, then launch. Build reports from **completed run outputs**, not search preview rows, and include completed and failed counts.
 
 ### 6.3 Other QA checks
@@ -749,7 +749,7 @@ Sources: `S/workflows-discover-actions/cost-and-budget.md`, `CLI §workflows est
 | All zeros | Nothing in scope charges credits. |
 
 - Re-run the estimate after every edit. Multiply by the record count **only when each record starts one run**.
-- Gate A warns if the plan has no complete per-run and per-month estimate. After Build, the engine estimates the exact snapshot under review. Gate B warns if the data-credit estimate is unavailable, because an estimate-based ceiling or ratio can't be checked. A missing action-credit estimate alone does not warn on plans that do not bill action credits.
+- **Greenware refuses nothing on an estimate.** A missing, failed or fan-out estimate never stops a plan or a test run. After Build the engine records Clay's figure for a person to read; Gate B shows what test runs measured (`dataCreditsUsed`, `actionCreditsUsed`).
 - Catalog `creditCost` and `usesPrivateKeyCost` are plan base prices, not configured-run quotes. Never sum them into a total. A missing price means unknown, not free.
 
 ### 7.2 Disclosure policy

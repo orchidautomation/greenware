@@ -92,11 +92,14 @@ flowchart LR
   WA --> AE[Rep task: seed AE]
 ```
 
-**The cost.** The plan states its assumptions. Check them against your volume:
+**The cost.** The plan lists the paid steps and what drives each one. Check the volume against yours:
 
-> One run is one seed (a closed-won deal): ~25 candidates × ~1 credit similarity, plus ~2 credits of contacts for each of the ≈30% that qualify: ~25 + ~15 = ~40 credits/run. At 8 seeds a week, ~1,300/month. Assumptions; `estimate-credits` prices the real draft at Build.
+> - Similarity scoring: once per candidate, about 25 candidates a seed.
+> - Contacts: up to 3 per candidate that qualifies, about 30% of them.
+>
+> `Volume: 32 runs/month` (8 seeds a week)
 
-A plan's `credits/run` always means one workflow run for one input record, the unit `estimate-credits` prices and one Verify test row costs. The batch (8 seeds a week) is in the monthly figure.
+A run is one workflow run for one input record: here, one seed, and one Verify test row. There's no price to check yet: Verify measures it, starting with one row, and Gate B shows the credits per run and the month at this volume.
 
 **The contract.** Four assertions, each with the tool Verify will use:
 
@@ -112,7 +115,7 @@ A2 is the one that matters. It asks a question you can't fake: if you had run th
 **The counts and the cost.** `gw show` prints both before you approve. In a practice run:
 
 - `source audseg_closedwon45d: 3 records (plan expected ~40 seeds)`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
-- `cost: ~40/run planned · 1300/month planned · hard ceiling 500 credits for the whole play`: Verify tests at least 3 real rows per assertion, about 120 credits here, well inside the ceiling. When a plan's per-run figure times 3 would cross `maxCreditsPerPlay`, the gate adds a warning that Verify would be refused before it finishes: raise the ceiling in `factory.yaml`, or reject and ask for a cheaper design.
+- `credits    ~40/run planned · 0 of 500 spent in tests (hard cap)`: the price is the planner's guess, and nothing is refused on it. The 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
 
 Approve:
 

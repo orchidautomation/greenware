@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadApproval } from "./gates.ts";
+import { measuredLine } from "./credits.ts";
 import { writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { playDir, refString } from "./play.ts";
@@ -53,6 +54,7 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       `- Published function: ${out.functionName} (${out.functionId})`,
       ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
       `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). That source workflow was not published.`,
+      `- Measured credits per run: ${measuredLine(f, play)}`,
       `- ${approved}`,
       "",
       "## Check it",

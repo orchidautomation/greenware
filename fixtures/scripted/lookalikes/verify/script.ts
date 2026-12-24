@@ -24,13 +24,17 @@ if (!dataset.length) {
   dataset = gw("workflows", "test-data", "list", snap.workflowId).data;
 }
 const rowIds = [...new Set([...dataset.slice(0, 3).map((r) => r.id), ...(state.gateFeedback?.rowIds ?? [])])];
-const response = gw("workflows", "test-data", "run", snap.workflowId, "--rows", rowIds.join(",")) as {
-  runs?: Array<{ rowId: string; workflowRunId: string }>;
-  data?: Array<{ row: { id: string }; run: { id: string } }>;
-};
+type Response = { runs?: Array<{ rowId: string; workflowRunId: string }>; data?: Array<{ row: { id: string }; run: { id: string } }> };
 // An audience trigger answers with workflow run ids; a CSV or manual trigger with the rows it ran.
-const runs = (response.runs ?? response.data ?? []).map((r) =>
-  "workflowRunId" in r ? { rowId: r.rowId, runId: r.workflowRunId } : { rowId: r.row.id, runId: r.run.id });
+const start = (rows: string[]) => {
+  const response = gw("workflows", "test-data", "run", snap.workflowId, "--rows", rows.join(",")) as Response;
+  return (response.runs ?? response.data ?? []).map((r) =>
+    "workflowRunId" in r ? { rowId: r.rowId, runId: r.workflowRunId } : { rowId: r.row.id, runId: r.run.id });
+};
+// One row first: nothing is known about what a run of this draft costs until one has finished.
+const runs = start(rowIds.slice(0, 1));
+for (const r of runs) gw("workflows", "runs", "get", r.runId, "--wait", "60");
+if (rowIds.length > 1) runs.push(...start(rowIds.slice(1)));
 let credits = 0;
 for (const r of runs) {
   const run = gw("workflows", "runs", "get", r.runId);

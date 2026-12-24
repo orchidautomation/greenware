@@ -6,10 +6,9 @@ import { userInfo } from "node:os";
 import catalog from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { loadFactory } from "../src/core/factory.ts";
-import { signRecord } from "../src/core/integrity.ts";
 import { loadPlay, parseRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, tempFactory, callRecord } from "./helpers.ts";
+import { fakeClayBin, tempFactory, callRecord, metered } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -207,6 +206,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   expect(gwEnv({ GW_STAGE: "verify" }, "test-data", playRef, "run", "--rows", "test").code).toBe(2);
   const rows = '[{"inputs":{"domain":"test-row.example"}}]';
   expect(gw("test-data", playRef, "add", "--workflow", "wf_other", "--rows", rows).code).toBe(2);
+  const before = metered(f, ref).credits;
   const added = gw("test-data", playRef, "add", "--rows", rows);
   expect(added.code).toBe(0);
   const row = JSON.parse(added.out).data[0].id;
@@ -215,8 +215,8 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const runId = JSON.parse(run.out).runs[0].workflowRunId as string;
   const receipt = JSON.parse(gw("clay", "workflows", "runs", "get", runId).out);
   const after = loadPlay(f, ref);
-  expect(after.spend.actualCredits - tested.spend.actualCredits).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
-  expect(after.spend.countedRuns).toContain(runId);
+  expect(metered(f, ref).credits - before).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
+  expect(metered(f, ref).runs).toContain(runId);
   expect(after.status).toBe("manual");
   expect(gw("test-data", playRef, "delete", "--rows", row).err).toContain("person_confirmation_required");
   expect(JSON.parse(gw("test-data", playRef, "delete", "--rows", row, "--confirm").out).deletedCount).toBe(1);
@@ -264,9 +264,9 @@ test("gw doctor requires an exact Clay version and won't replace GW_CLAY_BIN", (
   expect(exact.out).toContain(`${catalog.version} (matches commands.json)`);
 });
 
-test("gw shows missing credit estimates at both twin approval gates without treating them as zero", async () => {
+test("a play with no credit estimate anywhere passes Plan, both gates and its tests with no warning; Gate B says what was measured (ORCHID-740)", async () => {
   const target = twinPlay();
-  expect(gw("answer", target, "--defaults").out).not.toContain("no complete plan credit estimate");
+  expect(gw("answer", target, "--defaults").out).toContain("Gate A");
   expect(gw("reject", target, "--gate", "A", "--comment", "Recheck pricing", "--no-run").code).toBe(0);
   const ref = { client: "acme", id: "p-01" };
   const f = loadFactory(root);
@@ -285,28 +285,18 @@ test("gw shows missing credit estimates at both twin approval gates without trea
       },
     },
   });
-  expect(gatedA.statusMessage).toContain("Warning: no complete plan credit estimate");
-  expect(gw("show", target).out).toContain("Warning: no complete plan credit estimate");
-  expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toContain("credit ceiling is unverified");
+  expect(gatedA).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(gatedA.statusMessage).not.toContain("Warning");
+  const atA = JSON.parse(gw("show", target, "--json").out);
+  expect(atA.gate.creditWarning).toBeNull();
+  expect(atA.gate.summary.join("\n")).toContain("metered credits for the whole play");
 
   expect(gw("approve", target, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("is at Gate B");
-  expect(JSON.parse(gw("show", target, "--json").out).gate.creditWarning).toBeNull();
-  const snapshot = join(dir, "snapshot.json");
-  const known = JSON.parse(readFileSync(snapshot, "utf8"));
-  writeFileSync(snapshot, JSON.stringify(signRecord(f.root, { ...known, estimatedCredits: null })));
-  writeFileSync(join(dir, "audit.json"), JSON.stringify({
-    verdict: "changes_requested",
-    findings: [{ area: "credits", severity: "needs_human", finding: "Draft credit pricing missing" }],
-  }));
-  setStatus(f, savePlay(f, { ...loadPlay(f, ref), stage: "audit" }), "manual", "Needs a human: F1");
-  const stop = gw("accept", target, "--comment", "Proceed with the stated cost uncertainty");
-  expect(stop.code).toBe(0);
-  expect(stop.out).toContain("is at Gate B");
-  expect(stop.out).toContain("Warning: no draft credit estimate");
-  const show = JSON.parse(gw("show", target, "--json").out);
-  expect(show.gate.approved).toBe(false);
-  expect(show.gate.creditWarning).toContain("spending limits relative to the estimate could not be checked");
-  expect(existsSync(join(dir, "published.json"))).toBe(false);
+  const atB = JSON.parse(gw("show", target, "--json").out);
+  expect(atB.gate.creditWarning).toBeNull();
+  expect(atB.credits.measured.runs).toBeGreaterThan(0);
+  expect(atB.credits.measured.perMonth).toBeNull(); // the plan gave no volume
+  expect(atB.gate.summary.join("\n")).toContain("measured credits per run: ");
 }, 60_000);
 
 test("gw reject --to verify runs the named row again; publishing uncovered assertions takes its own reason", () => {
@@ -362,7 +352,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
       verdict: "changes_requested",
       findings: [
         { area: "prompts", severity: "needs_human", finding: "no candidate can reach qualified" },
-        { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+        { area: "safety", severity: "needs_human", finding: "budget counts data credits only" },
       ],
     }),
   );
@@ -380,7 +370,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(JSON.parse(readFileSync(join(root, "plays", "acme", "p-01", "state.json"), "utf8")).accepted).toBeUndefined();
   // Build → Verify → Audit ran again on the twin, and Audit stops on F2: nobody ruled on it.
   expect(ruled.out).toContain("is manual (needs you) at Audit");
-  expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [credits] budget counts data credits only (raised on an earlier draft and still unruled)");
+  expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [safety] budget counts data credits only (raised on an earlier draft and still unruled)");
   const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
   expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
   expect(accepted.out).toContain("is at Gate B");

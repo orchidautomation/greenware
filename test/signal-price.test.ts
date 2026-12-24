@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../src/clay/commands.json" with { type: "json" };
-import { planFansOut, planSignals, signalPriceErrors } from "../src/core/credits.ts";
+import { planSignals } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -16,7 +16,7 @@ setDefaultTimeout(30_000);
 
 /**
  * GitHub #162 / ORCHID-310: a signal's per-result price is only known once Clay has created the signal (clay 1.23.0
- * has no read-only command that returns it), so Gate A says so in one line and a plan may not state one as fact.
+ * has no read-only command that returns it), so Gate A says so in one line.
  */
 
 let t: TempFactory;
@@ -56,7 +56,7 @@ test("a plan with a News signal: Gate A shows one line saying its price is unkno
   expect(text).toContain("paused");
   // No second figure for the signal: the one cost line is the plan's per-run estimate, unchanged.
   const cost = lines.filter((l) => l.text.startsWith("cost:"));
-  expect(cost.map((l) => l.text)).toEqual([`cost: ~40/run planned · 1300/month planned · hard ceiling ${t.f.config.maxCreditsPerPlay} credits for the whole play`]);
+  expect(cost.map((l) => l.text)).toEqual(["cost: ~40/run · 1300/month planned, a guess: nothing is refused on it"]);
   expect(lines.some((l) => /\b(?:6|12) credits?\b/.test(l.text))).toBe(false);
 });
 
@@ -70,32 +70,19 @@ test("a plan that only names the signals create command still gets the unknown-p
   expect(reviewOf(ref).filter((l) => l.text.startsWith("signal:")).map((l) => l.text.split(",")[0])).toEqual(["signal: JobPost"]);
 });
 
-test("Plan validation fails a plan that states a signal's price as fact (the 12-credit figure from #162)", async () => {
+test("no figure, format or gap in the cost section can fail Plan (ORCHID-740)", async () => {
   const { dir } = await atGateA();
   const plan = join(dir, "plan.md");
-  expect(validateStage("plan", dir, t.f.config)).toEqual([]);
-  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^## Risks$/m, "News signal: 12 credits per result, ~40 results/month.\n\n## Risks"));
-  const errors = validateStage("plan", dir, t.f.config);
-  expect(errors).toHaveLength(1);
-  expect(errors[0]).toContain('plan.md "## Cost estimate": "News signal: 12 credits per result');
-  expect(errors[0]).toContain("states a signal's price as fact");
-  expect(errors[0]).toContain("Signal: News — price per result unknown until the signal is created");
-});
-
-test("signalPriceErrors: a price marked unknown passes; a stated price, a per-result figure or a wrong type fails", () => {
-  const cost = (...lines: string[]) => `## Graph\nNews signal at 6 credits/result (graph prose is not the estimate)\n\n## Cost estimate\nEstimate: 2.5 credits/run; 250 credits/month\n\n${lines.join("\n")}\n\n## Risks\n- none\n`;
-  expect(signalPriceErrors(cost("Signal: News — price per result unknown until the signal is created"))).toEqual([]);
-  expect(signalPriceErrors(cost("- Signal: JobPost, price unknown until created; assume 6/result for the monthly figure"))).toEqual([]);
-  expect(signalPriceErrors(cost("Signal: none (the trigger is a saved audience)"))).toEqual([]);
-  expect(signalPriceErrors(cost("Similarity ~1 credit/candidate; contacts ~2 credits per account"))).toEqual([]);
-  expect(signalPriceErrors(cost("Signal: News — 6 credits per result"))).toHaveLength(1);
-  expect(signalPriceErrors(cost("The News signal adds 6/result on top"))).toHaveLength(1);
-  expect(signalPriceErrors(cost("Signals cost 0.5 credits each check"))).toHaveLength(1);
-  const wrongType = signalPriceErrors(cost("Signal: Funding — price unknown until created"));
-  expect(wrongType).toHaveLength(1);
-  expect(wrongType[0]).toContain('names signal type "Funding"');
-  expect(wrongType[0]).toContain("News");
-  expect(signalPriceErrors(cost("Signal: news — price unknown until created"))[0]).toContain("case-sensitive");
+  const text = readFileSync(plan, "utf8");
+  const withCost = (body: string | null) => writeFileSync(plan, text.replace(/^## Cost estimate$[\s\S]*?(?=^## )/m, body === null ? "" : `## Cost estimate\n${body}\n\n`));
+  for (const body of [
+    "Paid steps: one lookup per candidate, up to 25 candidates per account", "", null,
+    "Estimate: about nine thousand-ish/run??", "Estimate: 99999 credits/run; 9999999 credits/month",
+    "News signal: 12 credits per result, ~40 results/month.", "Signal: Funding — 6 credits per result",
+  ]) {
+    withCost(body);
+    expect([body, validateStage("plan", dir, t.f.config)]).toEqual([body, []]);
+  }
 });
 
 test("planSignals reads Signal lines and signals create --type, known types only, once each", () => {
@@ -109,29 +96,4 @@ test("the pinned Clay CLI still has no command that prices a signal (revisit ORC
   const pricing = catalog.commands.filter((c) => /\bsignals?\b/.test(c) && /pric|cost|credit|estimate/.test(c));
   expect(pricing).toEqual([]);
   expect(catalog.commands.filter((c) => /estimate|pric/.test(c))).toEqual(["workflows estimate-credits"]);
-});
-
-test("the price of running a signal-triggered play is not the signal's price (ORCHID-604)", () => {
-  const cost = (line: string) => `## Cost estimate\n${line}\n\n## Risks\n- none\n`;
-  for (const line of ["A signal-triggered run costs 3 credits", "Each signal driven workflow run is 3 credits/result", "signal-based executions: 2 credits each"]) {
-    expect(signalPriceErrors(cost(line))).toEqual([]);
-  }
-  // The signal's own price stays refused, also beside a run figure.
-  expect(signalPriceErrors(cost("The signal costs 6 credits per result"))).toHaveLength(1);
-  expect(signalPriceErrors(cost("Signal-triggered runs cost 3 credits; the News signal is 6 credits/result"))).toHaveLength(1);
-});
-
-test("a plan saying it has no fan-out is not read as fanning out; a bounded fan-out still is (ORCHID-604)", () => {
-  t = tempFactory();
-  const ref = createPlay(t.f, "acme", "fan-out probe", { id: "fan" });
-  const fans = (text: string) => {
-    writeFileSync(join(playDir(t.f, ref), "plan.md"), `## Graph\n${text}\n`);
-    return planFansOut(t.f, ref);
-  };
-  for (const none of ["No fan-out.", "Fan-out: none", "This graph does not fan out; it has no repeat or map nodes.", "Linear, without fan-out", "no repeat, map, or fork nodes"]) {
-    expect(fans(none)).toBe(false);
-  }
-  for (const some of ["Fan-out over contacts", "No fan-out above 5 contacts", "A repeat node per contact", "nodeType: map", "No fan-out in part one. Then a fan-out over accounts."]) {
-    expect(fans(some)).toBe(true);
-  }
 });

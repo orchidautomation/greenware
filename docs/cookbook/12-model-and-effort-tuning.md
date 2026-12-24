@@ -3,7 +3,7 @@ title: Model and effort tuning
 description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The tier knobs, per-stage models, gw models, and how to measure what a play cost.
 ---
 
-A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
+A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, and the credits per run Verify measures). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
 
 ## Where the tokens go
 

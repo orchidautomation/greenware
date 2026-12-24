@@ -350,7 +350,7 @@ async function runTrial(t: {
           wallMs: mine.reduce((ms, a) => ms + Math.max(0, Date.parse(a.endedAt ?? a.startedAt) - Date.parse(a.startedAt)), 0),
           buildLoops: stage === "build" ? play.buildLoops - mark.buildLoops : null,
           verdicts: verification?.success ? { passed: count("passed"), failed: count("failed"), unverified: count("unverified") } : null,
-          creditsPerRun: plan ? plan.perRun : built?.source === "draft" ? built.total : null,
+          creditsPerRun: plan ? plan.perRun : built && built.source !== "plan" ? built.total : null,
           creditsPerMonth: plan ? plan.perMonth : null,
         };
       });
