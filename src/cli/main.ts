@@ -20,6 +20,7 @@ import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { owedLines } from "../core/owed.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -157,6 +158,7 @@ Decide
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
       (an app Clay has no connection for, or a Clay login); Gate A refuses until
       each is named
+      --ack-todo <key> (workflow B): publish without a to-do that is still open
       --max-fanout <N>: does nothing, and says so; old commands still work.
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
@@ -608,6 +610,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
+  } else if (existsSync(join(playDir(f, ref), "published.json"))) {
+    const owed = owedLines(f, play);
+    if (owed.length) say("");
+    for (const l of owed) say(block(plainText(l.text), l.tone === "heading" ? "" : "  "));
   }
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];

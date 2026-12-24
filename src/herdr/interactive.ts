@@ -7,6 +7,7 @@ import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
 import { classifyReply, WHAT_IS_WRONG } from "../core/reasons.ts";
+import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -390,6 +391,16 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           }
           ackNoStandards = true;
         }
+        let ackTodos: string[] | undefined;
+        const owed = gate === "B" && play.deliverable === "workflow" ? ackableTodos(f, play) : [];
+        if (owed.length) {
+          for (const x of owed) say(plainText(`Still needs you: ${x.key}: ${x.what}. Until then: ${x.without}. Once it's done: ${x.command}`));
+          if (word(await r.question("Publish without them? Type without to publish anyway (blank = wait) › ")) !== "without") {
+            leave();
+            continue;
+          }
+          ackTodos = owed.map((x) => x.key);
+        }
         if (allowTables.length && !isYes(await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))) {
           say("Table use was not approved; leaving Gate A open.");
           continue;
@@ -399,9 +410,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const rulings = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
           const comment = rulings && [said, rulings].filter(Boolean).join("\n");
-          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, ackTodos });
           else say("No ruling, so nothing was approved.");
-        } else decide({ gate, decision: "approved", comment: said, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+        } else decide({ gate, decision: "approved", comment: said, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, ackTodos });
       }
       if (d === "r") {
         const comment = await whatIsWrong(r, reply.why || ((await r.question("what should change? › ")) ?? "").trim());

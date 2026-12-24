@@ -735,7 +735,15 @@ Greenware reads the built workflow back from Clay and refuses one that is missin
 
 ### "Gate B: … only you can supply is still missing"
 
-A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. Publish refuses the same way.
+A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. Publish refuses the same way.
+
+### "Greenware couldn't check Clay for a … connection"
+
+Clay didn't answer when Greenware read its connections or counted a list, so it can't say whether the to-do is done. Nothing is wrong with the play. Look in Clay yourself, then record it with the `gw todo done` command beside it. Approving Gate B asks Clay again.
+
+### "--ack-todo names …, which isn't a to-do of this play"
+
+At Gate B, `--ack-todo` takes the key of a to-do this play lists. Copy it from `gw show <client>/<play>`. Nothing was approved.
 
 ### Plan fails on an `## Audiences` row that isn't an audience
 

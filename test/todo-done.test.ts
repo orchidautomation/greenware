@@ -3,7 +3,7 @@
  * setup.json, so Build reads it. A hand edit of a signed file is never "fixed" by it, and is named as a failed
  * signature, never as a changed spec, contract or plan (GitHub #159).
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -18,11 +18,15 @@ import { loadSetup, personTodos, recordPersonTodoDone, recordTodoDone, TODO_VALU
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(30_000);
 
 let t: TempFactory;
+let reconnect = () => {};
+beforeEach(() => { reconnect = twinWithout("hubspot"); });
 afterEach(() => {
+  reconnect();
   t?.cleanup();
   delete process.env.GW_STAGE;
   delete process.env.GW_PLAY;

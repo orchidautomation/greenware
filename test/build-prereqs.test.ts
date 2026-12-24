@@ -3,7 +3,7 @@
  * something to do before approving, `gw approve` is refused until the person names it in --ack-todo, and while it is
  * missing in Clay Build stops before its agent runs (ORCHID-739), never as a failed validation (GitHub #157).
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadResources } from "../src/clay/resources.ts";
@@ -21,11 +21,15 @@ import { loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(30_000);
 
 let t: TempFactory;
+let reconnect = () => {};
+beforeEach(() => { reconnect = twinWithout("hubspot"); });
 afterEach(() => {
+  reconnect();
   t?.cleanup();
   delete process.env.GW_STAGE;
 });
@@ -92,7 +96,7 @@ test("--ack-todo names exact pending Build to-dos, at a Gate A approval, by a pe
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.hubsopt"] })).toThrow("--ack-todo names crm.hubsopt, which isn't a pending to-do Build needs (those are: crm.hubspot)");
   // A launch to-do isn't Build's: naming it acknowledges nothing Build needs.
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.hubspot", "slack.channel"] })).toThrow("--ack-todo names slack.channel");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "replan the trigger on a schedule", ackTodos: ["crm.hubspot"] })).toThrow("--ack-todo applies only to approving a workflow at Gate A.");
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "replan the trigger on a schedule", ackTodos: ["crm.hubspot"] })).toThrow("--ack-todo applies only to approving a workflow, at Gate A or Gate B.");
   process.env.GW_STAGE = "build";
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.hubspot"] })).toThrow("requires a person at the terminal");
   delete process.env.GW_STAGE;
