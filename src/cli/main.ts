@@ -152,7 +152,8 @@ Decide
       the plan, to the reviewed filter as you approve; prints the diff and both
       counts. Without it, a differing saved filter is shown and refused
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
-      (prereqs.json, neededBy build); Gate A refuses until each is named
+      (an app Clay has no connection for, or a Clay login); Gate A refuses until
+      each is named
       --max-fanout <N>: does nothing, and says so; old commands still work.
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming

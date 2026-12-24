@@ -53,7 +53,7 @@ Workflows can't create tables or write table rows, so an idea like "write the re
 {"triggers":[{"name":"closed-won-csv","need":"file-upload","type":"csv_upload","recordOrigin":"csv"}],"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}]}
 ```
 
-Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `gate_a` (before approving; Gate A lists it under "Do these before you approve", and approving confirms it), `build` (listed there too; approving needs `--ack-todo <key>` for it, and Build stops as `blocked` until it's done), `verify`, `gate_b` or `launch`.
+Gate A shows it as `for a person, needed by launch: table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `launch` (before go-live) unless the workflow needs an app Clay has no connection for, or a Clay login, which are `build` with a `reason`.
 
 ## Suppression lists
 
@@ -112,7 +112,7 @@ Saving the last list a play needs moves it to Gate A without re-planning. The Ga
 next: gw client suppression initech recently-touched --csv <file>
 ```
 
-A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so approving needs no `--ack-todo` for it. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
+A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so Gate B doesn't wait for it. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
 
 ## Results
 

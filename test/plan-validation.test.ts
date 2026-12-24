@@ -83,10 +83,11 @@ test("neededBy accepts gate_a and any other bad value names every allowed value 
   expect(bad.success).toBe(false);
   const msg = JSON.stringify(bad.error?.issues);
   for (const v of ["gate_a", "build", "verify", "gate_b", "launch"]) expect(msg).toContain(v);
-  expect(msg).toContain("before approving the plan");
+  expect(msg).toContain("before go-live, the default");
+  expect(Prereqs.parse({ external: [{ key: "a.b", what: "x" }] }).external[0]!.neededBy).toBe("launch");
 });
 
-test("Gate A's review shows a gate_a prerequisite as a to-do before approving, others as later needs", () => {
+test("Gate A's review reads a gate_a prerequisite as due before go-live, and says so", () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "Review to-dos", { id: "todo-play" });
   writeFileSync(join(playDir(t.f, ref), "prereqs.json"), JSON.stringify({ ...empty, external: [
@@ -94,8 +95,9 @@ test("Gate A's review shows a gate_a prerequisite as a to-do before approving, o
     { key: "table.accounts", what: "Create the accounts table", neededBy: "launch" },
   ] }));
   const texts = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
-  expect(texts).toContain("Do these before you approve, or Build will stop (prereqs.json, only you can do them):");
-  expect(texts).toContain("clay.find-leads (approving confirms it): Enable Find leads");
+  expect(texts.join("\n")).not.toContain("Do these before you approve");
+  expect(texts).toContain("This plan put 1 to-do before Gate A or Build. Greenware reads it as due before go-live: Build goes on without it, and Gate B waits for it.");
+  expect(texts).toContain("later, for a person (needed by launch): clay.find-leads: Enable Find leads");
   expect(texts).toContain("later, for a person (needed by launch): table.accounts: Create the accounts table");
 });
 
