@@ -6,15 +6,15 @@ allowed-tools: Bash(gw inbox), Bash(gw inbox --json), Bash(gw inbox --client *),
 
 # The triage inbox
 
-Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
+Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
 1. Run `gw inbox --json`. It lists everything that needs a person, across every client, worst first, each with `key`, `kind`, `play`, `title` and `next`. It never calls Clay; published workflows come from the last `gw check`.
 2. If `gw inbox` (without `--json`) says published workflows were "not checked yet", or the check is hours old and the user asks about what's live, run `gw check --all` (read-only: it spends no credits and every call goes to the client's ledger), then `gw inbox --json` again. A workflow that "couldn't be checked" is unknown, never fine: say so.
 3. Tell the user what needs them, worst first, one line each in plain words with the `next` command. What each kind means and what to offer:
-   - `broken` (a published workflow's runs fail): its `next` reads the failed run (`gw clay … workflows runs get …`); run it and explain the error. Fixing the workflow is a change play (`/greenware-idea`).
+   - `broken` (a published workflow's runs fail): its `next` reads the failed run (`gw clay … workflows runs get …`); run it and explain the error. Fixing the workflow is a change play (the greenware-idea skill).
    - `off` (unpublished or paused in Clay) and `drift` (edited in Clay since Gate B): ask whether it was intended. Greenware can't republish or undo an edit in Clay; a change play brings an edit under the contract.
    - `spend` (runs cost well over the Gate A estimate) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
-   - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: offer `/greenware-gates`. `waiting` on questions: answer them with the steps below.
+   - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: tell the user to type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`); never start it yourself. `waiting` on questions: answer them with the steps below.
    - `stale` (role briefs out of date): give its `next` command.
 4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason "<their reason>"` (or `gw inbox snooze <key> --for 3d --reason "…"`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.
 
@@ -32,4 +32,4 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    After each answer, gw prints what's still open. Ask the next open question; don't re-run `gw questions` to find it.
 4. Never make up an answer or choose a default for the user. The defaults exist so they can accept them quickly, not so you can.
 5. The answer that closes the last open question starts Research → Spec → Plan, which takes many minutes with the headless runner, far longer than a Bash call can wait. Add `--detach` to that `gw answer` (and to `--defaults`): it records the answer, starts the run in the background and prints `next: gw wait <client>/<play>`. If you forgot and the Bash call timed out, the run was interrupted: `gw retry <client>/<play> --detach` recovers it. Then run `gw wait <client>/<play>` (give the Bash call a 10-minute timeout; `gw wait` gives up after 9 minutes on its own). While it exits 124 the run is still going: run it again.
-6. Tell the user where the play landed, from the `next` line `gw wait` prints. Usually that's Gate A: offer `/greenware-gates`. If `gw wait` exits 3 (blocked, manual, or an interrupted run), quote the status and `next`, and offer the greenware-unblock skill; an interrupted run recovers with `gw retry <client>/<play>`.
+6. Tell the user where the play landed, from the `next` line `gw wait` prints. Usually that's Gate A: tell them to type `/greenware-gates`, as above. If `gw wait` exits 3 (blocked, manual, or an interrupted run), quote the status and `next`, and offer the greenware-unblock skill; an interrupted run recovers with `gw retry <client>/<play>`.
