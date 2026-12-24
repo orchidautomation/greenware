@@ -1,15 +1,17 @@
 /**
- * Audience resolution (ORCHID-418): before Spec, Research ranks the client's saved audiences against the cut each role
- * of the play needs, and writes `<play>/audiences.json` plus the same rows in research.md.
+ * Audience resolution (ORCHID-418): before Spec, the client's saved audiences are ranked against the cut each role of
+ * the play needs, in `<play>/audiences.json` plus the same rows in research.md.
  *
- * Everything but the target cut and the candidate ids is computed here, from the saved filter ASTs in the client's
- * workspace.json (the ORCHID-417 inventory): which predicates a candidate is missing or has extra, its verdict, count,
- * delta, standards, plays and signals, and its rank. Never from prose, and never from a model's score. The validator
- * recomputes each candidate and refuses one that disagrees.
+ * The agent writes its judgment (ORCHID-731): the roles, each one's target cut and expected count, the choice and why.
+ * Everything else is computed here, from the saved filter ASTs in the client's workspace.json (the ORCHID-417
+ * inventory): the candidates, which predicates each is missing or has extra, its verdict, count, delta, standards,
+ * plays and signals, and its rank. Never from prose, and never from a model's score. `completeAudienceResolution`
+ * writes them when Research's agent finishes; the validator then recomputes each one and refuses a file that disagrees.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { filterLines, normalizeRelativeDates } from "./audience-filter.ts";
+import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import {
   AUDIENCE_VERDICTS,
@@ -24,6 +26,8 @@ import type { Standard } from "./standards.ts";
 import { normalizeFilterForComparison, summarizeAudienceFilter } from "./workspace.ts";
 
 export const AUDIENCES_FILE = "audiences.json";
+
+const NO_SOURCE = `${AUDIENCES_FILE} has no resolution block for the source role: resolve it against the inventory, or mark it notApplicable with the reason (records arrive with a webhook or CSV)`;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -88,14 +92,15 @@ type Unranked = Omit<AudienceCandidate, "rank">;
 
 /**
  * One saved audience as a candidate for a role, computed from the inventory. The entity type is checked first: an
- * audience of another entity type is refused before its count, filter or usage is read.
+ * audience of another entity type is refused before its count, filter or usage is read. `unrelated` marks the one
+ * refusal that only says the audience is no candidate: it shares no predicate with the target.
  */
 export function inventoryCandidate(
   facts: WorkspaceFacts,
   standards: readonly Standard[],
   role: { role: string; entityType: string; target: unknown; expected: number | null },
   id: string,
-): { candidate: Unranked } | { error: string } {
+): { candidate: Unranked } | { error: string; unrelated?: true } {
   const found = findAudience(facts, id);
   if (!found) return { error: `${role.role} candidate ${id} isn't in this client's audience inventory (workspace.json); only this client's saved audiences can be candidates` };
   if (found.entityType !== role.entityType) {
@@ -106,7 +111,7 @@ export function inventoryCandidate(
   const { missing, extra, shared } = predicateDiff(role.target, a.filter);
   const verdict = !missing.length && !extra.length ? "reuse" : "remix";
   if (verdict === "remix" && shared === 0 && filterPredicates(role.target).length > 0) {
-    return { error: `${role.role} candidate ${id} ("${a.name}") shares no predicate with the target cut, so it isn't a remix of it; drop it (the new row covers building the cut)` };
+    return { error: `${role.role} candidate ${id} ("${a.name}") shares no predicate with the target cut, so it isn't a remix of it; drop it (the new row covers building the cut)`, unrelated: true };
   }
   const count = typeof a.count === "number" ? a.count : null;
   return {
@@ -190,8 +195,13 @@ export function candidateLine(c: AudienceCandidate, chosen: boolean): string {
   return `- ${chosen ? "**chosen** " : ""}${parts.join(" · ")}`;
 }
 
-/** The research.md block for one role. Research pastes it as is; the validator looks for every line. */
+/** The research.md block for one role. The engine writes it; the validator looks for every line. */
 export function renderRole(r: AudienceRole): string[] {
+  // One row is one line, whatever a saved audience's name or the agent's reason holds.
+  return roleLines(r).map((l) => l.replace(/\s*[\r\n]+\s*/g, " "));
+}
+
+function roleLines(r: AudienceRole): string[] {
   if (r.notApplicable !== undefined) return [`### Audience resolution: ${r.role} (${r.entityType})`, `- not applicable: ${r.notApplicable}`];
   const target = filterPredicates(r.target).map((p) => p.label);
   const lines = [
@@ -200,7 +210,7 @@ export function renderRole(r: AudienceRole): string[] {
   ];
   const chosen = r.chosen === "new" ? r.candidates.find((c) => c.verdict === "new") : r.candidates.find((c) => c.id === r.chosen);
   for (const c of [...r.candidates].sort((a, b) => a.rank - b.rank)) lines.push(candidateLine(c, c === chosen));
-  if (r.reason) lines.push(`- why not rank 1: ${r.reason}`);
+  if (r.reason && chosen?.rank !== 1) lines.push(`- why not rank 1: ${r.reason}`);
   return lines;
 }
 
@@ -266,7 +276,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   if (!hasAudienceInventory(facts)) return [];
   const path = join(dir, AUDIENCES_FILE);
   if (!existsSync(path)) {
-    return [`${AUDIENCES_FILE} is missing: this client has an audience inventory (workspace.json), so Research resolves each role the play needs (at least source) against it, with reuse / remix / new candidates`];
+    return [`${AUDIENCES_FILE} is missing: this client has an audience inventory (workspace.json), so Research names each role the play needs (at least source), its target cut, its expected count and the audience chosen for it`];
   }
   let res: AudienceResolution;
   try {
@@ -279,7 +289,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const errors: string[] = [];
   const roles = res.roles.map((r) => r.role);
   if (new Set(roles).size !== roles.length) errors.push(`${AUDIENCES_FILE}: each role has one resolution block`);
-  if (!roles.includes("source")) errors.push(`${AUDIENCES_FILE} has no resolution block for the source role: resolve it against the inventory, or mark it notApplicable with the reason (records arrive with a webhook or CSV)`);
+  if (!roles.includes("source")) errors.push(NO_SOURCE);
   for (const r of res.roles) errors.push(...checkRole(facts, standards, r));
   if (errors.length) return errors;
   const research = join(dir, "research.md");
@@ -287,7 +297,193 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const present = new Set(text.split("\n").map((l) => l.trim()));
   const absent = renderAudienceResolution(res).split("\n").filter((l) => l.trim() && !present.has(l.trim()));
   if (absent.length) {
-    errors.push(`research.md doesn't carry the audience resolution from ${AUDIENCES_FILE}; put these lines under "## Existing data", as written: ${absent.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${absent.length > 4 ? ` (+${absent.length - 4} more)` : ""}`);
+    errors.push(`research.md doesn't carry the audience resolution from ${AUDIENCES_FILE}. The engine writes it under "## Existing data" when Research finishes: keep that heading, outside any code fence, with your own findings under it. Not there: ${absent.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${absent.length > 4 ? ` (+${absent.length - 4} more)` : ""}`);
   }
   return errors;
+}
+
+/** A stage agent's file, when it is a regular file in the play folder. The engine writes these back, so it never follows a link out of it. */
+function regularFile(dir: string, name: string): "missing" | "regular" | "other" {
+  const stat = lstatSync(join(dir, name), { throwIfNoEntry: false });
+  return !stat ? "missing" : stat.isFile() ? "regular" : "other";
+}
+
+/** A field's text, or undefined when it is absent, null or blank. */
+const textOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const given = (v: unknown) => v !== undefined && v !== null && v !== false && v !== "";
+
+/** The saved audiences the agent named as candidates. The engine lists the candidates itself, so nothing else in them is read. */
+function listedIds(candidates: unknown[]): string[] {
+  const ids = candidates.map((c) => textOf(isRecord(c) ? c.id : c));
+  return [...new Set(ids.filter((id): id is string => id !== undefined && id !== "new"))];
+}
+
+/** Clay saves audiences of these two entity types only. */
+const AUDIENCE_ENTITY_TYPES = ["companies", "people"];
+
+/** One role's judgment as the agent wrote it, completed from the inventory. Every problem names the role and the fix. */
+function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw: unknown, i: number, errors: string[]): AudienceRole | null {
+  const name = isRecord(raw) ? textOf(raw.role) : undefined;
+  const where = `${AUDIENCES_FILE}: ${name ?? `roles[${i}]`}`;
+  const problems: string[] = [];
+  const refuse = (why: string) => void problems.push(`${where} ${why}`);
+  const finish = (r: AudienceRole) => (errors.push(...problems), problems.length ? null : r);
+  if (!isRecord(raw)) {
+    errors.push(`${where} must be an object with role, entityType, target, expected and chosen`);
+    return null;
+  }
+  const entityType = textOf(raw.entityType);
+  if (!name) refuse('needs role: "source", "suppression" or another role the play uses');
+  if (!entityType) refuse('needs entityType: "companies" or "people"');
+  const base = { role: name ?? "", entityType: entityType ?? "" };
+  const reason = textOf(raw.reason);
+  const candidates = given(raw.candidates) ? raw.candidates : [];
+  if (!Array.isArray(candidates)) refuse("has candidates that aren't a list; leave candidates out, the engine lists them");
+  const listed = Array.isArray(candidates) ? listedIds(candidates) : [];
+
+  if (given(raw.notApplicable)) {
+    const notApplicable = textOf(raw.notApplicable);
+    if (!notApplicable) refuse("needs notApplicable to say why in words");
+    if (given(raw.target) || given(raw.chosen) || listed.length) refuse("is notApplicable, so it has no target, candidates or chosen: drop those, or drop notApplicable");
+    return finish({ ...base, notApplicable, candidates: [], ...(reason ? { reason } : {}) });
+  }
+
+  if (entityType && !AUDIENCE_ENTITY_TYPES.includes(entityType)) refuse(`has entityType ${JSON.stringify(entityType)}, but saved audiences hold "companies" or "people"`);
+  const target = raw.target;
+  const targetOk = isRecord(target) && typeof target.type === "string";
+  if (!given(target)) refuse("needs target: the cut it runs on, as a saved-audience filter AST (or notApplicable with the reason)");
+  else if (!targetOk) refuse('needs target as a saved-audience filter AST (an object such as {"type":"GroupOp","combinationMode":"And","items":[…]}), not a DSL query or a description');
+  const counted = typeof raw.expected === "number" && Number.isInteger(raw.expected) && raw.expected >= 0;
+  if (raw.expected === undefined) refuse("needs expected: the target cut's count from search-count, or null when it couldn't be counted");
+  else if (raw.expected !== null && !counted) refuse(`has expected ${JSON.stringify(raw.expected)}: write the target cut's count as a whole number, or null when it couldn't be counted`);
+  const role = { ...base, target, expected: counted ? (raw.expected as number) : null };
+
+  const chosen = textOf(raw.chosen);
+  if (!chosen) refuse('needs chosen: a saved audience\'s id from workspace.json, or "new"');
+  for (const id of new Set([...listed, ...(chosen && chosen !== "new" ? [chosen] : [])])) {
+    if (!entityType) break;
+    const got = inventoryCandidate(facts, standards, role, id);
+    // An audience that shares nothing with the target is no candidate: harmless when only listed, wrong when chosen.
+    if ("error" in got && !(got.unrelated && (id !== chosen || !targetOk))) problems.push(`${AUDIENCES_FILE}: ${got.error}`);
+  }
+  if (problems.length) return finish({ ...role, candidates: [] });
+  const ranked = resolveRole(facts, standards, role);
+  const pick = ranked.find((c) => (chosen === "new" ? c.verdict === "new" : c.id === chosen));
+  if (!pick) refuse(`has chosen "${chosen}", which isn't one of its candidates (${ranked.map((c) => c.id ?? '"new"').join(", ")})`);
+  else if (pick.rank !== 1 && !reason) {
+    const best = ranked[0]!;
+    refuse(`has chosen ${chosen}, which is rank ${pick.rank}; rank 1 is ${best.id ? `${best.id} ("${best.name}", ${best.verdict})` : '"new"'}. Choose that, or say why not rank 1 in reason`);
+  }
+  return finish({ ...role, candidates: ranked, chosen, ...(reason ? { reason } : {}) });
+}
+
+const BLOCK_HEADING = /^#{3,4}\s+Audience resolution:/i;
+const BLOCK_ROW = /^\s*[-*]\s+(?:\*\*chosen\*\*\s+)?(?:target:|not applicable:|why not rank 1:|\d+\.\s+(?:reuse|remix|new)\b)/i;
+
+/** Which lines are inside a code fence (its two ends included): a `#` there is no heading. */
+function fencedLines(lines: readonly string[]): boolean[] {
+  let open: string | null = null;
+  return lines.map((line) => {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
+    if (open) {
+      if (mark && mark[1]![0] === open[0] && mark[1]!.length >= open.length && !mark[2]!.trim()) open = null;
+      return true;
+    }
+    if (!mark || (mark[1]![0] === "`" && mark[2]!.includes("`"))) return false;
+    open = mark[1]!;
+    return true;
+  });
+}
+
+/**
+ * research.md with the rendered block under `## Existing data`: in the place of the audience-resolution block already
+ * there, else at the end of the section. Only an earlier block's heading and rows are replaced; every other byte stays.
+ * Null when there is nowhere to put it: no such heading, or a section with nothing of the agent's in it, which the
+ * stage's heading check must still see as empty.
+ */
+export function placeResolutionBlock(text: string, block: string): string | null {
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const fenced = fencedLines(lines);
+  const blank = (i: number) => i < lines.length && !lines[i]!.trim();
+  const row = (i: number) => i < lines.length && !fenced[i] && BLOCK_ROW.test(lines[i]!);
+  const heading = (i: number) => !fenced[i] && BLOCK_HEADING.test(lines[i]!);
+  const start = lines.findIndex((l, i) => !fenced[i] && /^## Existing data\s*$/.test(l));
+  if (start < 0) return null;
+  const next = lines.findIndex((l, i) => i > start && !fenced[i] && /^#{1,2}\s/.test(l));
+  const end = next < 0 ? lines.length : next;
+
+  const earlier: Array<{ from: number; to: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!heading(i)) continue;
+    let to = i + 1;
+    while (blank(to)) to++;
+    if (!row(to)) to = i + 1;
+    while (row(to)) to++;
+    // Blocks with only blank lines between them are one block: the roles of one resolution.
+    const last = earlier.at(-1);
+    if (last && lines.slice(last.to, i).every((l) => !l.trim())) last.to = to;
+    else earlier.push({ from: i, to });
+    i = to - 1;
+  }
+
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const body = block.split("\n").join(eol);
+  const home = earlier.find((b) => b.from > start && b.from < end);
+  const edits = earlier.map((b) => ({ ...b, text: b === home ? body + (lines[b.to - 1]!.endsWith("\n") ? eol : "") : "" }));
+  if (!home) {
+    let at = end;
+    while (at > start + 1 && blank(at - 1)) at--;
+    if (at === start + 1) return null;
+    const before = lines[at - 1]!.endsWith("\n") ? eol : eol + eol;
+    edits.push({ from: at, to: at, text: before + body + eol + (at < lines.length && !blank(at) ? eol : "") });
+  }
+  for (const e of edits.sort((a, b) => b.from - a.from)) lines.splice(e.from, e.to - e.from, e.text);
+  return lines.join("");
+}
+
+/**
+ * Finish Research's audience resolution once its agent has: read the judgment it wrote in audiences.json (an object
+ * with `roles`, or the bare list; candidates may be missing, partial or wrong), replace the candidates with the ones the
+ * inventory gives, and write the canonical file and its rows in research.md. Running it again changes nothing.
+ *
+ * Returns what only the agent can put right, and then writes nothing. A missing file, invalid JSON and a research.md
+ * with no place for the rows are left as they are for the validator, which stays strict and judges the completed file.
+ */
+export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | null, standards: readonly Standard[]): string[] {
+  if (!hasAudienceInventory(facts)) return [];
+  const found = regularFile(dir, AUDIENCES_FILE);
+  if (found === "missing") return [];
+  const research = regularFile(dir, "research.md");
+  const links = [found === "other" && AUDIENCES_FILE, research === "other" && "research.md"].filter((x) => x !== false);
+  if (links.length) return links.map((name) => `${name} must be a regular file in the play folder, not a link or a folder: write it there`);
+  const path = join(dir, AUDIENCES_FILE);
+  const before = readFileSync(path, "utf8");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(before);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(raw) ? raw : isRecord(raw) ? raw.roles : undefined;
+  if (!Array.isArray(list)) return [`${AUDIENCES_FILE} must be {"roles": [ … ]}, one entry per audience role the play needs`];
+
+  const errors: string[] = [];
+  const names = list.map((r) => (isRecord(r) ? textOf(r.role) : undefined));
+  const twice = [...new Set(names.filter((n, i) => n !== undefined && names.indexOf(n) !== i))];
+  for (const name of twice) errors.push(`${AUDIENCES_FILE} has more than one block for the ${name} role: each role has one`);
+  if (!names.includes("source")) errors.push(NO_SOURCE);
+  const roles = list.map((r, i) => completeRole(facts, standards, r, i, errors)).filter((r) => r !== null);
+  if (errors.length) return errors;
+  const parsed = AudienceResolutionSchema.safeParse({ roles });
+  if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
+
+  const after = `${JSON.stringify(parsed.data, null, 2)}\n`;
+  if (after !== before) writeAtomic(path, after);
+  if (research === "regular") {
+    const file = join(dir, "research.md");
+    const text = readFileSync(file, "utf8");
+    const placed = placeResolutionBlock(text, renderAudienceResolution(parsed.data));
+    if (placed !== null && placed !== text) writeAtomic(file, placed);
+  }
+  return [];
 }

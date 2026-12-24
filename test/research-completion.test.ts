@@ -1,0 +1,143 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { advance } from "../src/core/engine.ts";
+import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { AudienceResolutionSchema, type PlayState } from "../src/core/schemas.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+
+// Research through the engine, with an agent that writes audiences.json the ways real models did (ORCHID-731). This file
+// imports nothing the fix added, so it also runs on an older checkout: there, each of these plays fails Research.
+setDefaultTimeout(30_000);
+
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+const scripted = new ScriptedRunner("lookalikes");
+
+const field = (id: string, value: unknown) => ({ type: "BinOp", key: id, dataPath: ["account_entity_field_values", "field", id], operator: "Equal", value, entityType: "ACCOUNT" });
+const WON = { type: "BinOp", key: "stage", dataPath: ["opportunity", "field", "stage"], operator: "Equal", value: "Closed Won", entityType: "CUSTOM" };
+const and = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "And", items });
+const US = field("country", "United States");
+const TARGET = and(US, WON);
+const saved = (id: string, name: string, filter: unknown, count: number) => ({ id, name, description: null, filter, count, usedBy: [], pinnedBy: [] });
+const AUDIENCES = {
+  companies: [saved("audseg_won", "US wins", and(WON, US), 40), saved("audseg_us", "US companies", and(US), 900), saved("audseg_ca", "Canada", and(field("country", "Canada")), 12)],
+  people: [saved("audseg_people", "People", and(), 70)],
+};
+const SOURCE = { role: "source", entityType: "companies", target: TARGET, expected: 41, chosen: "audseg_won" };
+
+const NESTED = 'opportunity.field.stage Equal "Closed Won" entityType="CUSTOM"';
+/** SOURCE's candidates as the engine computes them, but for the words of what the near miss lacks. */
+const candidates = (missing: string[]) => [
+  { id: "audseg_won", name: "US wins", verdict: "reuse", rank: 1, missing: [], extra: [], count: 40, expected: 41, delta: -1, standards: [], usedBy: [], pinnedBy: [] },
+  { id: "audseg_us", name: "US companies", verdict: "remix", rank: 2, missing, extra: [], count: 900, expected: 41, delta: 859, standards: [], usedBy: [], pinnedBy: [] },
+  { id: null, name: "new audience from the target cut", verdict: "new", rank: 3, missing: [], extra: [], count: null, expected: 41, delta: null, standards: [], usedBy: [], pinnedBy: [] },
+];
+
+/** A play ready to run Research, for a client with saved audiences. */
+async function atResearch(): Promise<PlayRef> {
+  t = tempFactory({ gold: true });
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts({ audiences: AUDIENCES })));
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "res" });
+  await advance(t.f, ref, { runner: scripted });
+  acceptAllDefaults(t.f, ref);
+  expect(loadPlay(t.f, ref).stage).toBe("clarify");
+  await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "research", status: "ready" });
+  return ref;
+}
+
+/** The scripted Research agent, with its audiences.json (a value, or the file's text) replaced by one a model wrote. */
+function writes(audiences: unknown): Runner {
+  return {
+    name: "model",
+    runStage: async (ctx) => {
+      const r = await scripted.runStage(ctx);
+      writeFileSync(join(ctx.dir, "audiences.json"), typeof audiences === "string" ? audiences : JSON.stringify(audiences));
+      return r;
+    },
+  };
+}
+
+const errorsOf = (p: PlayState) => p.attempts.filter((a) => a.stage === "research").at(-1)!.errors;
+
+async function passes(audiences: unknown): Promise<{ dir: string; research: string }> {
+  const ref = await atResearch();
+  const p = await advance(t.f, ref, { runner: writes(audiences), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual([]);
+  expect(p).toMatchObject({ stage: "spec", status: "ready" });
+  const dir = playDir(t.f, ref);
+  const file = AudienceResolutionSchema.parse(JSON.parse(readFileSync(join(dir, "audiences.json"), "utf8")));
+  expect(file.roles[0]!.candidates.map((c) => [c.rank, c.verdict, c.id, c.expected])).toEqual([[1, "reuse", "audseg_won", 41], [2, "remix", "audseg_us", 41], [3, "new", null, 41]]);
+  return { dir, research: readFileSync(join(dir, "research.md"), "utf8") };
+}
+
+test("failure 1: a bare list of roles is completed, not refused as an array", async () => {
+  await passes([SOURCE]);
+});
+
+test("failure 2: candidates with no name are completed from the inventory", async () => {
+  await passes({ roles: [{ ...SOURCE, candidates: [{ id: "audseg_won", verdict: "reuse", rank: 1, missing: [], extra: [], count: 40, expected: 41, delta: -1, standards: [], usedBy: [], pinnedBy: [] }] }] });
+});
+
+test("failure 3: candidates with no expected are completed from the role's", async () => {
+  await passes({ roles: [{ ...SOURCE, candidates: [{ id: "audseg_won", name: "US wins", verdict: "reuse", rank: 1, missing: [], extra: [], count: 40, delta: -1, standards: [], usedBy: [], pinnedBy: [] }] }] });
+});
+
+test("failure 4: missing and extra are the engine's words for a nested field, whatever the agent wrote", async () => {
+  // Every other field is right, and the words are the ones the prompt asked for.
+  const { dir } = await passes({ roles: [{ ...SOURCE, candidates: candidates(['stage Equal "Closed Won"']) }] });
+  const file = JSON.parse(readFileSync(join(dir, "audiences.json"), "utf8"));
+  expect(file.roles[0].candidates[1].missing).toEqual([NESTED]);
+});
+
+test("failure 5: research.md gets the resolution's rows without the agent pasting them", async () => {
+  // audiences.json is complete and right here: the missing rows are all that's wrong.
+  const { research } = await passes({ roles: [{ ...SOURCE, candidates: candidates([NESTED]) }] });
+  const rows = [
+    "### Audience resolution: source (companies)",
+    '- target: account_entity_field_values.field.country Equal "United States" entityType="ACCOUNT" AND opportunity.field.stage Equal "Closed Won" entityType="CUSTOM" · expected 41',
+    "- **chosen** 1. reuse US wins (audseg_won) 40 (-1 vs expected)",
+    '- 2. remix US companies (audseg_us) 900 (+859 vs expected) · missing: opportunity.field.stage Equal "Closed Won" entityType="CUSTOM"',
+    "- 3. new: new audience from the target cut · expected 41",
+  ].join("\n");
+  const agents = readFileSync(join(PACKAGE_ROOT, "fixtures/scripted/lookalikes/research/research.md"), "utf8");
+  expect(research).toBe(agents.replace("\n\n## Decision field profiles", `\n\n${rows}\n\n## Decision field profiles`));
+});
+
+test("the judgment alone is enough: no candidates at all", async () => {
+  await passes({ roles: [SOURCE] });
+});
+
+test("what only the agent can put right still fails Research, in words, next to the stage's other errors", async () => {
+  const ref = await atResearch();
+  const { expected: _, ...uncounted } = SOURCE;
+  const agent = writes({ roles: [uncounted] });
+  const p = await advance(t.f, ref, {
+    maxSteps: 1,
+    runner: { name: "model", runStage: async (ctx) => {
+      const r = await agent.runStage(ctx);
+      const file = join(ctx.dir, "research.md");
+      writeFileSync(file, readFileSync(file, "utf8").replace("## Risks", "## Dangers"));
+      return r;
+    } },
+  });
+  expect(p).toMatchObject({ stage: "research", status: "ready" });
+  expect(errorsOf(p)).toEqual([
+    "audiences.json: source needs expected: the target cut's count from search-count, or null when it couldn't be counted",
+    'research.md is missing the heading "## Risks"',
+  ]);
+  // The next attempt fixes only that; the play goes on.
+  expect(await advance(t.f, ref, { runner: writes({ roles: [SOURCE] }), maxSteps: 1 })).toMatchObject({ stage: "spec", status: "ready" });
+});
+
+test("invalid JSON fails Research and stays as the agent left it", async () => {
+  const ref = await atResearch();
+  const p = await advance(t.f, ref, { runner: writes("{roles: ["), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual(["audiences.json isn't valid JSON"]);
+  expect(readFileSync(join(playDir(t.f, ref), "audiences.json"), "utf8")).toBe("{roles: [");
+});

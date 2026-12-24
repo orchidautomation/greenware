@@ -19,10 +19,11 @@ import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts"
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
-import { BlockedReport, Breakdown, type Outcome, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
+import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
-import { validateStage } from "./validate.ts";
+import { audienceResolutionInputs, validateStage } from "./validate.ts";
+import { completeAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
 import {
   acquireLease,
   attemptChild,
@@ -186,6 +187,34 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
   // rather than none, so an unchanged stage cannot pass and return to the gate unaddressed. A comment that names
   // another file (golive.md, say) leaves this stage's outputs alone.
   return FILE_FACT.test(text) ? new Set() : new Set(outputs);
+}
+
+/** What ends a run of a stage, and what a person says that a stage must then apply. */
+const VISIT_EVENTS: PlayEvent["type"][] = ["stage.ended", "gate.decided", "gate.reopened", "question.answered"];
+
+/**
+ * Whether this attempt carries on where an earlier one of the same visit stopped: the last thing on record is that this
+ * stage failed, was blocked or was interrupted, and no person has decided or answered anything since. Read from the
+ * event log, because `gw retry` drops failed attempts from the state (ORCHID-731). Anything else that brings a play back
+ * to a stage (a rejection, a changed answer, a reading correction, `--from` a later stage) starts a new visit, whose
+ * outputs must all be written again.
+ */
+function continuesVisit(f: Factory, play: PlayState): boolean {
+  const last = readEvents(f, play).filter((e) => VISIT_EVENTS.includes(e.type)).at(-1);
+  return last?.type === "stage.ended" && last.stage === play.stage && last.data.outcome !== "success" && last.data.outcome !== "needs_clarification";
+}
+
+/**
+ * The outputs this attempt must write again. A new visit owes every one the person's feedback names (all of them when
+ * it names none). A later attempt of the same visit owes only those no attempt has written since: they still carry the
+ * date stampOutputs gave them, however many retries ago.
+ */
+function outputsToRewrite(f: Factory, play: PlayState, outputs: string[]): string[] {
+  const names = play.gateFeedback ? [...feedbackOutputNames(f, play, outputs)] : outputs;
+  if (!continuesVisit(f, play)) return names;
+  const dir = playDir(f, play);
+  const explained = unchangedReasons(dir);
+  return names.filter((name) => !explained.has(name) && statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs === STAMP.getTime());
 }
 
 /** Only a blocked.json written during this attempt is a stage stop report. */
@@ -1010,6 +1039,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     workspaceId: loadClient(f, play.client).clayWorkspaceId ?? null,
   };
 
+  // Before the attempt is on record: one killed in between must not look like a run that already dated the files.
+  const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), outputsToRewrite(f, play, def.outputs));
   play = savePlay(f, {
     ...play,
     attempts: [
@@ -1023,12 +1054,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
   appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name, engine: VERSION }, play.stage);
 
-  // After a failed validation, only an output the last attempt was told it hadn't rewritten must still be rewritten: the rest passed.
-  const feedbackNames = play.gateFeedback ? [...feedbackOutputNames(f, play, def.outputs)] : [];
-  const mustRewrite = play.gateFeedback
-    ? previousErrors.length ? feedbackNames.filter((name) => previousErrors.some((e) => e.startsWith(`${name} was not rewritten`))) : feedbackNames
-    : def.outputs.filter((name) => !previousErrors.length || previousErrors.some((e) => e.startsWith(`${name} was not rewritten`)));
-  const stamped = recheck || !REWRITE_STAGES.includes(play.stage) ? new Map<string, string>() : stampOutputs(playDir(f, play), mustRewrite);
   // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
   const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root);
   if (problem) {
@@ -1145,6 +1170,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = guardPersonAnswers(play.stage, ctx.dir, questionsBefore);
+  // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
+  const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
+  // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
+  // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
+  const completionErrors = result.ok && play.stage === "research" && !unrewritten.length ? completeAudienceResolution(...audienceResolutionInputs(ctx.dir)) : [];
+  const stageErrors = (): string[] => {
+    const found = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    if (!completionErrors.length) return found;
+    const uncompleted = new Set(validateAudienceResolution(...audienceResolutionInputs(ctx.dir)));
+    return [...completionErrors, ...found.filter((e) => !uncompleted.has(e))];
+  };
   // A shared artifact this attempt wrote that its readers can't parse, whichever stage owns it (ORCHID-568).
   // A file an earlier flawed attempt of this stage was refused for is judged too: it stays on disk until fixed.
   const schemaErrors = stageArtifactErrors(ctx.dir, artifactsBefore, refusedArtifacts(play));
@@ -1172,8 +1208,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     // named prerequisite must exist in prereqs.json and still be unfinished in the signed setup.json.
     const artifactErrors = [
       ...answerErrors,
-      ...unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run`),
-      ...validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable),
+      ...unrewritten.map((name) => `${name} was not rewritten by this run`),
+      ...stageErrors(),
     ];
     const refusal = blockedStopRefusal(f, ref, play, report, artifactErrors);
     if (refusal) forcedErrors = [refusal];
@@ -1187,10 +1223,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   let errors: string[];
   try {
-    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewrittenOutputs(ctx.dir, stamped).map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
+    errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewritten.map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
-    if (!errors.length) errors = validateStage(play.stage, ctx.dir, f.config, refString(play), play.deliverable);
+    if (!errors.length) errors = stageErrors();
     // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
     if (!errors.length) errors = schemaErrors;
     if (!errors.length && play.stage === "plan") {
