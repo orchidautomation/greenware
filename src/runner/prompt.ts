@@ -14,6 +14,8 @@ import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
 export const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts", "stages");
+/** One folder per harness, holding the shared stage prompt's wording about that harness's tools. */
+const TOOLS_DIR = join(PACKAGE_ROOT, "prompts", "tools");
 export const KNOWLEDGE_DIR = join(PACKAGE_ROOT, "knowledge", "synthesis");
 
 /**
@@ -83,6 +85,29 @@ export function renderTemplate(text: string, vars: Record<string, string>): stri
   });
 }
 
+/**
+ * The tool wording a harness supplies: each placeholder in `prompts/stages/_common.md` and the file in
+ * `prompts/tools/<harness>/` that fills it. A new harness adds these files; no stage prompt changes.
+ */
+const TOOL_FILES: Record<string, string> = {
+  toolGuide: "tool-guide.md", // the whole "Tools" section: which tools exist and how to use them
+  parallelCalls: "parallel-calls.md", // a phrase: how several commands go out in one turn
+  blockedTools: "blocked-tools.md", // a sentence: what this harness refuses in place of `gw clay`
+};
+
+/**
+ * Put a harness's tool wording into the shared stage prompt. It goes in before the values are filled, so the wording
+ * may use the same {{var}} placeholders. A harness with a file missing is an error, never a prompt without its tools.
+ */
+export function insertToolText(text: string, harness: string, toolsDir = TOOLS_DIR): string {
+  return Object.entries(TOOL_FILES).reduce((out, [name, file]) => {
+    const path = join(toolsDir, harness, file);
+    if (!existsSync(path)) throw new Error(`No tool wording for harness "${harness}": ${path} is missing`);
+    const wording = readFileSync(path, "utf8").replace(/\n$/, "");
+    return out.replaceAll(`{{${name}}}`, () => wording);
+  }, text);
+}
+
 export interface PromptDirs {
   client: string;
   knowledge: string;
@@ -96,10 +121,11 @@ export function renderStagePrompt(
   stage: StageId,
   previousErrors: string[],
   dirs: PromptDirs = { client: clientDir(f, play.client), knowledge: KNOWLEDGE_DIR, claySkills: CLAY_SKILLS, blueprints: PACKAGE_BLUEPRINTS_DIR },
+  tools: string = "claude",
 ): string {
   const def = stageDef(stage, play.deliverable);
   if (!def.prompt) throw new Error(`Stage ${stage} has no prompt`);
-  const common = readFileSync(join(PROMPTS_DIR, "_common.md"), "utf8");
+  const common = insertToolText(readFileSync(join(PROMPTS_DIR, "_common.md"), "utf8"), tools);
   const body = readFileSync(join(PROMPTS_DIR, def.prompt), "utf8");
   const blueprint = play.blueprint ? join(dirs.blueprints, play.blueprint, "blueprint.md") : "";
   const vars: Record<string, string> = {
