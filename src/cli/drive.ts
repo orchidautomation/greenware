@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
-import { BUN_RUN_FLAGS, type Factory, FactoryError } from "../core/factory.ts";
+import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -131,21 +131,36 @@ export function logPath(f: Factory, ref: PlayRef): string {
 const MAIN = join(import.meta.dir, "main.ts");
 
 /**
+ * How a running gw starts another one (`gw run` in the background, the board's, `gw start`'s first play). The gw that
+ * asks may have been open for hours in a play folder, so what its launcher checked no longer holds: the new one starts
+ * in the factory folder, which no stage can write to. When `ref` names the play it will run and that play's folder
+ * holds a tsconfig.json or jsconfig.json, this throws before anything starts, so the play stays ready instead of
+ * spending an attempt on a stage whose every `gw clay` is refused (ORCHID-720).
+ */
+export function gwProcess(f: Factory, args: string[], ref?: PlayRef): { argv: string[]; cwd: string; env: NodeJS.ProcessEnv } {
+  const file = playConfigFile(f.root) ?? (ref ? playConfigFile(playDir(f, ref)) : null);
+  if (file) throw new FactoryError(playConfigMessage(file, ref ? `then run gw run ${refString(ref)}` : undefined));
+  return { argv: [process.execPath, ...BUN_RUN_FLAGS, MAIN, ...args], cwd: f.root, env: { ...process.env, GW_HOME: f.root } };
+}
+
+/**
  * Start `gw run <ref>` in the background (its own process group, output appended to the play's log) and
  * wait up to `ms` for it to take the play's run lease. If the run already finished in that window, the
  * play it left is returned with `started: false`.
  */
 export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number; log: string; play: PlayState; started: boolean }> {
+  const { argv, cwd, env } = gwProcess(f, ["run", refString(ref)], ref);
   const log = logPath(f, ref);
   mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
   const fd = openSync(log, "a");
   let child: ReturnType<typeof spawn>;
   try {
     writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
-    child = spawn(process.execPath, [...BUN_RUN_FLAGS, MAIN, "run", refString(ref)], {
+    child = spawn(argv[0]!, argv.slice(1), {
+      cwd,
       detached: true,
       stdio: ["ignore", fd, fd],
-      env: { ...process.env, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1" },
+      env: { ...env, GW_NO_UPDATE_CHECK: "1" },
     });
   } finally {
     closeSync(fd);

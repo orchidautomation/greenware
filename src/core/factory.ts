@@ -31,8 +31,9 @@ export const PLAY_CONFIG_HINT = "no play needs this file. A stage that cannot de
 const PLAY_CONFIG_WHY = "Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete";
 const PLAY_CONFIG_NEXT = "then run the command again";
 
-export function playConfigMessage(file: string): string {
-  return `${PLAY_CONFIG_WHY} ${file.replace(/[\u0000-\u001f\u007f]/g, "?")}, ${PLAY_CONFIG_NEXT}.`;
+/** `next` is what follows deleting the file, when it isn't the same command again. */
+export function playConfigMessage(file: string, next = PLAY_CONFIG_NEXT): string {
+  return `${PLAY_CONFIG_WHY} ${file.replace(/[\u0000-\u001f\u007f]/g, "?")}, ${next}.`;
 }
 
 /**

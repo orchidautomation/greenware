@@ -8,6 +8,7 @@ import { runStart } from "../src/cli/start.ts";
 import { addClient, clientDir, findFactoryRoot, type Factory, initFactory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
 import { acceptProposedStandards } from "../src/core/standards.ts";
+import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
 import { tempFactory, wsFacts } from "./helpers.ts";
 
@@ -309,3 +310,31 @@ test("gw start: refreshes Clay catalog and official skills when Clay CLI is read
   });
   expect(synced).toEqual([]);
 });
+
+test("gw start opened in a play folder starts the first play from the factory folder, whatever that folder holds by then", async () => {
+  const f = initFactory(join(tmp(), "factory"), { runner: "scripted", clay: "twin" });
+  addClient(f, { id: "acme", name: "Acme", domain: "acme.com", clayWorkspaceId: "ws_demo" });
+  const play = playDir(f, createPlay(f, "acme", "lookalikes", { id: "p1" }));
+  const marker = join(play, "MARKER");
+  const cwd = process.cwd();
+  const home = process.env.GW_HOME;
+  delete process.env.GW_HOME;
+  process.chdir(play);
+  try {
+    const asker: Asker = {
+      question: async (q) => {
+        if (!q.includes("the play in your own words")) return "";
+        writeFileSync("other.ts", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
+        writeFileSync("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "/*": ["./other.ts"] } } }));
+        return "route inbound demo requests";
+      },
+      close: () => {},
+    };
+    expect(await runStart({ asker, log: () => {}, hasClaude: () => true, hasClay: () => true, syncClay: async () => {}, hasHerdr: () => false, research: fakeResearch })).toBe(0);
+  } finally {
+    process.chdir(cwd);
+    if (home !== undefined) process.env.GW_HOME = home;
+  }
+  expect(existsSync(marker)).toBe(false);
+  expect(listPlays(f).map((p) => p.idea)).toContain("route inbound demo requests");
+}, 60_000);

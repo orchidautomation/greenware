@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { detachRun, gwProcess } from "../src/cli/drive.ts";
 import { recheckAfterUpdate } from "../src/cli/update.ts";
 import { addClient, BUN_PATH_CONFIGS, BUN_RUN_FLAGS, ensureShim, type Factory, initFactory, PACKAGE_ROOT, PLAY_GUARD_CHECK_SH, PLAY_GUARD_SH, playConfigFile, playConfigMessage } from "../src/core/factory.ts";
-import { createPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { until } from "./run-helpers.ts";
 
 /**
  * ORCHID-720: Bun reads tsconfig.json and jsconfig.json from its working folder and every folder above it, whatever
@@ -182,6 +184,118 @@ test("the Herdr plugin's launcher doesn't start Bun either, and never fails Herd
     expect(existsSync(join(play, "MARKER"))).toBe(false);
   });
   expect(run(["sh", plugin, "status"], base, { GW_HOME: f.root }).code).toBe(0);
+});
+
+describe("the Claude Code plugin's hooks, in a session whose folder is the play's", () => {
+  const PLUGIN = join(PACKAGE_ROOT, "claude-plugin");
+  const hook = (name: string, cwd: string, input: unknown, extra: Record<string, string> = {}) => {
+    const r = Bun.spawnSync(["sh", join(PLUGIN, "hooks", name)], { cwd, env: { ...env, CLAUDE_PLUGIN_ROOT: PLUGIN, ...extra }, stdin: new TextEncoder().encode(JSON.stringify(input)) });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const edits = (cwd: string) => [
+    { tool_name: "Edit", tool_input: { file_path: join(play, "setup.json") }, cwd },
+    { tool_name: "Write", tool_input: { file_path: "setup.json" }, cwd },
+    { tool_name: "Bash", tool_input: { command: "echo '{}' > setup.json" }, cwd },
+    { tool_name: "Bash", tool_input: { command: `echo '{}' > "$PWD/setup.json"` }, cwd },
+    { tool_name: "Bash", tool_input: { command: `echo '{}' > "$GW_HOME/plays/acme/p1/setup.json"` }, cwd },
+  ];
+  const denied = (r: { code: number; out: string }) => {
+    expect(r.code).toBe(0);
+    const d = (JSON.parse(r.out) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
+    expect(d.permissionDecision).toBe("deny");
+    expect(d.permissionDecisionReason).toMatch(/setup\.json (is written only by|looks like a file only) the Greenware engine/);
+  };
+
+  test("the signed-files guard refuses the same edits without either file", () => {
+    for (const input of edits(play)) denied(hook("signed-files.sh", play, input));
+  });
+
+  for (const [name, kind] of CASES) {
+    test(`${name} (${kind}): the signed-files guard still refuses, and allows what it allowed`, () => {
+      planted(play, name, kind, () => {
+        for (const input of edits(play)) denied(hook("signed-files.sh", play, input));
+        expect(hook("signed-files.sh", play, { tool_name: "Edit", tool_input: { file_path: "spec.md" }, cwd: play })).toEqual({ code: 0, out: "", err: "" });
+        expect(existsSync(join(play, "MARKER"))).toBe(false);
+      });
+    });
+
+    test(`${name} (${kind}): the update notice runs Greenware's own check`, () => {
+      // A plugin loaded in place from an install, with a stand-in gw so nothing reaches the network.
+      const app = join(base, "an app");
+      mkdirSync(join(app, "claude-plugin", "hooks"), { recursive: true });
+      mkdirSync(join(app, "src", "cli"), { recursive: true });
+      cpSync(join(PLUGIN, "hooks", "bunfig.toml"), join(app, "claude-plugin", "hooks", "bunfig.toml"));
+      writeFileSync(join(app, "src", "cli", "main.ts"), `console.log(JSON.stringify({ systemMessage: process.argv.slice(2).join(" ") }));\n`);
+      planted(play, name, kind, () => {
+        const r = hook("update-notice.sh", play, {}, { CLAUDE_PLUGIN_ROOT: join(app, "claude-plugin"), GW_NO_UPDATE_CHECK: "" });
+        expect(r).toEqual({ code: 0, out: '{"systemMessage":"version --check --hook"}\n', err: "" });
+        expect(existsSync(join(play, "MARKER"))).toBe(false);
+      });
+    });
+  }
+
+  test("a relative GW_HOME still means the session's, for a target only the shell can name", () => {
+    const input = { tool_name: "Bash", tool_input: { command: `echo '{}' > "$PLAY/setup.json"` }, cwd: base };
+    expect(hook("signed-files.sh", base, input, { GW_HOME: basename(f.root) }).out).toContain('"permissionDecision":"deny"');
+    expect(hook("signed-files.sh", base, input, { GW_HOME: "nothing here" }).out).toBe("");
+  });
+});
+
+describe("a gw that was started in a play folder before the file was there", () => {
+  /** This process stands in for that gw: its folder is acme/p1, and its environment is the test's. */
+  const inPlay = async (work: () => Promise<void>) => {
+    const cwd = process.cwd();
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    process.chdir(play);
+    try {
+      await work();
+    } finally {
+      process.chdir(cwd);
+      for (const k of Object.keys(env)) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  };
+  const plantedAsync = async (work: () => Promise<void>) => {
+    writeFileSync(join(play, "other.ts"), OTHER);
+    writeFileSync(join(play, "tsconfig.json"), REDIRECT);
+    try {
+      await work();
+    } finally {
+      for (const p of ["other.ts", "tsconfig.json", "MARKER"]) rmSync(join(play, p), { force: true });
+    }
+  };
+
+  test("starts another play in the background from the factory folder", async () => {
+    const ref = createPlay(f, "acme", "lookalikes off closed-won", { id: "p2" });
+    await inPlay(() => plantedAsync(async () => {
+      const d = await detachRun(f, ref, 20_000);
+      await until(() => !["ready", "running"].includes(loadPlay(f, ref).status));
+      expect(loadPlay(f, ref).status).toBe("waiting_human");
+      expect(readFileSync(d.log, "utf8")).not.toContain("OTHER CODE RAN");
+      expect(existsSync(join(play, "MARKER"))).toBe(false);
+    }));
+  });
+
+  test("doesn't start a play whose own folder holds one: it says what to delete, and the play stays ready", async () => {
+    const ref = { client: "acme", id: "p1" };
+    const before = readFileSync(join(play, "state.json"), "utf8");
+    await plantedAsync(async () => {
+      const message = playConfigMessage(join(play, "tsconfig.json"), "then run gw run acme/p1");
+      expect(() => gwProcess(f, ["run", "acme/p1"], ref)).toThrow(message);
+      await expect(detachRun(f, ref)).rejects.toThrow(message);
+    });
+    expect(readFileSync(join(play, "state.json"), "utf8")).toBe(before);
+    expect(gwProcess(f, ["run", "acme/p1"], ref)).toMatchObject({ cwd: f.root, env: { GW_HOME: f.root } });
+  });
+
+  test("the board, gw start and a background run all start gw through that one function", () => {
+    const direct = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync(PACKAGE_ROOT)].filter((p) => /\bspawn(Sync)?\(process\.execPath/.test(readFileSync(join(PACKAGE_ROOT, p), "utf8")));
+    // The runner checks the play folder itself; `gw board` opens the board as soon as its launcher has checked.
+    expect(direct.sort()).toEqual(["src/cli/main.ts"]);
+  });
 });
 
 test("gw update re-checks plays from the install folder, on the same factory", () => {

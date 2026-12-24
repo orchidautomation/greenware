@@ -1,13 +1,15 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codeStamp, gitHead, LOADED_CODE, markUpdating, setInstalledStampForTest, updateInProgress, updateMarker } from "../src/core/engine-version.ts";
 import { acquireLease, bootId, hostName, procStartTime } from "../src/core/lease.ts";
-import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
+import { playConfigMessage } from "../src/core/factory.ts";
+import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { activitySentence, reloadArgv, runWatch } from "../src/herdr/watch.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
 
 // Every Herdr call is a real subprocess (the fake herdr).
 setDefaultTimeout(30_000);
@@ -153,6 +155,56 @@ test("after a failed re-exec the driver starts no stage, even when the version d
   });
   expect(readEvents(f, play).some((e) => e.type === "stage.started")).toBe(false);
   expect(loadPlay(f, play).status).toBe("ready");
+});
+
+test("a tsconfig.json in the play folder: the driver says what to delete, starts no stage, and reloads once it is gone", async () => {
+  const { f, play, herdr } = setup();
+  setInstalledStampForTest(NEWER);
+  const cwd = process.cwd();
+  const file = join(realpathSync(playDir(f, play)), "tsconfig.json");
+  let reloaded = 0;
+  let advanced = 0;
+  let screen = "";
+  const watch = (drive: boolean, maxTicks: number) =>
+    runWatch(f, play, {
+      drive, herdr, paneId: "w1:p1", maxTicks, intervalMs: 5, settleMs: 0,
+      render: (s) => void (screen = s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ")),
+      reload: () => void reloaded++,
+      advance: (async () => void advanced++) as never,
+    });
+  const next = "and this tab loads the updated Greenware by itself";
+  const waiting = `Waiting to load the updated Greenware: delete ${file}`;
+  const herdrSaw = () => readFileSync(process.env.FAKE_HERDR_LOG!, "utf8");
+  process.chdir(playDir(f, play));
+  try {
+    writeFileSync(file, "{}");
+    const run = watch(true, 100_000);
+    await until(() => screen.includes(next));
+    expect(screen).toContain(playConfigMessage(file, `${next}. The play is safe; its next stage waits until then`));
+    // At a gate the person's review still comes first in Herdr's list.
+    expect(herdrSaw()).not.toContain(waiting);
+    // Approved: the next stage waits, the play stays ready, and Herdr shows why.
+    savePlay(f, { ...loadPlay(f, play), stage: "build", status: "ready" });
+    await until(() => herdrSaw().includes(waiting));
+    await Bun.sleep(100);
+    expect([advanced, reloaded, loadPlay(f, play).status]).toEqual([0, 0, "ready"]);
+    const notes = reloads(f, play);
+    expect(notes.map((e) => (e.data as { reload: string }).reload)).toEqual(["waiting"]);
+    expect(activitySentence(notes[0]!)).toBe(waiting);
+    // Deleted: the same tab goes on by itself.
+    rmSync(file);
+    await run;
+    expect([advanced, reloaded, loadPlay(f, play).status]).toEqual([0, 1, "ready"]);
+
+    // Someone only watching is told too, without the driver's note or its promise about the next stage.
+    writeFileSync(file, "{}");
+    const logged = reloads(f, play).length;
+    await watch(false, 4);
+    expect(screen).toEndWith(playConfigMessage(file, next));
+    expect([advanced, reloaded, reloads(f, play).length]).toEqual([0, 1, logged]);
+  } finally {
+    process.chdir(cwd);
+  }
 });
 
 test("codeStamp follows a checkout's commit: branch, packed ref, detached HEAD, worktree gitfile", () => {

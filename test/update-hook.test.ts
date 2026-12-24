@@ -33,11 +33,11 @@ function sandbox(gw: string | null): { dir: string; run: () => { stdout: string;
 const NOTICE = '{"systemMessage":"Greenware v9.9.9 is out","hookSpecificOutput":{"hookEventName":"SessionStart"}}';
 
 test("another tool named gw on PATH is never run, and the hook prints nothing", () => {
-  const { dir, run } = sandbox(`#!/bin/sh\n# gdub: runs ./gradlew\ntouch "${"$"}PWD/ran"\necho "BUILD FAILED"\n`);
+  const { dir, run } = sandbox(`#!/bin/sh\n# gdub: runs ./gradlew\ntouch "${"$"}(dirname "${"$"}0")/ran"\necho "BUILD FAILED"\n`);
   const r = run();
   expect(r.exitCode).toBe(0);
   expect(r.stdout).toBe("");
-  expect(existsSync(join(dir, "ran"))).toBe(false);
+  expect(existsSync(join(dir, "bin", "ran"))).toBe(false);
 });
 
 test("Greenware's launcher on PATH runs, and its hook JSON reaches Claude", () => {
@@ -55,13 +55,13 @@ test("no gw at all: silent, exit 0", () => {
 });
 
 test("inside a stage agent the hook doesn't run gw", () => {
-  const { dir } = sandbox(`#!/bin/sh\nexport GREENWARE_BIN="/x"\ntouch "${"$"}PWD/ran"\necho '${NOTICE}'\n`);
+  const { dir } = sandbox(`#!/bin/sh\nexport GREENWARE_BIN="/x"\ntouch "${"$"}(dirname "${"$"}0")/ran"\necho '${NOTICE}'\n`);
   const r = Bun.spawnSync(["sh", hook], {
     cwd: dir,
     env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin`, HOME: join(dir, "home"), CLAUDE_PLUGIN_ROOT: join(dir, "plugin", "claude-plugin"), GW_STAGE: "build" },
   });
   expect(r.stdout.toString()).toBe("");
-  expect(existsSync(join(dir, "ran"))).toBe(false);
+  expect(existsSync(join(dir, "bin", "ran"))).toBe(false);
 });
 
 test("finds Greenware's gw in $HOME/.local/bin even when ~/.local/bin is not on PATH", () => {

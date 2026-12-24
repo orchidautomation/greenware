@@ -6,7 +6,7 @@ import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { type Factory, PACKAGE_ROOT } from "../core/factory.ts";
+import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { FactoryError } from "../core/fsutil.ts";
@@ -114,7 +114,8 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "gate.decided":
       return `Gate ${String(d.gate ?? "?")} ${String(d.decision ?? "decided")}`;
     case "note":
-      // The driver picked up an update (ORCHID-289); every other note is bookkeeping.
+      // The driver picked up an update (ORCHID-289), or waits to; every other note is bookkeeping.
+      if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
     case "clay.call": {
       const args = Array.isArray(d.args) ? (d.args as unknown[]).map(String).slice(0, 3).join(" ") : "";
@@ -309,6 +310,9 @@ export interface WatchOptions {
   advance?: typeof advance;
 }
 
+/** The wait for a reload in one line, for the play's activity and Herdr's agent list (which keeps 200 characters). */
+const reloadWaitsFor = (file: string) => `Waiting to load the updated Greenware: delete ${file}`;
+
 /** How long a changed install must stay unchanged before a driver reloads it: a checkout's pull lands before its bun install. */
 export const RELOAD_SETTLE_MS = 10_000;
 
@@ -395,6 +399,8 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
   };
   let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
+  // Why the updated code can't load yet (ORCHID-720). Until it can, this driver starts no stage: the play waits, as it is.
+  let reloadWaits: { file: string; why: string } | null = null;
   let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
@@ -403,9 +409,11 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
     const priced = creditEstimate(f, play);
-    const att = attentionFor(play, open, priced ? creditsShort(priced) : undefined);
+    // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
+    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
     chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
-    const screen = renderPlay(f, play, { driving });
+    const waits = reloadWaits ? wrap(reloadWaits.why, termWidth()) : [];
+    const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
@@ -419,7 +427,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed) {
+    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
       advancing = (o.advance ?? advance)(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
@@ -443,6 +451,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const now = codeStamp();
     if (!now || sameStamp(now, loaded) || updateInProgress()) {
       seen = null;
+      reloadWaits = null;
       return false;
     }
     if (!seen || !sameStamp(seen.stamp, now)) seen = { stamp: now, since: Date.now() };
@@ -451,6 +460,16 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const lease = inspectRun(f, loadPlay(f, ref)).lease;
     if (lease && lease.pid === process.pid && lease.host === hostName()) return false;
     const change = `${stampLabel(loaded)} → ${stampLabel(now)}`;
+    // The new Bun starts in this folder, the play's own. Over a tsconfig.json there it doesn't start: this driver stays
+    // up on the code it has and looks again on every tick, so deleting the file is all a person does.
+    const config = playConfigFile(process.cwd());
+    if (config) {
+      const why = playConfigMessage(config, `and this tab loads the updated Greenware by itself${driving ? ". The play is safe; its next stage waits until then" : ""}`);
+      if (driving && config !== reloadWaits?.file) appendEvent(f, ref, "note", { reload: "waiting", change, file: config });
+      reloadWaits = { file: config, why };
+      return false;
+    }
+    reloadWaits = null;
     if (driving) appendEvent(f, ref, "note", { reload: change, from: loaded.version, to: now.version });
     try {
       (o.reload ?? execSelf)();
