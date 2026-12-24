@@ -18,13 +18,13 @@ gw client refresh initech
 ```
 
 ```txt
-initech: Audiences unavailable on this Clay plan, so audience lists, record counts and field ids were skipped (This workspace's plan does not include querying Audiences from the CLI, MCP or API.) → clients/initech/workspace.json
+initech: Audiences unavailable on this Clay plan, so audience lists, record counts and field ids were skipped (This workspace's plan does not include querying Audiences from the CLI, MCP or API.) → /home/you/noaud-factory/clients/initech/workspace.json
 ```
 
 `workspace.json` gets `audiencesAvailable: false` and Clay's reason. `gw client status` keeps the workspace item `✓` with a note:
 
 ```txt
-✓ Workspace facts (audiences, record counts, field ids): 0 days old; Audiences unavailable on this Clay plan
+✓  Workspace facts     0 days old; Audiences unavailable on this Clay plan
 ```
 
 Every stage of every play for this client then gets the rule "This plan has no Audiences: describe the play's data in `## Audiences` with csv / webhook / schedule / search / list / export rows" (see `workspace-rules.md` in the stage context, or the end of `gw client status`), and the Plan check reads the same fact. Never write `workspace.json` by hand: a copy gw didn't write is collected again from Clay.
@@ -84,10 +84,13 @@ When a client's `standards.md` names lists such as `[GREENWARE] suppression: cus
 
 ### A plan that names a list you haven't saved
 
-The planner names the suppression lists the play needs. If one isn't saved yet, the play waits once instead of failing:
+The planner names the suppression lists the play needs. If one isn't saved yet, the play waits once instead of failing, and `gw status` names the list:
 
 ```txt
-initech/lookalikes-csv  Plan · waiting_human · The plan needs 1 suppression list initech hasn't saved: gw client suppression initech customers --csv <file>
+PLAY                    STAGES        STATUS
+initech/lookalikes-csv  ✓✓✓✓?·······  waiting on you · The plan needs 1 suppression list initech hasn't saved
+
+next: gw client suppression initech customers --csv <file>   # save the suppression list it needs
 ```
 
 Save it, and every play waiting on that client's lists is re-checked. The save prints one line per waiting play: the list names it still needs, or, once it has them all, where it moved and the one command to read next. Each missing list's exact command is printed once at the end, however many plays need it. Saving the first of three lists while two plays wait:
@@ -117,7 +120,7 @@ A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`,
 gw export initech/lookalikes-csv
 ```
 
-reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). It's a read, so it needs no gate. The twin has no recording for run exports, so `gw export` works against a live workspace only.
+reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). It's a read, so it needs no gate. Simulated Clay doesn't model run exports, so `gw export` works against a live workspace only.
 
 ## Holdouts from a CRM
 
@@ -126,7 +129,7 @@ gw client gold initech closed_won --csv closed-won.csv
 ```
 
 ```txt
-Exported 1 of 1 rows from "closed-won.csv" → clients/initech/gold/closed_won.jsonl
+Exported 1 of 1 rows from "closed-won.csv" → /home/you/noaud-factory/clients/initech/gold/closed_won.jsonl
 Only the Verify stage reads gold/. Plays name the holdout they need in their spec.
 ```
 
@@ -134,10 +137,12 @@ Email and phone fields are dropped unless you pass `--keep-contact`. Use the nam
 
 ## Try it on the twin
 
-The `no-audiences` twin scenario answers every Audiences call with `plan_upgrade_required`, so you can run a whole play this way with no account:
+You can run a whole play this way on simulated Clay (the twin), with no account. The `no-audiences` setting makes the simulated workspace answer every Audiences call with `plan_upgrade_required`. Run this in one terminal:
+
+{/* walkthrough: no-audiences */}
 
 ```bash
-export GREENWARE_STATE_DIR=$(mktemp -d)   # keeps gw init from replacing the factory your real gw remembers
+export GREENWARE_STATE_DIR=$(mktemp -d)   # keeps gw init from changing the factory your real gw remembers
 export GW_SCENARIO=no-audiences
 gw init ~/noaud-factory --runner scripted --clay twin && cd ~/noaud-factory
 gw client add initech --domain initech.com --workspace-id ws_demo
@@ -146,8 +151,19 @@ gw idea initech "lookalikes off last 45 days of closed-won" --id lookalikes-csv
 gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "customers" list
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
-gw approve initech/lookalikes-csv --gate A --waive-gold "Twin demo has no holdouts"
-gw approve initech/lookalikes-csv --gate B --accept-unverified "Twin demo has no holdouts"
+gw approve initech/lookalikes-csv --gate A --waive-gold "practice run"
+gw approve initech/lookalikes-csv --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
-The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node. `gw client suppression … --yes` saves only at a terminal: run from a script or an agent, it's refused and nothing is saved. Unset `GREENWARE_STATE_DIR` and `GW_SCENARIO` afterwards to go back to your own factory.
+The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.
+
+- `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
+- `--waive-gold` and `--accept-unverified` cover the test data a practice client doesn't have.
+- `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
+
+To go back to your own factory, leave the practice folder and drop the two settings:
+
+```bash
+cd ~
+unset GREENWARE_STATE_DIR GW_SCENARIO
+```

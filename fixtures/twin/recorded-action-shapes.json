@@ -1,0 +1,26 @@
+{
+  "_note": "The inputs of real Clay actions as this repository records them. test/twin-action-shapes.test.ts holds the twin's catalog (default/catalog.json) to these, and these to their source. No live `workflows actions schema` response is recorded; an action listed under `unrecorded` keeps illustrative inputs or none, and says why.",
+  "source": "knowledge/synthesis/01-clay-workflows-mechanics.md",
+  "actions": {
+    "upsert-audiences-record": {
+      "where": "Worked example `write-fit.json` (Step 5), 4.2 (pipe keys), 4.3 (writeMode), 2.x node table (\"Every selected id needs a binding\")",
+      "required": ["entityType", "lookupFields|selectedLookupFields", "recordFields|selectedRecordFields"],
+      "optional": ["lookupFields|<field>", "recordFields|<field>"],
+      "refused": ["match_key", "entity_type"]
+    },
+    "use-ai": {
+      "where": "2.7 Classify (Use AI with decision) and the worked example `classify.json` (Step 4)",
+      "required": ["useCase", "decisionConfig"],
+      "optional": ["prompt"],
+      "refused": []
+    }
+  },
+  "unrecorded": {
+    "find-similar-companies": "illustrative twin action",
+    "enrich-company": "illustrative twin action",
+    "find-people": "illustrative twin action",
+    "lookup-audiences-record": "real action, inputs not recorded",
+    "create-task": "illustrative twin action",
+    "update-audiences-record": "not in the twin's catalog: its inputs are not recorded, so its schema answers twin_unsupported"
+  }
+}

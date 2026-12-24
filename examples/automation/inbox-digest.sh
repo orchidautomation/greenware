@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What's waiting on a human, oldest first: questions, gates, and plays that stopped for you.
 # Prints a digest; with SLACK_WEBHOOK_URL set (your own Slack incoming webhook), posts it there too.
-# Usage: GW_HOME=~/factory bash examples/automation/inbox-digest.sh
+# Usage: GW_HOME=~/factory bash inbox-digest.sh   (needs jq)
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 now="$(date +%s)"
