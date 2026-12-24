@@ -83,6 +83,8 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     const split = find("pane", "split")[0]!;
     expect(split).toContain("--env");
     expect(split.join(" ")).toContain("GW_STAGE=decompose");
+    // Only the stage's own pane: gw refuses a decision where these are set, and a person types in the others (ORCHID-756).
+    expect(c.filter((x) => x !== split && /GW_(STAGE|PLAY)/.test(x.join(" ")))).toEqual([]);
     expect(find("agent", "start")).toHaveLength(3); // two agent_pane_busy retries, then started
     const start = find("agent", "start").at(-1)!;
     expect(start).toContain("claude");

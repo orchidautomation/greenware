@@ -154,12 +154,22 @@ export function changeCommand(play: PlayState, words = "<what to change>", opts:
   if (play.stage === "gate_a" && play.status === "gate") return `To change it: ${reject}`;
   if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref}, then: ${reject}`;
   // Before Gate A the person's answers are what a new Research reads; anything else they type is Gate A's to take.
-  const first = opts.answers ? rulingAnswers(words).answers[0] : undefined;
-  const again = first ? `gw answer ${ref} ${first.id} ${quoteArg(oneLine(first.text))}, then: gw retry ${ref} --from research` : null;
+  // One command per answer, and -- before the text: "--defaults" is an answer here, not a flag.
+  const answers = opts.answers ? rulingAnswers(words).answers.map((a) => `gw answer ${ref} ${a.id} -- ${quoteArg(oneLine(a.text))}, then: `) : [];
+  const again = answers.length ? `${answers.join("")}gw retry ${ref} --from research` : null;
   if (play.stage === "clarify" && play.status === "waiting_human" && !opts.running) return `Answer its questions first (gw questions ${ref}), then at Gate A: ${reject}`;
   if (play.status === "running" || opts.running) return `Stop it first: ${stop}, then: ${again ?? `gw retry ${ref}, then at Gate A: ${reject}`}`;
   if (again) return `To change it: ${play.status === "stopped" ? "" : `${stop}, then: `}${again}`;
   return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
+}
+
+/**
+ * Refuses a decision that is only a person's when it comes from inside a stage session, as gw accept does: the engine sets
+ * these for a stage's agent alone, so the agent can't approve its own plan. The agent's shell allowlist is not the only guard.
+ */
+export function refuseInStage(what: string): void {
+  if (!process.env.GW_STAGE && !process.env.GW_PLAY && !process.env.GW_STAGE_PROOF) return;
+  throw new FactoryError(`${what} is a person's to decide, so nothing was changed: it requires a person at the terminal, outside a play stage. Run it from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.`);
 }
 
 /** `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run then. */
@@ -261,6 +271,7 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
  * waiting play becomes ready to continue.
  */
 export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; report?: (line: string) => void } = {}): QuestionsFile {
+  refuseInStage("An answer");
   const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
   return withLeaseToChange(f, ref, words, { answers: true }, () => {
     const play = loadPlay(f, ref);
@@ -300,6 +311,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
 }
 
 export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
+  refuseInStage("Taking the defaults");
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
@@ -364,22 +376,31 @@ export function addReadingQuestion(f: Factory, ref: PlayRef, correction: string)
   appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
 }
 
+/** What a rejection or reopening did with one answer (`Q1: …`) in its comment. `message` is the line a person reads. */
+export interface AnswerRuling {
+  id: string;
+  /** Whether questions.json holds the person's answer now. */
+  applied: boolean;
+  message: string;
+}
+
 /**
  * A Gate A rejection (or reopening) back at Decompose, Research or Spec may carry answers: `Q1: EMEA only; Q3: yes`.
  * Each one replaces the answer it changes, as the person's own: an assumed default, the agent's answer, or what the
  * person said earlier (people change their minds after a call; their latest words bind, the old ones stay in history).
- * Only a person rejects a gate, so these are always their words. Returns one line per question the comment names,
+ * Only a person rejects a gate, so these are always their words. Returns one entry per question the comment names,
  * saying what it is now or why it didn't change, so nothing they typed is dropped without a word.
  */
-export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): string[] {
+export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): AnswerRuling[] {
   const { answers, mentioned } = rulingAnswers(comment);
   const q = loadQuestions(f, ref);
-  const lines: string[] = [];
+  const rulings: AnswerRuling[] = [];
+  const say = (id: string, applied: boolean, message: string) => void rulings.push({ id, applied, message });
   let changed = false;
   for (const a of answers) {
     const item = q?.questions.find((x) => x.id === a.id);
     if (!q || !item) {
-      lines.push(`${a.id} not applied: this play has no such question. It stays in your comment as feedback.`);
+      say(a.id, false, `${a.id} not applied: this play has no such question. It stays in your comment as feedback.`);
       continue;
     }
     let read: ReturnType<typeof readAnswer>;
@@ -387,14 +408,14 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
       read = readAnswer(f, ref, item, a.text);
     } catch (e) {
       if (!(e instanceof FactoryError)) throw e;
-      lines.push(`${a.id} not applied. ${e.message}`);
+      say(a.id, false, `${a.id} not applied. ${e.message}`);
       continue;
     }
     const was = item.answer;
     const next = read.answer ?? item.default;
     const author = read.answer === null ? ("default" as const) : ("human" as const);
     if (item.status !== "open" && item.answeredBy === author && was?.trim() === next) {
-      lines.push(`${a.id} already says that: ${oneLine(next)}`);
+      say(a.id, true, `${a.id} already says that: ${oneLine(next)}`);
       continue;
     }
     if (item.status !== "open") item.history = [...(item.history ?? []), { status: item.status, answer: was ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
@@ -403,13 +424,12 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
     item.answeredBy = author;
     item.standing = undefined;
     changed = true;
-    if (read.note) lines.push(read.note);
-    lines.push(`${a.id} now: ${oneLine(next)}${author === "default" ? " (its default)" : ""}${was ? ` (was: ${oneLine(was)})` : ""}`);
+    say(a.id, true, `${read.note ? `${read.note}\n` : ""}${a.id} now: ${oneLine(next)}${author === "default" ? " (its default)" : ""}${was ? ` (was: ${oneLine(was)})` : ""}`);
     appendEvent(f, ref, "question.answered", { id: item.id, by: author, ruling: by }, "clarify");
   }
-  for (const id of mentioned) lines.push(`${id} not changed: you name it without an answer. To change it, write ${id}: <your answer>`);
+  for (const id of mentioned) say(id, false, `${id} not changed: you name it without an answer. To change it, write ${id}: <your answer>`);
   if (q && changed) save(f, ref, q);
-  return lines;
+  return rulings;
 }
 
 /** Refuses a comment holding gw's own `Qn: <your answer>` unfilled, before anything is written. */

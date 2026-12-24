@@ -17,7 +17,7 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1438,6 +1438,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  */
 /** `killGraceMs` (default KILL_GRACE_MS) is how long a forced stop waits between SIGTERM and SIGKILL. */
 export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number }): PlayState {
+  refuseInStage("Stopping a play");
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be stopped");
   if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
@@ -1464,9 +1465,10 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     if (forced) {
       // The driver may have seen its agent die first and closed the attempt itself (blocked, flawed …): this stop ended it,
       // unless the stage had already finished. It saves the attempt before the play's status, so killed in between it
-      // leaves the attempt closed and the play still `running`: closeInterrupted has nothing to close then.
+      // leaves the attempt closed and the play still `running`: closeInterrupted has nothing to close then. A later
+      // attempt means this one ended by itself before the kill: its outcome is a real one and stays on record.
       const i = play.attempts.findIndex((a) => a.stage === forced!.stage && a.attempt === forced!.attempt && a.runId === forced!.runId);
-      if (i >= 0 && !["interrupted", "success", "needs_clarification"].includes(play.attempts[i]!.outcome ?? "")) {
+      if (i >= 0 && i === play.attempts.length - 1 && !["interrupted", "success", "needs_clarification"].includes(play.attempts[i]!.outcome ?? "")) {
         const attempts = [...play.attempts];
         attempts[i] = { ...attempts[i]!, outcome: "interrupted", errors: [reason!] };
         appendEvent(f, play, "stage.ended", { outcome: "interrupted", errors: [reason!] }, play.stage);
