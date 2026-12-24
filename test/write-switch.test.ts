@@ -39,6 +39,8 @@ function play(o: { standards?: Standard[]; node?: string; nodes?: string[]; row?
   }
   const extra = (o.nodes ?? (o.node === undefined ? [NODE] : o.node ? [o.node] : [])).map((n, i) => `\n${12 + i}. ${n}`).join("");
   let plan = BASE_PLAN.replace("11. Rep task to seed AE.", `11. Rep task to seed AE.${extra}`);
+  // The contract's switch assertion names this node, so the plan's Graph table has it (ORCHID-733).
+  plan = plan.replace("| Rep task: seed AE | rep task | — |", "| Rep task: seed AE | rep task | — |\n| save to CRM | tool | — |");
   if (o.standards?.length) plan = plan.replace("\n## Function reuse", `\n## Standards\n| Standard | Node | Why |\n|---|---|---|\n${o.row ?? ROW}\n\n## Function reuse`);
   if (o.reuse) plan = plan.replace("| suppression_check (`t_suppress`)", `${o.reuse}\n| suppression_check (\`t_suppress\`)`);
   writeFileSync(join(dir, "plan.md"), plan);

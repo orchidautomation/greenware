@@ -1,11 +1,27 @@
 {
-  "summary": "The sample lookalikes play (twin, scripted runner) at Gate A: a plan every check accepts.",
+  "summary": "The sample lookalikes play (twin, scripted runner) at Gate A. Every check accepted it until ORCHID-733: assertion A4 names a node its ## Graph table does not have (lookalikes-planned-paths is the same play with that row).",
   "origin": "synthetic",
   "captured": {
     "plan": "pass",
     "gateA": "pass"
   },
-  "verdictChanges": [],
-  "plan": [],
-  "gateA": []
+  "verdictChanges": [
+    {
+      "from": {
+        "plan": "pass",
+        "gateA": "pass"
+      },
+      "to": {
+        "plan": "fail",
+        "gateA": "fail"
+      },
+      "reason": "ORCHID-733: a pathNode must match the plan's own ## Graph table, so a name only Build would add is caught at Plan, before anything is built. A2 (two planned nodes joined with +) now matches; A4 names a run-output node the table doesn't have. Replan path for in-flight plays: gw recheck, then gw reject <play> --to plan, and give the node its row in the table."
+    }
+  ],
+  "plan": [
+    "contract.json: A4 names pathNode \"Run output: held:pending_ae_review\", which no row of plan.md's \"## Graph\" table names. Give the node that proves A4 exactly that name in the table, or set A4's pathNode to a name the plan has: \"Find similar companies\", \"Suppression check\", \"Hard ICP filters\", \"Code: fit score\", \"Fit >= 70\", \"Find buyers by persona (max 3)\", \"Code: review card\", \"Audiences: pending_ae_review\", \"Rep task: seed AE\", \"Audiences: rejected\", \"closed-won\" (the audience_scheduled trigger)"
+  ],
+  "gateA": [
+    "contract.json: A4 names pathNode \"Run output: held:pending_ae_review\", which no row of plan.md's \"## Graph\" table names. Give the node that proves A4 exactly that name in the table, or set A4's pathNode to a name the plan has: \"Find similar companies\", \"Suppression check\", \"Hard ICP filters\", \"Code: fit score\", \"Fit >= 70\", \"Find buyers by persona (max 3)\", \"Code: review card\", \"Audiences: pending_ae_review\", \"Rep task: seed AE\", \"Audiences: rejected\", \"closed-won\" (the audience_scheduled trigger)"
+  ]
 }

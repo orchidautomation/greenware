@@ -56,8 +56,10 @@ test("a contract assertion needing the Clay run id fails at Plan when its pathNo
 });
 
 test("the same capability is allowed at a node type that provides it, and a code node cannot reach the network", () => {
+  const buyers = "Find buyers by persona (max 3)"; // the name the plan's Graph table gives the node
   const tool = planPlay({
-    contract: contractWith("A4", { pathNode: "find contacts", statement: "cap:network: the contact lookup reaches the provider over the network" }),
+    plan: lookalikePlan().replace("find contacts by persona, max 3.", `${buyers}.`),
+    contract: contractWith("A4", { pathNode: buyers, statement: "cap:network: the contact lookup reaches the provider over the network" }),
   });
   expect(tool.errors()).toEqual([]);
 

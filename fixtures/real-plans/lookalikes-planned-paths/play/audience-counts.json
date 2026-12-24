@@ -1,0 +1,14 @@
+{
+  "at": "2026-12-11T17:47:35.120Z",
+  "cuts": [
+    {
+      "name": "audseg_synth0001",
+      "origin": "existing",
+      "entityType": "companies",
+      "role": "source",
+      "expected": "~40 seeds",
+      "dsl": 3,
+      "ast": null
+    }
+  ]
+}

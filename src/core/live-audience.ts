@@ -182,10 +182,22 @@ export function audienceLine(a: LiveAudience): string {
 
 const squash = (s: string) => s.replace(/\s+/g, "");
 
-/** "1234 records" or "1,234 members": the number alone could be anything in a README. */
-function countStated(readme: string, n: number): boolean {
-  const number = [String(n), n.toLocaleString("en-US")].map((x) => x.replace(/,/g, "\\,")).join("|");
-  return new RegExp(`(?<![\\d,.])(?:${number})\\s+(?:records?|members?)\\b`, "i").test(readme);
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** What may stand between an audience's name and its count: its id, markup, and words that say how many it holds. */
+const BESIDE = String.raw`(?:[\s\x60*_"'”(),:;|=~—–-]|\b(?:has|have|holds?|contains?|with|is|at|now|currently|count|total|size|live|members?|records?|companies|people)\b)*`;
+/** What may follow it there. "40 per run", "40%" and "40-day" are other numbers. */
+const COUNT_ENDS = String.raw`(?=[\x60*_"'”]*\s*(?:$|[).,;|](?!\d)|(?:as of|now|today|in total|total|live)\b))`;
+
+/**
+ * Whether the README gives the audience's count: "1,234 records", "members", or the audience's own kind of record
+ * ("companies", "people"), or the plain number right after the audience's name. The number anywhere else could be anything.
+ */
+function countStated(readme: string, a: LiveAudience & { name: string; count: number }): boolean {
+  const number = `(?:${[...new Set([String(a.count), a.count.toLocaleString("en-US")])].join("|")})`;
+  const kind = a.entityType === "companies" ? "|companies|company" : a.entityType === "people" ? "|people|person" : "";
+  if (new RegExp(`(?<![\\d,.])${number}\\s+(?:records?|members?${kind})\\b`, "i").test(readme)) return true;
+  const beside = new RegExp(`${literal(a.name)}${BESIDE}(?<![\\d.,\\w])${number}${COUNT_ENDS}`, "im");
+  return beside.test(readme.replaceAll(a.audienceId, " "));
 }
 
 /**
@@ -202,7 +214,7 @@ export function liveAudienceDocErrors(dir: string, readme: string): string[] {
     const missing: string[] = [];
     if (!readme.includes(a.name)) missing.push(`its name ${quote(a.name)}`);
     if (!readme.includes(a.audienceId)) missing.push(`its id ${a.audienceId}`);
-    if (a.count !== null && !countStated(readme, a.count)) missing.push(`its member count (${a.count}, written as "${a.count} records")`);
+    if (a.count !== null && !countStated(readme, { ...a, name: a.name, count: a.count })) missing.push(`its member count (${a.count}, written as "${a.count} records")`);
     if (a.filterText !== null && !flat.includes(squash(a.filterText))) missing.push(`its filter (filterText in ${LIVE_AUDIENCE_FILE}, copied as is)`);
     if (missing.length) errors.push(`deliverables/README.md must describe the audience the workflow runs on (trigger ${a.triggerType}, read from Clay into ${LIVE_AUDIENCE_FILE}), but it lacks ${missing.join(", ")}`);
   }

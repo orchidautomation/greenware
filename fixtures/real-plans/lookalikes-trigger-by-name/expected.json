@@ -1,0 +1,12 @@
+{
+  "summary": "lookalikes-planned-paths with an assertion A5 that names the trigger Weekly closed-won seeds, as the plan's trigger step and picture do, while the Graph table's row uses the type audience_scheduled. The shape of a plan a real model wrote on simulated Clay; Plan must accept it.",
+  "origin": "synthetic",
+  "issue": "ORCHID 733",
+  "captured": {
+    "plan": "pass",
+    "gateA": "pass"
+  },
+  "verdictChanges": [],
+  "plan": [],
+  "gateA": []
+}
