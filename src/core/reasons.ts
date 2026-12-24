@@ -16,14 +16,23 @@ const YESES = new Set(
   `yes|y|yep|yeah|yup|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
 approve|approved|i approve|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
 lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|sounds good|all good|works for me|fine by me|+1
-go|go ahead|go for it|go live|do it|proceed|please proceed|ship it|publish|publish it|publish the draft|good to go|ready to go|no objections|no changes|no comments
+go|go ahead|go for it|go live|do it|proceed|please proceed|ship it|publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
 👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
 sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
 );
 
-/** Whether the whole reply is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
+/** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
+const isOneYes = (text: string) => YESES.has(text.trim().toLowerCase().replace(/(?:[.。]|[!！]+)$/, ""));
+
+/**
+ * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
+ * exclamation mark between them ("looks good, publish it"). Every part must be on the list, so nothing else gets in.
+ */
 export function isYes(text: string): boolean {
-  return YESES.has(text.trim().toLowerCase().replace(/(?:[.。]|[!！]+)$/, ""));
+  if (isOneYes(text)) return true;
+  // Thanks after a yes adds nothing; on its own it is no yes.
+  const parts = text.trim().replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
+  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
 }
 
 /** Lower case, apostrophes dropped ("that's" is one word), then every run of letters and numbers in any script. */

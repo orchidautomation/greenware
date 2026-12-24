@@ -152,6 +152,11 @@ test("as-is: a yes is one of a closed list, matched whole", () => {
   expect(NOT_YES.filter(isYes)).toEqual([]);
 });
 
+test("as-is: several exact yeses on one line are a yes; one part that isn't on the list makes none", () => {
+  for (const text of ["yes, publish it", "Looks good, ship it!", "Approved. Publish it.", "ok, looks good, publish it", "perfect, thanks", "Yes publish it"]) expect([text, isYes(text)]).toEqual([text, true]);
+  for (const text of ["yes, no", "yes, but wait", "ok, hold", "yes, not yet", "yes?", "yes, ?", "yeah, right", "publish it, monday", "ok, us only", "yes,", "ok; but wait", "yes\nwait", "yes\nyes", "publish it\u2028tomorrow", "ok, ok, ok, ok", "thanks", ", thanks", "wait, thanks", "yes, thanks, wait"]) expect([text, isYes(text)]).toEqual([text, false]);
+});
+
 test("as-is: at Gate B every other comment publishes nothing, writes nothing, and prints both commands", async () => {
   await atGateB();
   const calls = clayCalls();
