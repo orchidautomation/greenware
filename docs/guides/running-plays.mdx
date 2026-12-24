@@ -332,25 +332,50 @@ These events are made, not observed. They can pass an assertion, but they never 
   event; nobody observed one. They aren't counted as real records.
 ```
 
-**An invented event is never saved to a real person.** Before Greenware makes the events, and again before Clay runs one, it reads the draft and looks for a step that writes. Anything it can't read counts as one: an unknown step, an agent, a table function.
+**An invented event is never sent anywhere, and never saved to a real person.** A test runs every step for real. So before Greenware makes the events, and again just before Clay runs one, it reads the draft and finds each step a run could reach that writes or sends.
 
 | The draft Greenware reads | The events |
 |---|---|
-| Every step only reads, or each write is held off: a rules route on `run_mode` = `live` with `run_mode` fixed at another value in a merge step, or a declared write switch at its dry-run value | Made from real records |
-| A step may write | Made up from the plan's sample shape, on no real record. `verification.md` and Gate B name the step |
-| A step would save even the sample to Audiences as a new person or company | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and the command that has Build hold it off |
+| Every step only reads, or each write is held off by a value the draft fixes | Made from real records |
+| A step it can't judge (an agent), or one that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
+| A step known to write or send outside Clay, one that would add a record to Audiences, or a function it can't read, with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
+
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A run value that comes from the event holds nothing off, because the event decides it.
+
+You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
 
 ```txt
-  Greenware sent no made-up signal event: The step "Save the new employer" writes to Audiences, and the tested
-  draft doesn't hold it off, so a test would save a made-up person or company. What only such an event can show is
-  not proven.
-  To have it tested before you publish: gw reject acme/signal-01 --gate B --to build --comment "In the tested
-  draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"
+The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
+test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that
+rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let
+golive.md change that to live
 ```
 
-A run value that comes from the row holds nothing off, because the row decides it.
+A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
+
+**A table function counts as a write until you say it only reads.** Clay doesn't show what a table function's columns do. Gate A lists the ones a signal play uses, as a suggestion:
+
+```txt
+  Clay doesn't show what this table function does, so Greenware counts it as a write and won't test a made event
+  through it. If one only reads, say so once, for every play of acme:
+    Suppression check:
+    gw client read-only acme t_suppress
+```
+
+Nothing waits for it. Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Greenware takes your word for it, so take it back with `--revoke` if the table starts to write.
 
 An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
+
+Verify's report starts with what was tested, counted by Greenware and not by the agent, and `ops.md` lists what no real event has shown yet:
+
+```txt
+3 test rows were run: 3 signal events Greenware made from real records. Nobody observed the events Greenware made.
+Greenware counted this itself; where the report below says otherwise, this is right.
+```
+
+<Warning>
+When Clay holds a test run for approval, approve it with `gw test-data <client>/<play> run --approve <aar_id>`. Approving it on Clay's own screen skips the second look at the draft: if Build changed the draft in between, the run could send an invented event.
+</Warning>
 
 **To test on events that really happened,** add your own after Build. Yours come first: with 3 or more, Greenware makes none and stops counting any it made earlier; with fewer, it makes only the rest. Include an event for each golden record you want checked.
 

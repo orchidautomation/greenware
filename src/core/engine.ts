@@ -66,9 +66,9 @@ import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type Tes
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { addMadeEvents, MADE_EVENTS_STOP, madeEventsNote, madeEventsPrompt, madeEventsText } from "./made-events.ts";
-import { loadMadeEvents } from "./made-guard.ts";
-import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
+import { draftFacts, listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
+import { loadGoLive, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
@@ -509,6 +509,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
   if (!next) {
     refreshOwedDocs(f, play);
+    noteMadeInOps(f, play);
     return setStatus(f, play, "done", owedSummary(f, play) || undefined);
   }
   const moved = savePlay(f, { ...play, stage: next });
@@ -962,6 +963,7 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     const r = runPublish(f, play);
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
     refreshOwedDocs(f, ref);
+    noteMadeInOps(f, loadPlay(f, ref));
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
     return moveOn(f, loadPlay(f, ref));
   }
@@ -1088,15 +1090,6 @@ function testedOnMade(f: Factory, play: PlayState): string | null {
   return madeEventsText(f, play, runs.map((r) => r.rowId));
 }
 
-/** Verify's report says when its signal events hold no real record, or when there were none, whatever the agent wrote. */
-function noteMadeEvents(f: Factory, play: PlayState): void {
-  const note = play.deliverable === "workflow" ? madeEventsNote(f, play) : null;
-  const file = join(playDir(f, play), "verification.md");
-  if (!note || !existsSync(file)) return;
-  const report = readFileSync(file, "utf8");
-  if (!report.includes(note)) writeFileSync(file, `${report.trimEnd()}\n\n## Signal events\n\n${note}\n`);
-}
-
 /** The operator docs say what the workflow was tested on in the engine's words, so made events never read as observed ones. */
 function madeEventDocErrors(f: Factory, play: PlayState): string[] {
   const tested = testedOnMade(f, play);
@@ -1115,17 +1108,25 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
     : "Load each file with `gw clay workflows test-data add <wf> --trigger <id> --rows <file>` and run its rows. Each label says where the row should end. Rows Greenware wrote are invented: they show what the draft does, and a verdict only they support is `unverified`, never `passed`."}\n`;
 }
 
-/** The built draft holds every value a person owes as an empty, held setting (settingsGraphErrors), read from Clay. */
-function settingsErrors(f: Factory, play: PlayState): string[] {
-  const settings = play.deliverable === "workflow" ? playSettings(f, play) : [];
-  const workflowId = settings.length ? snapshotOf(f, play)?.workflowId : undefined;
+/**
+ * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
+ * (settingsGraphErrors), and every step that writes or sends is held off in a test (ungatedWrites).
+ */
+function draftErrors(f: Factory, play: PlayState): string[] {
+  const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
   if (!workflowId) return [];
-  const graph = clayx(["workflows", "graph", "get", workflowId, "--mode", "full"], { factory: f, client: loadClient(f, play.client), stage: "build", play, mode: f.config.clay });
+  const settings = playSettings(f, play);
+  const read = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "build", play, mode: f.config.clay });
+  const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   if (graph.exitCode !== 0) {
     throwIfClayUnavailable(graph);
-    return [`Greenware could not read the draft's graph to check its settings step (exit ${graph.exitCode})`];
+    return [`Greenware could not read the draft's graph to check what a test of it would write (exit ${graph.exitCode})`];
   }
-  return settingsGraphErrors(graph.json, settings);
+  const facts = draftFacts(f, play, (args) => {
+    const r = read(args);
+    return r.exitCode === 0 ? r.json : undefined;
+  });
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), loadGoLive(playDir(f, play))?.edits)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
@@ -1429,15 +1430,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
     if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started);
-    if (!errors.length && play.stage === "build") errors = settingsErrors(f, play);
+    if (!errors.length && play.stage === "build") errors = draftErrors(f, play);
     if (!errors.length && play.stage === "document") errors = madeEventDocErrors(f, play);
     if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
       errors = postFunctionVerifyChecks(f, play, started);
     } else if (!errors.length && play.stage === "verify") {
       try {
-        noteMadeEvents(f, play);
         errors = await verifyRunEvidence(f, play);
         if (!errors.length) errors = inventedRowErrors(f, play);
+        if (!errors.length) noteEvidence(f, play, verifyRows(f, play));
       } catch (e) {
         if (e instanceof ClayUnavailableError) throw e;
         errors = [(e as Error).message];

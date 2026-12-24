@@ -22,6 +22,7 @@ import { underRuling } from "./blocked-build.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { readOnlyCommand, undeclaredFunctions } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
@@ -163,6 +164,12 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
     { text: `  ${required ? `To test on ${f.config.minRealRowsPerAssertion} or more events that really happened instead, add them after Build: ` : ""}${signalEventCommand(ref)}`, tone: required ? "dim" : undefined },
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
+  // A suggestion, never a stop: undeclared, the function counts as a write, and what needs a made event reaches Gate B unproven.
+  const unread = undeclaredFunctions(f, play);
+  if (unread.length) {
+    lines.push({ text: `Clay doesn't show what ${unread.length === 1 ? "this table function does" : "these table functions do"}, so Greenware counts ${unread.length === 1 ? "it as a write" : "them as writes"} and won't test a made event through ${unread.length === 1 ? "it" : "them"}. If one only reads, say so once, for every play of ${play.client}:` });
+    for (const x of unread) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "dim" });
+  }
   return lines;
 }
 

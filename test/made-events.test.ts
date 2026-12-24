@@ -108,6 +108,10 @@ describe("a play whose only trigger is a signal", () => {
     expect(seen.prompts.document).toContain('exactly: "tested on 3 events Greenware made from real records"');
     honest = true;
     expect((await advance(t.f, ref, { runner: go })).status).toBe("done");
+    // The operator's file says what no real event has shown, in the engine's words.
+    const ops = readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
+    expect(ops).toContain("## Not yet seen on a real event\n\nThese passed only on signal events Greenware made.");
+    expect(ops).toMatch(/\n- A3: \S/);
   });
 
   test("a person's own events win: with enough of them Greenware makes none", async () => {
@@ -119,6 +123,9 @@ describe("a play whose only trigger is a signal", () => {
     expect(draftRows(ref)).toHaveLength(3);
     expect(seen.prompts.verify).not.toContain("## Signal events Greenware made");
     expect(gateBReport(t.f, b)).toMatchObject({ realRecordsTested: 3 });
+    const report = readFileSync(join(playDir(t.f, ref), "verification.md"), "utf8");
+    expect(report).toContain("3 test rows were run: 3 signal events a person added. Greenware counted this itself");
+    expect(report).not.toContain("Nobody observed");
     expect(gateBReport(t.f, b).madeEvents).toBeUndefined();
   });
 
@@ -142,6 +149,26 @@ describe("a play whose only trigger is a signal", () => {
     expect(draftRows(ref)).toHaveLength(1 + 3 * 2);
     expect(gateBReport(t.f, b)).toMatchObject({ realRecordsTested: 1, madeEvents: { text: "tested on 2 events Greenware made from real records" } });
   });
+});
+
+// Review scene: a report that said "All 3 rows were real signal events observed by Clay" passed unanswered.
+test("the engine's own count of the evidence opens every report, whatever the agent wrote", async () => {
+  const { ref } = await approved("p");
+  const lying = (over: Parameters<typeof runner>[1] = {}): Runner => {
+    const inner = runner({ stages: [], prompts: {} }, over);
+    return { name: "scripted", runStage: async (ctx: StageContext) => {
+      const r = await inner.runStage(ctx);
+      const file = join(ctx.dir, "verification.md");
+      if (ctx.stage === "verify") writeFileSync(file, readFileSync(file, "utf8").replace(/^(# .*\n)/, "$1\nAll 3 rows were real signal events observed by Clay.\n"));
+      return r;
+    } };
+  };
+  const report = () => readFileSync(join(playDir(t.f, ref), "verification.md"), "utf8");
+  expect((await advance(t.f, ref, { runner: lying() })).stage).toBe("gate_b");
+  const said = "3 test rows were run: 3 signal events Greenware made from real records. Nobody observed the events Greenware made. Greenware counted this itself; where the report below says otherwise, this is right.";
+  expect(report()).toContain(said);
+  expect(report()).toMatch(/Proven only on events Greenware made: .*A3/);
+  expect(report().indexOf(said)).toBeLessThan(report().indexOf("observed by Clay."));
 });
 
 describe("a job-change play", () => {
