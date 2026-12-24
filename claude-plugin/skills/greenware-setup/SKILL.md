@@ -8,12 +8,12 @@ allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw version *), Bash(gw d
 
 The user talks; you run `gw`. Never ask them to type a command. If they opened with something to build ("lookalikes for acme"), keep it: set up only what that needs, then start exactly that play. Keep each message short: what you did, what you need from them. Every step can be skipped once it's done, so start by finding out where they are.
 
-Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
+Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
 ## 1. Tools
 Run `gw doctor`. Its `greenware version` line says whether a newer release is out; if so, offer `gw upgrade` before setting anything up (it takes a few seconds).
 - **Clay CLI missing:** run `gw doctor --fix`. It installs the Clay CLI with Bun into `~/.greenware` (no sudo).
-- **Claude Code missing:** you are Claude Code, so this can't happen here.
+- **Claude Code missing:** a play's stages run on Claude Code, so it has to be installed and signed in on this machine whichever agent you are. Tell the user to install it from https://code.claude.com and sign in, then run `gw doctor` again. The demo works without it.
 - **Herdr missing:** that's fine. It's optional; plays then run in the background and you report on them.
 - If doctor shows a factory and clients, skip to the first step that isn't done (`gw client status <id>` tells you).
 - A Greenware update doesn't reset setup. If the factory and client logins already work, don't offer the demo, factory setup, or Clay's starter onboarding after an update. If a login expired, reconnect only that client.
@@ -28,7 +28,7 @@ If `gw doctor` says there's no factory, ask where it should live (default `~/fac
 
 ## 4. The first client
 1. Ask for the client's company domain, for example acme.com. Pick a short lowercase id (`acme`). Run `gw client add <id> --domain <domain>`.
-2. **Clay sign-in.** Run `gw client login <id>` **in the background** (it waits for the user). Read its output until it shows a URL and a code. Give both to the user: "Open this link and enter this code to sign in to <Company>'s Clay workspace." Wait for the command to finish. It pins the workspace when it does. `gw client login` isn't pre-approved, so Claude Code asks the user to allow it. If it fails for another reason, run it again.
+2. **Clay sign-in.** Run `gw client login <id>` **in the background** (it waits for the user). Read its output until it shows a URL and a code. Give both to the user: "Open this link and enter this code to sign in to <Company>'s Clay workspace." Wait for the command to finish. It pins the workspace when it does. `gw client login` isn't pre-approved: ask the user before you run it and wait for their yes, even if your agent would run it without asking. If it fails for another reason, run it again.
    - **A workspace mismatch is the user's call, never yours.** `gw client login` and `gw client research` refuse a Clay workspace whose name doesn't look like the client's (a personal workspace, or another company's) and print the command that confirms it. Stop and tell the user: "That signs in to <workspace name>, which doesn't look like <Company>'s. If it is theirs, run this in your own terminal and answer yes: `gw client login <id>`" (add the `--workspace <id>` it prints when the login has several). Never run `gw client login --yes` or `gw client suppression --yes` (`--yes` is refused without a terminal anyway), and don't try to pin or confirm the workspace another way. Wait for the user to say they ran it, then check with `gw client status <id>`.
 3. **Research.** Tell the user it takes about 5–10 minutes. Agents read the company's website and the Clay workspace (read-only). Then run `gw client research <id>` in the background (it runs longer than a Bash call can wait) and wait for it to finish. If it refuses with "Not pinned … may not be <Company>'s workspace", hand the printed `gw client login <id>` command to the user as in step 2 and don't go on until they've run it. Then summarize `clients/<id>/research/brief.md` in five lines: who they are, the opportunity, the risk and the recommended plays.
 4. **Standards.** Read `clients/<id>/standards.proposed.json`. Show each standard in plain words, one line each, and flag the ones marked **(confirm)**. Ask: "Should every play for <Company> follow these?" If yes, run `gw client standards <id> --accept`. If they want a change, set it with `gw client standard <id> <key> --rule "<their words>"`.
@@ -43,7 +43,7 @@ If `gw idea` refuses because the workspace may not be the client's, hand the pri
 ## Afterwards, tell them how it works
 - "Ask me what's waiting on you any time." That's the greenware skill.
 - "When a play has questions, I'll ask you them." That's the greenware-inbox skill.
-- "Approving a plan or a release is your call: say /greenware-gates and I'll walk you through it." Gates always ask the user to confirm.
+- "Approving a plan or a release is your call: type /greenware-gates and I'll walk you through it." (Tell them the form their agent uses: in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`.) Gates always ask the user to confirm.
 - "If a play gets stuck, ask me to get it moving." That's the greenware-unblock skill.
 - In Herdr, each play has its own tab with a maestro pane you can talk to.
 

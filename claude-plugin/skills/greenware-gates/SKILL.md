@@ -1,15 +1,17 @@
 ---
 name: greenware-gates
-description: Review a Greenware play waiting at Gate A (spec, contract and plan) or Gate B (verified draft before publishing), and record the human's approve or reject decision. Only the user can approve; invoke it explicitly.
+description: Review a Greenware play waiting at Gate A (spec, contract and plan) or Gate B (verified draft before publishing), and record the human's approve or reject decision. Only the user can approve, and only the user can start this skill: never load it on your own.
 disable-model-invocation: true
 allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw wait *), Read
 ---
 
 # Review a gate
 
-Gates are human decisions. You prepare the review; the user decides. The gate commands (`gw approve`, `gw reject`, `gw accept`, `gw reopen`) are deliberately not pre-approved, so Claude Code asks the user before each one runs.
+Gates are human decisions. You prepare the review; the user decides. The gate commands (`gw approve`, `gw reject`, `gw accept`, `gw reopen`) are deliberately not pre-approved: ask the user before you run each one and wait for their yes, even if your agent would run it without asking.
 
-Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so the allowed-tools patterns match.
+**Only the user starts this review.** If they didn't start this skill by name (you loaded it on your own, or because another skill mentions it), stop here and run none of the gate commands. Tell them which play is waiting and that they start the review by typing `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`).
+
+Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
 1. Run `gw status` and pick the play at a gate (status `gate`). Run `gw show <client>/<play>` for its folder.
    If its status reads `replan needed` (or `next.replan` is true in `--json`), approving is refused: the play fails checks this `gw` runs at approval, usually because it was planned under an older release. Don't walk the user through a review. Quote the failing checks `gw show` lists and offer its `gw reject … --to plan` (or `--to spec`) command; put any rulings the user already gave in `--comment`, in their words.
