@@ -6,8 +6,9 @@ import { advance } from "../src/core/engine.ts";
 import { addClient, loadClient, saveClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
-import { describeLeak, draftBlueprint, draftLeaks, draftRules, leakLines, leftoverNames, saveDraft, Scrubber, type ScrubTerms, scrubTerms, shortBrands } from "../src/core/promote.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { answerValues, describeChoices, describeLeak, draftBlueprint, draftLeaks, draftRules, EXAMPLES_LINE, leakLines, leftoverNames, saveDraft, Scrubber, type ScrubTerms, scrubTerms, shortBrands } from "../src/core/promote.ts";
+import { answerChoices, isPlace } from "../src/core/promote-choices.ts";
+import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -58,9 +59,10 @@ describe("what the scrub replaces in any text", () => {
   }
 
   test("a very long run of text is read in a moment", () => {
-    const start = performance.now();
-    for (const x of ["a.", "a_", "a-", "ab12", "1 "]) draftLeaks(x.repeat(4_000), TERMS);
-    expect(performance.now() - start).toBeLessThan(10_000);
+    // Time on the processor, not on the clock: a busy machine makes nothing slower here.
+    const start = process.cpuUsage();
+    for (const x of ["a.", "a_", "a-", "ab12", "1 ", "look-"]) for (const playId of ["look", "lookalikes-01"]) draftLeaks(x.repeat(2_000), { ...TERMS, playId });
+    expect(process.cpuUsage(start).user / 1000).toBeLessThan(10_000);
   });
 
   test("a plan's own words, numbers, ranges, dates and public help pages stay", () => {
@@ -80,9 +82,9 @@ describe("what the scrub replaces in any text", () => {
   });
 
   test("an answer that holds a link or an address is replaced whole, and a placeholder is never rewritten", () => {
-    const terms = { ...TERMS, answers: [{ question: "Q1", values: [`Post to ${WEBHOOK} once Jo signs`] }, { question: "Q2", values: ["email"] }] };
-    expect(scrub(`Rule: Post to ${WEBHOOK} once Jo signs. By email to jo@globex-demo.com`, terms)).toBe("Rule: {{Q1}}. By {{Q2}} to {{email}}");
-    expect(draftLeaks("By {{Q2}} to {{email}}", terms)).toEqual([]);
+    const terms = { ...TERMS, answers: [{ question: "Q1", values: [`Post to ${WEBHOOK} once Jo signs`] }, { question: "Q2", values: ["Secret Link"] }] };
+    expect(scrub(`Rule: Post to ${WEBHOOK} once Jo signs. By Secret Link to ${WEBHOOK}`, terms)).toBe("Rule: {{Q1}}. By {{Q2}} to {{secret link}}");
+    expect(draftLeaks("By {{Q2}} to {{secret link}}", terms)).toEqual([]);
   });
 
   test("the replacement list never prints a token", () => {
@@ -148,6 +150,114 @@ describe("the names left for a person", () => {
   });
 });
 
+describe("a play id that is also an everyday word", () => {
+  const LOOK: ScrubTerms = { ...TERMS, clientNames: ["acme"], playId: "look" };
+
+  test("is replaced where it is an id, and nowhere else", () => {
+    const ids: Array<[text: string, scrubbed: string]> = [
+      ["see acme/look and clients/acme/plays/look/plan.md", "see {{client}}/{{play}} and clients/{{client}}/plays/{{play}}/plan.md"],
+      ["[GREENWARE] look: Status = held, `[GREENWARE] look`, [GREENWARE] look-refresh", "[GREENWARE] {{play}}: Status = held, `[GREENWARE] {{play}}`, [GREENWARE] {{play}}-refresh"],
+      ["key audience.held.look-no-ae, audience.source.look, `audience.output.won-look`", "key audience.held.{{play}}-no-ae, audience.source.{{play}}, `audience.output.won-{{play}}`"],
+      ["the kebab key look-no-ae and `look-seeds`", "the kebab key {{play}}-no-ae and `{{play}}-seeds`"],
+      ['play `look`, "play": "look"', 'play `{{play}}`, "play": "{{play}}"'],
+    ];
+    for (const [text, want] of ids) {
+      expect(scrub(text, LOOK)).toBe(want);
+      expect(draftLeaks(want, LOOK)).toEqual([]);
+      expect(draftLeaks(text, LOOK).filter((l) => /^play "look" on line 1$/.test(l)), text).toHaveLength(1);
+    }
+    const prose = "Look up candidates, then look again. A look-up table; the look-and-feel; overlook; `$.look.id`, result.look, `look_up`.";
+    expect(scrub(prose, LOOK)).toBe(prose);
+    expect(draftLeaks(prose, LOOK)).toEqual([]);
+  });
+
+  test("one that isn't an everyday word is still replaced everywhere, and stops the save", () => {
+    for (const playId of ["lookalikes-01", "globexpilot"]) {
+      expect(scrub(`The ${playId} run`, { ...TERMS, playId })).toBe("The {{play}} run");
+      expect(draftLeaks(`The ${playId} run`, { ...TERMS, playId })).toEqual([`play "${playId}"`]);
+    }
+  });
+});
+
+describe("answers", () => {
+  const answered = (...values: string[]): ScrubTerms => ({ ...TERMS, answers: values.map((v, i) => ({ question: `Q${i + 10}`, values: [v] })) });
+
+  test("one made of everyday words, or a short number, is left as written and never stops the save", () => {
+    const terms = answered("industry", "Weekly", "account owner", "field_service", "hvac_plumbing", "100", "HubSpot");
+    const text = "Read $.result.industry on a weekly trigger; the account owner gets 50-100 field_service or hvac_plumbing rows from HubSpot by industry.";
+    expect(scrub(text, terms)).toBe(text);
+    expect(draftLeaks(text, terms)).toEqual([]);
+  });
+
+  test("a name, a longer phrase and anything with an uncommon word are still replaced, and stop the save", () => {
+    for (const value of ["Northwind", "Mark Price", "Rep approval before any contact is written", "regulated fintech", "200-2000 employees"]) {
+      expect(scrub(`Only ${value} here`, answered(value)), value).toBe("Only {{Q10}} here");
+      expect(draftLeaks(`Only ${value} here`, answered(value)), value).toEqual([`answer "${value}"`]);
+    }
+  });
+
+  test("the comma in 2,000 doesn't cut an answer into 200–2 and 000", () => {
+    expect(answerValues("200–2,000 employees, US or Canada")).toEqual(["200–2,000 employees, US or Canada", "200–2,000 employees", "US or Canada"]);
+    expect(answerValues("50,60; 1,300 credits")).toEqual(["50,60; 1,300 credits", "1,300 credits", "50", "60"]);
+  });
+});
+
+describe("an identifier never holds a placeholder", () => {
+  const terms: ScrubTerms = { ...TERMS, answers: [{ question: "Q3", values: ["Northwind"] }], people: ["Jane Doe"] };
+
+  test("in a field path a name becomes a plain word, so the path still reads and the name is gone", () => {
+    const text = "`$.acme.rows[0].northwind`, {{steps.acme.id}}, `result.northwind.id`, northwind_id, `northwind`, Northwind and Acme";
+    const out = scrub(text, terms);
+    expect(out).toBe("`$.client.rows[0].Q3`, {{steps.client.id}}, `result.Q3.id`, Q3_id, `{{Q3}}`, {{Q3}} and {{client}}");
+    expect(draftLeaks(out, terms)).toEqual([]);
+  });
+
+  test("in a Mermaid graph only the text of a node or an edge gets one", () => {
+    const graph = ["```mermaid", "flowchart LR", '  ACME["Acme list (Northwind)"] -->|Acme only| NORTHWIND{Jane Doe?}', "  NORTHWIND -- acme --> t_0abc[(t_0abc)]", "  %% Acme", "```", "Acme"].join("\n");
+    const out = scrub(graph, terms);
+    expect(out).toBe(["```mermaid", "flowchart LR", '  client["{{client}} list ({{Q3}})"] -->|{{client}} only| Q3{{{person}}?}', "  Q3 -- client --> table_id_1[({{table id 1}})]", "  %% {{client}}", "```", "{{client}}"].join("\n"));
+    expect(draftLeaks(out, terms)).toEqual([]);
+  });
+});
+
+describe("what a draft still shows of an answer", () => {
+  const shown = (draft: string, text: string, everyday: string[] = []) => answerChoices(draft, [{ question: "Q1", text, everyday }])[0]?.values ?? [];
+
+  test("a range is the same however it is written, and so are its two halves", () => {
+    const draft = ["200–2,000 employees", "200-2000", "from 200 to 2,000", "between 200 and 2000", "min 200, max 2,000", "on 2026-12-24, 1200-20000, v2.200"].join("\n");
+    for (const answer of ["200–2,000 employees", "200-2000 staff", "200 to 2,000", "200 employees to 2k"]) {
+      const values = shown(draft, answer);
+      expect(values.map((v) => v.lines), answer).toEqual([[1, 2, 3, 4], [5], [5]]);
+      expect(values.slice(1).map((v) => v.value)).toEqual(["200", "2000"]);
+    }
+  });
+
+  test("numbers, times, days, zones, places, labels and quoted values, each with its lines", () => {
+    const draft = ["top 10 accounts for us", "1. Mondays at 9am America/New_York", "United States, not Peru", "`field service` or field_service", "calls it Hot Lead", "wait 3 days", "score 3"].join("\n");
+    expect(shown(draft, 'top 10, Monday 09:00 America/New_York, US or Germany, `field_service`, 3 days, "hot lead"')).toEqual([
+      { value: "09:00", lines: [2] },
+      { value: "America/New_York", lines: [2] },
+      { value: "Monday", lines: [2] },
+      { value: "10", lines: [1] },
+      { value: "3 days", lines: [6] },
+      { value: "field_service", lines: [4] },
+      { value: "hot lead", lines: [5] },
+      { value: "US", lines: [3] },
+    ]);
+    expect(shown("Nothing of it is here", "top 10, Germany")).toEqual([]);
+  });
+
+  test("a customer an answer quotes stays in the names list; a place is listed once, by its question", () => {
+    expect(["Canada", "US", "Northwind"].map(isPlace)).toEqual([true, true, false]);
+  });
+
+  test("a value on many lines is listed short", () => {
+    const [c] = answerChoices("weekly\n".repeat(9), [{ question: "Q1", text: "weekly", everyday: ["weekly"] }]);
+    expect(c!.values[0]!.lines).toHaveLength(9);
+    expect(describeChoices(c!)).toBe("weekly (lines 1, 2, 3, 4, 5, 6 and 3 more)");
+  });
+});
+
 test("the shipped blueprints load, and the scrub finds nothing private and no names in them", () => {
   const set = resolveBlueprints(null);
   expect(set.map((b) => b.id)).toEqual(readdirSync(PACKAGE_BLUEPRINTS_DIR).sort());
@@ -203,4 +313,65 @@ test("client details under plan.md's ## Blueprint are gone from the saved draft,
   const leaky = { ...d, path: `${d.path}.x`, markdown: `${d.markdown}\nSee trg_other9.\n`, leaks: ["id trg_other9"] };
   expect(() => saveDraft(leaky)).toThrow(`id trg_other9 on line ${d.markdown.split("\n").length + 1}`);
   expect(existsSync(leaky.path)).toBe(false);
+}, 60_000);
+
+test("a play called look keeps its prose, paths and graph whole, and its choices go to the person and the next play as examples", async () => {
+  t = tempFactory();
+  const f = t.f;
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(f, "acme", "lookalikes off last 45 days of closed-won", { id: "look" });
+  await advance(f, ref, { runner });
+  answerQuestion(f, ref, "Q1", '200–2,000 employees, US or Canada, industry field_service, skip "Northwind Traders"');
+  answerQuestion(f, ref, "Q2", "weekly; industry");
+  await advance(f, ref, { runner });
+  const [plan, graph] = [join(playDir(f, ref), "plan.md"), join(playDir(f, ref), "workflow.mmd")];
+  const planted = [
+    "- Look up candidates in acme/look on the weekly trigger; read `$.result.industry`.",
+    "- Key audience.held.look-no-ae, field [GREENWARE] look: Status.",
+    "- Headcount 200–2,000.",
+    "- Headcount 200-2000 again.",
+    "- Headcount 200 to 2,000 in Canada, label field_service, never Northwind Traders.",
+  ];
+  writeFileSync(plan, readFileSync(plan, "utf8").replace("## Blueprint\n", `## Blueprint\n${planted.join("\n")}\n`));
+  writeFileSync(graph, `${readFileSync(graph, "utf8").trimEnd()}\n  S --> LOOK("Look up by industry, weekly")\n  LOOK --> ACME[acme/look]\n`);
+  decideGate(f, ref, { gate: "A", decision: "approved", waiveGold: "Exercise the twin with the available holdout data" });
+  await advance(f, ref, { runner });
+  decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+
+  const d = draftBlueprint(f, ref);
+  expect(d.leaks).toEqual([]);
+  const lines = d.markdown.split("\n");
+  const line = (text: string) => lines.findIndex((l) => l.includes(text)) + 1;
+  expect(lines).toContain("- Look up candidates in {{client}}/{{play}} on the weekly trigger; read `$.result.industry`.");
+  expect(lines).toContain("- Key audience.held.{{play}}-no-ae, field [GREENWARE] {{play}}: Status.");
+
+  const mermaid = /```mermaid\n([\s\S]*?)```/.exec(d.markdown)![1]!;
+  expect(mermaid).toContain('LOOK("Look up by industry, weekly")\n  LOOK --> client[{{client}}/{{play}}]\n');
+  // Without the text of its nodes and edges, the graph is ids and arrows.
+  expect(mermaid.replace(/"[^"]*"|\[[^\]\n]*\]/g, "")).not.toMatch(/\{\{|\}\}/);
+
+  // The ICP answer, by question, with the line of each way of writing the range.
+  const values = (q: string) => Object.fromEntries(d.choices.find((c) => c.question === q)!.values.map((v) => [v.value, v.lines]));
+  const range = [line("Headcount 200–2,000."), line("Headcount 200-2000 again."), line("Headcount 200 to 2,000 in")];
+  expect(range).not.toContain(0);
+  expect(values("Q1")["200–2,000"]).toEqual(range);
+  expect(values("Q1").Canada).toContain(range[2]!);
+  expect(values("Q1").field_service).toEqual([range[2]!]);
+  // A place is listed once, by its question; a customer the answer names is still among the names.
+  expect(d.names).toEqual([{ name: "Northwind Traders", lines: [range[2]!] }]);
+  for (const at of ['LOOK("Look up', "- Look up candidates"]) expect(values("Q2").weekly).toContain(line(at));
+  expect(values("Q2").industry).toContain(line("$.result.industry"));
+
+  // Saved: the report lists the same, and the line about examples goes with the blueprint to the next play.
+  const saved = saveDraft(d);
+  expect(readFileSync(saved.report, "utf8")).toContain(`- Q1: 200–2,000 (lines ${range.join(", ")})`);
+  expect(lines.indexOf(EXAMPLES_LINE)).toBeGreaterThan(0);
+  expect(lines.indexOf(EXAMPLES_LINE)).toBeLessThan(6);
+  const blueprint = join(factoryBlueprintsDir(f.root), "lookalikes", "blueprint.md");
+  // As the guide says: the draft's own banner is deleted, the draft renamed.
+  writeFileSync(blueprint, readFileSync(saved.draft, "utf8").replace(/^> Draft by .*\n\n/m, ""));
+  snapshotBlueprints(f.root, join(f.root, "snap"));
+  const snapshot = readFileSync(join(f.root, "snap", "lookalikes", "blueprint.md"), "utf8");
+  expect(snapshot).not.toContain("> Draft by");
+  expect(snapshot.split("\n")).toContain(EXAMPLES_LINE);
 }, 60_000);

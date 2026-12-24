@@ -7,7 +7,8 @@
  * read what was removed before accepting the draft. Two kinds of rule: what the factory knows about this client (its
  * names, domain, answers, people), and what is private in any text (tokens, links, addresses, phone numbers, ids). A
  * name written out with nothing to look it up in can't be found by code, so the capitalised words left in the draft
- * that aren't everyday, Clay or tool words are listed with their lines for the person to check (`names`).
+ * that aren't everyday, Clay or tool words are listed with their lines for the person to check (`names`). So is what the
+ * draft still shows of each answer (`choices`): the client's numbers, places, labels and everyday words stay as written.
  *
  * Nothing here writes until `saveDraft`, which the CLI calls only with `--accept` at a terminal. The saved draft is
  * `<factory>/blueprints/<id>/blueprint.draft.md`, which the resolver ignores (it reads `blueprint.md` only), so a
@@ -21,11 +22,18 @@ import { clientDir, type Factory, FactoryError, loadClient, PACKAGE_ROOT } from 
 import { writeAtomic } from "./fsutil.ts";
 import { currentApproval, loadApproval } from "./gates.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { type AnswerChoices, answerChoices, isPlace } from "./promote-choices.ts";
 import { loadQuestions } from "./questions.ts";
 import { Breakdown, Contract } from "./schemas.ts";
 
 export const DRAFT_FILE = "blueprint.draft.md";
 export const REPORT_FILE = "scrub-report.md";
+/**
+ * Near the top of every draft, and left in when it becomes blueprint.md: the agents that read the blueprint for another
+ * client's play must not take this play's numbers for theirs. A person deletes it once the text no longer holds any.
+ */
+export const EXAMPLES_LINE =
+  "> **Examples only:** the numbers, places, labels and schedules below came from the play this blueprint was drafted from. Don't copy them into a plan: each must come from this client's own answers and context.";
 
 /** Clay id prefixes, by what the id names. A word starting with one of these and an underscore is treated as an id. */
 const ID_KINDS: [prefixes: string[], kind: string][] = [
@@ -150,6 +158,8 @@ export interface Draft {
   leaks: string[];
   /** Capitalised words left in the draft that code can't tell from a customer's or a person's name: a person checks each. */
   names: LeftoverName[];
+  /** What the draft still shows of each answer (numbers, places, labels, everyday words), by question: a check list, never a leak. */
+  choices: AnswerChoices[];
   /**
    * The `## ` headings of the factory blueprint being revised that the play's plan doesn't produce, copied into the
    * draft unchanged after the generated sections. Empty for a shipped blueprint or a new one.
@@ -165,6 +175,15 @@ export interface Rule {
   suppliedBy: (value: string) => string;
   /** A match that is public (a vendor's help page): left as written, and no later rule touches it. */
   keep?: (value: string) => boolean;
+  /** Where in a text this rule's placeholder is written without its braces: `$.{{client}}.id` is no path, `$.client.id` is. */
+  identifiers?: (text: string) => Span[];
+}
+
+/** From `start` up to `end`, in a text. `whole`: a match that is all of it isn't inside an identifier, it is the value. */
+interface Span {
+  start: number;
+  end: number;
+  whole?: boolean;
 }
 
 function escapeRe(s: string): string {
@@ -205,7 +224,9 @@ export class Scrubber {
     const hold = (final: string) => String.fromCodePoint(HELD + done.push(final) - 1);
     for (const rule of this.rules) {
       const re = typeof rule.match === "string" ? literalRe(rule.match) : rule.match;
-      out = out.replace(re, (value: string) => {
+      const before = out;
+      let spans: Span[] | null = null;
+      out = before.replace(re, (value: string, ...args: unknown[]) => {
         if (rule.keep?.(value)) return hold(value);
         const placeholder = rule.kind === "id" ? this.idPlaceholder(value) : rule.placeholder(value);
         const key = `${rule.kind}\u0000${value.toLowerCase()}`;
@@ -213,7 +234,12 @@ export class Scrubber {
         r.count += 1;
         if (!r.sources.includes(source)) r.sources.push(source);
         this.byKey.set(key, r);
-        return hold(placeholder);
+        if (!rule.identifiers) return hold(placeholder);
+        spans ??= rule.identifiers(before);
+        const start = args.find((x): x is number => typeof x === "number")!;
+        const end = start + value.length;
+        const inside = spans.some((x) => x.start <= start && end <= x.end && !(x.whole && x.start === start && x.end === end));
+        return hold(inside ? placeholder.replace(/[{}]/g, "").replace(/\W+/g, "_") : placeholder);
       });
     }
     // A later match can span an earlier one (an answer around a held address), so what it holds may hold others.
@@ -283,7 +309,8 @@ export function shortBrands(names: string[]): string[] {
 export function answerValues(answer: string): string[] {
   const whole = answer.trim();
   const bare = whole.replace(/\s*\([^()]*\)\s*$/, "").trim();
-  const parts = bare.split(/[;,]/).map((s) => s.trim());
+  // The comma in "2,000" separates nothing.
+  const parts = bare.split(/;|(?<!\d),|,(?!\d{3}(?!\d))/).map((s) => s.trim());
   return [...new Set([whole, bare, ...parts])].filter(Boolean).sort((a, b) => b.length - a.length);
 }
 
@@ -385,16 +412,95 @@ const PRIVATE = {
 const capitalisedRe = (name: string): RegExp =>
   new RegExp(`(?<![A-Za-z0-9])${name.split(/([\s-]+)/).map((w) => escapeRe(w.charAt(0).toUpperCase() + w.slice(1))).join("").replace(/\s+/g, "\\s+")}(?![A-Za-z0-9])`, "g");
 
+/** What the scrub may stand next to in an identifier: a word character, or what an earlier rule replaced. */
+const ID_CHAR = "[\\w\u{F0000}-\u{FFFFD}]";
+/** `$.result.industry`, `$.rows[0].id`, and the inside of a `{{node.result.industry}}` the play wrote. */
+const PATH_RE = new RegExp(`\\$(?:\\.(?:${ID_CHAR}|-)+|\\[[^\\]\\n]*\\])+|\\{\\{[^{}\\n]*\\}\\}`, "gu");
+/** `result.industry` and `industry_code`: words joined by a dot or an underscore. */
+const JOINED_RE = new RegExp(`${ID_CHAR}+(?:\\[\\d*\\]|[.-](?=${ID_CHAR})${ID_CHAR}+)*`, "gu");
+const MERMAID_RE = /^[ \t]*```mermaid[^\n]*\n[\s\S]*?(?:^[ \t]*```|(?![\s\S]))/gm;
+/** Text a person reads in a Mermaid graph: quoted, between a node's brackets or an edge's bars, or a comment. */
+const MERMAID_TEXT = /%%[^\n]*|"[^"]*"|\|(?:"[^"]*"|[^|"\n])*\||\[(?:"[^"]*"|[^\]"\n])*\]|\((?:"[^"]*"|[^)"\n])*\)|\{(?:"[^"]*"|[^}"\n])*\}/g;
+
+const spansOf = (text: string, re: RegExp): Span[] => [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length, whole: true }));
+
+/** Field paths, and everything in a Mermaid graph that isn't text to read: node ids, arrows, keywords. */
+function identifiers(text: string): Span[] {
+  const graph = [...text.matchAll(MERMAID_RE)].flatMap((block) => {
+    const out: Span[] = [];
+    let start = block.index;
+    for (const m of block[0].matchAll(MERMAID_TEXT)) {
+      out.push({ start, end: block.index + m.index });
+      start = block.index + m.index + m[0].length;
+    }
+    return [...out, { start, end: block.index + block[0].length }];
+  });
+  return [...spansOf(text, PATH_RE), ...graph];
+}
+
+/** An answer is prose, so it is never a segment of a dotted or snake_case name either. */
+const answerIdentifiers = (text: string): Span[] => [...identifiers(text), ...spansOf(text, JOINED_RE).filter((x) => /[._]/.test(text.slice(x.start, x.end)))];
+
+/** A play called `look` or `closed-won`: its id is also what people write, so only its use as an id is the client's. */
+const isWordyId = (id: string): boolean => id.length < MIN_LITERAL || id.split("-").every((w) => /^[a-z]+$/.test(w) && isKnownWord(w));
+
+/**
+ * A wordy play id where it is used as an id: `acme/look`, `[GREENWARE] look: Status`, play `look`, and as a segment of a
+ * key (`audience.held.look-no-ae`). Ids are lowercase, so "Look up" and a `LOOK` node never match.
+ */
+function playIdRe(terms: ScrubTerms): RegExp {
+  const id = escapeRe(terms.playId);
+  const refs = ["plays", ...terms.clientNames, ...terms.clientNames.map((x) => x.toLowerCase())].map(escapeRe).join("|");
+  const joiner = "(?:a|an|and|as|at|by|for|in|is|of|on|or|out|the|to|up|with)-";
+  // The id is looked for first, and what is read around it is bounded: a very long dashed text stays quick.
+  return new RegExp(
+    `(?=${id})(?:${[
+      `(?<=(?:(?<![A-Za-z0-9])(?:${refs})|\\})/)${id}(?![A-Za-z0-9])`,
+      `(?<=\\[GREENWARE\\]\\s?)${id}(?=\\s*(?:[:"'\`\\])|,;]|$)|-[a-z0-9])`,
+      `(?<=\\b[Pp]lays?(?: id)?["'\`]?\\s*[:=]?\\s*["'\`])${id}(?=["'\`])`,
+      `(?<=\\baudience\\.[a-z]+\\.(?:[a-z0-9-]{0,80}-)?)${id}(?![A-Za-z0-9_])`,
+      // Another key of words and dots, or a whole code span, when a dash joins the id to the rest: `result.look` is a field.
+      `(?<=[a-z0-9_]\\.(?:[a-z0-9-]{0,80}-)?)${id}(?=-[a-z0-9])|(?<=[a-z0-9_]\\.(?:[a-z0-9-]{0,80}-))${id}(?![A-Za-z0-9_])`,
+      `(?<=\`(?:[a-z0-9]{1,40}-){0,6})${id}(?=(?:-[a-z0-9]{1,40}){1,6}\`)|(?<=\`(?:[a-z0-9]{1,40}-){1,6})${id}(?=\`)`,
+      `(?<![\\w.$-])${id}(?=-(?!${joiner})[a-z0-9]+-(?!${joiner})[a-z0-9])`,
+    ].join("|")})`,
+    "gm",
+  );
+}
+
+/**
+ * An answer (or a part of one) no rule can replace without breaking text that has nothing to do with it: up to three
+ * everyday words ("weekly", "account owner"), a label (`field_service`) or a short number ("100"). A longer phrase
+ * matches only where it is quoted, and capitals past the first word ("Mark Price") read as a name: both are replaced.
+ */
+function isEveryday(value: string): boolean {
+  if (/^[$€£]?\d{1,4}%?$/.test(value) || /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(value)) return true;
+  const words = value.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (!words.length || words.length > 3 || /[^\p{L}\p{N}\s_'’&/+.-]/u.test(value)) return false;
+  return words.every((w) => /^\p{L}/u.test(w) && inVocabulary(w)) && !words.slice(1).some((w) => /^\p{Lu}\p{Ll}/u.test(w));
+}
+
+/** `terms` without what promote doesn't look for as a literal: everyday answers, and a wordy play id. */
+function literalTerms(terms: ScrubTerms): ScrubTerms & { wordyPlay: RegExp | null } {
+  const wordy = terms.playId !== "" && isWordyId(terms.playId);
+  return { ...terms, answers: terms.answers.map((a) => ({ ...a, values: a.values.filter((v) => !isEveryday(v)) })), wordyPlay: wordy ? playIdRe(terms) : null };
+}
+
 /** `gw blueprint promote`'s rules: the client's own values (`rulesFor`) and everything private in any text. */
 export function draftRules(terms: ScrubTerms): Rule[] {
-  const [email, id, ...own] = rulesFor(terms) as [Rule, Rule, ...Rule[]];
+  const { wordyPlay, ...literals } = literalTerms(terms);
+  const [email, id, ...all] = rulesFor(literals) as [Rule, Rule, ...Rule[]];
+  const own = all.map((r) => (r.kind === "play" && wordyPlay ? { ...r, match: wordyPlay } : r));
   const shaped = [...PRIVATE.before, email, id, ...PRIVATE.numbers].map((r) => r.match as RegExp);
   // An answer holding an address or an id ("Post to https://… when signed") goes first and whole: once that part was
   // replaced, the rest of the answer would match nothing. One that is only an address keeps the address's placeholder.
   const holdsOne = (answer: string) => shaped.some((re) => [...answer.matchAll(re)].some((m) => m[0].length < answer.length));
   const isWhole = (r: Rule) => r.kind === "answer" && typeof r.match === "string" && holdsOne(r.match);
   const words = patternRules("client", (terms.wordNames ?? []).map(capitalisedRe), PROMOTE_PLACEHOLDERS.client, "the client's settings");
-  return [...own.filter(isWhole), ...PRIVATE.before, email, id, ...PRIVATE.numbers, ...own.filter((r) => !isWhole(r)), ...words, ...PRIVATE.after];
+  return [...own.filter(isWhole), ...PRIVATE.before, email, id, ...PRIVATE.numbers, ...own.filter((r) => !isWhole(r)), ...words, ...PRIVATE.after].map((r) => ({
+    ...r,
+    identifiers: r.kind === "answer" ? answerIdentifiers : identifiers,
+  }));
 }
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split("\n").length;
@@ -443,7 +549,9 @@ export function draftLeaks(markdown: string, terms: ScrubTerms = NO_TERMS): stri
   const own = new Set(terms.answers.map((a) => a.question));
   const text = markdown.replace(/\{\{([^{}\n]*)\}\}/g, (all: string, name: string) => (own.has(name) || PLACEHOLDER.test(name) ? "{".repeat(all.length) : all));
   const [email, id] = rulesFor(NO_TERMS) as [Rule, Rule];
-  const literals = terms === NO_TERMS ? [] : findLeaks(text, terms).filter((l) => !l.startsWith("secret "));
+  const { wordyPlay, ...replaced } = literalTerms(terms);
+  const literals = terms === NO_TERMS ? [] : findLeaks(text, replaced).filter((l) => !l.startsWith("secret ") && !(wordyPlay && l.startsWith("play ")));
+  for (const m of wordyPlay ? text.matchAll(wordyPlay) : []) literals.push(`play "${m[0]}" on line ${lineOf(text, m.index)}`);
   return [...new Set([...literals, ...privateLeaks(text, [...PRIVATE.before, email, id, ...PRIVATE.numbers, ...PRIVATE.after])])].sort();
 }
 const PLACEHOLDER = /^(?:email|client|client domain|company domain|play|person|secret|secret link|link|phone|(?:[a-z]+ )*id \d+|fill in: .*)$/;
@@ -463,6 +571,12 @@ export function describeLeak(markdown: string, leak: string): string {
 }
 
 const onLines = (lines: number[]): string => `line${lines.length === 1 ? "" : "s"} ${lines.join(", ")}`;
+
+/** `200–2,000 (lines 20, 31), Canada (line 31)`: a value on many lines shows its first six. */
+export function describeChoices(c: AnswerChoices): string {
+  const some = (lines: number[]) => (lines.length > 7 ? `${onLines(lines.slice(0, 6))} and ${lines.length - 6} more` : onLines(lines));
+  return c.values.map((v) => `${v.value} (${some(v.lines)})`).join(", ");
+}
 
 export interface LeftoverName {
   name: string;
@@ -496,7 +610,10 @@ function everydayWords(): Set<string> {
 }
 
 function isKnownWord(word: string): boolean {
-  if (word.length <= 2 || /^\p{Lu}{1,3}\d+$/u.test(word)) return true; // OR, A1, F08: a node or assertion label
+  return word.length <= 2 || /^\p{Lu}{1,3}\d+$/u.test(word) || inVocabulary(word); // OR, A1, F08: a node or assertion label
+}
+
+function inVocabulary(word: string): boolean {
   const words = everydayWords();
   if (shippedMarks!.has(word) || shippedMarks!.has(word.replace(/s$/, ""))) return true;
   const w = word.toLowerCase();
@@ -613,7 +730,9 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
   const lines: string[] = [
     `# Blueprint: ${title} (\`${id}\`)`,
     "",
-    `> Draft by \`gw blueprint promote\` from a play that passed Gate B${revises ? `, revising \`${revises}\`` : ""}. Client specifics are replaced with \`{{placeholders}}\`; ${REPORT_FILE} lists them. Review every line, then rename this file to blueprint.md.`,
+    `> Draft by \`gw blueprint promote\` from a play that passed Gate B${revises ? `, revising \`${revises}\`` : ""}. Client specifics are replaced with \`{{placeholders}}\`; ${REPORT_FILE} lists them. Review every line, then rename this file to blueprint.md. Keep the "Examples only" line until none of the play's own numbers, places, labels or schedules are left.`,
+    "",
+    EXAMPLES_LINE,
     "",
     `**Job:** ${s.scrub(b.job, "breakdown.json")}`,
     "",
@@ -629,7 +748,7 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
     "",
     "## Node graph (reference)",
     orFill(s.scrub(section(plan, "## Primitives"), "plan.md"), "the nodes in order"),
-    ...(graph ? ["", "```mermaid", s.scrub(graph, "workflow.mmd"), "```"] : []),
+    ...(graph ? ["", s.scrub(`\`\`\`mermaid\n${graph}\n\`\`\``, "workflow.mmd")] : []),
     "",
     "## Intake questions (Clarify asks only what the client context can't answer)",
     ...(questions.length
@@ -664,9 +783,13 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
   const generated = lines.join("\n").replace(/\n{3,}/g, "\n\n");
   const markdown = carried.length ? `${generated.trimEnd()}\n\n${carried.map((x) => x.text).join("\n\n")}\n` : generated;
   const target = join(factoryBlueprintsDir(f.root), id);
-  // What came word for word from a shipped blueprint is public already, whatever this client is called.
-  const shipped = base?.source === "package" ? [base.title, baseLine("Matches ideas like"), baseLine("Not this blueprint")].filter(Boolean) : [];
+  // What came word for word from a shipped blueprint is public already, whatever this client is called; so are promote's own lines.
+  const shipped = [lines[2]!, EXAMPLES_LINE, ...(base?.source === "package" ? [base.title, baseLine("Matches ideas like"), baseLine("Not this blueprint")].filter(Boolean) : [])];
   const checked = shipped.reduce((text, public_) => text.replaceAll(public_, " ".repeat(public_.length)), markdown);
+  // Headings and placeholders are promote's words, not the play's.
+  const written = checked.replace(/^## .*$|\{\{[^{}\n]*\}\}/gm, (x) => " ".repeat(x.length));
+  const choices = answerChoices(written, terms.answers.map((a) => ({ question: a.question, text: a.values[0] ?? "", everyday: a.values.filter((v) => v.length >= MIN_LITERAL && isEveryday(v)) })));
+  const shown = (question: string, value: string) => choices.some((c) => c.question === question && c.values.some((v) => v.value === value));
   return {
     id,
     revises,
@@ -674,9 +797,10 @@ export function draftBlueprint(f: Factory, ref: PlayRef, opts: { as?: string } =
     reportPath: join(target, REPORT_FILE),
     markdown,
     replacements: s.replacements(),
-    unscrubbed: terms.answers.flatMap((a) => a.values.filter((v) => v.length < MIN_LITERAL).map((value) => ({ question: a.question, value }))),
+    unscrubbed: terms.answers.flatMap((a) => a.values.filter((v) => v.length < MIN_LITERAL).map((value) => ({ question: a.question, value }))).filter((u) => !shown(u.question, u.value)),
     leaks: draftLeaks(checked, terms),
-    names: leftoverNames(checked),
+    names: leftoverNames(checked).filter((n) => !isPlace(n.name) || !terms.answers.some((a) => shown(a.question, n.name))),
+    choices,
     kept: carried.map((x) => x.heading),
   };
 }
@@ -687,13 +811,16 @@ export function savedReport(d: Draft): string {
   return [
     `# Scrub report: \`${d.id}\``,
     "",
-    "Each client-specific value in the source play was replaced with a placeholder. The original values are not kept here.",
+    "The client's ids, names, addresses, secrets and answers in the source play were replaced with placeholders. What was replaced is not kept here.",
     "",
     "| Kind | Placeholder | Supplied by | Times | Found in |",
     "|---|---|---|---|---|",
     ...(rows.length ? rows : ["| (none) | | | | |"]),
     "",
     ...(d.unscrubbed.length ? [`Answers too short to replace safely (check by hand): ${d.unscrubbed.map((u) => u.question).join(", ")}.`, ""] : []),
+    ...(d.choices.length
+      ? ["Still in the draft from each answer (check by hand: keep what suits every client, replace the rest):", "", ...d.choices.map((c) => `- ${c.question}: ${describeChoices(c)}`), ""]
+      : []),
     ...(d.names.length
       ? ["Capitalised names left in the draft (check by hand: replace any that is a customer, a person or a company; then delete this file):", "", ...d.names.map((n) => `- ${n.name}: ${onLines(n.lines)}`), ""]
       : []),
