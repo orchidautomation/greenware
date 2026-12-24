@@ -23,7 +23,7 @@ import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState,
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
-import { completeAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
+import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
 import {
   acquireLease,
   attemptChild,
@@ -189,29 +189,33 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
   return FILE_FACT.test(text) ? new Set() : new Set(outputs);
 }
 
-/** What ends a run of a stage, and what a person says that a stage must then apply. */
-const VISIT_EVENTS: PlayEvent["type"][] = ["stage.ended", "gate.decided", "gate.reopened", "question.answered"];
+/** What a person says that a stage must then apply; `retryFrom` is the note `gw retry --from` leaves. */
+const isPersonEvent = (e: PlayEvent) => ["gate.decided", "gate.reopened", "question.answered"].includes(e.type) || (e.type === "note" && e.data.retryFrom !== undefined);
 
 /**
  * Whether this attempt carries on where an earlier one of the same visit stopped: the last thing on record is that this
- * stage failed, was blocked or was interrupted, and no person has decided or answered anything since. Read from the
- * event log, because `gw retry` drops failed attempts from the state (ORCHID-731). Anything else that brings a play back
- * to a stage (a rejection, a changed answer, a reading correction, `--from` a later stage) starts a new visit, whose
- * outputs must all be written again.
+ * stage failed, was blocked or was interrupted, and no person has decided, answered or restarted anything since. Read
+ * from the event log, because `gw retry` drops failed attempts from the state (ORCHID-731). Anything else that brings a
+ * play back to a stage (a rejection, a changed answer, a reading correction, `--from`) starts a new visit, whose outputs
+ * must be written again. So does a stage whose last run succeeded: an older gw left no `retryFrom` when it went back.
  */
-function continuesVisit(f: Factory, play: PlayState): boolean {
-  const last = readEvents(f, play).filter((e) => VISIT_EVENTS.includes(e.type)).at(-1);
-  return last?.type === "stage.ended" && last.stage === play.stage && last.data.outcome !== "success" && last.data.outcome !== "needs_clarification";
+function continuesVisit(events: PlayEvent[], stage: StageId): boolean {
+  const last = events.filter((e) => e.type === "stage.ended" || isPersonEvent(e)).at(-1);
+  return last?.type === "stage.ended" && last.stage === stage && last.data.outcome !== "success" && last.data.outcome !== "needs_clarification";
 }
 
 /**
- * The outputs this attempt must write again. A new visit owes every one the person's feedback names (all of them when
- * it names none). A later attempt of the same visit owes only those no attempt has written since: they still carry the
- * date stampOutputs gave them, however many retries ago.
+ * The outputs this attempt must write again. A new visit owes every one the person's feedback names, or all of them when
+ * it names none, or when they changed an answer or ran `gw retry --from` since: either can touch any file. A later
+ * attempt of the same visit owes only those no attempt has written since: they still carry the date stampOutputs gave
+ * them, however many retries ago.
  */
 function outputsToRewrite(f: Factory, play: PlayState, outputs: string[]): string[] {
-  const names = play.gateFeedback ? [...feedbackOutputNames(f, play, outputs)] : outputs;
-  if (!continuesVisit(f, play)) return names;
+  const events = readEvents(f, play);
+  const decided = play.gateFeedback ? Date.parse(play.gateFeedback.at) : Number.NaN;
+  const since = events.some((e) => isPersonEvent(e) && (e.data.replaced !== undefined || e.data.retryFrom !== undefined) && Date.parse(e.ts) > decided);
+  const names = play.gateFeedback && !since ? [...feedbackOutputNames(f, play, outputs)] : outputs;
+  if (!continuesVisit(events, play.stage)) return names;
   const dir = playDir(f, play);
   const explained = unchangedReasons(dir);
   return names.filter((name) => !explained.has(name) && statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs === STAMP.getTime());
@@ -1153,6 +1157,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepHarnessFiles(f);
+  // Last thing before the agent: until here a stop leaves the finished files whole. The files keep their dates, so what
+  // is owed stays owed; the stamps follow the content, so the engine's own change isn't taken for the agent's.
+  if (!recheck && play.stage === "research") {
+    const [dir, facts] = audienceResolutionInputs(ctx.dir);
+    takeBackAudienceResolution(dir, facts);
+    for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
+  }
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
@@ -1351,6 +1362,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
+  if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
   // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
   const freshRounds = from === "decompose" || from === "clarify";
   if (freshRounds) clearRounds(playDir(f, play));
