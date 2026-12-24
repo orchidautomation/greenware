@@ -57,6 +57,32 @@ export function deals(now = Date.now()): Deal[] {
   ];
 }
 
+/**
+ * The Gong calls the recorded activities summary counts (audiences_activities_summary.json: 4 calls on 2 companies, on
+ * 25 and 26 November 2026). What was said is the twin's own, for `audiences records search-calls`; no other kind of activity
+ * and no signal event is stored.
+ */
+const CALLS: { id: number; companyId: number; activity_type: "call"; activity_timestamp: string; summary: string }[] = [
+  { id: 401, companyId: 101, activity_type: "call", activity_timestamp: "2026-11-25", summary: "Simulated call: raised pricing objections and asked for a discount on an annual contract" },
+  { id: 402, companyId: 101, activity_type: "call", activity_timestamp: "2026-11-26", summary: "Simulated call: asked about SOC 2 and the security review" },
+  { id: 403, companyId: 102, activity_type: "call", activity_timestamp: "2026-11-25", summary: "Simulated call: evaluating a competitor and compared pricing" },
+  { id: 404, companyId: 102, activity_type: "call", activity_timestamp: "2026-11-26", summary: "Simulated call: agreed an onboarding timeline with the operations team" },
+];
+
+const STOP_WORDS = new Set("a about an and any are ask asked asking at by call calls did do for from had has have in is it of on or our said that the their they this to was we were what which who with".split(" "));
+const words = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !STOP_WORDS.has(w)).map((w) => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, "") : w)));
+
+/** Companies whose calls share words with the question, best match first. Clay ranks by meaning; the twin can only compare words. */
+export function searchCalls(query: string): number[] {
+  const wanted = words(query);
+  const best = new Map<number, number>();
+  for (const call of CALLS) {
+    const score = [...words(call.summary.replace("Simulated call:", ""))].filter((w) => wanted.has(w)).length;
+    if (score) best.set(call.companyId, Math.max(best.get(call.companyId) ?? 0, score));
+  }
+  return [...best].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([id]) => id);
+}
+
 /** The query or filter is malformed: live Clay answers validation_error. */
 export class InvalidScope extends Error {}
 /** The query or filter is beyond what the twin models: exit 80, never a guess. The message completes "Simulated Clay does not model …". */
@@ -72,18 +98,42 @@ const NO_FIELDS: FieldTypes = new Map();
 /** Clay-managed fields every record has (`audiences fields list --help`), of which the twin's records hold no value. */
 const SYSTEM_FIELDS = new Set(["created_at", "updated_at", "origin_source_id", "origin_source_type", "sources", "workflows", "external_source_sync_status_v3", "normalized_email", "normalized_domain"]);
 
-type Scope = { label: EntityType | "opportunities"; types: FieldTypes };
+/** `account` is the scope of the linked company's fields, where a record has one. */
+type Scope = { label: EntityType | "opportunities" | "activities" | "signals"; types: FieldTypes; account?: Scope };
+/** Gives the fields the workspace defines on an entity. */
+export type FieldsOf = (entity: EntityType) => FieldTypes;
+/** The conditions Clay's help shows inside `activities.exists(…)` and `signals.<type>.exists(…)`; others are not recorded. */
+const ACTIVITY_SCOPE: Scope = { label: "activities", types: new Map([["activity_type", "text"], ["activity_timestamp", "date"]]) };
+const SIGNAL_SCOPE: Scope = { label: "signals", types: new Map([["activity_time", "date"], ["topics", "text"]]) };
+/** The signal types the DSL is documented with (mechanics reference, 1.3b). */
+const SIGNAL_EXISTS = /^signals\.(?:news|job_post|new_hire)\.exists$/i;
 const DEAL_SCOPE: Scope = { label: "opportunities", types: new Map(DEAL_FIELDS.map((f) => [f.id, f.dataType])) };
 
-/** The fields an entity's search may name: those its records hold, and those the workspace defines. */
-function scopeOf(entity: EntityType, workspaceFields: FieldTypes): Scope {
+/** The fields an entity's search may name: those its records hold, and those the workspace defines; for people, their company's too. */
+function scopeOf(entity: EntityType, fieldsOf: FieldsOf): Scope {
   const held = RECORDS[entity].flatMap((r) => Object.entries(r.fields));
-  return { label: entity, types: new Map([...held.map(([k, v]) => [k, typeof v === "number" ? "number" : "text"] as const), ...workspaceFields]) };
+  const types: FieldTypes = new Map([...held.map(([k, v]) => [k, typeof v === "number" ? "number" : "text"] as const), ...fieldsOf(entity)]);
+  return entity === "people" ? { label: entity, types, account: scopeOf("companies", fieldsOf) } : { label: entity, types };
+}
+
+/**
+ * A linked company's field in the DSL, on people and on opportunities. ASSUMED: Clay's help and the mechanics reference
+ * show no such query; the spelling is the one a real plan used (`account.audf_customer`). Any other prefix stays unmodelled.
+ */
+const ACCOUNT_FIELD = /^account\.(\w+)$/;
+
+/** The company a person (by its domain) or a deal (by its id) is linked to. */
+function companyOf(r: TwinRecord): TwinRecord {
+  const { companyId } = r as Partial<Deal>;
+  const company = RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain === r.fields.company_domain : c.id === companyId));
+  if (!company) throw new UnmodelledScope("a company field of a record linked to no company");
+  return company;
 }
 
 /** Refuses a field the workspace doesn't have, by name: a search on one is an error, never a count of 0 or of everything. */
 function assertField(scope: Scope, id: string): void {
-  if (scope.types.has(id) || (id === "id" && scope.label !== "opportunities")) return;
+  if (scope.types.has(id) || (id === "id" && (scope.label === "people" || scope.label === "companies"))) return;
+  if (scope.label === "activities" || scope.label === "signals") throw new UnmodelledScope(`"${id}" on ${scope.label} (it answers ${[...scope.types.keys()].join(" and ")})`);
   if (id === "id" || SYSTEM_FIELDS.has(id)) throw new UnmodelledScope(`the system field "${id}" on ${scope.label}`);
   throw new InvalidScope(`unknown field "${id}" on ${scope.label}. This workspace's ${scope.label} fields: ${[...scope.types.keys()].join(", ")}`);
 }
@@ -150,6 +200,8 @@ function companyHasDeal(test: Test): Test {
   return (company) => matching.has(company.id);
 }
 
+const activities = () => CALLS.map((c) => ({ id: c.id, companyId: c.companyId, fields: { activity_type: c.activity_type, activity_timestamp: c.activity_timestamp } as TwinRecord["fields"] }));
+
 const KEYWORDS = new Set(["and", "or", "not", "in", "is_null", "is_not_null", "contains", "starts_with", "ends_with", "true", "false", "null"]);
 const TOKEN = /\s*(?:("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(-?\d+(?:\.\d+)?)|(<=|>=|<>|!=|=|<|>|\(|\)|,|-|\+)|([A-Za-z_][\w.]*))/y;
 
@@ -169,7 +221,7 @@ function tokenize(text: string): Token[] {
   return out;
 }
 
-type Operand = { field: string } | { value: Value } | { date: number };
+type Operand = { field: string; ofAccount?: boolean } | { value: Value } | { date: number };
 const DSL_DEAL_OPS: Record<string, DealOp> = { "=": "eq", "!=": "ne", "<>": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", contains: "contains", starts_with: "starts_with", ends_with: "ends_with", in: "in", is_null: "empty", is_not_null: "not_empty" };
 
 /** The predicate after `where`, evaluated over one record. Supports comparisons, in, null tests, contains, a company's `opportunities.exists(…)`, and/or/not. */
@@ -210,7 +262,12 @@ function compileWhere(text: string, root: Scope): Test {
     if (name === "true" || name === "false") return { value: name === "true" };
     if (name === "null") return { value: null };
     if (name === "today" && peek()?.text === "(") return dateExpression();
-    if (t.text.includes(".") || peek()?.text === "(") throw new UnmodelledScope(`"${t.text}" (the relationship predicate it models is opportunities.exists(…) on companies)`);
+    const linked = scope.account && peek()?.text !== "(" ? ACCOUNT_FIELD.exec(t.text)?.[1] : undefined;
+    if (linked) {
+      assertField(scope.account!, linked);
+      return { field: linked, ofAccount: true };
+    }
+    if (t.text.includes(".") || peek()?.text === "(") throw new UnmodelledScope(`"${t.text}" on ${scope.label} (across records it models opportunities.exists(…), activities.exists(…) and signals.<type>.exists(…) on companies, and account.<field> on people and opportunities)`);
     if (KEYWORDS.has(name)) throw new InvalidScope(`unexpected "${t.text}"`);
     assertField(scope, t.text);
     return { field: t.text };
@@ -252,16 +309,39 @@ function compileWhere(text: string, root: Scope): Test {
     if (hasBlanks(left.field)) blankCompared++;
     if (known === "in") return dealTest(left.field, known, list(), op);
     const right = operand();
-    if ("field" in right) throw new UnmodelledScope("comparing one deal field with another");
+    if ("field" in right) throw new UnmodelledScope("comparing a deal field with another field");
     if (("date" in right) !== (DEAL_SCOPE.types.get(left.field) === "date")) {
       throw new UnmodelledScope(`comparing the deal field "${left.field}" with ${"date" in right ? "a date" : JSON.stringify(right.value)} (a date field is recorded only against today() - interval N day)`);
     }
     return dealTest(left.field, known, "date" in right ? right.date : right.value, op);
   };
 
+  /** A condition on an activity or signal event, in the forms the help shows: a type or topic by name, a time against today(). */
+  const eventComparison = (): Test => {
+    const left = operand();
+    if (!("field" in left)) throw new UnmodelledScope(`a condition on ${scope.label} that doesn't start with a field`);
+    const isDate = scope.types.get(left.field) === "date";
+    const op = operator();
+    if (!(isDate ? ["<", "<=", ">", ">="] : ["=", "!=", "in"]).includes(op)) throw new UnmodelledScope(`"${op}" on ${left.field}`);
+    if (!isDate) {
+      const values = op === "in" ? list() : [operand()].map((o) => ("value" in o ? o.value : null));
+      if (values.some((v) => typeof v !== "string")) throw new UnmodelledScope(`comparing ${left.field} with anything but quoted text`);
+      return (r) => values.includes(r.fields[left.field] ?? null) !== (op === "!=");
+    }
+    const right = operand();
+    if (!("date" in right)) throw new UnmodelledScope(`comparing ${left.field} with anything but today() - interval N day`);
+    const at = (r: TwinRecord) => Date.parse(String(r.fields[left.field]));
+    return (r) => (op === "<" ? at(r) < right.date : op === "<=" ? at(r) <= right.date : op === ">" ? at(r) > right.date : at(r) >= right.date);
+  };
+
   const comparison = (): Test => {
-    if (scope.label === "opportunities") return dealComparison();
-    const read = (o: Operand) => (r: TwinRecord): Value => ("field" in o ? (o.field === "id" ? r.id : (r.fields[o.field] ?? null)) : "date" in o ? o.date : o.value);
+    if (scope.label === "opportunities" && !(scope.account && ACCOUNT_FIELD.test(peek()?.text ?? ""))) return dealComparison();
+    if (scope.label === "activities" || scope.label === "signals") return eventComparison();
+    const read = (o: Operand) => (record: TwinRecord): Value => {
+      if (!("field" in o)) return "date" in o ? o.date : o.value;
+      const r = o.ofAccount ? companyOf(record) : record;
+      return o.field === "id" ? r.id : (r.fields[o.field] ?? null);
+    };
     const l = operand();
     const left = read(l);
     const op = operator();
@@ -272,10 +352,11 @@ function compileWhere(text: string, root: Scope): Test {
       return op === "in" ? (r) => values.includes(left(r)) : (r) => !values.includes(left(r));
     }
     const rightOperand = operand();
+    if (scope.label === "opportunities" && "field" in rightOperand && !rightOperand.ofAccount) throw new UnmodelledScope("comparing a deal field with another field");
     const right = read(rightOperand);
     if ("date" in l || "date" in rightOperand) {
       // The twin's company and people records hold no dates, so a date field the workspace defines is blank on all of them.
-      if (!("field" in l) || scope.types.get(l.field) !== "date" || !["<", "<=", ">", ">="].includes(op)) throw new UnmodelledScope(`a ${op} comparison with today() on anything but a date field`);
+      if (!("field" in l) || (l.ofAccount ? scope.account! : scope).types.get(l.field) !== "date" || !["<", "<=", ">", ">="].includes(op)) throw new UnmodelledScope(`a ${op} comparison with today() on anything but a date field`);
       return () => false;
     }
     switch (op) {
@@ -292,17 +373,18 @@ function compileWhere(text: string, root: Scope): Test {
     throw new InvalidScope(`unknown operator "${op}"`);
   };
 
-  /** `opportunities.exists(…)`: a company with one deal that meets everything inside. */
-  const dealExists = (): Test => {
-    if (scope.label !== "companies") throw new UnmodelledScope(`opportunities.exists on ${scope.label} (the twin links its deals to companies only)`);
+  /** `opportunities.exists(…)` and its like: a company with one related row that meets everything inside. */
+  const related = (inside: Scope, matches: (test: Test) => Test): Test => {
+    const name = tokens[at]!.text;
+    if (scope.label !== "companies") throw new UnmodelledScope(`${name} on ${scope.label} (the twin links its ${inside.label === "opportunities" ? "deals" : inside.label} to companies only)`);
     at += 2;
-    if (peek()?.text === ")") throw new UnmodelledScope("opportunities.exists() with no condition");
+    if (peek()?.text === ")") throw new UnmodelledScope(`${name}() with no condition`);
     const outer = scope;
-    scope = DEAL_SCOPE;
+    scope = inside;
     const inner = or();
     scope = outer;
     if (tokens[at++]?.text !== ")") throw new InvalidScope("a parenthesis is not closed");
-    return companyHasDeal(inner);
+    return matches(inner);
   };
 
   const unary = (): Test => {
@@ -310,7 +392,7 @@ function compileWhere(text: string, root: Scope): Test {
       at++;
       const before = blankCompared;
       const inner = unary();
-      if (scope === DEAL_SCOPE && blankCompared > before) throw new UnmodelledScope("not around a deal field that is blank on some deals: whether Clay matches a blank is not recorded");
+      if (scope.label === "opportunities" && blankCompared > before) throw new UnmodelledScope("not around a deal field that is blank on some deals: whether Clay matches a blank is not recorded");
       return (r) => !inner(r);
     }
     if (peek()?.text === "(") {
@@ -319,7 +401,12 @@ function compileWhere(text: string, root: Scope): Test {
       if (tokens[at++]?.text !== ")") throw new InvalidScope("a parenthesis is not closed");
       return inner;
     }
-    if (word("opportunities.exists") && tokens[at + 1]?.text === "(") return dealExists();
+    if (tokens[at + 1]?.text === "(") {
+      if (word("opportunities.exists")) return related(DEAL_SCOPE, companyHasDeal);
+      if (word("activities.exists")) return related(ACTIVITY_SCOPE, (test) => (company) => activities().some((a) => a.companyId === company.id && test(a)));
+      // No signal event is stored on any company, so none matches whatever is asked of it.
+      if (peek()?.kind === "word" && SIGNAL_EXISTS.test(peek()!.text)) return related(SIGNAL_SCOPE, () => () => false);
+    }
     return comparison();
   };
   const and = (): Test => {
@@ -346,13 +433,12 @@ function compileWhere(text: string, root: Scope): Test {
 }
 
 /** The entity a DSL query reads, and the ids of the records it matches, ascending. `fieldsOf` gives the workspace's own fields. */
-export function runQuery(query: string, fieldsOf: (entity: EntityType) => FieldTypes = () => NO_FIELDS): { entity: EntityType | "deals"; ids: number[] } {
+export function runQuery(query: string, fieldsOf: FieldsOf = () => NO_FIELDS): { entity: EntityType | "deals" | "activities"; ids: number[] } {
   const m = /^\s*(?:count|select)\s+from\s+(\w+)\b([\s\S]*)$/i.exec(query);
   if (!m) throw new InvalidScope("a query reads \"count from <entity> [where …]\"");
   const root = m[1]!.toLowerCase();
-  if (root === "activities") throw new UnmodelledScope("activities records");
-  if (root !== "people" && root !== "companies" && root !== "opportunities") throw new InvalidScope(`unknown entity "${m[1]}"`);
-  const [entity, records, scope] = root === "opportunities" ? (["deals", deals(), DEAL_SCOPE] as const) : ([root, RECORDS[root], scopeOf(root, fieldsOf(root))] as const);
+  if (root !== "activities" && root !== "people" && root !== "companies" && root !== "opportunities") throw new InvalidScope(`unknown entity "${m[1]}"`);
+  const [entity, records, scope] = root === "opportunities" ? (["deals", deals(), { ...DEAL_SCOPE, account: scopeOf("companies", fieldsOf) }] as const) : root === "activities" ? (["activities", activities(), ACTIVITY_SCOPE] as const) : ([root, RECORDS[root], scopeOf(root, fieldsOf)] as const);
   const rest = m[2]!.replace(/\s+limit\s+\d+\s*$/i, "");
   if (/^\s*$/.test(rest)) return { entity, ids: records.map((r) => r.id) };
   const where = /^\s*where\b([\s\S]*)$/i.exec(rest);
@@ -432,7 +518,7 @@ const OWN_ROOT: Record<EntityType, { path: string; entityType: string }> = {
   companies: { path: "account_entity_field_values", entityType: "ACCOUNT" },
 };
 
-/** The field a leaf on the searched entity itself names. Another entity's fields, activities and signals are beyond the twin. */
+/** The field a leaf on the searched entity itself names. Any other entity's fields, activities and signals are beyond the twin. */
 function ownField(n: FilterNode, entity: EntityType): string {
   const path = pathOf(n);
   const own = OWN_ROOT[entity];
@@ -470,6 +556,11 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     throw new UnmodelledScope(`${n.type} filters (collections and aggregates)`);
   }
   if (isDealLeaf(n)) return filterTest({ type: "GroupOp", combinationMode: "And", items: [n] }, entity, scope);
+  // ASSUMED: a people filter names its linked company's field by the company leaf's own path and entityType; Clay's help shows that leaf only in a companies filter.
+  if (scope.account && pathOf(n)[0] === OWN_ROOT.companies.path) {
+    const ofCompany = filterTest(n, "companies", scope.account);
+    return (r) => ofCompany(companyOf(r));
+  }
   const key = ownField(n, entity);
   assertField(scope, key);
   const value = (r: TwinRecord): Value => (key === "id" ? r.id : (r.fields[key] ?? null));
@@ -501,7 +592,27 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
   throw new UnmodelledScope(`the ${String(n.operator)} operator`);
 }
 
-/** The ids of an entity's records that match a filter AST, ascending. `fields` are the workspace's own fields of the entity. */
-export function matchFilter(entity: EntityType, filter: unknown, fields: FieldTypes = NO_FIELDS): number[] {
-  return RECORDS[entity].filter(filterTest(filter, entity, scopeOf(entity, fields))).map((r) => r.id);
+/** The ids of an entity's records that match a filter AST, ascending. `fieldsOf` gives the workspace's own fields. */
+export function matchFilter(entity: EntityType, filter: unknown, fieldsOf: FieldsOf = () => NO_FIELDS): number[] {
+  return RECORDS[entity].filter(filterTest(filter, entity, scopeOf(entity, fieldsOf))).map((r) => r.id);
+}
+
+/**
+ * `audiences fields list-values`: a field's stored values, ordered by count, then value, with blanks as one null group.
+ * Clay reads text, number and date fields, not boolean ones (its help).
+ */
+export function fieldValues(entity: EntityType | "deals", fieldId: string, limit: number, fieldsOf: FieldsOf = () => NO_FIELDS): { data: { value: Value; count: number }[]; truncated: boolean } {
+  const scope = entity === "deals" ? DEAL_SCOPE : scopeOf(entity, fieldsOf);
+  if (!scope.types.has(fieldId)) {
+    if (entity !== "deals" && SYSTEM_FIELDS.has(fieldId)) throw new UnmodelledScope(`the values of the system field "${fieldId}" on ${entity}`);
+    throw new InvalidScope(`unknown field "${fieldId}" on ${entity}. This workspace's ${entity} fields: ${[...scope.types.keys()].join(", ")}`);
+  }
+  if (scope.types.get(fieldId) === "boolean") throw new InvalidScope(`unsupported field "${fieldId}": list-values reads text, number and date fields, not boolean ones`);
+  const counts = new Map<Value, number>();
+  for (const r of entity === "deals" ? deals() : RECORDS[entity]) {
+    const value = blank(r.fields[fieldId] ?? null) ? null : r.fields[fieldId]!;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const groups = [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || (String(a.value) < String(b.value) ? -1 : 1));
+  return { data: groups.slice(0, limit), truncated: groups.length > limit };
 }
