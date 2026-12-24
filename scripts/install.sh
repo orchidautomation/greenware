@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install or update Greenware: the `gw` CLI, its Claude Code skills and its Herdr plugin, in one go.
+# Install or update Greenware: the `gw` CLI, its skills (Claude Code, Codex, OpenCode) and its Herdr plugin, in one go.
 #
 #   curl -fsSL greenware.sh | sh
 #   curl -fsSL greenware.sh | sh -s -- v0.5.0   # a specific release
@@ -11,15 +11,19 @@
 #   2. Downloads the release into ~/.greenware/app and puts a `gw` launcher in ~/.local/bin.
 #   3. Claude Code (if installed): adds the release as the `greenware` plugin marketplace and installs
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
-#   4. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
+#   4. Codex or OpenCode (if installed): links the same skills into ~/.agents/skills with `gw skills link`, which
+#      never replaces anything Greenware didn't create. After `gw skills unlink` the next update links them again,
+#      unless GREENWARE_SKIP_SKILLS=1 is set.
+#   5. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
 #      (prefix+i idea, prefix+u questions, prefix+y gates, prefix+m board) if your config has none,
 #      leaving out any key your config already binds (Herdr would disable the second binding).
-#   5. The pinned Clay CLI, command reference and official skill files (no Node, no sudo).
-#   6. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers `gw start` if needed.
+#   6. The pinned Clay CLI, command reference and official skill files (no Node, no sudo).
+#   7. Adds ~/.local/bin to your shell's PATH if it isn't there, then offers `gw start` if needed.
 #
 # Settings: GREENWARE_HOME (install dir), GREENWARE_BIN (launcher dir), GREENWARE_REPO (a fork; a private
-# fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1, GREENWARE_SKIP_HERDR=1,
-# GREENWARE_SKIP_CLAY=1, GREENWARE_NO_START=1 (don't offer gw start), GREENWARE_NO_PROFILE=1 (leave PATH alone),
+# fork is downloaded with your `gh` login), GREENWARE_SKIP_CLAUDE=1,
+# GREENWARE_SKIP_SKILLS=1 (don't link skills for Codex and OpenCode), GREENWARE_SKIP_HERDR=1, GREENWARE_SKIP_CLAY=1,
+# GREENWARE_NO_START=1 (don't offer gw start), GREENWARE_NO_PROFILE=1 (leave PATH alone),
 # GREENWARE_TARBALL (install a local greenware.tar.gz instead of downloading).
 set -eu
 REPO="${GREENWARE_REPO:-orchidautomation/greenware}"
@@ -112,14 +116,18 @@ case ":$PATH:" in
     ;;
 esac
 
+# This script can install a release older than itself (sh -s -- v0.20.1), and those have no `gw skills`.
+SKILLS_CMD=""
+if [ -f "$DEST/src/cli/skills.ts" ]; then SKILLS_CMD=1; fi
+
 # 3. Claude Code skills
 if [ -n "${GREENWARE_SKIP_CLAUDE:-}" ]; then :
 elif ! command -v claude >/dev/null 2>&1; then
-  note "Claude Code not found: install it (https://code.claude.com), then run this again for the skills."
+  note "Claude Code not found: Greenware's stage agents run on it. Install it (https://code.claude.com), then run this again to add the greenware plugin."
 else
   existing="$(claude plugin marketplace list --json 2>/dev/null | bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file -e 'const m=(JSON.parse(await Bun.stdin.text()||"[]")).find(x=>x.name==="greenware"); console.log(m ? (m.path ?? m.repo ?? m.url ?? m.source ?? "?") : "")' 2>/dev/null || true)"
   if [ -n "$existing" ] && [ "$existing" != "$DEST" ]; then
-    note "Claude Code already has a 'greenware' marketplace from $existing; left as is. To use this install: claude plugin marketplace remove greenware, then run this again."
+    note "Claude Code already has a 'greenware' marketplace from $existing; left as is.${SKILLS_CMD:+ Its skills may not match this gw: gw skills status checks.} To use this install: claude plugin marketplace remove greenware, then run this again."
   elif [ "$existing" = "$DEST" ]; then
     if claude plugin marketplace update greenware >/dev/null 2>&1 && { claude plugin update greenware@greenware >/dev/null 2>&1 || claude plugin install greenware@greenware >/dev/null 2>&1; }; then
       say "✓ Claude Code skills: greenware@greenware updated (loads from $DEST; restart Claude Code or /reload-plugins)"
@@ -133,7 +141,20 @@ else
   fi
 fi
 
-# 4. Herdr plugin and keys
+# 4. The same skills for Codex and OpenCode. Only the gw just installed links them (another gw on PATH would link its
+# own), and it never reads stdin, which is this script under `curl | sh`. A failure is a note: the skills are optional.
+if [ -n "${GREENWARE_SKIP_SKILLS:-}" ]; then :
+elif ! command -v codex >/dev/null 2>&1 && ! command -v opencode >/dev/null 2>&1; then :
+elif [ -z "$SKILLS_CMD" ]; then
+  note "gw $VERSION can't link its skills for Codex and OpenCode; newer releases can (gw update)."
+elif linked_skills="$("$BIN_DIR/gw" skills link </dev/null 2>&1)"; then
+  say "$(printf '%s\n' "$linked_skills" | head -n 1)"
+else
+  note "Couldn't link every Greenware skill for Codex and OpenCode. To try again: gw skills link. It said:"
+  printf '%s\n' "$linked_skills" | sed 's/^/    /'
+fi
+
+# 5. Herdr plugin and keys
 if [ -n "${GREENWARE_SKIP_HERDR:-}" ]; then :
 elif ! command -v herdr >/dev/null 2>&1; then
   note "Herdr not found (optional; https://herdr.dev). Run this again after installing it for the plugin."
@@ -192,7 +213,7 @@ else
   fi
 fi
 
-# 5. Run Clay maintenance with the new release's catalog, not the previous release's.
+# 6. Run Clay maintenance with the new release's catalog, not the previous release's.
 GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts" ||
   die "Clay setup didn't finish. Resolve the error and rerun the installer (or use GREENWARE_SKIP_CLAY=1 for offline twin mode)."
 

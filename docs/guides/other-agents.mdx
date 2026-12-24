@@ -1,15 +1,23 @@
 ---
 title: "Codex and OpenCode"
-description: "Use Greenware's skills from Codex and OpenCode: gw skills link makes them appear, gw updates them, and gw skills status says when they don't match your gw."
+description: "Use Greenware's skills from Codex and OpenCode: the installer links them, gw updates them, and gw skills status says when they don't match your gw."
 sidebar:
   icon: link
 ---
 
-Greenware's skills aren't only for Claude Code. Codex and OpenCode both read skills from `~/.agents/skills`, so one command makes them available in both. The skills only call `gw`, so [install the CLI](/install) first.
+Greenware's skills aren't only for Claude Code. Codex and OpenCode both read skills from `~/.agents/skills`, so one set of links makes them available in both. The [installer](/install) makes the links when it finds `codex` or `opencode` on your PATH, and so does every `gw update` of an installed release.
 
 In Claude Code, use the [plugin](/guides/claude-code) instead. It brings the same skills, plus hooks the other agents don't have.
 
 ## Link the skills
+
+If Codex or OpenCode was there when you installed Greenware, this is done. The installer's output has the line:
+
+```txt
+✓ Linked 8 Greenware skills into ~/.agents/skills.
+```
+
+If you added the agent later, or run `gw` from a clone, link them yourself:
 
 ```bash
 gw skills link
@@ -22,7 +30,7 @@ gw skills link
 
 Start a new session and ask for what you want in your own words: "lookalikes off last 45 days of closed-won routed to AEs" is `greenware-idea`, "what needs me" is `greenware-inbox`. The [skills table](/guides/claude-code#skills) says what each one is for. Codex lists them with the plugin's name in front (`greenware:greenware-idea`); OpenCode lists them as `greenware-idea`.
 
-Each skill is a symbolic link into the folder your `gw` runs from (`~/.greenware/app` for an installed release). When you run `gw upgrade`, the same links show the new release's skills. If a release adds a skill, `gw skills status` lists it as missing until you run `gw skills link` again.
+Each skill is a symbolic link into the folder your `gw` runs from (`~/.greenware/app` for an installed release). When you run `gw upgrade`, the same links show the new release's skills, and the installer it runs links any skill the release added and removes the link to any it dropped. A clone doesn't run the installer: there, `gw skills status` lists a new skill as missing until you run `gw skills link` again.
 
 `gw skills link` never replaces a file, folder or link it didn't create. If you already have a `greenware-idea` of your own, it says so, links the rest and exits 1:
 
@@ -33,6 +41,8 @@ Each skill is a symbolic link into the folder your `gw` runs from (`~/.greenware
   Codex and OpenCode read that folder; restart an open session to see them.
 next: gw skills link   # after you move or rename what's there
 ```
+
+The installer shows the same lines as a note and carries on, so a taken name never stops an install or an update.
 
 ## Check they match your gw
 
@@ -92,3 +102,9 @@ gw skills unlink
 ```
 
 It removes only Greenware's links. Your own skills, and anything `gw` didn't create, stay.
+
+The next `gw update` links them again if Codex or OpenCode is still installed. To keep them off, set `GREENWARE_SKIP_SKILLS=1` in your shell's startup file, or on each update:
+
+```bash
+GREENWARE_SKIP_SKILLS=1 gw update
+```

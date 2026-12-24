@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { addClient, initFactory } from "../src/core/factory.ts";
@@ -322,4 +322,156 @@ exit 0
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+}, 60_000);
+
+// The skills for Codex and OpenCode (ORCHID-710). The PATH here holds only what the installer itself needs, so an
+// agent the developer has installed never counts, and every link goes into the temporary HOME.
+const TOOLS = ["awk", "basename", "cat", "chmod", "cp", "curl", "dirname", "grep", "gzip", "head", "hostname", "mkdir", "mktemp", "mv", "rm", "sed", "sh", "tar"];
+const SHIPPED = readdirSync(join(root, "claude-plugin", "skills")).filter((n) => existsSync(join(root, "claude-plugin", "skills", n, "SKILL.md"))).sort();
+const LINKED = `✓ Linked ${SHIPPED.length} Greenware skills into ~/.agents/skills.`;
+const DONE = "Update later with: gw update";
+
+/** A temporary machine with these fake agent commands. `install()` pipes the installer into sh, as curl does. */
+function machine(...agents: string[]) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "gw-install-skills-")));
+  const tools = join(home, "tools");
+  const skills = join(home, ".agents", "skills");
+  mkdirSync(tools);
+  for (const t of TOOLS) symlinkSync(Bun.which(t, { PATH: `/usr/bin:/bin:${process.env.PATH}` })!, join(tools, t));
+  symlinkSync(process.execPath, join(tools, "bun"));
+  const command = (name: string, body = "exit 0") => writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const a of agents) command(a);
+  /** A release tarball of this checkout, after `edit` has changed the copy it is made from. */
+  const release = (name = "greenware", edit: (dir: string) => void = () => {}) => {
+    const dir = join(home, "releases", name);
+    for (const f of ["src", "claude-plugin", "package.json", "bun.lock"]) cpSync(join(root, f), join(dir, f), { recursive: true });
+    edit(dir);
+    expect(Bun.spawnSync(["tar", "-czf", `${dir}.tar.gz`, "-C", join(home, "releases"), name]).exitCode).toBe(0);
+    return `${dir}.tar.gz`;
+  };
+  const env = {
+    HOME: home,
+    PATH: tools,
+    TMPDIR: tmpdir(),
+    BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"),
+    GREENWARE_NO_PROFILE: "1",
+    GREENWARE_NO_START: "1",
+    GREENWARE_SKIP_HERDR: "1",
+    GREENWARE_SKIP_CLAY: "1",
+    GW_NO_UPDATE_CHECK: "1",
+  };
+  return {
+    home, skills, command, release,
+    app: join(home, ".greenware", "app"),
+    /** Every run must finish: whatever happens to the skills, the install goes on to its last line and exits 0. */
+    install(tarball: string, opts: Record<string, string> = {}): string {
+      const r = Bun.spawnSync(["sh"], { cwd: home, env: { ...env, GREENWARE_TARBALL: tarball, ...opts }, stdin: Bun.file(install) });
+      const out = r.stdout.toString() + r.stderr.toString();
+      expect(r.exitCode, out).toBe(0);
+      expect(out).toContain(DONE);
+      return out;
+    },
+    gw: (...args: string[]) => Bun.spawnSync([join(home, ".local", "bin", "gw"), ...args], { cwd: home, env, stdin: "ignore" }).exitCode,
+    links: () => Object.fromEntries(readdirSync(skills).sort().map((n) => [n, lstatSync(join(skills, n)).isSymbolicLink() ? readlinkSync(join(skills, n)) : "not a link"])),
+    [Symbol.dispose]: () => rmSync(home, { recursive: true, force: true }),
+  };
+}
+const linksInto = (app: string, names = SHIPPED) => Object.fromEntries(names.map((n) => [n, join(app, "claude-plugin", "skills", n)]));
+
+for (const agent of ["codex", "opencode"]) {
+  test(`with only ${agent}, the installer links every shipped skill into the new app folder`, () => {
+    using m = machine(agent);
+    const out = m.install(m.release());
+    expect(out).toContain(LINKED);
+    expect(m.links()).toEqual(linksInto(m.app));
+    // Claude Code is still needed for the stages, but these skills don't wait for it.
+    expect(out).toContain("Claude Code not found: Greenware's stage agents run on it.");
+    expect(out).not.toContain("for the skills");
+  }, 60_000);
+}
+
+test("without Codex or OpenCode the installer doesn't create or mention ~/.agents, and adding one later links on the next run", () => {
+  using m = machine();
+  const tarball = m.release();
+  const out = m.install(tarball);
+  expect(out).not.toContain(".agents");
+  expect(out).not.toMatch(/codex|opencode/i);
+  expect(existsSync(join(m.home, ".agents"))).toBe(false);
+  m.command("codex");
+  expect(m.install(tarball)).toContain(LINKED);
+}, 60_000);
+
+test("a greenware-idea of the person's own is untouched: the others are linked, the fix is shown and the install finishes", () => {
+  using m = machine("codex");
+  const own = join(m.skills, "greenware-idea");
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, "SKILL.md"), "mine\n");
+  const out = m.install(m.release());
+  expect(out).toContain("· Couldn't link every Greenware skill for Codex and OpenCode.");
+  expect(out).toContain("~/.agents/skills/greenware-idea  not Greenware's; left as it is");
+  expect(out).toContain("next: gw skills link   # after you move or rename what's there");
+  expect(m.links()).toEqual({ ...linksInto(m.app), "greenware-idea": "not a link" });
+  expect(tree(own)).toEqual([["SKILL.md", Buffer.from("mine\n").toString("base64")]]);
+}, 60_000);
+
+test("~/.agents being a file is a note, the file is kept and the install finishes", () => {
+  using m = machine("codex");
+  writeFileSync(join(m.home, ".agents"), "mine\n");
+  const out = m.install(m.release());
+  expect(out).toContain("· Couldn't link every Greenware skill for Codex and OpenCode. To try again: gw skills link.");
+  expect(out).toContain(`${join(m.home, ".agents")} is a file, not a folder`);
+  expect(readFileSync(join(m.home, ".agents"), "utf8")).toBe("mine\n");
+}, 60_000);
+
+test("a release without skills, or from before gw skills, is a note and the install finishes", () => {
+  using m = machine("codex");
+  const none = m.install(m.release("none", (dir) => rmSync(join(dir, "claude-plugin"), { recursive: true })));
+  expect(none).toContain("· Couldn't link every Greenware skill for Codex and OpenCode.");
+  expect(none).toContain("This gw has no skills in");
+  const before = m.install(m.release("before", (dir) => rmSync(join(dir, "src", "cli", "skills.ts"))));
+  expect(before).toMatch(/· gw \S+ can't link its skills for Codex and OpenCode; newer releases can \(gw update\)\./);
+  expect(before).not.toContain("Unknown command");
+  expect(existsSync(join(m.home, ".agents"))).toBe(false);
+}, 60_000);
+
+test("a second run moves links from an older app folder to the new one, adds new skills and removes a retired one", () => {
+  using m = machine("opencode");
+  const older = join(m.home, "older-app");
+  m.install(m.release("older", (dir) => {
+    const skills = join(dir, "claude-plugin", "skills");
+    cpSync(join(skills, "greenware-idea"), join(skills, "greenware-retired"), { recursive: true });
+    rmSync(join(skills, "greenware-guide"), { recursive: true });
+  }), { GREENWARE_HOME: older });
+  expect(m.links()).toEqual(linksInto(older, [...SHIPPED.filter((n) => n !== "greenware-guide"), "greenware-retired"]));
+  expect(m.install(m.release())).toContain(LINKED);
+  expect(m.links()).toEqual(linksInto(m.app));
+}, 60_000);
+
+test("after gw skills unlink, GREENWARE_SKIP_SKILLS=1 keeps the links off and the next run without it links them again", () => {
+  using m = machine("codex");
+  const tarball = m.release();
+  m.install(tarball);
+  expect(m.gw("skills", "unlink")).toBe(0);
+  const skipped = m.install(tarball, { GREENWARE_SKIP_SKILLS: "1" });
+  expect(skipped).not.toContain(".agents");
+  expect(m.links()).toEqual({});
+  expect(m.install(tarball)).toContain(LINKED);
+  expect(m.links()).toEqual(linksInto(m.app));
+}, 60_000);
+
+test("the installer links with the gw it just installed, not another gw earlier on PATH", () => {
+  using m = machine("codex");
+  m.command("gw", `echo "$*" >> "${join(m.home, "other-gw.calls")}"`);
+  expect(m.install(m.release())).toContain(LINKED);
+  expect(existsSync(join(m.home, "other-gw.calls"))).toBe(false);
+  expect(m.links()).toEqual(linksInto(m.app));
+}, 60_000);
+
+test("a greenware marketplace from somewhere else is left as is, and the note says how to check its skills", () => {
+  using m = machine();
+  m.command("claude", `echo "$*" >> "${join(m.home, "claude.calls")}"
+if [ "$*" = "plugin marketplace list --json" ]; then echo '[{"name":"greenware","repo":"someone/greenware"}]'; fi`);
+  const out = m.install(m.release());
+  expect(out).toContain("marketplace from someone/greenware; left as is. Its skills may not match this gw: gw skills status checks.");
+  expect(readFileSync(join(m.home, "claude.calls"), "utf8")).toBe("plugin marketplace list --json\n");
 }, 60_000);
