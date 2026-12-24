@@ -132,6 +132,7 @@ The limit is on what Clay metered, checked before each spend-class call, so the 
 | `… is gate` / `… is ready` | Reopen works only on a play that stopped for a human (blocked or manual) after the gate | Wait for it to stop, or rule at the next gate |
 | `… hasn't passed Gate A` | Nothing to void | Answer the questions, or `gw retry` |
 | `Reopening a gate needs a comment` | Rulings are the point | `--comment "<rulings>"` |
+| `Nothing was approved: … isn't a plain yes` | The comment is neither a yes nor a ruling that starts with a number or key | Start each ruling with what it answers (`1: …`), or pick one of the two commands it prints |
 | `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or gold data, a field budget request, existing tables or a blocked requirement need your own decision | Reopen without `--approve`, then approve the replan at the gate |
 
 ## 5. Stopping and resuming

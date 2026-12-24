@@ -312,6 +312,8 @@ export interface GateAComment {
   decision: "approved" | "rejected" | "reopened";
   at: string;
   text: string;
+  /** Approved with `--as-is`: words that aren't a ruling changed nothing. */
+  asIs?: boolean;
   /** Assertions that test an answer (`Q1: …`) the comment gives. */
   testedBy: string[];
 }
@@ -323,10 +325,10 @@ export interface GateAComment {
 function gateAComments(f: Factory, ref: PlayRef, contract: Contract | null): GateAComment[] {
   const said: Omit<GateAComment, "testedBy">[] = [];
   for (const e of readEvents(f, ref)) {
-    const d = e.data as { gate?: unknown; decision?: unknown; comment?: unknown };
+    const d = e.data as { gate?: unknown; decision?: unknown; comment?: unknown; asIs?: unknown };
     if (d.gate !== "A" || typeof d.comment !== "string" || !d.comment.trim()) continue;
     if (e.type === "gate.reopened") said.push({ decision: "reopened", at: e.ts, text: oneLine(d.comment) });
-    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, text: oneLine(d.comment) });
+    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, text: oneLine(d.comment), asIs: d.asIs === true || undefined });
   }
   const signed = loadApproval(f, ref, "A");
   if (signed?.decision === "approved" && signed.comment?.trim() && !said.some((x) => x.text === oneLine(signed.comment!))) said.push({ decision: "approved", at: signed.at, text: oneLine(signed.comment) });
@@ -507,7 +509,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   if (r.gateAComments.length) {
     lines.push({ text: "What you said at Gate A, word for word (check the draft does it):", tone: "heading" });
     for (const c of r.gateAComments) {
-      lines.push({ text: `  ${c.decision} ${c.at.slice(0, 10)}: "${c.text}"` });
+      lines.push({ text: `  ${c.decision}${c.asIs ? " as is" : ""} ${c.at.slice(0, 10)}: "${c.text}"` });
       lines.push(c.testedBy.length ? { text: `     ${c.testedBy.join(", ")} test${c.testedBy.length === 1 ? "s" : ""} your answers in it; no assertion tests anything else in it`, tone: "dim" } : { text: "     no assertion tests it", tone: "warn" });
     }
     if (r.builtSteps.length) lines.push({ text: `  What was built, to compare: ${r.builtSteps.join(" · ")}` });

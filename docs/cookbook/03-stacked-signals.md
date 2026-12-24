@@ -113,7 +113,7 @@ gw answer acme/heat-01 Q1 "Tier 1 and 2 ICP accounts, about 4,000"        # the 
 gw answer acme/heat-01 Q6 "SDR job post 2, new sales leader 3, funding 3, intent 1; threshold 6 in a rolling 30 days; half the points after 14 days"   # the threshold question
 gw answer acme/heat-01 --defaults
 gw show acme/heat-01
-gw approve acme/heat-01 --gate A --comment "note: watch tier 1-2 only (about 4,000). Signals start paused; I resume them after Gate B."
+gw approve acme/heat-01 --gate A   # the signals are created paused; you resume them after Gate B
 gw approve acme/heat-01 --gate B
 ```
 

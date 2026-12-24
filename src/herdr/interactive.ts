@@ -5,8 +5,8 @@ import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listC
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
-import { classifyReply, WHAT_IS_WRONG } from "../core/reasons.ts";
+import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
+import { classifyReply, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -73,6 +73,22 @@ async function whatIsWrong(r: Asker, reply: string): Promise<string> {
   if (!reply || classifyReply(reply) !== "vague") return reply;
   const more = ((await r.question(`${WHAT_IS_WRONG} › `)) ?? "").trim();
   return classifyReply(more) === "vague" ? "" : more;
+}
+
+/**
+ * Words gw wouldn't take as a yes stay on screen until the person says what to do with them: approve what the gate shows
+ * with them on record, send the play back with them, or leave it. `approve` alone approves too, and the record says the
+ * words were set aside. One key never approves, here either.
+ */
+async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel"> {
+  say(e.why, red);
+  say(`Your words: "${oneLine(e.words)}"`, bold);
+  const back = rejection ? "[r]eject and review the replan yourself" : "[r]eject with your words";
+  const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : "type as is to approve what this gate shows, your words on record";
+  const reply = word(await r.question(`${[...(e.canStand ? [stand] : []), back, "[c]ancel"].join(" · ")} › `));
+  if (["r", "reject"].includes(reply)) return "reject";
+  if (e.canStand && /^(approve )?as[ -]is$/.test(reply)) return "as-is";
+  return reply === "approve" && e.canStand && !e.isReason && !rejection ? "set-aside" : "cancel";
 }
 
 /** What a scope covers, for a person: "" (everything), "acme", "acme/la-01". */
@@ -254,7 +270,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // Record the digests behind the hash too, so a refused --expect can name the files that changed.
       recordGatePreview(f, play, gate);
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
-      const decide = (d: Parameters<typeof decideGate>[2]) => {
+      const decide = async (d: Parameters<typeof decideGate>[2]): Promise<void> => {
         if (shown === null || reviewedHash(f, play, gate) !== shown) {
           say(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`, red);
           refused = true;
@@ -264,6 +280,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           decideGate(f, play, { report: (line) => say(line), ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
+          if (e instanceof WordsRefused) {
+            const choice = await chooseFor(r, e, d.decision === "rejected");
+            if (choice === "as-is") return decide({ ...d, asIs: [...(Array.isArray(d.asIs) ? d.asIs : []), e.words] });
+            if (choice === "set-aside") return decide({ ...d, comment: setAside(e.words), asIs: [setAside(e.words)] });
+            if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(e.words);
+            return leave();
+          }
           say(`Nothing decided: ${e.message}`, red);
           refused = true;
           return;
@@ -273,6 +296,14 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         } else {
           say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef(loadPlay(f, play).stage, play.deliverable).title} with your comment`);
         }
+      };
+      /** Reject with the person's words, asking what is wrong when they don't say. */
+      const sendBack = async (words: string): Promise<void> => {
+        const comment = await whatIsWrong(r, words);
+        if (!comment) return say("You didn't say what to change, so nothing was rejected.");
+        const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
+        const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
+        await decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
       console.log("");
@@ -329,14 +360,25 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         return { d, raw, why };
       };
       let reply = await ask();
-      // "approve, watch the credits": the words after it, kept for the approval if the person then types approve alone.
+      // Rulings typed after approve, or words the person let stand or set aside: they go along with the approval.
       let said: string | undefined;
+      let asIs: string[] | undefined;
       if (reply.d === "?") {
-        // Say why it did nothing, then take the reply once more; anything else unreadable leaves the gate as it is.
         const words = approvalWords(f, play, gate, reply.raw);
-        if (words && "comment" in words) said = words.comment;
-        say(!words ? "Type approve in full to approve. Nothing was approved." : "refusal" in words ? words.refusal : words.say);
-        reply = await ask();
+        if (words && "refused" in words) {
+          const choice = await chooseFor(r, words.refused, false);
+          if (choice === "cancel") leave();
+          if (choice === "reject") await sendBack(words.refused.words);
+          if (choice === "cancel" || choice === "reject") continue;
+          said = choice === "as-is" ? words.refused.words : setAside(words.refused.words);
+          asIs = [said];
+          reply = { ...reply, d: "approve" };
+        } else {
+          // Say why it did nothing, then take the reply once more; anything else unreadable leaves the gate as it is.
+          if (words && "comment" in words) said = words.comment;
+          say(!words ? "Type approve in full to approve. Nothing was approved." : "refusal" in words ? words.refusal : words.say);
+          reply = await ask();
+        }
       }
       const { d } = reply;
       if (d === "s") leave();
@@ -396,21 +438,15 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         if (hasPendingRulings(pending)) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
-          const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
-          const rulings = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
+          const ruling = ((await r.question("your rulings, each starting with its number or key, ; between them (ok = take every recommendation above) › ")) ?? "").trim();
+          const rulings = ruling.toLowerCase() === "ok" ? "all as recommended" : ruling;
           const comment = rulings && [said, rulings].filter(Boolean).join("\n");
-          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+          if (comment) await decide({ gate, decision: "approved", comment, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
           else say("No ruling, so nothing was approved.");
-        } else decide({ gate, decision: "approved", comment: said, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+        } else await decide({ gate, decision: "approved", comment: said, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
       }
       if (d === "r") {
-        const comment = await whatIsWrong(r, reply.why || ((await r.question("what should change? › ")) ?? "").trim());
-        if (!comment) say("You didn't say what to change, so nothing was rejected.");
-        else {
-          const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
-          const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
-          decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
-        }
+        await sendBack(reply.why || ((await r.question("what should change? › ")) ?? "").trim());
       }
     }
     if (refused) await r.question(dim("Enter to close › "));

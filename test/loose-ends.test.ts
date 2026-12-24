@@ -33,7 +33,7 @@ async function toGateB(): Promise<PlayRef> {
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No holdout labels exist for this client yet" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No holdout labels exist for this client" });
   const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect({ stage: play.stage, status: play.status }).toEqual({ stage: "gate_b", status: "gate" });
   return ref;
@@ -105,7 +105,7 @@ test("--accept-unverified refuses a bare acknowledgement and publishes with a re
   }
   expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/pass --accept-unverified/);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout labels exist for this client yet", ackNoStandards: true });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout labels exist for this client", ackNoStandards: true });
   expect(loadPlay(t.f, ref).stage).not.toBe("gate_b");
 });
 

@@ -4,12 +4,13 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, decideGate, recordGatePreview } from "../core/gates.ts";
+import { approvalWords, decideGate, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
+import { oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -100,7 +101,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** What the person typed after "approve", kept for the approval if they then type approve alone. */ comment?: string } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean } } | { kind: "idea"; client: string };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -231,6 +232,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (recorded) questions.advance(before, `${ref} ${qid}`);
   };
 
+  const reject = (ref: string, gate: "A" | "B", comment: string) => {
+    const [client, id] = ref.split("/") as [string, string];
+    act((report) => {
+      decideGate(f, { client, id }, { gate, decision: "rejected", comment, report });
+      props.actions.kick({ client, id });
+    }, `Rejected at Gate ${gate}`);
+  };
+
+  /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
+  const holdWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
+    const words = [m.refused?.words, e.words].filter(Boolean).join("; ");
+    setMode({ ...m, refused: { words, canStand: e.canStand } });
+    setNotice(`${e.why}\nYour words: "${oneLine(words)}"\n${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : "Type "}reject to send it back with them; cancel to leave it.`);
+  };
+
   const submit = (value: string) => {
     const m = mode();
     const text = value.trim();
@@ -241,27 +257,39 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (m.kind === "approve") {
       const [client, id] = m.ref.split("/") as [string, string];
-      if (text.toLowerCase() !== "approve") {
+      const typed = text.toLowerCase();
+      const held = m.refused;
+      if (held && ["r", "reject"].includes(typed)) return reject(m.ref, m.gate, held.words);
+      if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
+      const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
+      if (!stands && typed !== "approve") {
         const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text);
+        // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
+        if (words && "refused" in words) return holdWords(m, words.refused);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
-        // The confirm step stays open on the same review: nothing is approved until the word stands alone.
         if (words && "comment" in words) return void setMode({ ...m, comment: words.comment });
+        if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
+      // Bound to the review shown when the confirm step opened, as the popup's approval is.
+      const kept = held && (stands ? held.words : setAside(held.words));
+      const comment = [m.comment, kept].filter(Boolean).join("\n") || undefined;
+      let refused: WordsRefused | undefined;
       act((report) => {
-        // Bound to the review shown when the confirm step opened, as the popup's approval is.
         if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
-        decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment: m.comment, expectedArtifactHash: m.hash, report });
+        try {
+          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs: kept ? [kept] : undefined, expectedArtifactHash: m.hash, report });
+        } catch (e) {
+          if (e instanceof WordsRefused) refused = e;
+          throw e;
+        }
         props.actions.kick({ client, id });
       }, `Approved Gate ${m.gate} for ${m.ref}`);
+      if (refused) holdWords(m, refused);
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      const [client, id] = m.ref.split("/") as [string, string];
-      act((report) => {
-        decideGate(f, { client, id }, { gate: m.gate, decision: "rejected", comment: text, report });
-        props.actions.kick({ client, id });
-      }, `Rejected at Gate ${m.gate}`);
+      reject(m.ref, m.gate, text);
     }
     if (m.kind === "idea" && text) {
       act(() => {
@@ -280,7 +308,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setDraft("");
       } else if (key.name === "return" || key.name === "enter") submit(draft());
       else if (key.name === "backspace") setDraft((d) => d.slice(0, -1));
-      else if (!key.ctrl && !key.meta && key.sequence.length === 1) setDraft((d) => d + key.sequence);
+      else if (!key.ctrl && !key.meta && /^[^\p{Cc}]+$/u.test(key.sequence)) setDraft((d) => d + key.sequence);
       return;
     }
     if (mode().kind !== "normal") {
@@ -369,7 +397,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
-    if (m.kind === "approve") return `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? "as is · approve · " : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     return "";
   };

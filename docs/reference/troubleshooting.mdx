@@ -1149,37 +1149,42 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
+The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. Give each ruling its own line, or put `;` between them, and start it with the number or key it answers. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; consent.eu: eGift only"
 ```
 
-### "Nothing was approved: … reads as a change"
+### "Nothing was approved: … isn't a plain yes"
 
-Your approval comment asks for something the plan doesn't do ("yes but only US"), and approving would drop it. Nothing was approved or created. Run the `gw reject` command it prints to make the change. If the comment is only a remark, approve again with `note:` in front of it (`--comment "note: …"`): the plan is approved as it is, and Gate B quotes the note. A comment `gw` can't read (not in Latin script) is refused the same way. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+Your approval comment says more than yes, and approving starts Build, publishes, saves the segment or runs the search at once. `gw` doesn't guess what you meant, so nothing was approved, started or spent. A mistyped yes, a question and an emoji it doesn't know are refused the same way. The message ends with two commands:
 
-### "Nothing was approved: … reads as a reason to wait"
+- `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
+- `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-Your approval comment says to hold off ("not yet", "wait for Bob") or ties the approval to a time or an "if" ("lgtm once legal signs", "ship it monday"). Approving Gate A starts Build at once, so `gw` can't keep the wait, and it approved nothing. To wait, do nothing: the play stays at the gate. To go ahead, run the `gw approve` command it prints. If the words are only a remark, put `note:` in front; if they answer an open question, put its number or key in front (`1: wait for enrichment before routing`).
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`).
 
-The same words given as a reason are refused too: `Nothing was approved: --accept-unverified says "not yet", which reads as a reason to wait`. Give the reason it is fine to go ahead, or leave the gate open.
+`… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
-### "Nothing was approved or published: … reads as …"
+### "Nothing was approved: --… could mean a wait, a limit or a no"
 
-Approving this gate can't be taken back: Gate B publishes right away, and Gate A of a segment or a one-off search saves it or runs it right away. So only a plain yes ("looks great", "ship it", "yes, go"), no comment, or a `note:` that doesn't say to wait goes through. Anything else approves nothing and publishes nothing, a question and a mistyped yes included. The message says how `gw` read the words and prints both commands: `gw approve` without the comment, to approve exactly what you reviewed, and `gw reject` with your words, to send it back. To wait, do nothing. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month" or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+
+### "Nothing was approved or sent back: --approve covers the Plan limit line only"
+
+`gw reject … --approve` and `gw reopen … --approve` approve the replan before you see it, so they cover one line: `Plan limit: cap 25 -> 10`. Your comment says something else as well. Run the command it prints for the limit alone, or the one without `--approve`, which sends everything back and lets you review the replan. `--as-is` keeps `--approve` and leaves the other words on record; the replan is still approved only when nothing but the limit changed.
 
 ### "Nothing was approved: an audience cut has become empty since you were shown the counts"
 
-`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling. Otherwise approve with `--comment "<your ruling>"`, reject to replan, or wait until the records are back.
+`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling, as long as it starts with the cut's name. Otherwise approve with `--comment "<cut name>: <your ruling>"`, reject to replan, or wait until the records are back.
 
 ### "… is a person's to decide, so nothing was changed"
 
 `gw approve`, `gw reject`, `gw reopen`, `gw stop` and `gw answer` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in their environment. The engine sets those for a stage's agent only, and an agent can't approve its own plan. If you are a person at your own shell, they are left over from an earlier session: `unset GW_STAGE GW_PLAY GW_STAGE_PROOF`, then run the command again. The board, the popups and the maestro's pane don't have them.
 
-### "Approved as planned. Your comment doesn't change the plan"
+### "Approved as shown. These words are on record and change nothing"
 
-The approval went through, and your comment says something `gw` didn't read as a change. The plan is built as approved: Build is shown the comment as a remark, and Gate B quotes it next to what was built. If you meant it as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your comment goes to Build as your ruling" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+You approved with `--as-is`, or `as is` in the board or the popup. The gate went through as it was shown. No stage is given your words; Gate B quotes what you wrote at Gate A next to what was built. If you meant them as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your ruling goes to Build" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
 ### "… doesn't say what to change" or "… doesn't say what was read wrong"
 

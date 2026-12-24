@@ -96,7 +96,7 @@ test("Gate A counts, saves and proves an audience of people cut by their company
   writeFileSync(path, JSON.stringify(prereqs));
 
   expect(previewCuts(t.f, ref).filter((c) => c.origin === "new")).toMatchObject([{ dsl: 2, ast: 2 }, { dsl: 0, ast: 0 }]);
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data", comment: "No customer is marked yet, so an empty cut is expected" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data", comment: "[GREENWARE] Champions at customers: no customer is marked, so an empty cut is expected" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   expect(loadSetup(t.f, ref)?.audienceCounts).toMatchObject({ "[GREENWARE] Champions at larger accounts": 2, "[GREENWARE] Champions at customers": 0 });
 });

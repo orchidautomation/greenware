@@ -10,8 +10,8 @@ import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
-import { loadApproval } from "../src/core/gates.ts";
-import { createPlay, type PlayRef, playDir, loadPlay, setStatus } from "../src/core/play.ts";
+import { loadApproval, setAside } from "../src/core/gates.ts";
+import { createPlay, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -337,7 +337,8 @@ test("a plan changed while the board's approve prompt is open is not approved (O
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
 });
 
-test("words after approve on the board go along once approve is typed alone, and the board answers them (ORCHID-756)", async () => {
+/** The live board at a play's Gate A, with `words` typed after approve and refused. */
+async function refusedOnBoard(words: string) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
@@ -345,19 +346,49 @@ test("words after approve on the board go along once approve is typed alone, and
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   const { s, press, until } = await liveBoard();
-  const words = "Bob in finance wants his own copy";
+  const say = async (text: string) => {
+    await s.mockInput.typeText(text);
+    s.mockInput.pressEnter();
+  };
   await press("a");
   await until("Type approve to confirm");
-  await s.mockInput.typeText(`approve, ${words}`);
-  s.mockInput.pressEnter();
-  await until("Nothing is approved yet");
+  await say(`approve, ${words}`);
+  const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
+  expect(frame).toContain(words);
+  expect(frame).toContain("as is · approve · reject · cancel");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  await s.mockInput.typeText("approve");
-  s.mockInput.pressEnter();
-  const frame = (await until("doesn't change the plan")).replace(/\s+/g, " ");
-  expect(frame).toContain("Approved as planned.");
-  expect(frame).toContain(`gw reopen acme/a-01 --gate A --comment "${words}"`);
-  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: words });
+  return { ref, say, until };
+}
+
+const WORDS = "Bob in finance wants his own copy";
+
+test("the board keeps refused words on screen; as is approves with them on record (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard(WORDS);
+  await say("as is");
+  await until("change nothing");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: WORDS });
+  expect(readEvents(t.f, ref).filter((e) => e.type === "gate.decided").at(-1)!.data).toMatchObject({ asIs: true });
+});
+
+test("approve after refused words on the board records that they were set aside (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard(WORDS);
+  await say("approve");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: setAside(WORDS) });
+});
+
+test("reject after refused words on the board sends them back, and cancel leaves the gate as it was (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard(WORDS);
+  await say("cancel");
+  await until("stays at Gate A");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  setup?.renderer.destroy();
+  t.cleanup();
+  const again = await refusedOnBoard(WORDS);
+  await again.say("reject");
+  await again.until("Rejected");
+  expect(loadApproval(t.f, again.ref, "A")).toMatchObject({ decision: "rejected", comment: WORDS });
 });
 
 test("d on a question someone answered since the list was read leaves their answer (ORCHID-756)", async () => {
