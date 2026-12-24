@@ -266,7 +266,8 @@ Some to-dos have no value: connect Slack, load the champion list, confirm which 
 Still needs you: 2 things, and 1 holds the publish
   slack.connect: Connect Slack in Clay
     until then: no step that uses slack works. Clay has no slack connection
-    once it's done: gw todo done acme/p slack.connect  ·  to publish without it, approve with --ack-todo slack.connect
+    once it's done: gw todo done acme/p slack.connect
+    to publish without it, approve with --ack-todo slack.connect
   slack.channel: Create the #ae-lookalikes Slack channel
     until then: the plan doesn't say what depends on it
     once it's done: gw todo done acme/p slack.channel

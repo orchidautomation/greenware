@@ -66,12 +66,13 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   const ref = await atGateB([channel, slack, list, org]);
   const lines = shown(ref);
   expect(lines[0]).toBe("Still needs you: 4 things, and 3 hold the publish");
-  expect(lines.slice(1, 4)).toEqual([
+  expect(lines.slice(1, 5)).toEqual([
     "  slack.connect: Connect Slack in Clay",
     "    until then: no step that uses slack works. Clay has no slack connection",
-    "    once it's done: gw todo done acme/p slack.connect  ·  to publish without it, approve with --ack-todo slack.connect",
+    "    once it's done: gw todo done acme/p slack.connect",
+    "    to publish without it, approve with --ack-todo slack.connect",
   ]);
-  for (const x of [list, org, channel]) expect(lines.slice(0, 13).join("\n")).toContain(`gw todo done acme/p ${x.key}`);
+  for (const x of [list, org, channel]) expect(lines.slice(0, 16).join("\n")).toContain(`gw todo done acme/p ${x.key}`);
   expect(loadPlay(t.f, ref).statusMessage).toContain("approve with --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org to publish anyway");
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
