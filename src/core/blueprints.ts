@@ -10,12 +10,13 @@
  * - `resolveBlueprints(factoryRoot)`: the set, sorted by id.
  * - `factoryBlueprintsDir(factoryRoot)`: where a factory keeps its own (the folder a promoted blueprint goes to).
  * - `snapshotBlueprints(factoryRoot, dest)`: copy the set into a context folder and record each id's source.
+ * - `blueprintFiles(dir)` / `undeclaredFiles(dir)`: what of a blueprint's folder reaches plays, and what stays behind.
  * - `readBlueprintSnapshot(dest)`: what a snapshot recorded (which blueprints a play's stages saw, from where).
  * - `blueprintHash(dir)` / `snapshotVersion(dest, id)`: the version of a blueprint a play used (ORCHID-256).
  */
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, posix } from "node:path";
 import { PACKAGE_ROOT } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 
@@ -80,16 +81,60 @@ export function resolveBlueprints(factoryRoot: string | null): Blueprint[] {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+/** Promote's draft and scrub report, or anything named like one: a person hasn't reviewed it, so no play ever gets it. */
+const UNREVIEWED = /(?:^|[.-])draft\.[^.]+$|^scrub-report\.md$/i;
+/** A markdown link's target: `[text](notes.md)`, `[text](<my notes.md> "title")`. */
+const LINK_TARGET = /\]\(\s*(?:<([^<>\n]+)>|([^\s()<>]+))(?:\s+["'(][^\n]*?["')])?\s*\)/g;
+
 /**
- * Copy the factory's blueprint set into `dest` (replacing what was there): one folder per id, plus
+ * The files of a blueprint folder that belong to the blueprint, sorted: blueprint.md and each file inside the folder it
+ * links to (`[notes](notes.md)`). A folder is shared by every client's plays, so nothing else in it is copied or
+ * hashed: a waiting draft, its scrub report or a note someone left there stays in the factory.
+ */
+export function blueprintFiles(dir: string): string[] {
+  const files = new Set(["blueprint.md"]);
+  for (const m of readFileSync(join(dir, "blueprint.md"), "utf8").matchAll(LINK_TARGET)) {
+    let target = (m[1] ?? m[2]!).split("#")[0]!;
+    try {
+      target = decodeURIComponent(target);
+    } catch {
+      // Not URL-encoded: the name as written.
+    }
+    const path = posix.normalize(target);
+    if (!target || path.startsWith("/") || path.split("/").some((x) => x.startsWith("."))) continue;
+    const at = join(dir, path);
+    if (!statSync(at, { throwIfNoEntry: false })?.isFile()) continue;
+    if (!UNREVIEWED.test(basename(path)) && !UNREVIEWED.test(basename(realpathSync(at)))) files.add(path);
+  }
+  return [...files].sort();
+}
+
+/** What else is in a blueprint's folder, sorted: files no play gets. */
+export function undeclaredFiles(dir: string): string[] {
+  const declared = new Set(blueprintFiles(dir));
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .map((p) => p.replaceAll("\\", "/"))
+    .filter((p) => !declared.has(p) && statSync(join(dir, p), { throwIfNoEntry: false })?.isFile())
+    .sort();
+}
+
+/**
+ * Copy the factory's blueprint set into `dest` (replacing what was there): one folder per id holding its
+ * `blueprintFiles`, plus
  * `index.json` recording each id's title, source and whether it overrides a shipped one. Returns the set.
  */
 export function snapshotBlueprints(factoryRoot: string | null, dest: string): Blueprint[] {
   const set = resolveBlueprints(factoryRoot);
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
-  // dereference: a symlinked file in a factory blueprint is copied as its content, never as a link out of the play.
-  for (const b of set) cpSync(b.dir, join(dest, b.id), { recursive: true, dereference: true });
+  for (const b of set) {
+    for (const file of blueprintFiles(b.dir)) {
+      const to = join(dest, b.id, file);
+      mkdirSync(dirname(to), { recursive: true });
+      // copyFile follows a symlink: the copy is the file's content, never a link out of the play.
+      copyFileSync(join(b.dir, file), to);
+    }
+  }
   writeJson(join(dest, SNAPSHOT_INDEX), { blueprints: set.map(({ dir: _, ...entry }) => entry) });
   return set;
 }
@@ -109,27 +154,21 @@ export function blueprintIdsIn(dir: string): string[] {
   return idsIn(dir);
 }
 
-/** Which version of a blueprint a play used: where it came from and a hash of its folder's content. */
+/** Which version of a blueprint a play used: where it came from and a hash of its files' content. */
 export interface BlueprintVersion {
   source: BlueprintSource;
   hash: string;
 }
 
 /**
- * A short content hash of a blueprint folder: every file's path (relative, sorted) and bytes, symlinks followed
- * (as a snapshot copies them). Two folders with the same files hash the same wherever they sit, so a play's
- * snapshot copy and the factory folder it came from agree until someone edits the blueprint.
+ * A short content hash of a blueprint: the path (relative, sorted) and bytes of each of its `blueprintFiles`, symlinks
+ * followed (as a snapshot copies them). Two folders with the same files hash the same wherever they sit, so a play's
+ * snapshot copy and the factory folder it came from agree until someone edits the blueprint; a draft waiting beside it
+ * is no edit.
  */
 export function blueprintHash(dir: string): string {
   const h = createHash("sha256");
-  const walk = (rel: string): void => {
-    for (const name of readdirSync(join(dir, rel)).sort()) {
-      const path = rel ? `${rel}/${name}` : name;
-      if (statSync(join(dir, path)).isDirectory()) walk(path);
-      else h.update(`${path}\0`).update(readFileSync(join(dir, path))).update("\0");
-    }
-  };
-  walk("");
+  for (const file of blueprintFiles(dir)) h.update(`${file}\0`).update(readFileSync(join(dir, file))).update("\0");
   return h.digest("hex").slice(0, 12);
 }
 
