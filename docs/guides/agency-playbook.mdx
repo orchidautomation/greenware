@@ -136,8 +136,10 @@ placeholder        replaces
 Kept 1 section from the current blueprint.md (the play's plan doesn't produce them; copied unchanged, at the end of the draft)
   ## Agency house rule
 ! check by hand: Q2's answer "No" is too short to replace safely
+! check by hand: still in the draft from each answer; keep what suits every client, replace the rest
+  Q1: 50-1000 (line 83), US (line 83)
 ! check by hand: capitalised names left in the draft; replace any that is a customer, a person or a company
-  Northwind Traders (line 84)
+  Northwind Traders (line 83)
 Not saved (revises lookalikes): a person reads the draft above, then saves it.
   --accept saves it to ~/factory/blueprints/lookalikes/blueprint.draft.md
 next: gw blueprint promote orbitly/lookalikes-02 --accept   # in your own terminal
@@ -149,7 +151,7 @@ Saving needs a person at a terminal, because the draft has to be read before any
 
 The draft isn't the blueprint until you rename it. Before you do:
 
-1. **Read every `check by hand` line** in the output and in `scrub-report.md`. These are values the scrub couldn't replace safely: a short answer, or a capitalised name that may be a customer or a person, with its line. Replace each one that is, then read the rest: a name that is also an everyday word (Target) isn't listed.
+1. **Read every `check by hand` line** in the output and in `scrub-report.md`. These are values the scrub couldn't replace safely: a short answer, what is still there of each answer, or a capitalised name that may be a customer or a person, each with its line. For an answer's numbers, places, labels and everyday words, keep what suits every client and replace the rest with its placeholder (`{{Q1}}`) or a general wording. Replace each name that is a customer or a person, then read the rest: a name that is also an everyday word (Target) isn't in the list of names.
 2. **Fill in every `{{fill in: …}}` line.** These are parts the play didn't cover, such as the no-Audiences path.
 3. **Read the kept sections.** The draft is rebuilt from the play, so a section your team added to `blueprint.md` that the play's plan doesn't produce (a house rule, say) is copied to the end of the draft unchanged. The output's `Kept … from the current blueprint.md` line and `scrub-report.md` name each one:
 
@@ -168,7 +170,7 @@ The draft isn't the blueprint until you rename it. Before you do:
 
    Kept sections aren't scrubbed, but the final check reads them: one that names a client stops the save. Revising a shipped blueprint that has no factory copy yet keeps nothing, since there are no team edits to keep.
 
-4. **Delete the `> Draft by gw blueprint promote …` banner.**
+4. **Delete the `> Draft by gw blueprint promote …` banner, and keep the `Examples only` line under it.** That line tells the agents of later plays that the numbers, places, labels and schedules in the blueprint came from another play, and to take each from their own client's answers and context. Delete it once you've replaced them all.
 
 Then replace the blueprint and commit:
 

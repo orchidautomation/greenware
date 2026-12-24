@@ -1277,6 +1277,10 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 
 When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme" on line 92` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme" on line 92). Nothing was written.` Tokens, links (other than vendors' help pages), phone numbers and company domains stop it the same way; a token is shown by its first characters only. Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again. There is no flag that saves a draft with one of these in it.
 
+### `gw blueprint promote` left an answer in the draft
+
+`! check by hand: still in the draft from each answer` lists, by question and line, what the draft still shows of the client's answers: numbers and ranges, times, places, labels, quoted values and everyday words. The scrub leaves them because replacing "weekly" or "10" everywhere would break other text. They don't stop the save. In the draft, keep what suits every client and replace the rest. Until you have, keep the draft's `Examples only` line: it tells later plays' agents not to copy those values.
+
 ### A file in a blueprint's folder doesn't reach the play
 
 Plays get `blueprint.md` and the files in its folder that it links to. Link the file from `blueprint.md` (`Read [the personas](personas.md)`). A name in backticks isn't a link. `gw blueprint show <id>` lists what isn't copied. `blueprint.draft.md` and `scrub-report.md` are never copied, linked or not: they hold text nobody has reviewed.
