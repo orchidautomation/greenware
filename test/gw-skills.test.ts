@@ -137,15 +137,17 @@ test("unlink removes Greenware's links from any install, and nothing else", () =
 });
 
 test("missing, broken, other-install and retired links are reported with the fix, and link is that fix", () => {
-  const old = install("old", "greenware", "greenware-gone");
+  const old = install("old", "greenware", "greenware-notes");
   mkdirSync(o.target, { recursive: true });
   symlinkSync(join(old, "greenware"), join(o.target, "greenware"));
   symlinkSync(join(home, "deleted", "claude-plugin", "skills", "greenware-idea"), join(o.target, "greenware-idea"));
-  symlinkSync(join(old, "greenware-gone"), join(o.target, "greenware-gone"));
-  expect(states()).toEqual({ greenware: "other-install", "greenware-idea": "broken", "greenware-inbox": "missing", "greenware-gone": "other-install" });
+  symlinkSync(join(home, "deleted", "claude-plugin", "skills", "greenware-gone"), join(o.target, "greenware-gone"));
+  // Works, and this gw has no such skill: it can be the user's own, so it's neither reported nor removed.
+  symlinkSync(join(old, "greenware-notes"), join(o.target, "greenware-notes"));
+  expect(states()).toEqual({ greenware: "other-install", "greenware-idea": "broken", "greenware-inbox": "missing", "greenware-gone": "broken" });
   const check = skillLinksCheck(o);
   expect(check).toMatchObject({ ok: false, fix: "gw skills link" });
-  expect(check.detail).toContain("1 missing (greenware-inbox); 1 broken (greenware-idea); 2 from another Greenware install (greenware, greenware-gone)");
+  expect(check.detail).toContain("1 missing (greenware-inbox); 2 broken (greenware-idea, greenware-gone); 1 from another Greenware install (greenware)");
   const status = gwSkills(["status"]);
   expect(status.code).toBe(1);
   expect(status.out).toContain("next: gw skills link");
@@ -155,7 +157,8 @@ test("missing, broken, other-install and retired links are reported with the fix
   expect(linked.out).toContain("greenware-idea: repointed (it was broken)");
   expect(linked.out).toContain("greenware-gone: removed (this gw has no such skill)");
   expect(states()).toEqual({ greenware: "linked", "greenware-idea": "linked", "greenware-inbox": "linked" });
-  expect(existsSync(join(old, "greenware-gone", "SKILL.md"))).toBe(true); // the link went, not the skill
+  expect(linked.out).not.toContain("greenware-notes");
+  expect(readdirSync(o.target).sort()).toEqual(["greenware", "greenware-idea", "greenware-inbox", "greenware-notes"]);
   expect(skillLinksCheck(o).ok).toBe(true);
 });
 
