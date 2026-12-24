@@ -117,9 +117,17 @@ test("plan ## Audiences: a source is required, ids must exist, net-new needs a r
   expect(check("| source | `audseg_real1` | existing | 40 |")).toEqual([]);
   expect(check("| suppression | `audseg_real1` | existing | 900 |")).toContain('plan.md "## Audiences" has no source audience (what the workflow runs on)');
   expect(check("| source | `audseg_ghost9` | existing | 40 |")[0]).toContain("audseg_ghost9, which isn't in the workspace");
-  // The reason is a stated field, checked for presence; the error shows the exact form expected.
+  // A reason counts wherever the row gives it (ORCHID-733); with none, the error shows the exact form expected.
   expect(check("| source | lookalike companies | net-new | 200 |")[0]).toContain('written in its Origin cell as "net-new — why not CRM: <reason>"');
-  expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")[0]).toContain("needs a stated reason");
+  expect(check("| source | lookalike companies | net-new: not in CRM because they're net-new logos | 200 |")).toEqual([]);
+  expect(check("| source | lookalike companies (the CRM only holds customers, never prospects) | net-new | 200 |")).toEqual([]);
+  // "Not in CRM" alone repeats the claim, and records the CRM holds or a webhook delivers aren't net-new.
+  for (const row of [
+    "| source | lookalike companies | net-new: not in CRM | 200 |",
+    "| source | lookalike companies | net-new: every one of these is already in the CRM, not a new search | 200 |",
+    "| source | lookalike companies | net-new: rows a webhook sends that are not in the CRM yet | 200 |",
+    "| source | lookalike companies | net-new — why not CRM: <reason> | 200 |",
+  ]) expect(check(row)[0]).toContain("needs a stated reason");
   expect(check("| source | lookalike companies | net-new — why not CRM: | 200 |")[0]).toContain("needs a stated reason");
   expect(check("| source | lookalike companies | net-new — why not CRM: they're net-new logos | 200 |")).toEqual([]);
   // ORCHID-252 #3: a Search-sourced net-new row with a real reason passes.
