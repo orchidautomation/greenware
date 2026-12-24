@@ -61,9 +61,20 @@ function preflight(git: Git, root: string, client: string): { base: string } {
   }
   const base = git(["symbolic-ref", "--short", "--quiet", "HEAD"]).stdout.trim();
   if (!base) throw new FactoryError("--branch needs a branch to come back to, but HEAD is detached. Switch to the branch the pull request should go into (git switch main), then run it again.");
-  // A Clay login must never be committed: the branch stages the whole client folder, so its ignores must be in place.
-  if (git(["check-ignore", "--quiet", "--no-index", `clients/${client}/.clay/config.json`]).status !== 0) {
-    throw new FactoryError(`--branch commits ${client}'s folder, but this repo's .gitignore doesn't keep clients/${client}/.clay/ (the Clay login) out of git. Add gw init's ignores (clients/*/.clay/, clients/*/gold/, clients/*/ledger.jsonl, .greenware/), commit that, then run it again. Nothing was changed.`);
+  // The branch stages the whole client folder. A Clay login must never be committed; a committed ledger is put back to
+  // its old copy when git returns to the base branch, and the spend recorded since is forgotten.
+  const dir = `clients/${client}`;
+  for (const { path, probe, what } of [
+    { path: `${dir}/.clay/`, probe: `${dir}/.clay/config.json`, what: "the Clay login" },
+    { path: `${dir}/ledger.jsonl`, probe: `${dir}/ledger.jsonl`, what: "the record of what its Clay calls spent" },
+  ]) {
+    if (git(["check-ignore", "--quiet", "--no-index", probe]).status !== 0) {
+      throw new FactoryError(`--branch commits ${client}'s folder, but this repo's .gitignore doesn't keep ${path} (${what}) out of git. Add gw init's ignores (clients/*/.clay/, clients/*/gold/, clients/*/ledger.jsonl, .greenware/), commit that, then run it again. Nothing was changed.`);
+    }
+    // An ignore line does nothing for a file git already tracks.
+    if (git(["ls-files", "--", path]).stdout.trim()) {
+      throw new FactoryError(`--branch commits ${client}'s folder, but git already tracks ${path} (${what}), so .gitignore doesn't keep it out. Stop tracking it (git rm -r --cached ${path}, which keeps the file on disk), commit that, then run it again. Nothing was changed.`);
+    }
   }
   const dirty = lines(git(["status", "--porcelain"]).stdout);
   if (dirty.length) {

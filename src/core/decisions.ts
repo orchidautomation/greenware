@@ -5,7 +5,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { decideField, type FieldEntry } from "./fields.ts";
 import { appendJsonl, nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
-import { Precedes, RequiresInput, WriteSwitch } from "./standards.ts";
+import { ClientFileError, clientOfPlay, confirmSaved, parseClientLine, Precedes, RequiresInput, withClientLock, WriteSwitch } from "./standards.ts";
 
 /**
  * Client decisions (`gw client decide`): keyed, append-only, attributed. A decision a person makes once
@@ -28,6 +28,9 @@ export interface Decision {
   /** Set when the decision came from a play (a ruling at a gate). */
   play?: string;
 }
+
+/** What a line of decisions.jsonl must hold to be read as a decision. */
+const DecisionLine = z.object({ key: z.string(), value: z.string(), note: z.string().optional(), by: z.string(), at: z.string(), play: z.string().optional() });
 
 const KEY = /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/;
 
@@ -76,14 +79,14 @@ function logPath(f: Factory, clientId: string): string {
   return join(clientDir(f, clientId), "decisions.jsonl");
 }
 
-/** Every decision ever recorded, oldest first. */
+function parseLog(text: string, clientId: string): Decision[] {
+  return text.split("\n").flatMap((l, i) => (l.trim() ? [parseClientLine(l, i, DecisionLine, clientId, "decisions.jsonl")] : []));
+}
+
+/** Every decision ever recorded, oldest first. A line that can't be read throws a ClientFileError: it is never skipped. */
 export function decisionLog(f: Factory, clientId: string): Decision[] {
   const p = logPath(f, clientId);
-  if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8")
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as Decision);
+  return existsSync(p) ? parseLog(readFileSync(p, "utf8"), clientId) : [];
 }
 
 /** The decision in force for each key (the latest one). */
@@ -108,16 +111,11 @@ export function constraintDecisionsIn(dir: string): { decisions: Decision[]; pro
   const p = join(dir, ".greenware", "context", "client", "decisions.jsonl");
   if (!existsSync(p)) return { decisions: [], problem: null };
   const latest = new Map<string, Decision>();
-  const lines = readFileSync(p, "utf8").split("\n");
-  for (const [i, line] of lines.entries()) {
-    if (!line.trim()) continue;
-    let d: Decision;
-    try {
-      d = JSON.parse(line) as Decision;
-    } catch {
-      return { decisions: [], problem: `decisions.jsonl line ${i + 1} isn't JSON` };
-    }
-    if (typeof d.key === "string" && isConstraintKey(d.key) && typeof d.value === "string") latest.set(d.key, d);
+  try {
+    for (const d of parseLog(readFileSync(p, "utf8"), clientOfPlay(dir))) if (isConstraintKey(d.key)) latest.set(d.key, d);
+  } catch (e) {
+    if (e instanceof ClientFileError) return { decisions: [], problem: `decisions.jsonl line ${e.line} ${e.problem}` };
+    throw e;
   }
   // A re-decided constraint replaces the earlier value, exactly as currentDecisions does for the live log.
   return { decisions: [...latest.values()].sort((a, b) => a.key.localeCompare(b.key)), problem: null };
@@ -146,9 +144,13 @@ export function decide(
   const rec: Decision = { key: d.key, value: d.value.trim(), by: d.by ?? process.env.USER ?? "human", at: nowIso() };
   if (d.note?.trim()) rec.note = d.note.trim();
   if (d.play) rec.play = d.play;
-  appendJsonl(logPath(f, clientId), rec);
-  renderDecisions(f, clientId);
-  return rec;
+  return withClientLock(f, clientId, () => {
+    decisionLog(f, clientId); // a log nobody can read takes no new line: this throws before anything is written
+    appendJsonl(logPath(f, clientId), rec);
+    confirmSaved(clientId, "decisions.jsonl", rec.key, rec, decisionLog(f, clientId).at(-1));
+    renderDecisions(f, clientId);
+    return rec;
+  });
 }
 
 /** clients/<id>/decisions.md: what agents read. Regenerated on every decision; never edit it by hand. */

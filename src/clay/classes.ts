@@ -325,9 +325,19 @@ function editDistance(a: string, b: string): number {
   return row[b.length]!;
 }
 
-/** Known commands closest to what was typed (`workflow list` → `workflows list`), best first, at most 3. */
+/** Commands agents ask for that Clay doesn't have, and the one that does the job. Spelling alone finds the wrong one or none. */
+const RENAMED: Record<string, string> = {
+  "workflows actions get": "workflows actions schema",
+  "workflows runs export": "workflows runs export start",
+  "workflows groups list": "workflows graph get",
+  "audiences count": "audiences records search-count",
+};
+
+/** The command that does what was typed (`audiences count`), or the known ones closest to it (`workflow list` → `workflows list`), best first, at most 3. */
 export function suggestCommands(args: string[]): string[] {
   const words = commandWords(args[0] === "help" ? args.slice(1) : args);
+  const asked = Object.keys(RENAMED).find((c) => c === words.slice(0, c.split(" ").length).join(" "));
+  if (asked) return [RENAMED[asked]!];
   // Compare only up to the first word that leaves the known command tree: later words are arguments.
   const known = commandPath(words);
   const typed = isKnownCommand(known) ? words.slice(0, known.length + 1) : words;
