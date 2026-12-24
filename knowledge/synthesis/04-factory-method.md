@@ -684,7 +684,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 
 - **At most 3 Build to Verify loops.** Audit failures count as loops.
 - **No-progress detector:** if the same set of failing assertions appears in two consecutive loops, escalate immediately.
-- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier test run is unfinished. A run whose cost Clay never shows (paused, no figure) counts as an assumed cost.
+- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier test run is unfinished. A run whose cost Clay never shows (paused, no figure) counts as an assumed cost. Runs no test call of the play started don't count.
 - **Wall clock:** 4 hours per stage by default.
 - **Every stop** writes `state.json`, posts a Linear comment (summary plus links, never logs) and applies a label: `factory:blocked`, `factory:flawed` or `factory:needs-input`.
 

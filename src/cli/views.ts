@@ -92,6 +92,8 @@ function credits(f: Factory, play: PlayState) {
     /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */
     spent: s.total,
     assumed: s.assumed,
+    /** Runs of the workflow that no test call of the play started. Not in `spent`. */
+    others: s.others,
     cap: f.config.maxCreditsPerPlay,
   };
 }

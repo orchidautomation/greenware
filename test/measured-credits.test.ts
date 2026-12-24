@@ -79,7 +79,7 @@ describe("sizing", () => {
   });
 
   test("a run that failed doesn't count as a measurement of a whole run, but its cost still raises the highest", () => {
-    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, final: true as const }] as const;
+    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, changedAt: 0, line: 0, final: true as const }] as const;
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
     // A free run is sized as one credit, never as "any number fits".
@@ -173,7 +173,7 @@ describe("reading what was spent", () => {
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_1","status":"completed"}]}';
     else echo '{"runId":"wfr_1","workflow":{"id":"wf_mine"},"status":"completed",${cost}}'; fi;;
-  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_2"}}]}';;`);
+  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_1"}}]}';;`);
       expect(d.run().exitCode).toBe(0);
       const { runs, unlisted } = readMeter(t.f, d.play, "live");
       expect(runs.get("wfr_1")?.cost).toBeNull();

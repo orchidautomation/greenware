@@ -668,7 +668,7 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
+The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. It also says how much came from runs that appeared after a test call whose answer never named its runs, with their IDs: they count because they may be that call's. If you started them yourself, raise the limit by what they cost. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
 
 ### `budget_would_exceed` (exit 79)
 
@@ -678,13 +678,17 @@ The call starts more rows than fit. Before a first run of the draft has complete
 
 What the play has spent isn't known yet, so nothing new starts. The message says which:
 
-- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry;
+- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry. One that only waits (`waiting`, for a person's step or a long delay) stops holding after 10 minutes with nothing changed, and counts as an assumed cost; `retryAfterSeconds` says when;
 - an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them;
 - Clay's runs couldn't be read after several tries: retry when Clay answers.
 
 ### `budget_unbounded` (exit 79)
 
-The call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`). Name the rows.
+The call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`), or named a row twice. Name each row once.
+
+### `run_not_started_by_play` (exit 77)
+
+A stage tried to pause, bulk pause or resume a run that no test call of its play named: yours, the client's own automation's, or one of a call whose answer never named its runs. Stages may stop only their own runs, by run ID (`workflows runs bulk pause` with `--status` or `--query` is refused too). Pause or resume the run yourself in Clay if it should stop.
 
 ### Gate B warns "over a cost cap"
 
