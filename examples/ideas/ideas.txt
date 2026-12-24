@@ -1,5 +1,5 @@
 # One play per line: <client>|<raw idea, as the client said it>
-# Queue them with: bash examples/automation/queue-ideas.sh examples/ideas/ideas.txt
+# Copy this file, change the lines, then queue them: bash ~/.greenware/app/examples/automation/queue-ideas.sh ideas.txt
 # Every company here is made up.
 
 acme|lookalikes off last 45 days of closed-won, routed to AEs

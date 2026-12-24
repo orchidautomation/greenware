@@ -1,9 +1,7 @@
 ---
 title: Model and effort tuning
-description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The tier knobs, the per-stage models and gw models added in v0.8.0, and how to measure what a play cost.
+description: Spend model tokens where judgment decides the play (the contract, the plan, the independent check) and save them everywhere else. The tier knobs, per-stage models, gw models, and how to measure what a play cost.
 ---
-
-**Verification:** re-checked on v0.12.0 on the twin, with the cost query run on real headless stages (details at the bottom).
 
 A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
 
@@ -27,7 +25,7 @@ Outside the pipeline: `gw client research` (client onboarding) runs on the stron
 
 The recommendations are judgment calls, not measurements. Measure your own (below).
 
-## The tier knobs (every release)
+## The tier knobs
 
 ```yaml
 models:
@@ -47,13 +45,7 @@ agents:
 - **Fewer retries:** `maxStageAttempts` (default 2: one retry with the validation errors, then the play stops for you) and `maxBuildLoops` (default 3). Each retry or loop is a full stage run.
 - **Fewer questions:** `maxQuestionsPerRound` caps Clarify's open P1/P2 questions; past the cap, `questions.json` fails validation, so Clarify assumes the rest with their defaults and Gate A lists them. It never caps P0s: every question that changes the graph, an assertion, a destination or the budget is asked. `maxClarifyRounds: 1` saves the follow-up run Clarify otherwise makes after you type answers (the default is 2 rounds).
 
-If you're still on v0.7.0, three gotchas apply; all are fixed from v0.8.0, so on a current release skip this list:
-
-1. **A typo in `agents.effort` is silently ignored.** `verfy: high` loads fine and changes nothing. Check spelling against the stage ids above.
-2. **`effort.research` also sets client research.** `gw client research` reads `effort.research`, then `effort.strong`, so tuning the Research stage tunes onboarding too.
-3. **The maestro gets no `--effort`.** It runs on `models.mid` with Claude Code's own default.
-
-Three starting profiles are in [`examples/factory/`](https://github.com/orchidautomation/greenware/tree/main/examples/factory/):
+Three starting profiles are in `~/.greenware/app/examples/factory/` ([see them on GitHub](https://github.com/orchidautomation/greenware/tree/main/examples/factory/)):
 
 | File | For | What it changes |
 |---|---|---|
@@ -63,9 +55,7 @@ Three starting profiles are in [`examples/factory/`](https://github.com/orchidau
 
 Copy one over your `factory.yaml` and keep your own `runner` and `clay` lines. These settings are per factory, so clients that need different ones belong in different factories ([One factory, many clients](08-agency-many-clients.md#one-factory-or-several)).
 
-## Per-stage models and `gw models` (v0.8.0)
-
-> **New in v0.8.0** ([PR #17](https://github.com/orchidautomation/greenware/pull/17)). On v0.7.0, any `models` key other than `strong` and `mid` is silently dropped; run `gw upgrade`.
+## Per-stage models and `gw models`
 
 `models` and `agents.effort` accept the same keys: a tier (`strong`, `mid`), any stage that runs an agent (`decompose`, `clarify`, `research`, `spec`, `plan`, `build`, `verify`, `audit`, `document`), or one of the three agents outside the pipeline: `onboarding` (`gw client research`), `shortlist` (`gw client functions`) and `maestro` (the Herdr play pane). An agent's own key wins over its tier's.
 
@@ -80,26 +70,25 @@ agents:
     strong: medium
     mid: medium
     plan: high
-    onboarding: high   # client research, separate from the Research stage at last
+    onboarding: high   # client research, separate from the Research stage
 ```
 
-`gw models` shows what every agent runs with and which key set it, before anything runs. Here it is for `examples/factory/cheap.yaml` with its `document: haiku` line uncommented:
+`gw models` shows what every agent runs with and which key set it, before anything runs. Two of its rows for `cheap.yaml` with the `document: haiku` line uncommented:
 
 ```text
-agent       tier    model   from                  effort  from
-verify      mid     sonnet  models.mid (tier)     medium  agents.effort.verify
-document    mid     haiku   models.document       low     agents.effort.mid (tier)
+AGENT       TIER    MODEL   FROM             EFFORT  FROM
 …
+verify      mid     sonnet  models.mid       medium  agents.effort.verify
+document    mid     haiku   models.document  low     agents.effort.mid
 ```
 
-Typos now fail loudly. Every `gw` command that loads the factory exits 1:
+A typo stops every `gw` command that loads the factory, with exit 1:
 
 ```text
-gw: factory.yaml in ~/factory is invalid: agents.effort.verfy: unknown key "verfy"; use strong or mid,
-    a stage (decompose, clarify, research, spec, plan, build, verify, audit, document) or onboarding, shortlist, maestro
+gw: factory.yaml in /home/you/factory is invalid: agents.effort.verfy: unknown key "verfy"; use strong or mid, a stage (decompose, clarify, research, spec, plan, build, verify, audit, document) or onboarding, shortlist, maestro. Fix it by hand, or restore it from git.
 ```
 
-v0.8.0 also prints the failing path for any invalid `factory.yaml`, where v0.7.0 printed only `invalid: [`. Gate and Publish keys (`gate_a`, `gate_b`, `publish`) are rejected because they run no agent. `effort.research` keeps setting client research until you set `onboarding`, and `gw models` marks that row `(legacy; set onboarding)`.
+Gate and Publish keys (`gate_a`, `gate_b`, `publish`) are rejected because they run no agent. `effort.research` keeps setting client research until you set `onboarding`, and `gw models` marks that row `(legacy; set onboarding)`.
 
 ## Measure what a play cost
 
@@ -112,7 +101,7 @@ jq -s 'map(select(.type == "agent.result"))
    ~/factory/plays/acme/lookalikes-01/events.jsonl
 ```
 
-On a twin factory with the headless runner, a stacked-signals idea stopped at Clarify had spent this much:
+For example, one stacked-signals idea run with real agents had spent this much when it stopped at Clarify:
 
 ```json
 [ { "stage": "clarify", "runs": 1, "usd": 0.58 },
@@ -164,15 +153,19 @@ twin: seeded             # seeded | empty
 scenario: lookalikes
 ```
 
-`builtin:lookalikes` ships with Greenware: the idea `gw demo` runs. Recording a play of your own (`gw bench record`) isn't there yet, so your own recordings are written by hand in this format for now.
+`builtin:lookalikes` ships with Greenware: the idea `gw demo` runs. There's no command yet that records one of your own plays, so write your own recordings by hand in this format for now.
 
-Run it:
+Greenware comes with the suite above, set to `runner: scripted` so it costs nothing. Copy it into [a practice factory](index.md#try-any-recipe-on-the-twin-first) and run it:
+
+<!-- walkthrough: bench -->
 
 ```bash
+mkdir -p "$GW_HOME/benchmarks"
+cp -r ~/.greenware/app/fixtures/bench/suites/lookalikes-bench "$GW_HOME/benchmarks/"
 gw bench run lookalikes-bench
 ```
 
-This is the output of `fixtures/bench/suites/lookalikes-bench` in the Greenware repository (the suite above, with `runner: scripted`, copied into a twin factory's `benchmarks/` folder). The scripted runner spends no tokens and reports no cost, so `COST` is `–` and the two configurations differ only in the settings the file records. It proves the harness, and it's the table's shape:
+The practice agents replay a recording: they spend no tokens and report no cost, so `COST` is `–` and the two configurations give the same results. This shows you what the table looks like, not which setting is better:
 
 ```text
 gw bench lookalikes-bench · 1 play × 2 configurations × 1 trial · runner scripted · spec → verify
@@ -209,7 +202,7 @@ How to read it, one row per configuration and measured stage:
 
 Nothing is scored by a model: every column is read from what the engine already recorded, and `gw bench` never judges prose. A change is worth keeping when `1ST PASS` and `ATTEMPTS` hold, `P/F/U` and `LOOPS` don't get worse, and `COST` or `TIME` goes down. One trial per play is a sample of one, so raise `trials`, or add plays, before believing a small difference.
 
-A trial that ends `manual` or `blocked` is a result, not a crash: it counts as a failed trial, shows in `STOPPED`, and the other trials still run. `failures-bench`, in `fixtures/bench/suites/` of the Greenware repository, holds one play that completes, one whose Spec never validates and one whose Build stops on a to-do only a person can do:
+A trial that ends `manual` or `blocked` is a result, not a crash: it counts as a failed trial, shows in `STOPPED`, and the other trials still run. `failures-bench`, in the same `~/.greenware/app/fixtures/bench/suites/` folder, holds one play that completes, one whose Spec never validates and one whose Build stops on a to-do only a person can do:
 
 ```text
 gw bench failures-bench · 3 plays × 1 configuration × 1 trial · runner scripted · spec → verify
@@ -240,21 +233,6 @@ Two caveats. Replayed stages before `start` are recorded, not run, so a bench me
 |---|---|---|
 | A stage tuned to `low` keeps going `flawed` | Not enough thinking to produce a valid artifact | Put it back to its tier; check `runs` in the cost query |
 | Build loops 3 times on the same assertion | The contract or plan is the problem, not Build | Raise effort on Spec and Plan, or reopen Gate A with a ruling |
-| A setting has no effect (v0.7.0) | A typo, or a per-stage `models` key that v0.7.0 drops | Spelling; per-stage models need v0.8.0 |
-| Onboarding got slower after you tuned Research (v0.7.0) | `effort.research` also sets client research | Expected in v0.7.0; v0.8.0 adds `onboarding` |
-| `costUsd` missing in the events | The scripted runner (twin) reports none; the figure comes from `claude -p`'s result | Measure with the headless runner |
+| Onboarding changed after you tuned Research | `effort.research` also sets client research until you set `onboarding` | Set `agents.effort.onboarding` |
+| `costUsd` missing in the events | A practice run reports none; the figure comes from `claude -p`'s result | Measure with the headless runner |
 | `gw bench` says it never touches a live Clay workspace | The factory runs Clay live; every trial runs on the twin regardless | `GW_CLAY=twin gw bench run <suite>` |
-
-## Verification
-
-**Verified on the twin (v0.7.0):** all three `examples/factory/*.yaml` load with v0.7.0's `loadFactory` and give the models, effort, ceilings and Herdr settings described; an `agents.effort.verfy` typo loaded silently into the effort map; a `models.document` key was dropped. The cost query ran on a twin play's `events.jsonl`: it grouped `agent.result` per stage, with `usd` 0, because the scripted runner reports no cost. The tier per stage is from `src/core/pipeline.ts`, the effort resolution from `src/core/engine.ts`, and the client research, shortlist and maestro behavior from `src/core/onboard.ts`, `src/core/functions.ts` and `src/herdr/maestro.ts`.
-
-**Verified against PR #17 head `918a69e`** (a `git archive` of the branch, run on a twin factory): `gw models` for each example file, the `document: haiku` output above, and the `verfy` error with exit 1.
-
-**Verified on `main` after PR #17 merged** (twin factory): `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `gw models` rows above (verify `agents.effort.verify`, document `haiku models.document`), and a `models.verfy` key exits 1 with the unknown-key message.
-
-**Re-checked on v0.12.0** (twin factory): the stage tiers above match `src/core/pipeline.ts`; `gw models` on the default factory shows every agent on its tier; `examples/factory/cheap.yaml` with `document: haiku` uncommented gives the `verify` and `document` rows above; an `agents.effort.verfy` typo exits 1 with the unknown-key message; and `agents.effort.research: low` sets both `research` and `onboarding`, the latter marked `(legacy; set onboarding)`. The cost query ran on the `events.jsonl` of a play whose Decompose and Clarify ran headless (`claude -p`), giving the figures above.
-
-**`gw bench` (this release):** the two tables above are the output of `gw bench run lookalikes-bench` and `gw bench run failures-bench` on a twin factory with the scripted runner, from this checkout's source; two consecutive runs of the first gave the same results file apart from `startedAt`, `finishedAt` and `wallMs`.
-
-**Not run:** a whole play on the headless runner, so no measured savings from a profile, and `gw bench` with the headless runner on real `claude -p` agents (the `COST` column is filled from `agent.result` events there; a test drives it with a stand-in `claude` that reports a cost).

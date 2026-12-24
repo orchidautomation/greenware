@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sample client decisions: one-line choices every stage reads from clients/<id>/decisions.md.
-# The latest entry per key wins; history stays in decisions.jsonl. Edit the values first.
-# Usage: bash examples/client/decisions.sh <client-id>
+# The latest entry per key wins; history stays in decisions.jsonl.
+# Copy this file somewhere of your own, edit the values, then run it:
+#   bash decisions.sh <client-id>
 set -euo pipefail
 c="${1:?usage: decisions.sh <client-id>}"
 when="$(date +%F)"

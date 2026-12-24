@@ -2,7 +2,7 @@
  * Every `gw …` command a page shows must be one this gw takes. test/cli-docs.test.ts checks that the reference
  * documents every flag; this checks the other direction, everywhere: each command in the README, the docs, the plugin
  * skills and the examples goes through the CLI's own parser (src/cli/args.ts), and an unknown command, an unknown flag
- * or, in a block people copy, an extra argument fails. test/walkthrough.test.ts then runs a few of those blocks.
+ * or, in a block people copy, an extra argument fails. The walkthrough tests then run some of those blocks.
  */
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -15,14 +15,6 @@ const HELP = readFileSync(join(import.meta.dir, "..", "src", "cli", "main.ts"), 
 /** Dispatched before the parser, so SPECS has no entry: their arguments are free (`clay` passes them to Clay). */
 const PRE_PARSE = ["help", "clay", "clay-read"];
 const COMMANDS = new Set([...commandNames(HELP), ...PRE_PARSE]);
-
-/**
- * Violations in pages another change owns: `<file>: <problem>` and why it is still there. This list only shrinks: a
- * new violation is fixed in its page, never added here, and the count below goes down with each entry removed.
- */
-const KNOWN: Readonly<Record<string, string>> = {
-  "docs/cookbook/12-model-and-effort-tuning.md: gw bench record: unknown subcommand record": "the page says this command doesn't exist yet",
-};
 
 /** Written out in full, two folders deep, so scripts/ci/select-tests.ts runs this test when any of them changes. */
 const FILES = [
@@ -174,24 +166,20 @@ function problem({ words, kind, certain }: Found): string | null {
   return null;
 }
 
-function violations(name: string, text: string): { at: string; key: string }[] {
+function violations(name: string, text: string): { at: string; problem: string }[] {
   const parts: Chunk[] = /\.mdx?$/.test(name) ? chunks(text) : [{ text, line: 1, kind: /\.(sh|ya?ml|txt)$/.test(name) ? "shell" : "output" }];
   return parts.flatMap(commands).flatMap((c) => {
     const p = problem(c);
-    return p ? [{ at: `${name}:${c.line}`, key: `${name}: ${p}` }] : [];
+    return p ? [{ at: `${name}:${c.line}`, problem: p }] : [];
   });
 }
 
 test("every gw command in the README, docs, plugin skills and examples is one this gw takes", () => {
   const found = FILES.flatMap((f) => violations(relative(ROOT, f), readFileSync(f, "utf8")));
-  expect(found.filter((v) => !(v.key in KNOWN)).map((v) => `${v.at} ${v.key.slice(v.key.indexOf(": ") + 2)}`)).toEqual([]);
+  expect(found.map((v) => `${v.at} ${v.problem}`)).toEqual([]);
 });
 
-test("the list of known violations only shrinks", () => {
-  expect(Object.keys(KNOWN).length).toBeLessThanOrEqual(1);
-});
-
-const inMarkdown = (body: string) => violations("page.md", body).map((v) => v.key.replace("page.md: ", ""));
+const inMarkdown = (body: string) => violations("page.md", body).map((v) => v.problem);
 
 test("the scan catches commands and flags gw doesn't have, in blocks, continued lines and backticks", () => {
   expect(inMarkdown("Run `gw stauts` or `gw show acme/p1 --jsn`.")).toEqual(["gw stauts: unknown command", "gw show: unknown flag --jsn"]);
@@ -202,7 +190,7 @@ test("the scan catches commands and flags gw doesn't have, in blocks, continued 
   expect(inMarkdown("```bash\nfor r in $(gw status --jsonl); do gw retry $r; done\ngw status acme extra\n```")).toEqual(["gw status: unknown flag --jsonl", 'gw status: unexpected argument "extra"']);
   expect(inMarkdown("```txt\nnext: gw client stauts acme\n  → gw approve acme/p1 --gte A\n```")).toEqual(["gw client stauts: unknown subcommand stauts", "gw approve: unknown flag --gte"]);
   expect(inMarkdown("`gw approve <client>/<play> [--no-run | --detatch] [--json]`")).toEqual(["gw approve: unknown flag --detatch"]);
-  expect(violations("crontab.txt", "0 6 * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --al > /dev/null").map((v) => v.key)).toEqual(["crontab.txt: gw check: unknown flag --al"]);
+  expect(violations("crontab.txt", "0 6 * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --al > /dev/null").map((v) => v.problem)).toEqual(["gw check: unknown flag --al"]);
 });
 
 test("the scan leaves sentences, placeholders, quoted text and Clay's own flags alone", () => {
