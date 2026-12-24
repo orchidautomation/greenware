@@ -1,0 +1,77 @@
+{
+  "appliedAt": "2026-12-24T19:34:28.824Z",
+  "mode": "twin",
+  "workspaceId": "ws_demo",
+  "fields": {},
+  "audiences": {},
+  "audienceFilters": {},
+  "existingAudiences": [],
+  "audienceCounts": {},
+  "records": {},
+  "external": [
+    {
+      "key": "audiences.customer_sync",
+      "what": "Sync every customer and every owned account from Salesforce into Clay Audiences, with Active Customer = true on each customer (paused customers included). Today there are 3 companies and the flag is blank on all of them.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "audiences.owner_fields",
+      "what": "Sync four company text fields from Salesforce into Audiences and tell us their names: CSM User ID, account owner User ID, open-opportunity owner User ID (blank when no opportunity is open) and Account ID. Use Salesforce IDs, not names or emails.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "routing.fallback_owner",
+      "what": "Name the fallback owner and give their Salesforce User ID.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "salesforce.unmatched_account",
+      "what": "Create or choose an 'Unmatched inbound' Account in Salesforce and give its Account ID. A Task needs an account, and unmatched requests have none.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "form.sample",
+      "what": "Send one real demo form submission as the form tool would post it, so the field names can be confirmed.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "test.submissions",
+      "what": "Save test-submissions.csv in the play folder with columns case_id, email, first_name, last_name, company_name. Use real past submissions, and cover: a customer with a CSM, a customer without one, a company with an open opportunity, an owned account with no opportunity, a company with neither owner, a partner or competitor, an unknown work domain, and a missing, a malformed and a personal email.",
+      "neededBy": "build",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "gold.routing_truth",
+      "what": "Supply gold/routing_truth.jsonl: at least 20 past submissions with email, name, company, correct route and correct owner ID. Assertion A10 can't pass without it. Gate A checks for this file and may ask for a waiver if it is missing.",
+      "neededBy": "verify",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "salesforce.tenant",
+      "what": "Confirm that the Salesforce connection aa_salesforce_demo is Acme's production org and may create Tasks.",
+      "neededBy": "gate_b",
+      "status": "pending",
+      "value": null
+    },
+    {
+      "key": "form.webhook",
+      "what": "Point the demo form at the workflow's webhook URL, one object per submission, with a stable X-Clay-Webhook-Idempotency-Key that is reused on retries.",
+      "neededBy": "launch",
+      "status": "pending",
+      "value": null
+    }
+  ],
+  "mac": "e2db23bdb2d616fd3bd5999281cf216dac7021bb72886c80076db53f0afcaab4"
+}

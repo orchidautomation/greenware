@@ -1,0 +1,97 @@
+{
+  "schema": "greenware.contract/v1",
+  "play": "acme/champion",
+  "assertions": [
+    {
+      "id": "A1",
+      "pathNode": "Job change event",
+      "statement": "The signal watches only the play's champion segment, whose filter requires champion status, Active Customer = true on the old account and a LinkedIn URL; at least 90% of champions at Active Customer accounts have a LinkedIn URL, and the number left out is reported",
+      "kind": "deterministic",
+      "evidence": "signal definition and segment filter, plus two counts: champions at Active Customer accounts with and without a LinkedIn URL",
+      "tool": "gw clay signals get; gw clay audiences records search-count",
+      "status": "pending"
+    },
+    {
+      "id": "A2",
+      "pathNode": "Validate move",
+      "statement": "A move to the same company ends skipped:same_company; a board, advisor, investor or intern role ends skipped:excluded_role; a role below manager ends skipped:below_manager; an unclear title ends held:title_unclear; a missing new-company domain ends held:no_company_domain; none of these reaches Check suppression or Enrich new company",
+      "kind": "deterministic",
+      "evidence": "Validate move code tested on one case per rule, and the completed nodes and outcome of real move events",
+      "tool": "gw clay workflows code test; gw clay workflows runs get --verbose",
+      "status": "pending"
+    },
+    {
+      "id": "A3",
+      "pathNode": "Check suppression",
+      "statement": "Check history and Check suppression run before every paid or AI node; a customer, open_opportunity, partner or competitor result ends skipped with that reason; a function error ends held:suppression_error; another Audiences company with the same normalized name and a different domain ends held:company_match_conflict; none of these reaches Enrich new company",
+      "kind": "deterministic",
+      "evidence": "workflow graph: Enrich new company and the AI fit step are only downstream of the clear branch; run of a known customer's domain shows it stopped at suppression",
+      "tool": "gw clay workflows graph get --mode full; gw clay workflows runs get --verbose",
+      "status": "pending"
+    },
+    {
+      "id": "A4",
+      "pathNode": "Check history",
+      "statement": "A person whose [GREENWARE] champion: Handed Off field contains the new-company domain ends skipped:already_handed_off; a new company whose [GREENWARE] champion: Last Handoff is within 30 days ends held:account_cooldown; both fields are written only after Create AE task succeeds, and neither check reads the shared [GREENWARE] Play fields",
+      "kind": "deterministic",
+      "evidence": "Check history code tested on repeat, day 29, day 31 and no-history cases; graph and input mappings show which fields are read and which branch writes them",
+      "tool": "gw clay workflows code test; gw clay workflows graph get --mode full",
+      "status": "pending"
+    },
+    {
+      "id": "A5",
+      "pathNode": "Find old AE",
+      "statement": "The handoff owner equals the Salesforce User Id of the owner of the old account's most recent won deal; a missing owner ends held:no_old_ae, an owner on the departed list ends held:ae_departed, and a missing old-account Salesforce Account Id ends held:no_account_id; no fallback AE is ever assigned",
+      "kind": "deterministic",
+      "evidence": "owner in the run output compared with the old account's most recent won deal; one tested case for each hold reason",
+      "tool": "gw clay workflows runs get --verbose; gw clay workflows code test",
+      "status": "pending"
+    },
+    {
+      "id": "A6",
+      "pathNode": "Decide fit",
+      "statement": "A new company passes only with 200 to 2,000 employees inclusive, a country of United States, Canada or Mexico, and the label field_service; a failed rule or not_field_service ends skipped:not_icp; missing headcount or country, or not_found, ends held:fit_unknown; the AI step runs only after the headcount and country rules pass and returns only field_service, not_field_service or not_found",
+      "kind": "deterministic",
+      "evidence": "fit rules tested at 199, 200, 2,000 and 2,001 employees, in and out of region and with missing data; AI output schema; fit result in real runs",
+      "tool": "gw clay workflows code test; gw clay workflows graph get --mode full; gw clay workflows runs get --verbose",
+      "status": "pending"
+    },
+    {
+      "id": "A7",
+      "pathNode": "Hold handoff",
+      "statement": "With the kill switch off, a qualified move ends held:kill_switch_off, no Salesforce task is created, and the run output holds the would-be task with OwnerId = old AE, WhatId = old account, a subject, and a description covering the champion, old and new roles, why the new company fits and the new company's current owner if any; Create AE task is the only node that writes outside Clay and is reachable only with the switch on",
+      "kind": "deterministic",
+      "evidence": "workflow graph: Create AE task sits only on the switch-on branch and no other node writes outside Clay; payload preview from a qualified run",
+      "tool": "gw clay workflows graph get --mode full; gw clay workflows runs get --verbose",
+      "status": "pending"
+    },
+    {
+      "id": "A8",
+      "pathNode": "Emit result",
+      "statement": "Every run, on every branch, emits exactly one result row with person, old company, new company, new title, one outcome and reason code from the spec's outcome table, and the fit result where fit was checked",
+      "kind": "deterministic",
+      "evidence": "workflow graph: every skip, hold and handoff branch leads to Emit result; run export has one complete row per test run",
+      "tool": "gw clay workflows graph get --mode full; gw clay workflows runs export",
+      "status": "pending"
+    },
+    {
+      "id": "A9",
+      "pathNode": "Mode gate",
+      "statement": "Test runs never reach Write status and leave every shared and play-owned [GREENWARE] field unchanged, including live holds, dedupe and cooldown; [GREENWARE] champion: HELD LIST filters on [GREENWARE] champion: Status exactly equal to held:kill_switch_off and on no shared field",
+      "kind": "deterministic",
+      "evidence": "records read before and after test runs are identical; completed nodes of the test runs; saved held-list filter",
+      "tool": "gw clay audiences records get; gw clay workflows runs get --verbose; gw clay audiences list",
+      "status": "pending"
+    },
+    {
+      "id": "A10",
+      "pathNode": "Emit result",
+      "statement": "On at least 40 labelled past champion moves (at least 20 that should be handed off and 20 that should not), at least 95% of the moves that end held:kill_switch_off are labelled handoff, and at least 80% of the moves labelled handoff end held:kill_switch_off",
+      "kind": "holdout",
+      "evidence": "verification run over gold/champion_moves.jsonl with the kill switch off, scored on each move's labelled decision; a person must supply this file and add the events as test data",
+      "tool": "gw clay workflows test-data run",
+      "threshold": "precision >= 0.95 and recall >= 0.80 on n >= 40",
+      "status": "pending"
+    }
+  ]
+}
