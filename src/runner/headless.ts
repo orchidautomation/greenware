@@ -464,7 +464,9 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
   if (run.signal?.aborted) return Promise.resolve({ ok: false, interrupted: true, error: "interrupted before the agent started" });
   return new Promise((resolvePromise) => {
     // Its own process group (detached), so the agent and everything it starts can be killed together.
-    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    // PWD is the folder as gw spells it: without it, Claude Code knows only the real path, and in a factory reached
+    // through a link it refuses an agent the absolute paths its prompt names.
+    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env, PWD: run.cwd }, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pgid = child.pid;
     let stopped: { interrupted: boolean; error: string } | null = null;
     let killTimer: ReturnType<typeof setTimeout> | null = null;

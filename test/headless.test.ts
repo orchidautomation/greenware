@@ -1,12 +1,12 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
 import { filesContaining, spawnDriver, stageSettingsFiles, until } from "./run-helpers.ts";
-import { claudeArgs, HeadlessRunner, stagePermissions } from "../src/runner/headless.ts";
+import { claudeArgs, HeadlessRunner, runClaude, stagePermissions } from "../src/runner/headless.ts";
 import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { FactoryConfig, STAGES } from "../src/core/schemas.ts";
@@ -477,4 +477,19 @@ test("gw stop --force leaves the settings file only until the next sweep (SIGKIL
   const { sweepStageSettings } = await import("../src/runner/headless.ts");
   expect(sweepStageSettings(t.f)).toBe(1);
   expect(stageSettingsFiles(t.f.root)).toEqual([]);
+});
+
+test("the agent's PWD is its folder as gw names it, through a link too, whatever the caller's env says", async () => {
+  t = tempFactory();
+  const work = join(t.f.root, "work");
+  const link = join(t.f.root, "link");
+  mkdirSync(work);
+  symlinkSync(work, link);
+  for (const cwd of [work, link]) {
+    const out = join(t.f.root, "seen.json");
+    // Not a shell script: a shell sets its own PWD.
+    await runClaude({ bin: process.execPath, args: ["-e", `await Bun.write(${JSON.stringify(out)}, JSON.stringify({ pwd: process.env.PWD, other: process.env.OTHER }))`], cwd, env: { OTHER: "kept", PWD: "/elsewhere" }, prompt: "" });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ pwd: cwd, other: "kept" });
+  }
+  expect(realpathSync(link)).toBe(realpathSync(work));
 });

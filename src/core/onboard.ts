@@ -530,8 +530,8 @@ function workFolderProblem(f: Factory, clientId: string): string | null {
   return null;
 }
 
-/** Refuses to start a client agent where its folder, or Claude Code's settings or version, would widen it, as a stage is refused. */
-export function assertClientAgentIsolated(f: Factory, clientId: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+/** Refuses a client agent whose folder its file rules wouldn't guard. gw checks this before it writes in that folder. */
+export function assertClientAgentFolder(f: Factory, clientId: string): void {
   const folder = unmatchableRuleFolders(f.root)[0];
   if (folder) {
     const { why, fix } = unmatchableFolderText(folder);
@@ -539,6 +539,11 @@ export function assertClientAgentIsolated(f: Factory, clientId: string, env: Nod
   }
   const work = workFolderProblem(f, clientId);
   if (work) throw new FactoryError(`The agent did not run: ${work}, then run the command again.`);
+}
+
+/** Refuses to start a client agent where its folder, or Claude Code's settings or version, would widen it, as a stage is refused. */
+export function assertClientAgentIsolated(f: Factory, clientId: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): void {
+  assertClientAgentFolder(f, clientId);
   const where = (found: Array<{ file: string; entries: string[] }>) => found.map((w) => `${w.file} (${w.entries.join(", ")})`).join("; ");
   const dirs = inheritedAdditionalDirectories(env, platform);
   if (dirs.length) {

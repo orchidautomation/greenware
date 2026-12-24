@@ -284,6 +284,9 @@ test("a machine whose settings or Claude Code version would widen the agent star
     fakeClaude(version);
     await expect(onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" })).rejects.toThrow(message);
     await expect(shortlistFunctions(t.f, "acme", { runner: "headless" })).rejects.toThrow(message);
+    // An unchanged shortlist starts no agent, so the same machine keeps it.
+    await shortlistFunctions(t.f, "acme", { runner: "scripted" });
+    expect((await shortlistFunctions(t.f, "acme", { runner: "headless" })).installed).toBe("unchanged");
     expect(existsSync(join(t.f.root, "claude-args.txt"))).toBe(false);
     t.cleanup();
   }
@@ -339,6 +342,10 @@ test("client agents start only in the factory's own onboarding folder, not where
     rmSync(client);
     symlinkSync(join(out, "gone"), client);
     await expect(onboardClient(t.f, "acme", { domain: "acme.example", runner: "headless" })).rejects.toThrow(`its work folder ${client} is a link that leads nowhere`);
+    // The shortlist makes its folder early: it's refused before that, and before any Clay read.
+    const said: string[] = [];
+    await expect(shortlistFunctions(t.f, "acme", { runner: "headless", log: (l) => said.push(l) })).rejects.toThrow(`The agent did not run: its work folder ${client} is a link that leads nowhere`);
+    expect(said).toEqual([]);
     rmSync(client);
     // The whole factory reached through a link is fine.
     const link = join(out, "factory");
