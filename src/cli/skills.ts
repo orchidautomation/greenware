@@ -167,7 +167,7 @@ export function skillLinksCheck(o: SkillFolders = skillFolders()): Check {
   } catch (e) {
     return { name, ok: null, detail: `not checked: ${(e as Error).message}` };
   }
-  if (!links.length) return { name, ok: false, detail: `this gw has no skills in ${o.source}`, fix: "gw update (reinstalls Greenware)" };
+  if (!links.length) return { name, ok: false, detail: `this gw has no skills in ${o.source}`, fix: "gw update   # reinstalls Greenware" };
   if (neverLinked(links)) return { name, ok: null, detail: "not linked (optional: only Codex and OpenCode need it)", fix: "gw skills link" };
   const of = (state: SkillLinkState) => links.filter((l) => l.state === state).map((l) => l.name);
   const conflicts = of("conflict");

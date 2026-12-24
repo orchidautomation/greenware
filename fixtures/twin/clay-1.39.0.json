@@ -1249,6 +1249,258 @@
      "placeholder": "[seconds]"
     }
    ]
+  },
+  "workflows runs steps": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "runId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--node-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--status",
+     "arg": "required",
+     "placeholder": "<status>"
+    },
+    {
+     "flag": "--parent-only",
+     "arg": null
+    },
+    {
+     "flag": "--entries-only",
+     "arg": null
+    },
+    {
+     "flag": "--step-ids",
+     "arg": "required",
+     "placeholder": "<ids>"
+    },
+    {
+     "flag": "--omit-payloads",
+     "arg": null
+    }
+   ]
+  },
+  "workflows runs entries": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "runId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--node-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--data-list-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--status",
+     "arg": "required",
+     "placeholder": "<status>"
+    },
+    {
+     "flag": "--search",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--offset",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
+  },
+  "workflows runs query reference": {
+   "arguments": [],
+   "options": []
+  },
+  "workflows runs query run": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--cursor",
+     "arg": "required",
+     "placeholder": "<cursor>"
+    }
+   ]
+  },
+  "workflows code test": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--file",
+     "arg": "required",
+     "placeholder": "<path>"
+    },
+    {
+     "flag": "--inputs",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    },
+    {
+     "flag": "--output-schema",
+     "arg": "required",
+     "placeholder": "<json|file|->"
+    }
+   ]
+  },
+  "workflows nodes create-account-agent": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--name",
+     "arg": "required",
+     "placeholder": "<name>"
+    }
+   ]
+  },
+  "workflows nodes upgrade-to-account-agent": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows graph format": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": []
+  },
+  "workflows groups add-nodes": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    },
+    {
+     "name": "nodeGroupId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--node-ids",
+     "arg": "required",
+     "placeholder": "<id,id,...>"
+    }
+   ]
+  },
+  "workflows sources list": {
+   "arguments": [],
+   "options": []
+  },
+  "budgets list": {
+   "arguments": [],
+   "options": []
+  },
+  "claygents list": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--search",
+     "arg": "required",
+     "placeholder": "<text>"
+    }
+   ]
+  },
+  "audiences records search-calls": {
+   "arguments": [],
+   "options": [
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<text>"
+    },
+    {
+     "flag": "--audience-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    },
+    {
+     "flag": "--offset",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
+  },
+  "audiences fields list-values": {
+   "arguments": [
+    {
+     "name": "fieldId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--entity-type",
+     "arg": "required",
+     "placeholder": "<type>"
+    },
+    {
+     "flag": "--limit",
+     "arg": "required",
+     "placeholder": "<n>"
+    }
+   ]
   }
  },
  "probes": [

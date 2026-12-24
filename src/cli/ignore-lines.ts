@@ -2,18 +2,37 @@
  * The .gitignore lines a factory made by an older gw lacks (ORCHID-757): `gw doctor` names them, and `gw doctor --fix`
  * adds them. Only lines are added; nothing a person wrote in the file is changed.
  */
+import { join } from "node:path";
+import { diskProblem } from "../core/disk.ts";
 import { addMissingIgnores, type Factory, missingIgnores } from "../core/factory.ts";
 import type { Check } from "./doctor.ts";
 
-/** A note, not a failure: a factory that isn't in git leaks nothing. Null when no line is missing. */
+const NAME = "factory .gitignore";
+
+/**
+ * A note, not a failure: a factory that isn't in git leaks nothing. Null when no line is missing. A file that can't be
+ * read is this check's own failure; doctor's other checks still run.
+ */
 export function ignoreLinesCheck(f: Factory): Check | null {
-  const missing = missingIgnores(f.root);
+  let missing: string[];
+  try {
+    missing = missingIgnores(f.root);
+  } catch (e) {
+    const path = join(f.root, ".gitignore");
+    const refused = diskProblem(e as Error, [f.root]);
+    return {
+      name: NAME,
+      ok: false,
+      detail: refused ? refused.message : `${path} can't be read, so git may commit files that hold client data or logins: ${(e as Error).message}`,
+      fix: refused ? "gw doctor   # again, once that is done" : `restore ${path} from git, or move it aside, then run gw doctor --fix`,
+    };
+  }
   if (!missing.length) return null;
   return {
-    name: "factory .gitignore",
+    name: NAME,
     ok: null,
     detail: `git would commit files that hold client data or logins, because ${missing.length === 1 ? "a line is" : `${missing.length} lines are`} missing: ${missing.join(", ")}`,
-    fix: "gw doctor --fix adds the missing lines at the end and changes nothing else",
+    fix: "gw doctor --fix   # adds the missing lines at the end and changes nothing else",
   };
 }
 

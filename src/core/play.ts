@@ -1,6 +1,7 @@
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isThere } from "./disk.ts";
 import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
@@ -49,7 +50,7 @@ export function playDirs(f: Factory, client?: string): PlayRef[] {
   const root = join(f.root, "plays");
   const out: PlayRef[] = [];
   for (const c of client ? [client] : subdirs(root)) {
-    for (const id of subdirs(join(root, c))) if (existsSync(join(root, c, id, "state.json"))) out.push({ client: c, id });
+    for (const id of subdirs(join(root, c))) if (isThere(join(root, c, id, "state.json"))) out.push({ client: c, id });
   }
   return out;
 }

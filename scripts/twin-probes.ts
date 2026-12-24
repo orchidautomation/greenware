@@ -22,6 +22,13 @@ export const TWIN_COMMANDS_1_32 = [
   "sequences events export start", "sequences events export get",
 ] as const;
 
+/** Commands the twin answers from Clay CLI 1.39.0 on (ORCHID-768); recorded only from a CLI that has them. */
+export const TWIN_COMMANDS_1_39 = [
+  "workflows runs steps", "workflows runs entries", "workflows runs query reference", "workflows runs query run", "workflows code test",
+  "workflows nodes create-account-agent", "workflows nodes upgrade-to-account-agent", "workflows graph format", "workflows groups add-nodes",
+  "workflows sources list", "budgets list", "claygents list", "audiences records search-calls", "audiences fields list-values",
+] as const;
+
 export const TWIN_PROBES: string[][] = [
   ["workflows", "nodes", "test", "wf_1", "nd_1", "--bogus"],
   ["workflows", "nodes", "test", "wf_1"],

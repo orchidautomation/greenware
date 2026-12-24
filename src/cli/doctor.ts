@@ -1,4 +1,7 @@
-import { gateReplan, replanSummary } from "../core/gate-replan.ts";
+import { damageFrom, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
+import { damagedPlays } from "../core/inbox.ts";
+import { clientReadiness } from "../core/readiness.ts";
+import { repositoryAround } from "./update.ts";
 import { forPerson } from "./views.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
@@ -29,16 +32,63 @@ export interface Check {
   name: string;
   ok: boolean | null; // null = optional and absent
   detail: string;
+  /** What to do. One that starts with `gw ` is a command that pastes whole: anything said about it goes after `   # `. */
   fix?: string;
 }
 
-function version(bin: string, args = ["--version"]): string | null {
+/** Ask an installed program for its version: the one place doctor starts one. */
+const askVersion = (bin: string, args = ["--version"]) => spawnSync(bin, args, { encoding: "utf8", timeout: 10_000 });
+
+function version(bin: string, args?: string[]): string | null {
   try {
-    const r = spawnSync(bin, args, { encoding: "utf8", timeout: 10_000 });
+    const r = askVersion(bin, args);
     return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0]! : null;
   } catch {
     return null;
   }
+}
+
+/** The oldest Bun this package supports (package.json `engines.bun`). */
+function minimumBun(): string {
+  const pkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")) as { engines: { bun: string } };
+  return pkg.engines.bun.replace(/^[^\d]*/, "");
+}
+
+/** The Bun running gw against the oldest one supported. */
+export function bunCheck(version = Bun.version, minimum = minimumBun()): Check {
+  const parts = (v: string) => v.split("-")[0]!.split(".").map(Number);
+  const [have, need] = [parts(version), parts(minimum)];
+  const i = need.findIndex((n, at) => (have[at] ?? 0) !== n);
+  if (i === -1 || (have[i] ?? 0) > need[i]!) return { name: "bun", ok: true, detail: version };
+  return {
+    name: "bun",
+    ok: false,
+    detail: `Bun ${version} is older than ${minimum}, the oldest gw runs on. Nothing else was checked: the other checks can fail for that reason alone`,
+    fix: "run `bun upgrade` (`brew upgrade bun` if Homebrew installed it), then gw doctor again",
+  };
+}
+
+/** Whether Claude Code is there and starts: one that is installed but crashes needs a repair, not an install. */
+export function claudeCheck(bin = process.env.GW_CLAUDE_BIN ?? "claude"): { check: Check; version: string | null } {
+  const name = "claude (Claude Code)";
+  const r = askVersion(bin);
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT") return { version: null, check: { name, ok: false, detail: "not found", fix: "Install Claude Code and sign in: https://code.claude.com" } };
+  if (!r.error && r.status === 0) {
+    const version = (r.stdout || r.stderr).trim().split("\n")[0]!;
+    return { version, check: { name, ok: true, detail: version } };
+  }
+  const how = code === "ETIMEDOUT" ? "didn't answer in 10 s" : code ? `can't be started (${code})` : r.signal ? `was killed by ${r.signal}` : `exits ${r.status}`;
+  const said = (r.stderr || r.stdout || "").split("\n").map((l) => l.trim()).find(Boolean);
+  return {
+    version: null,
+    check: {
+      name,
+      ok: false,
+      detail: `installed, but it doesn't start: \`${bin} --version\` ${how}${said ? `: ${truncate(said, 200)}` : ""}`,
+      fix: `run \`${bin} --version\` to see the whole error, then install Claude Code again over it: https://code.claude.com`,
+    },
+  };
 }
 
 function git(dir: string, args: string[]): string | null {
@@ -53,7 +103,7 @@ function git(dir: string, args: string[]): string | null {
  */
 export function toolCheckout(dir: string, live: boolean): Check {
   const name = "greenware checkout";
-  const head = git(dir, ["rev-parse", "--short", "HEAD"]);
+  const head = repositoryAround(dir)?.own ? git(dir, ["rev-parse", "--short", "HEAD"]) : null;
   if (!head) return { name, ok: true, detail: `${dir} (installed package, not a git checkout)` };
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "?";
   const dirty = (git(dir, ["status", "--porcelain", "--untracked-files=no"]) ?? "").split("\n").filter(Boolean).length;
@@ -158,7 +208,7 @@ export function factoryTrustCheck(f: Factory): Check {
   const panes = f.config.runner === "herdr";
   if (folderTrusted(f.root)) return { name, ok: true, detail: `${f.root} is trusted (stage panes start without the trust prompt)` };
   if (!panes) return { name, ok: null, detail: "not trusted (only Herdr stage panes need it; this factory runs headless)" };
-  return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix (marks the factory folder trusted in ~/.claude.json, after a backup)" };
+  return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix   # marks the factory folder trusted in ~/.claude.json, after a backup" };
 }
 
 /**
@@ -175,7 +225,7 @@ export function factoryGitCheck(f: Factory, run: (cmd: string, args: string[]) =
   const root = f.root;
   if (run("git", ["--version"]).status !== 0) return { name, ok: null, detail: "git isn't installed, so the factory has no history", fix: "install git (macOS: xcode-select --install), then run gw doctor again" };
   if (run("git", ["-C", root, "rev-parse", "--is-inside-work-tree"]).stdout.trim() !== "true") {
-    return { name, ok: null, detail: `${root} isn't a git repo: plays and client context have no history and can't be shared`, fix: `cd ${root} && git init && git add -A && git commit -m "factory: initial", then gh repo create <org>/<name>-factory --private --source . --push` };
+    return { name, ok: null, detail: `${root} isn't a git repo: plays and client context have no history and can't be shared`, fix: `cd ${root} && git init && git add -A && git commit -m "factory: initial" && gh repo create <org>/<name>-factory --private --source . --push` };
   }
   const remote = run("git", ["-C", root, "remote", "get-url", "origin"]).stdout.trim();
   if (!remote) return { name, ok: null, detail: "a git repo with no remote: teammates can't pull it", fix: `cd ${root} && gh repo create <org>/<name>-factory --private --source . --push` };
@@ -183,7 +233,7 @@ export function factoryGitCheck(f: Factory, run: (cmd: string, args: string[]) =
   let protectedNote = "";
   if (gh && /github\.com/.test(remote)) {
     const [visibility = "", defaultBranch = ""] = run("gh", ["repo", "view", "--json", "visibility,defaultBranchRef", "-q", '.visibility + " " + .defaultBranchRef.name']).stdout.trim().split(/\s+/);
-    if (visibility.toUpperCase() === "PUBLIC") return { name, ok: false, detail: `${remote} is PUBLIC: client context, standards and play artifacts are visible to anyone`, fix: "gh repo edit --visibility private --accept-visibility-change-consequences (run in the factory)" };
+    if (visibility.toUpperCase() === "PUBLIC") return { name, ok: false, detail: `${remote} is PUBLIC: client context, standards and play artifacts are visible to anyone`, fix: `cd ${root} && gh repo edit --visibility private --accept-visibility-change-consequences` };
     const how = protectedBranch(run, defaultBranch);
     if (how) protectedNote = ` · ${defaultBranch} ${how}: make client-level changes on their own branch with --branch (gw client decide <id> <key> "<value>" --branch), then push it and open a pull request`;
   }
@@ -224,9 +274,14 @@ export function sharedStatusFilterChecks(f: Factory): Check[] {
     try {
       prereqs = loadPrereqs(dir);
     } catch {
+      continue; // not a play file gone bad: the stage that wrote it is held to the schema, and its gate says so
+    }
+    try {
+      if (!prereqs || !loadSetup(f, play)) continue;
+    } catch (e) {
+      checks.push(damagedPlayCheck(f, damageFrom(f, play, e)));
       continue;
     }
-    if (!prereqs || !loadSetup(f, play)) continue;
     const found = sharedFilterErrors(prereqs, ref);
     if (!found.length) continue;
     checks.push({
@@ -247,7 +302,13 @@ export function sharedStatusFilterChecks(f: Factory): Check[] {
 export function gateReplanChecks(f: Factory): Check[] {
   const checks: Check[] = [];
   for (const play of listPlaysWithProblems(f).plays) {
-    const r = gateReplan(f, play);
+    let r: ReturnType<typeof gateReplan>;
+    try {
+      r = gateReplan(f, play);
+    } catch (e) {
+      checks.push(damagedPlayCheck(f, damageFrom(f, play, e)));
+      continue;
+    }
     if (!r) continue;
     const n = r.checks.length;
     checks.push({
@@ -264,7 +325,13 @@ export function gateReplanChecks(f: Factory): Check[] {
 export function playScopedPrecedentChecks(f: Factory): Check[] {
   const checks: Check[] = [];
   for (const id of listClients(f)) {
-    const legacy = readAnswers(f, id).answers.filter(isPlayScopedEntry);
+    let legacy: ReturnType<typeof readAnswers>["answers"];
+    try {
+      legacy = readAnswers(f, id).answers.filter(isPlayScopedEntry);
+    } catch (e) {
+      checks.push(unreadableClientCheck(f, id, e));
+      continue;
+    }
     if (!legacy.length) continue;
     checks.push({
       name: `precedent ${id}`,
@@ -274,6 +341,33 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
     });
   }
   return checks;
+}
+
+/** How to get back into a folder this user can't open: restoring it from git wouldn't help. */
+function reopen(f: Factory, d: PlayDamage, folder: string): string | null {
+  return /no permission to read/.test(d.problem) ? `chmod -R u+rwX '${join(f.root, folder).replaceAll("'", `'\\''`)}' (with sudo if another user owns it), then run gw doctor again` : null;
+}
+
+/** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
+function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
+  const inPlay = d.file?.startsWith("plays/");
+  return {
+    name: `play ${d.ref}`,
+    ok: false,
+    detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
+    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
+      ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
+      : d.file && !existsSync(join(f.root, d.file))
+      ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
+      : `${d.file ? `fix ${d.file} by hand or restore it from git` : "fix the file the message is about"}, then run gw doctor again`),
+  };
+}
+
+/** A client one of whose files can't be read. The other clients are still checked. */
+function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
+  const damage = damageFrom(f, { client: id, id }, e);
+  const { file, problem } = damage;
+  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `fix ${file ?? `the file in clients/${id} the message is about`} by hand or restore it from git, then run gw doctor again` };
 }
 
 /** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
@@ -334,7 +428,7 @@ export function interruptedCallsCheck(f: Factory, id: string): Check | null {
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
 export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
-  return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: `gw doctor --fix (or gw client refresh ${id}) collects it again from Clay` } : null;
+  return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: `gw doctor --fix   # collects it again from Clay, like gw client refresh ${id}` } : null;
 }
 
 /**
@@ -348,16 +442,17 @@ export function stageSettingsCheck(f: Factory): Check | null {
     name: "factory stage settings",
     ok: false,
     detail: `${n} leftover stage settings file${n === 1 ? "" : "s"} in .greenware/stages/ (a run was killed before it could clean up; may hold your Claude Code key)`,
-    fix: "gw doctor --fix (the next stage run also removes them)",
+    fix: "gw doctor --fix   # the next stage run also removes them",
   };
 }
 
 /**
  * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
- * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine.
+ * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine. A
+ * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem.
  */
 export function factorySecretCheck(f: Factory): Check | null {
-  if (hasFactorySecret(f.root)) return null;
+  if (hasFactorySecret(f.root) || !playDirs(f).length) return null;
   const { unverified } = listPlaysWithProblems(f);
   const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
   const plays = unverified.length
@@ -415,11 +510,12 @@ export function folderNameChecks(f: Factory): Check[] {
 }
 
 /** Everything a new GTM engineer needs, checked in one place, with the fix for each gap. */
-export function runDoctor(): Check[] {
+export function runDoctor(bun = bunCheck()): Check[] {
   const checks: Check[] = [];
-  checks.push({ name: "bun", ok: true, detail: Bun.version });
-  const claude = version(process.env.GW_CLAUDE_BIN ?? "claude");
-  checks.push({ name: "claude (Claude Code)", ok: Boolean(claude), detail: claude ?? "not found", fix: "Install Claude Code and sign in: https://code.claude.com" });
+  checks.push(bun);
+  if (bun.ok === false) return checks;
+  const { check: claudeFound, version: claude } = claudeCheck();
+  checks.push(claudeFound);
   const oldClaude = claudeVersionCheck(claude);
   if (oldClaude) checks.push(oldClaude);
   const widenedClaude = claudeBoundaryCheck();
@@ -434,7 +530,7 @@ export function runDoctor(): Check[] {
     detail: clay === CLAY_VERSION ? `${clay} (matches commands.json)` : `${clay ?? "not found"}; commands.json requires exactly ${CLAY_VERSION}`,
     fix: process.env.GW_CLAY_BIN !== undefined
       ? `unset GW_CLAY_BIN, then gw doctor --fix (or point GW_CLAY_BIN at Clay ${CLAY_VERSION})`
-      : "gw doctor --fix installs the pinned Clay CLI",
+      : "gw doctor --fix   # installs the pinned Clay CLI",
   };
   checks.push(clayCheck);
   const catalogCheck = clayCatalogCheck(CLAY_KNOWLEDGE, clayCheck.ok === true);
@@ -452,7 +548,7 @@ export function runDoctor(): Check[] {
 
   const root = findFactoryRoot();
   if (!root) {
-    checks.push({ name: "factory", ok: false, detail: "no factory.yaml here or above", fix: "gw init (in the folder that will hold your clients and plays)" });
+    checks.push({ name: "factory", ok: false, detail: "no factory.yaml here or above", fix: "gw init   # in the folder that will hold your clients and plays" });
     return checks;
   }
   let f: Factory;
@@ -469,17 +565,10 @@ export function runDoctor(): Check[] {
   }
   const secretCheck = factorySecretCheck(f);
   if (secretCheck) checks.push(secretCheck);
-  const { problems, unverified } = listPlaysWithProblems(f);
+  const { unverified } = listPlaysWithProblems(f);
   // A play folder gw can't read is a failure, not a blank: `gw status` warns about it, and doctor must not
   // print an all-clear over work it skipped.
-  for (const p of problems) {
-    checks.push({
-      name: `play ${refString(p.ref)}`,
-      ok: false,
-      detail: `${p.path} can't be read: ${p.message}`,
-      fix: "restore it from git, or move the play aside",
-    });
-  }
+  for (const d of damagedPlays(f)) checks.push(damagedPlayCheck(f, d));
   if (!secretCheck && unverified.length) {
     const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
     checks.push({
@@ -508,14 +597,15 @@ export function runDoctor(): Check[] {
   checks.push(...gateReplanChecks(f));
   checks.push(...playScopedPrecedentChecks(f));
   const clients = listClients(f);
-  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>, then gw client login <id>" });
-  for (const id of clients) {
+  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>   # then gw client login <id>" });
+  const checkClient = (id: string): void => {
     const identity = clientIdentityCheck(f, id);
     if (identity) {
       checks.push(identity);
-      continue; // loadClient refuses it, so its login can't be checked either
+      return; // loadClient refuses it, so its login can't be checked either
     }
     const c = loadClient(f, id);
+    clientReadiness(f, id); // reads the client's standards, decisions and fields: one that can't be read is this client's problem
     const home = clayConfigHome(f, c);
     const shared = sharedWorkspaceCheck(f, id);
     if (shared) checks.push(shared);
@@ -525,15 +615,15 @@ export function runDoctor(): Check[] {
     if (facts) checks.push(facts);
     if (f.config.clay === "twin") {
       checks.push({ name: `client ${id}`, ok: true, detail: "twin mode (no Clay login needed)" });
-      continue;
+      return;
     }
     if (!c.clayWorkspaceId) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id} (checklist: gw client status ${id})` });
-      continue;
+      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id}   # checklist: gw client status ${id}` });
+      return;
     }
     if (clayCheck.ok !== true) {
       checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI first (under Clay above), then run gw doctor again" });
-      continue;
+      return;
     }
     const r = runClay(["whoami"], { env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 }, bin);
     let ws: string | undefined;
@@ -552,8 +642,23 @@ export function runDoctor(): Check[] {
             fix: `gw client login ${id}`,
           },
     );
+  };
+  // One client's unreadable file is that client's failure; the others are still checked.
+  for (const id of clients) {
+    try {
+      checkClient(id);
+    } catch (e) {
+      checks.push(unreadableClientCheck(f, id, e));
+    }
   }
-  return checks;
+  // Two checks can meet the same unreadable file: say it once.
+  const seen = new Set<string>();
+  return checks.filter((c) => c.ok !== false || (!seen.has(`${c.name}\n${c.detail}`) && seen.add(`${c.name}\n${c.detail}`)));
+}
+
+/** The command a fix is, without what is said about it; null when the fix is in words. */
+export function fixCommand(fix: string | undefined): string | null {
+  return fix?.startsWith("gw ") ? fix.split(/\s+# /)[0]!.trim() : null;
 }
 
 /** The section of `gw doctor` a check belongs in, from its name. */
@@ -600,14 +705,17 @@ export function printDoctor(checks: Check[]): number {
       for (const l of rest) console.log(pad + l);
       if (!c.fix) continue;
       const lead = c.ok === false ? "next: " : "→ ";
-      const fix = wrapHanging(`${lead}${c.fix}`, room, " ".repeat(lead.length));
+      const command = fixCommand(c.fix);
+      // A command stays whole on its line, so it pastes; what is said about it follows as a comment, or under it.
+      const fix = command && lead.length + c.fix.length > room
+        ? [`${lead}${command}`, ...wrapHanging(c.fix.slice(command.length).trim(), room - lead.length, "# ").map((l) => " ".repeat(lead.length) + l)].filter((l) => l.trim())
+        : command ? [`${lead}${c.fix}`] : wrapHanging(`${lead}${c.fix}`, room, " ".repeat(lead.length));
       console.log(pad + (c.ok === false ? nextLine(fix[0]!.slice(lead.length)) : dim(fix[0]!)));
       for (const l of fix.slice(1)) console.log(pad + (c.ok === false ? l : dim(l)));
     }
   }
   if (failed.length) {
-    const fixes = failed.map((c) => c.fix).filter((x): x is string => Boolean(x));
-    const command = fixes.find((x) => x.startsWith("gw "))?.match(/^gw [^,(]*[^,( ]/)?.[0];
+    const command = failed.map((c) => fixCommand(c.fix)).find((x) => x !== null);
     console.log("");
     console.log(nextLine(command ?? "gw doctor", command ? `then the other ${failed.length > 1 ? "fixes" : "checks"} above` : "again, after the fixes above"));
   }

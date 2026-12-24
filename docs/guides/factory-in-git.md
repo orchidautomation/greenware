@@ -31,7 +31,7 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
 ```text
   · factory .gitignore         git would commit files that hold client data or logins, because 2 lines are
                                missing: clients/*/clay-login/, plays/*/*/deliverables/results.json
-                               → gw doctor --fix adds the missing lines at the end and changes nothing else
+                               → gw doctor --fix   # adds the missing lines at the end and changes nothing else
 ```
 
 An ignore line doesn't take out a file git already tracks. To stop tracking one, run `git rm --cached <file>` and commit; it stays in the history until you rewrite that.

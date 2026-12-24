@@ -76,7 +76,7 @@ function workspaceNote(path: string): string | null {
 /** The command that imports a client's holdouts: from a saved audience, or from a CRM export when the Clay plan has no Audiences. */
 export function holdoutsCommand(f: Factory, clientId: string): string {
   const ws = join(clientDir(f, clientId), "workspace.json");
-  return existsSync(ws) && workspaceNote(ws) ? `gw client gold ${clientId} <name> --csv <crm-export.csv>` : `gw client gold ${clientId} <name> --audience <audience id>`;
+  return existsSync(ws) && workspaceNote(ws) ? `gw client gold ${clientId} <name> --csv <crm-export.csv>` : `gw client gold ${clientId} <name> --audience <audience-id>`;
 }
 
 /**

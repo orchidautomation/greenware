@@ -29,6 +29,32 @@ gw keeps its own files in `~/.greenware`, and without `HOME` it can't tell where
 
 A key has the wrong type or an unknown value. Compare it with the [configuration reference](/reference/configuration). The message names the first problem.
 
+### `gw doctor` says "Bun … is older than …"
+
+```txt
+  ✗ bun   Bun 1.2.0 is older than 1.3.0, the oldest gw runs on. Nothing else was checked: the other
+          checks can fail for that reason alone
+          next: run `bun upgrade` (`brew upgrade bun` if Homebrew installed it), then gw doctor again
+```
+
+`gw doctor` stops at this line, because its other checks need the newer Bun. Upgrade it, then run `gw doctor` again.
+
+### `gw doctor` says Claude Code is "installed, but it doesn't start"
+
+The `claude` command is there, and `claude --version` crashed, was killed, or can't be executed. The line quotes the exit code or signal and the command's own first words. Run `claude --version` yourself to see the whole error, then reinstall Claude Code from [code.claude.com](https://code.claude.com). `not found` means something else: there is no `claude` on your PATH.
+
+### "The disk is full: couldn't write in …"
+
+The disk that holds the named folder has no space left, or your quota on it is used up. Free some space (`df -h` shows what's left), then run the same command again. Files are written whole or not at all, so what was there before is intact.
+
+### "No permission to use …"
+
+```txt
+gw: no permission to use /home/you/factory/plays/acme. Give it back to your user (chmod u+rwX /home/you/factory/plays/acme), then run the command again.
+```
+
+Your user can't read or write that folder, often because `gw` or an agent once ran as root or in a container. When another user owns it, the command is `sudo chown -R "$(id -un)" <folder>` instead. If the message says `is on a read-only disk`, no permission helps: work from a folder that can be written.
+
 ### The Clay CLI is missing
 
 `gw doctor --fix` installs it with Bun into `~/.greenware/clay-cli`, no Node or sudo needed.
@@ -39,7 +65,7 @@ Greenware pins one exact Clay CLI release: the one its command catalog (`src/cla
 
 ```txt
   ✗ clay (official Clay CLI)   1.32.0; commands.json requires exactly 1.39.0
-                               next: gw doctor --fix installs the pinned Clay CLI
+                               next: gw doctor --fix   # installs the pinned Clay CLI
 ```
 
 In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.39.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
@@ -103,6 +129,16 @@ next: gw doctor --fix   # finishes the Clay setup
 ```
 
 `gw update` still re-checks the plays in flight (`gw recheck`) and exits 1, because setup isn't finished. Fix the cause, then run `gw doctor --fix`. Plays in twin mode don't need the Clay CLI and keep running in the meantime. If instead it says "couldn't reinstall … Nothing changed", the download failed and the installed release is the one you had.
+
+### `gw update` says this install "is inside another git repository"
+
+Your home folder (or a folder above the install) is kept in git, for example for dotfiles, and Greenware's copy in `~/.greenware/app` sits inside it. `gw update` never pulls or resets a repository that isn't Greenware's own checkout, so it changed nothing. Reinstall with the command it prints; the installer replaces only Greenware's folder:
+
+```bash
+curl -fsSL greenware.sh | sh
+```
+
+An install that isn't in the default place gets the same command with `GREENWARE_HOME` set to where it is.
 
 ### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
 
@@ -168,7 +204,11 @@ The factory repo's `main` takes changes only through pull requests, and the chan
 
 ### `--branch … doesn't keep clients/<id>/.clay/ … out of git`
 
-The repo's `.gitignore` would let a Clay login into the commit. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+The same message can name `clients/<id>/ledger.jsonl`. The repo's `.gitignore` would let the client's Clay login, or the record of what its Clay calls spent, into the commit. A committed ledger goes back to its old copy when git returns to your branch, and the credit limit would forget what was spent since. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+
+### `--branch … git already tracks clients/<id>/…`
+
+The login or the ledger was committed earlier, and an ignore line does nothing for a file git already tracks. Run the `git rm -r --cached …` command from the message (your file stays on disk), commit, then run the command again. If it was the login, it is still in the repo's history, so treat it as leaked: revoke it in Clay, then sign in again with `gw client login <id>`. Don't rely on the new login to switch the old one off.
 
 ### "The command failed on branch client/…"
 
@@ -279,6 +319,8 @@ The client's Clay login now resolves to a different workspace than the one pinne
 
 The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal, then run `gw retry <play>`. The retry resumes the same attempt and runs only the engine's checks again, not the stage agent.
 
+You don't have to run into it at a gate: when the client's last call to Clay was refused this way, `gw status`, `gw inbox` and `gw show` give `gw client login <id>` as the next step of each of its plays that is ready to run or waiting at a gate, and the approval comes after it. They read that from the client's ledger and don't call Clay, so a login that expired since the last call shows up on the next one. Signing in clears it.
+
 ### `workspace_check_unavailable` (exit 82)
 
 Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
@@ -307,7 +349,7 @@ A Clay call that can change Clay or spend credits writes a `started` line to the
 1 Clay call started and never answered, so Clay may have done the work and spent credits:
 2026-12-08T23:11:43.552Z build: clay workflows create --name Killed (call
 69dd3e97-aa77-42ff-a420-f71809631a3a). Check it in Clay before running it again, then record what
-you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened|did-not-happen
+you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a "<happened or did-not-happen>"
 ```
 
 Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
@@ -385,6 +427,28 @@ A play that stopped here on Greenware v0.20.0 or v0.21.0 with `expected object, 
 ### `clients/<id>/fields.yaml can't be read`
 
 The file was edited by hand into something gw doesn't read; the message names the entry. Fix it, or delete the file and map the fields again with `gw client decide`. gw never treats an unreadable map as an empty one.
+
+### "`<client>`'s decisions.jsonl can't be read" (or standards.json, inbox-acks.json)
+
+```txt
+gw: acme's decisions.jsonl can't be read: line 2 has an unresolved git merge conflict. Open clients/acme/decisions.jsonl, keep the lines you want from both sides, delete the <<<<<<<, ======= and >>>>>>> lines, then run the command again. Until then nothing that depends on it goes ahead.
+```
+
+One of the client's files is damaged, and the message names the line. Greenware doesn't skip the line or carry on as if the client had no rules: gates, stages and changes that read the file stop until it is fixed. A play stopped by it is `blocked`; `gw retry <client>/<play>` continues it.
+
+- **"has an unresolved git merge conflict":** two people changed the file. In `decisions.jsonl` keep both sides' lines: the latest line for a key is the one in force. In `standards.json` keep every standard, once each. Then delete the three marker lines.
+- **"isn't JSON (it may have been cut short)", "isn't valid JSON" or "ends before the JSON is complete":** fix that line, or restore the file: `git checkout -- clients/<id>/<file>`.
+- **"doesn't fit what gw writes there":** a value was edited by hand to something Greenware can't use. The message names the field.
+
+A damaged `inbox-acks.json` hides nothing, so the inbox shows every item, but it takes no new acknowledgement until it is fixed.
+
+### "Not saved: another gw process … is changing `<client>`'s files"
+
+Changes to a client's standards, decisions, field map and acknowledgements are made one at a time. This one waited 15 seconds for another `gw` and gave up, and wrote nothing. Run it again. If the process it names is stuck, stop that process first.
+
+### "Not saved: clients/`<id>`/… doesn't hold … after writing it"
+
+`gw` reads each change back before it says it is saved, and this one wasn't in the file: an editor, a sync tool or an older `gw` replaced the file at the same moment. Look at the file, then run the command again.
 
 ### Plan fails: `duplicates the client's own field`
 
@@ -862,7 +926,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 ### `twin_unsupported`
 
-The Clay twin (`clay: twin`) doesn't simulate that command. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing.
+The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
+
+Three messages have a fix on your side:
+
+- **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
+- **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
+- **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
 
 ### `client_ambiguous`
 
@@ -968,9 +1038,31 @@ If a popup starts with "`<client>/<play>` isn't in this factory any more, so thi
 
 ## Plays
 
-### A play says `running` but nothing is running
+### A play or a client is "damaged"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw show <client>/<play>` reports the run as interrupted. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+```txt
+PLAY         STAGES        STATUS
+acme/bad                   damaged · plays/acme/bad/state.json: JSON Parse error: Unexpected EOF
+acme/good    ············  ready · Decompose next
+
+next: gw run acme/good --detach   # starts it in the background
+next: gw doctor   # 1 damaged play: which file, and how to put it back
+```
+
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+
+`gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
+
+- Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
+- For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- For a renamed client folder, rename it back: the folder's name is the client's id.
+- Not worth saving: move the play's folder out of `plays/`.
+
+A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
+
+### A play says `interrupted` or "stopped partway"
+
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
 ### A play is `blocked` with "stopped on an engine error"
 
@@ -1279,7 +1371,15 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 
-When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
+When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme" on line 92` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme" on line 92). Nothing was written.` Tokens, links (other than vendors' help pages), phone numbers and company domains stop it the same way; a token is shown by its first characters only. Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again. There is no flag that saves a draft with one of these in it.
+
+### `gw blueprint promote` left an answer in the draft
+
+`! check by hand: still in the draft from each answer` lists, by question and line, what the draft still shows of the client's answers: numbers and ranges, times, places, labels, quoted values and everyday words. The scrub leaves them because replacing "weekly" or "10" everywhere would break other text. They don't stop the save. In the draft, keep what suits every client and replace the rest. Until you have, keep the draft's `Examples only` line: it tells later plays' agents not to copy those values.
+
+### A file in a blueprint's folder doesn't reach the play
+
+Plays get `blueprint.md` and the files in its folder that it links to. Link the file from `blueprint.md` (`Read [the personas](personas.md)`). A name in backticks isn't a link. `gw blueprint show <id>` lists what isn't copied. `blueprint.draft.md` and `scrub-report.md` are never copied, linked or not: they hold text nobody has reviewed.
 
 ## Benchmarks
 
