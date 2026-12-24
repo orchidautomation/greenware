@@ -162,7 +162,7 @@ The same message can name `clients/<id>/ledger.jsonl`. The repo's `.gitignore` w
 
 ### `--branch … git already tracks clients/<id>/…`
 
-The login or the ledger was committed earlier, and an ignore line does nothing for a file git already tracks. Run the `git rm -r --cached …` command from the message (your file stays on disk), commit, then run the command again. If it was the login, it is still in the repo's history: sign in again with `gw client login <id>` so the old one is no use, and keep the repo private.
+The login or the ledger was committed earlier, and an ignore line does nothing for a file git already tracks. Run the `git rm -r --cached …` command from the message (your file stays on disk), commit, then run the command again. If it was the login, it is still in the repo's history, so treat it as leaked: revoke it in Clay, then sign in again with `gw client login <id>`. Don't rely on the new login to switch the old one off.
 
 ### "The command failed on branch client/…"
 
