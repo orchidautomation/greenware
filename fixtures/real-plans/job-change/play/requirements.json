@@ -1,0 +1,333 @@
+{
+  "decisions": [
+    {
+      "id": "D1",
+      "title": "Is this person a job-change at a current customer?"
+    },
+    {
+      "id": "D2",
+      "title": "Is the move real?"
+    },
+    {
+      "id": "D3",
+      "title": "Already handled (same person and new company)?"
+    },
+    {
+      "id": "D4",
+      "title": "Is the new company off-limits for the handoff?"
+    },
+    {
+      "id": "D5",
+      "title": "Does the new company fit the ICP?"
+    },
+    {
+      "id": "D6",
+      "title": "Is the new role still worth pursuing?"
+    },
+    {
+      "id": "D7",
+      "title": "Who is the old AE, are they active, and how do they get the job-change?"
+    },
+    {
+      "id": "D8",
+      "title": "Was the person or new account contacted recently?"
+    }
+  ],
+  "requirements": [
+    {
+      "key": "crm.customer.flag",
+      "decisions": [
+        "D1"
+      ],
+      "need": "Which accounts are current {{Q7}}",
+      "status": "blocked",
+      "answer": "Active Customer (audf_synth0001) is true on 0 and false on 0 of 3 companies, so the default cut (Active Customer true) watches nobody.",
+      "source": "workspace",
+      "evidence": "gw clay audiences records search-count: audf_synth0001 = true -> 0; = false -> 0; count from companies -> 3; records get 101-103 show no value",
+      "recommendation": "Have the CRM owner populate and sync Active Customer before go-live. Until then treat the 2 accounts with a won deal (record ids 101 Northwind, 102 Globex) as the {{Q7}}.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "crm.customer.definition",
+      "decisions": [
+        "D1"
+      ],
+      "need": "Whether churned, paused or trial accounts count",
+      "status": "guess",
+      "answer": "Current {{Q7}} only; no churn, pause or trial field is in Audiences.",
+      "source": "none",
+      "evidence": "gw clay audiences fields list --entity-type companies",
+      "recommendation": "Current {{Q7}} only; exclude churned, paused and trial.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "job-change.definition",
+      "decisions": [
+        "D1"
+      ],
+      "need": "Who is a job-change and where it is recorded",
+      "status": "guess",
+      "answer": "Contacts with a role on a won opportunity. Audiences shows no contact roles and the catalog search returned no Salesforce read action.",
+      "source": "research",
+      "evidence": "Decompose default (questions.json, not a human answer); gw clay audiences fields list --entity-type people returned none",
+      "recommendation": "Export Opportunity Contact Roles on won opportunities from Salesforce as a job-change list, with contact email, LinkedIn URL, account domain, Salesforce Account Id and won-deal owner User Id.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "identity.person_linkedin",
+      "decisions": [
+        "D1",
+        "D2"
+      ],
+      "need": "LinkedIn URL on each job-change so the job-change signal can watch them",
+      "status": "blocked",
+      "answer": "People records have no LinkedIn URL field (0 of 3). The default go-live floor is 90%.",
+      "source": "workspace",
+      "evidence": "gw clay audiences records get --entity-type people --ids 101,102,103; search-count error lists people fields: first_name, last_name, email, job_title, company_domain, country",
+      "recommendation": "Sync the Salesforce contact LinkedIn URL into Audiences people records for the job-change list; no catalog search returned an action that finds it.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "audience.source.job-change",
+      "decisions": [
+        "D1"
+      ],
+      "need": "The saved segment the signal watches",
+      "status": "guess",
+      "answer": "A new [GREENWARE] people segment of champions; none exists and people-by-account filters could not be counted here.",
+      "source": "workspace",
+      "evidence": "gw clay audiences list --entity-type people -> empty; people filter counts return twin_unsupported",
+      "recommendation": "Create a [GREENWARE] Champions people segment from the job-change list and count it in Clay before the signal is created.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "signal.job_change",
+      "decisions": [
+        "D2"
+      ],
+      "need": "How a move is detected",
+      "status": "guess",
+      "answer": "A new JobChange signal on the job-change segment. The existing 'Role changes' signal (sig_synth0001) has no audience or table input and is left alone.",
+      "source": "workspace",
+      "evidence": "gw clay signals list; gw clay signals get td_synth0001; action search 'detect job change for a person' returned no job-change action",
+      "recommendation": "Use a new JobChange signal (confidence 90 or higher) on the job-change segment; there is no verified scheduled fallback.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "identity.move_validation",
+      "decisions": [
+        "D2"
+      ],
+      "need": "Rules that discard promotions, board and {{Q8}} roles and same-company changes",
+      "status": "guess",
+      "answer": "Code rules on the event: new company differs from old by domain and LinkedIn company id; drop board, {{Q8}}, investor and intern titles.",
+      "source": "research",
+      "evidence": "job-change-tracking blueprint node 2; 05-field-lessons.md lesson 14",
+      "recommendation": "Apply those rules and hold events that carry no new-company domain.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "alerts.move_report",
+      "decisions": [
+        "D2"
+      ],
+      "need": "Where 'tell me' arrives and for which moves",
+      "status": "guess",
+      "answer": "{{Q3}} in deliverables/results.csv. No Slack action or connection was found.",
+      "source": "workspace",
+      "evidence": "gw clay workflows actions search 'send Slack message' -> empty; gw clay app-accounts list -> Salesforce only",
+      "recommendation": "Use the run export for now; it is not a push notification. Connect Slack if you want to be pinged.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "dedupe.person_company",
+      "decisions": [
+        "D3"
+      ],
+      "need": "Where handled moves are remembered",
+      "status": "guess",
+      "answer": "Never hand off the same person and new company twice. No people status field exists yet.",
+      "source": "research",
+      "evidence": "Decompose default; 05-field-lessons.md P1",
+      "recommendation": "Add a [GREENWARE] job-change: Status people field holding the outcome and new-company domain.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "reach.company.exclude",
+      "decisions": [
+        "D4"
+      ],
+      "need": "Block {{Q7}}, {{Q7}}, partners and competitors",
+      "status": "inferred",
+      "answer": "function:t_synth0001 takes a root domain and returns customer, open_opportunity, partner, competitor or none. Schema read, not run. It does not check accounts sharing a LinkedIn page, and Audiences has no company LinkedIn field.",
+      "source": "workspace",
+      "evidence": "gw clay functions get function:t_synth0001",
+      "recommendation": "Use it before any paid step, hold on error, and test it with a known customer domain (its customer source may not be Active Customer).",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "crm.open_opp",
+      "decisions": [
+        "D4"
+      ],
+      "need": "Open opportunity on the new company",
+      "status": "verified",
+      "answer": "0 companies in Audiences have an open deal; the per-move check is function:t_synth0001.",
+      "source": "workspace",
+      "evidence": "gw clay audiences records search-count: opportunities.exists(is_closed = false) -> 0",
+      "recommendation": "",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "icp.company.default",
+      "decisions": [
+        "D5"
+      ],
+      "need": "What makes the new company fit",
+      "status": "verified",
+      "answer": "{{Q6}},000 employees in North America. The client CLAUDE.md ICP is blank; no disqualifiers are listed.",
+      "source": "workspace",
+      "evidence": "gw clay knowledge-hub business-context get, section ideal-customer-profile",
+      "recommendation": "",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "geo.region.north_america",
+      "decisions": [
+        "D5"
+      ],
+      "need": "Countries meant by North America",
+      "status": "guess",
+      "answer": "Not listed by the client.",
+      "source": "none",
+      "evidence": "",
+      "recommendation": "United States, Canada and Mexico, by company country.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "icp.company.vertical",
+      "decisions": [
+        "D5"
+      ],
+      "need": "How to tell a company is field service",
+      "status": "guess",
+      "answer": "Enrich company returns industry, headcount and country but no description, so industry alone may not settle it.",
+      "source": "workspace",
+      "evidence": "gw clay workflows actions schema pkg_clay enrich-company",
+      "recommendation": "Rules on headcount and country first, then a Claygent on the domain returning field_service, not_field_service or not_found; hold not_found.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "persona.job-change-tracking",
+      "decisions": [
+        "D6"
+      ],
+      "need": "New titles still worth pursuing",
+      "status": "guess",
+      "answer": "Manager or above, any function; {{Q8}}, {{Q8}}, investor and intern; hold unclear titles.",
+      "source": "research",
+      "evidence": "Decompose default (questions.json, not a human answer)",
+      "recommendation": "Use manager or above {{Q8}} and hold unclear titles.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "routing.owner",
+      "decisions": [
+        "D7"
+      ],
+      "need": "Old AE for the job-change",
+      "status": "guess",
+      "answer": "Owner ID of the old account's most recent won deal; hold if empty. Stored values are owner_demo (2 deals) and null (1).",
+      "source": "workspace",
+      "evidence": "gw clay audiences fields list-values owner_id --entity-type deals; won deals with owner_demo cover 2 companies",
+      "recommendation": "Use the most recent won deal's owner and put their Salesforce User Id in the job-change list, since owner_demo is not confirmed to be one.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "routing.owner.active",
+      "decisions": [
+        "D7"
+      ],
+      "need": "Whether the old AE is still active",
+      "status": "guess",
+      "answer": "No Salesforce user lookup was found, and the user id mapping could not be read. route_to_owner returns the account owner by domain, not the won-deal owner.",
+      "source": "workspace",
+      "evidence": "gw clay workflows actions search 'look up Salesforce user by id'; gw clay users external-ids -> twin_unsupported",
+      "recommendation": "Keep a list of departed AE ids for the play, hold their champions, and treat a failed task create as a hold.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "outreach.handoff",
+      "decisions": [
+        "D7"
+      ],
+      "need": "What the old AE receives",
+      "status": "guess",
+      "answer": "A Salesforce task, no sequence and no draft; no contact or account is created or edited.",
+      "source": "research",
+      "evidence": "Decompose defaults Q2 and Q11; action schema pkg_salesforce create-task",
+      "recommendation": "Create the Salesforce task behind a kill switch that starts off.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "crm.account.id",
+      "decisions": [
+        "D7"
+      ],
+      "need": "Salesforce Account Id for the task's required Related To field",
+      "status": "guess",
+      "answer": "No verified Account Id: origin_source_id is identical (2888755680) on all 3 companies.",
+      "source": "workspace",
+      "evidence": "gw clay audiences records get --entity-type companies --ids 101,102,103; create-task requires OwnerId, WhatId, Subject",
+      "recommendation": "Carry the old account's Salesforce Account Id in the job-change list and relate the task to it; hold when it is missing.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "reach.company.cooldown",
+      "decisions": [
+        "D8"
+      ],
+      "need": "How long to leave a new account alone",
+      "status": "guess",
+      "answer": "30 days per new account for this play's handoffs; no rep-activity history is wired in.",
+      "source": "research",
+      "evidence": "Decompose default (questions.json, not a human answer)",
+      "recommendation": "30 days per new account, recorded in the play's status.",
+      "questions": [],
+      "conflict": ""
+    },
+    {
+      "key": "reach.person.exclude",
+      "decisions": [
+        "D8"
+      ],
+      "need": "Opt-outs and people who must not be contacted",
+      "status": "guess",
+      "answer": "No opt-out or do-not-contact field is in Audiences.",
+      "source": "workspace",
+      "evidence": "gw clay audiences records get --entity-type people --ids 101,102,103",
+      "recommendation": "Leave opted-out contacts off the job-change list; the play sends nothing itself.",
+      "questions": [],
+      "conflict": ""
+    }
+  ]
+}

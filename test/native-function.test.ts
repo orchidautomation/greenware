@@ -271,8 +271,31 @@ test("a routine started by hand passes its graph-check assertions on the check, 
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(1);
 }, 30_000);
 
+test("a dataset-backed function passes a graph check on the graph, and any other assertion only on three rows (ORCHID-733)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const verify = graphCheckVerify(ref, ["--mode", "full"]);
+  const contract = readFileSync(file(ref, "contract.json"), "utf8");
+  const other = JSON.parse(contract) as { assertions: Array<{ id: string; tool: string }> };
+  other.assertions.find((a) => a.id === "A1")!.tool = "gw clay workflows runs entries";
+  const onRows: Runner = { name: "rows needed", async runStage(ctx) {
+    const r = await verify.runStage(ctx);
+    writeFileSync(file(ref, "contract.json"), JSON.stringify(other));
+    return r;
+  } };
+  const refused = await runCurrentStage(t.f, ref, { runner: onRows });
+  expect(refused.stage).toBe("verify");
+  const errors = refused.attempts.at(-1)!.errors.join(" ");
+  expect(errors).toContain("A1 cites 0 distinct");
+  expect(errors).not.toContain("A2");
+  writeFileSync(file(ref, "contract.json"), contract);
+  expect((await runCurrentStage(t.f, ref, { runner: verify })).stage).toBe("gate_b");
+}, 60_000);
+
 for (const [name, byHand, flags, nodeId, error] of [
-  ["a dataset-backed function keeps the three-row rule", false, ["--mode", "full"], undefined, "distinct"],
+  // ORCHID-733: the graph alone proves a graph check there too, so without the full read the rows have to.
+  ["a dataset-backed function whose draft Verify never read in full keeps the three-row rule", false, [], undefined, "distinct"],
   ["a graph pass needs a full read of the draft in Verify", true, [], undefined, "ran no successful"],
   ["a graph pass names the group member it checked", true, ["--mode", "full"], "nd_elsewhere", "must name the function group member"],
 ] as const) {

@@ -89,7 +89,7 @@ test("the built graph must be the planned graph, and every contract pathNode mus
       { id: "A2", pathNode: "Extra", statement: "two", kind: "deterministic", evidence: "e", tool: "t" },
       { id: "A3", pathNode: "Sample", statement: "three", kind: "holdout", threshold: "x >= 1", evidence: "e", tool: "t" },
     ] }));
-    expect(postBuildChecks(t.f, play, "2000-01-01")).toEqual(['contract.json A1 names pathNode "Missing node", but the built graph has no node by that name; build the node the contract names, or replan so A1 names a node that exists (a plan delta cannot waive this)']);
+    expect(postBuildChecks(t.f, play, "2000-01-01")).toEqual(['contract.json A1 names pathNode "Missing node", but the built graph has no node by that name (it has "Sample", "Extra"); build the node the contract names, or replan so A1 names a node that exists (a plan delta cannot waive this)']);
   } finally {
     if (before === undefined) delete process.env.GW_CLAY_BIN;
     else process.env.GW_CLAY_BIN = before;

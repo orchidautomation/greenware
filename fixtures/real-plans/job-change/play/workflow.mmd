@@ -1,0 +1,25 @@
+flowchart LR
+  T(["Job change event (audience_signal)"]) --> PS["Play settings"] --> V[["Validate move"]]
+  V --> VQ{"Move valid?"}
+  VQ -- yes --> H[["Look up new company + Check history"]]
+  VQ -- "default: skip or hold" --> R
+  H --> HQ{"History clear?"}
+  HQ -- yes --> S[["suppression_check + Check suppression"]]
+  HQ -- "default: skip or hold" --> R
+  S --> SQ{"Suppression clear?"}
+  SQ -- yes --> AE[["Find old AE"]]
+  SQ -- "default: skip or hold" --> R
+  AE --> AQ{"Old AE found?"}
+  AQ -- yes --> E("Enrich new company + Check firmographics")
+  AQ -- "default: hold" --> R
+  E --> L["Label field service (AI, only if firmographics pass)"] --> F{"Decide fit: Fit?"}
+  F -- yes --> B[["route_to_owner + Build handoff"]]
+  F -- "default: skip or hold" --> R
+  B --> K{"Kill switch"}
+  K -- on --> SF("Create AE task: Salesforce")
+  K -- "default: off" --> HO[["Hold handoff"]]
+  SF --> R[["Emit result: results.csv row"]]
+  HO --> R
+  R --> M{"Mode gate"}
+  M -- live --> W("Write status, then history and cooldown if a task was created")
+  M -- "default: test" --> X[["End run"]]
