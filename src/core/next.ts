@@ -17,6 +17,7 @@ import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
+import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { SIGNAL_STOP } from "./engine-signals.ts";
 import { SIGNAL_EVENTS_STOP } from "./verify-evidence.ts";
@@ -320,13 +321,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
       const live = recordedLiveSiblings(f, play);
       const noStd = gateBStandards(f, play).requiresAck;
+      const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
+      const free = owed.filter((x) => !x.needsValue);
+      const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`,
+        command: approve,
         needsHuman: true,
-        reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
+        reason: `${owed.length ? `first tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : ""}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),
-        alternatives: [reject],
+        alternatives: [
+          ...(free.length && free.length === owed.length ? [{ action: "approve_gate" as const, command: `${approve} ${free.map((x) => `--ack-todo ${x.key}`).join(" ")}`, needsHuman: true, reason: `only if the user says to publish without ${free.map((x) => x.key).join(", ")}` }] : []),
+          reject,
+        ],
       };
     }
     case "manual":
@@ -536,7 +543,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
-      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}` };
+      return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }
 

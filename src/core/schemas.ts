@@ -772,7 +772,7 @@ export const Approval = z.object({
   acceptUnverified: z.string().min(1).optional(),
   /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
   acceptFailed: z.string().min(1).optional(),
-  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Not a claim they're done. */
+  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),

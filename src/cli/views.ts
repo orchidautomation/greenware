@@ -17,6 +17,7 @@ import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { owedTodos } from "../core/owed.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
@@ -196,6 +197,7 @@ export function showJson(f: Factory, play: PlayState) {
     stoppedOn: stoppedOn(f, play),
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
+    openTodos: play.deliverable === "workflow" ? owedTodos(f, play).map(({ needsValue: _, ...x }) => x) : [],
     lastAttempt: lastAttemptJson(play),
     builtBy: builtByStamp(play),
     run: runJson(play, r),

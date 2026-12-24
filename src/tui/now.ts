@@ -10,10 +10,11 @@ import { loadClient } from "../core/factory.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
-import { gateReviewLines } from "../core/review.ts";
+import { gateReviewLines, plainText } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import { activitySentence } from "../herdr/watch.ts";
 import type { DetailLine } from "./model.ts";
@@ -217,6 +218,8 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
     }
   }
   if (existsSync(join(dir, "deliverables", "README.md"))) lines.push({ text: `docs: ${join(dir, "deliverables", "README.md")}`, tone: "dim" });
+  const owed = owedLines(f, play);
+  if (owed.length) lines.push({ text: "" }, ...owed.map((l): DetailLine => ({ text: plainText(l.text), tone: l.tone })));
   // After publishing, what the last `gw check` (cached, no Clay call) and the briefs found for this play.
   const items = listInbox(f, { client: play.client }).filter((x) => x.play === ref);
   lines.push({ text: "" });
@@ -228,7 +231,7 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
     if (problem) lines.push({ text: `The last check couldn't read it: ${headline(problem.error, 100)}`, tone: "bad" }, { text: `next: gw check ${play.client}`, tone: "id" });
     else if (checked) lines.push({ text: `Last check: nothing wrong (${checkedAt(lastChecked(f, play.client) ?? "", now)})`, tone: "good" });
     else lines.push({ text: "Not checked since it was published.", tone: "dim" }, { text: `next: gw check ${play.client}`, tone: "id" });
-  } else lines.push({ text: "Nothing needs you.", tone: "dim" });
+  } else if (!owed.length) lines.push({ text: "Nothing needs you.", tone: "dim" });
   return lines;
 }
 
