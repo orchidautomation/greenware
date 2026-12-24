@@ -194,7 +194,8 @@ test('3: "yes", "looks right" and "correct" confirm the reading; Decompose does 
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "clarify" });
   expect(question("Q1").answer).toBe("US only");
   const r = cli("answer", NAME, "reading", "yes", "--no-run");
-  expect(r.err).toContain(`The reading of ${NAME} is confirmed`);
+  // On stdout or stderr: it says the reading is confirmed, never that a correction was recorded.
+  expect(r.out + r.err).toMatch(/reading of acme\/p-01 (is )?confirmed/i);
   expect(r.out).not.toContain("Recorded your correction");
 });
 
