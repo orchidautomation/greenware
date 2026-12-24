@@ -1,0 +1,3810 @@
+{
+ "_note": "Real definitions of the actions plays use to hand work to a person and to look records up, as `clay workflows actions schema <packageId> <actionKey>` returned them. Public product data: the workspace's name and id are left out, and no option list was included. An empty outputParameters means Clay declares no output shape.",
+ "source": "clay workflows actions schema",
+ "cli": "1.23.0",
+ "recordedAt": "2026-12-24",
+ "actions": [
+  {
+   "packageId": "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029",
+   "actionKey": "add-lead-to-campaign",
+   "displayName": "Add lead to campaign",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "campaign_id",
+     "optional": false,
+     "description": "The Campaign you want to add the lead to.",
+     "displayName": "Campaign ID",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "email",
+     "optional": false,
+     "description": "The email address of the lead.",
+     "displayName": "Email Address",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "email"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": true
+    },
+    {
+     "name": "first_name",
+     "optional": true,
+     "description": "The first name of the lead",
+     "displayName": "First Name",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "first-name"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "last_name",
+     "optional": true,
+     "description": "The last name of the lead",
+     "displayName": "Last Name",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "last-name"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "phone_number",
+     "optional": true,
+     "description": "The phone number of the lead",
+     "displayName": "Phone Number",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "phone-number"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "website",
+     "optional": true,
+     "description": "The website of the lead. This is a personal website.",
+     "displayName": "Website",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "unknown"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "linkedin_profile",
+     "optional": true,
+     "description": "The URL of the lead's LinkedIn Profile.",
+     "displayName": "Personal LinkedIn URL",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "person-linkedin-url"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "location",
+     "optional": true,
+     "description": "The lead's location (e.g. London)",
+     "displayName": "Location",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "location"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "company_name",
+     "optional": true,
+     "description": "The Company Name of the company where the lead is employed",
+     "displayName": "Company Name",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "company-name"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "company_url",
+     "optional": true,
+     "description": "The domain of the company where the lead is employed.",
+     "displayName": "Company URL",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "company-url"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "custom_fields",
+     "optional": true,
+     "description": "Any fields you want to add to the lead. Put the name of the field on the left and the value on the right.",
+     "displayName": "Custom Fields",
+     "typeSettings": {
+      "type": "object",
+      "keyColumnTitle": "Custom Field Name",
+      "valueColumnTitle": "Custom Field Value"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "object",
+     "required": false
+    },
+    {
+     "name": "allow_duplicate_leads_in_another_campaign",
+     "optional": true,
+     "description": "By default, a lead will not be added to the campaign if they already exist in other Smartlead campaigns. Turn this toggle on to allow a single lead to exist in multiple campaigns. A lead will only be added once per campaign.",
+     "displayName": "Allow Duplicate Leads Across Campaigns?",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "name": "allow_leads_from_community_bounce_list",
+     "optional": true,
+     "description": "By default, a lead will be added to the campaign even if it's part of Smartlead's community bounce list. This is the recommended setting for most use cases. Turn this toggle off if you want to prevent leads from being added if they're on that list.",
+     "displayName": "Allow Leads from Community Bounce List?",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": true
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "campaign_id",
+     "type": "select"
+    }
+   ]
+  },
+  {
+   "packageId": "e251a70e-46d7-4f3a-b3ef-a211ad3d8bd2",
+   "actionKey": "cpj-enrich-company-v2",
+   "displayName": "Enrich company",
+   "outputParameters": [
+    {
+     "outputPath": "clay_company_id",
+     "type": "text",
+     "semanticType": "clay-company-id"
+    },
+    {
+     "outputPath": "url",
+     "type": "url",
+     "semanticType": "company-linkedin-url"
+    },
+    {
+     "outputPath": "name",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "size",
+     "type": "text"
+    },
+    {
+     "outputPath": "slug",
+     "type": "text",
+     "semanticType": "slug"
+    },
+    {
+     "outputPath": "type",
+     "type": "text"
+    },
+    {
+     "outputPath": "domain",
+     "type": "text",
+     "semanticType": "company-domain"
+    },
+    {
+     "outputPath": "org_id",
+     "type": "number",
+     "semanticType": "company-org-id"
+    },
+    {
+     "outputPath": "country",
+     "type": "text"
+    },
+    {
+     "outputPath": "founded",
+     "type": "text"
+    },
+    {
+     "outputPath": "website",
+     "type": "text"
+    },
+    {
+     "outputPath": "industry",
+     "type": "text"
+    },
+    {
+     "outputPath": "locality",
+     "type": "text"
+    },
+    {
+     "outputPath": "logo_url",
+     "type": "url"
+    },
+    {
+     "outputPath": "locations",
+     "type": "array"
+    },
+    {
+     "outputPath": "locations[0].is_primary",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "locations[0].address",
+     "type": "text"
+    },
+    {
+     "outputPath": "company_id",
+     "type": "number"
+    },
+    {
+     "outputPath": "description",
+     "type": "text"
+    },
+    {
+     "outputPath": "last_refresh",
+     "type": "date"
+    },
+    {
+     "outputPath": "employee_count",
+     "type": "number"
+    },
+    {
+     "outputPath": "follower_count",
+     "type": "number"
+    },
+    {
+     "outputPath": "annual_revenue",
+     "type": "text"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "company_identifier_type",
+     "optional": true,
+     "description": "Type of company identifier in the mapped column: clay_company_id, company_linkedin_url, or company_domain. If left empty, the type is inferred from the value: a LinkedIn URL is matched as company_linkedin_url, a whole number as clay_company_id, and anything else as company_domain.",
+     "displayName": "Match companies using",
+     "typeSettings": {
+      "type": "select",
+      "constant": true,
+      "placeholderText": "Select an identifier type"
+     },
+     "schemaVersion": 2,
+     "type": "select",
+     "required": false
+    },
+    {
+     "name": "company_identifier",
+     "optional": false,
+     "description": "Map the column containing the selected company identifier type.",
+     "displayName": "Select column",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "clay-company-identifier"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": true
+    }
+   ],
+   "dynamicParameters": [],
+   "requiredInputCombinations": [
+    [
+     "company_identifier"
+    ]
+   ]
+  },
+  {
+   "packageId": "e251a70e-46d7-4f3a-b3ef-a211ad3d8bd2",
+   "actionKey": "cpj-find-lists-of-people-v2",
+   "displayName": "Find contacts at company",
+   "outputParameters": [
+    {
+     "outputPath": "clay_company_id",
+     "type": "text",
+     "semanticType": "clay-company-id"
+    },
+    {
+     "outputPath": "people",
+     "type": "array"
+    },
+    {
+     "outputPath": "people[0].name",
+     "type": "text",
+     "semanticType": "full-name"
+    },
+    {
+     "outputPath": "people[0].first_name",
+     "type": "text",
+     "semanticType": "first-name"
+    },
+    {
+     "outputPath": "people[0].last_name",
+     "type": "text",
+     "semanticType": "last-name"
+    },
+    {
+     "outputPath": "people[0].url",
+     "type": "url",
+     "semanticType": "person-linkedin-url"
+    },
+    {
+     "outputPath": "people[0].location_name",
+     "type": "text",
+     "semanticType": "location"
+    },
+    {
+     "outputPath": "people[0].structured_location.city",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].structured_location.state",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].structured_location.country",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].structured_location.country_iso",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].structured_location.region",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].dob",
+     "type": "text",
+     "semanticType": "dob"
+    },
+    {
+     "outputPath": "people[0].org",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].slug",
+     "type": "text",
+     "semanticType": "slug"
+    },
+    {
+     "outputPath": "people[0].title",
+     "type": "text",
+     "semanticType": "job-title"
+    },
+    {
+     "outputPath": "people[0].awards",
+     "type": "array",
+     "semanticType": "awards"
+    },
+    {
+     "outputPath": "people[0].awards[0].title",
+     "type": "text",
+     "semanticType": "award-title"
+    },
+    {
+     "outputPath": "people[0].awards[0].summary",
+     "type": "text",
+     "semanticType": "award-summary"
+    },
+    {
+     "outputPath": "people[0].awards[0].company_name",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].country",
+     "type": "text",
+     "semanticType": "country"
+    },
+    {
+     "outputPath": "people[0].courses",
+     "type": "array",
+     "semanticType": "courses"
+    },
+    {
+     "outputPath": "people[0].courses[0].course_number",
+     "type": "text",
+     "semanticType": "course-number"
+    },
+    {
+     "outputPath": "people[0].courses[0].title",
+     "type": "text",
+     "semanticType": "course-title"
+    },
+    {
+     "outputPath": "people[0].summary",
+     "type": "text",
+     "semanticType": "job-summary"
+    },
+    {
+     "outputPath": "people[0].user_id",
+     "type": "text",
+     "semanticType": "person-linkedin-user-id"
+    },
+    {
+     "outputPath": "people[0].headline",
+     "type": "text",
+     "semanticType": "job-headline"
+    },
+    {
+     "outputPath": "people[0].projects",
+     "type": "array",
+     "semanticType": "projects"
+    },
+    {
+     "outputPath": "people[0].projects[0].url",
+     "type": "url",
+     "semanticType": "project-url"
+    },
+    {
+     "outputPath": "people[0].projects[0].title",
+     "type": "text",
+     "semanticType": "project-title"
+    },
+    {
+     "outputPath": "people[0].projects[0].summary",
+     "type": "text",
+     "semanticType": "project-summary"
+    },
+    {
+     "outputPath": "people[0].projects[0].end_date",
+     "type": "number",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].projects[0].start_date",
+     "type": "text",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].education",
+     "type": "array",
+     "semanticType": "education"
+    },
+    {
+     "outputPath": "people[0].education[0].grade",
+     "type": "text",
+     "semanticType": "education-grade"
+    },
+    {
+     "outputPath": "people[0].education[0].degree",
+     "type": "text",
+     "semanticType": "education-degree"
+    },
+    {
+     "outputPath": "people[0].education[0].end_date",
+     "type": "date",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].education[0].start_date",
+     "type": "date",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].education[0].activities",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].education[0].school_name",
+     "type": "text",
+     "semanticType": "education-school-name"
+    },
+    {
+     "outputPath": "people[0].education[0].field_of_study",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].languages",
+     "type": "array"
+    },
+    {
+     "outputPath": "people[0].languages[0].language",
+     "type": "text",
+     "semanticType": "language"
+    },
+    {
+     "outputPath": "people[0].languages[0].proficiency",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].person_id",
+     "type": "number",
+     "semanticType": "person-linkedin-id"
+    },
+    {
+     "outputPath": "people[0].experience",
+     "type": "array",
+     "semanticType": "experience"
+    },
+    {
+     "outputPath": "people[0].experience[0].url",
+     "type": "url",
+     "semanticType": "company-linkedin-url"
+    },
+    {
+     "outputPath": "people[0].experience[0].title",
+     "type": "text",
+     "semanticType": "job-title"
+    },
+    {
+     "outputPath": "people[0].experience[0].org_id",
+     "type": "number",
+     "semanticType": "company-org-id"
+    },
+    {
+     "outputPath": "people[0].experience[0].company",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].experience[0].summary",
+     "type": "text",
+     "semanticType": "job-summary"
+    },
+    {
+     "outputPath": "people[0].experience[0].end_date",
+     "type": "date",
+     "semanticType": "job-end-date"
+    },
+    {
+     "outputPath": "people[0].experience[0].locality",
+     "type": "text",
+     "semanticType": "job-location"
+    },
+    {
+     "outputPath": "people[0].experience[0].company_id",
+     "type": "number",
+     "semanticType": "company-id"
+    },
+    {
+     "outputPath": "people[0].experience[0].is_current",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "people[0].experience[0].start_date",
+     "type": "date",
+     "semanticType": "job-start-date"
+    },
+    {
+     "outputPath": "people[0].experience[0].company_domain",
+     "type": "text",
+     "semanticType": "company-domain"
+    },
+    {
+     "outputPath": "people[0].current_experience",
+     "type": "array",
+     "semanticType": "experience"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].url",
+     "type": "url",
+     "semanticType": "company-linkedin-url"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].title",
+     "type": "text",
+     "semanticType": "job-title"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].org_id",
+     "type": "number",
+     "semanticType": "company-org-id"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].company",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].summary",
+     "type": "text",
+     "semanticType": "job-summary"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].end_date",
+     "type": "date",
+     "semanticType": "job-end-date"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].locality",
+     "type": "text",
+     "semanticType": "job-location"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].company_id",
+     "type": "number",
+     "semanticType": "company-id"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].is_current",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].start_date",
+     "type": "date",
+     "semanticType": "job-start-date"
+    },
+    {
+     "outputPath": "people[0].current_experience[0].company_domain",
+     "type": "text",
+     "semanticType": "company-domain"
+    },
+    {
+     "outputPath": "people[0].jobs_count",
+     "type": "number"
+    },
+    {
+     "outputPath": "people[0].connections",
+     "type": "number"
+    },
+    {
+     "outputPath": "people[0].last_refresh",
+     "type": "date"
+    },
+    {
+     "outputPath": "people[0].others_named",
+     "type": "array"
+    },
+    {
+     "outputPath": "people[0].others_named[0].url",
+     "type": "url",
+     "semanticType": "person-linkedin-url"
+    },
+    {
+     "outputPath": "people[0].others_named[0].person_id",
+     "type": "number",
+     "semanticType": "person-linkedin-id"
+    },
+    {
+     "outputPath": "people[0].volunteering",
+     "type": "array"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].role",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].cause",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].summary",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].end_date",
+     "type": "text",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].start_date",
+     "type": "number"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].company_id",
+     "type": "number",
+     "semanticType": "company-id"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].company_name",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].volunteering[0].company_domain",
+     "type": "text",
+     "semanticType": "company-domain"
+    },
+    {
+     "outputPath": "people[0].num_followers",
+     "type": "number"
+    },
+    {
+     "outputPath": "people[0].certifications",
+     "type": "array"
+    },
+    {
+     "outputPath": "people[0].certifications[0].date",
+     "type": "number",
+     "semanticType": "date"
+    },
+    {
+     "outputPath": "people[0].certifications[0].title",
+     "type": "text"
+    },
+    {
+     "outputPath": "people[0].certifications[0].company_id",
+     "type": "number",
+     "semanticType": "company-id"
+    },
+    {
+     "outputPath": "people[0].certifications[0].verify_url",
+     "type": "url",
+     "semanticType": "url"
+    },
+    {
+     "outputPath": "people[0].certifications[0].company_name",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].picture_url_copy",
+     "type": "url",
+     "semanticType": "image"
+    },
+    {
+     "outputPath": "people[0].picture_url_orig",
+     "type": "url",
+     "semanticType": "image"
+    },
+    {
+     "outputPath": "people[0].latest_experience",
+     "type": "object",
+     "semanticType": "job-latest-experience"
+    },
+    {
+     "outputPath": "people[0].latest_experience.url",
+     "type": "url",
+     "semanticType": "company-linkedin-url"
+    },
+    {
+     "outputPath": "people[0].latest_experience.title",
+     "type": "text",
+     "semanticType": "job-title"
+    },
+    {
+     "outputPath": "people[0].latest_experience.org_id",
+     "type": "number",
+     "semanticType": "company-org-id"
+    },
+    {
+     "outputPath": "people[0].latest_experience.company",
+     "type": "text",
+     "semanticType": "company-name"
+    },
+    {
+     "outputPath": "people[0].latest_experience.summary",
+     "type": "text",
+     "semanticType": "job-summary"
+    },
+    {
+     "outputPath": "people[0].latest_experience.locality",
+     "type": "text",
+     "semanticType": "location"
+    },
+    {
+     "outputPath": "people[0].latest_experience.company_id",
+     "type": "number",
+     "semanticType": "company-id"
+    },
+    {
+     "outputPath": "people[0].latest_experience.is_current",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "people[0].latest_experience.start_date",
+     "type": "date",
+     "semanticType": "job-start-date"
+    },
+    {
+     "outputPath": "people[0].latest_experience.company_domain",
+     "type": "text",
+     "semanticType": "company-domain"
+    },
+    {
+     "outputPath": "people[0].people_also_viewed",
+     "type": "array"
+    },
+    {
+     "outputPath": "peopleCount",
+     "type": "number"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "company_identifier_type",
+     "optional": true,
+     "description": "Type of company identifier in the mapped column: clay_company_id, company_linkedin_url, or company_domain. If left empty, the type is inferred from the value: a LinkedIn URL is matched as company_linkedin_url, a whole number as clay_company_id, and anything else as company_domain.",
+     "displayName": "Match companies using",
+     "typeSettings": {
+      "type": "select",
+      "constant": true,
+      "placeholderText": "Select an identifier type"
+     },
+     "schemaVersion": 2,
+     "type": "select",
+     "required": false
+    },
+    {
+     "name": "company_identifier",
+     "optional": false,
+     "description": "Map the column containing the selected company identifier type.",
+     "displayName": "Select column",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "clay-company-identifier"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": true
+    },
+    {
+     "schemaVersion": 2,
+     "name": "include_past_experiences",
+     "displayName": "Include Past Experiences",
+     "optional": true,
+     "description": "Toggle to include past experiences in the company",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_seniority_levels_v2",
+     "displayName": "Job Title Seniority Levels",
+     "optional": true,
+     "description": "Search for one or more seniority levels in the person's job title.",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": true
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_seniority_match_mode",
+     "displayName": "Seniority Match Mode",
+     "optional": true,
+     "description": "How to match seniority levels. Exact matches only the selected levels. At or above matches the selected level and all levels above it.",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": false
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_seniority_floor_level",
+     "displayName": "Seniority Floor Level",
+     "optional": true,
+     "description": "Minimum seniority level for floor-based matching. Used when match mode is floor. All levels at or above this level will be included.",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": false
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_keywords",
+     "displayName": "Job Title Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the person's job title. E.g 'Founder, Vice President'",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Founder, Vice President"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_exclude_keywords",
+     "displayName": "Job Title Exclude Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords that shouldn't be in the person's job title. E.g 'Vice, Junior'",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Vice, Junior"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_title_mode",
+     "displayName": "Job title match mode",
+     "optional": true,
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": false
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "current_role_min_months_since_start_date",
+     "displayName": "Minimum Number Of Months Since Start Date Of Current Role",
+     "optional": true,
+     "description": "The minimum number of months since the start date of the current role",
+     "typeSettings": {
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "current_role_max_months_since_start_date",
+     "displayName": "Maximum Number Of Months Since Start Date Of Current Role",
+     "optional": true,
+     "description": "The maximum number of months since the start date of the current role",
+     "typeSettings": {
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "role_range_start_month",
+     "displayName": "In role between: Start Month",
+     "optional": true,
+     "description": "Match experiences that ended on or after this month",
+     "typeSettings": {
+      "placeholderText": "2024-01",
+      "constant": false,
+      "type": "text"
+     },
+     "type": "text",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "role_range_end_month",
+     "displayName": "In role between: End Month",
+     "optional": true,
+     "description": "Match experiences that started on or before this month",
+     "typeSettings": {
+      "placeholderText": "2024-04",
+      "constant": false,
+      "type": "text"
+     },
+     "type": "text",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "locations",
+     "displayName": "Locations",
+     "optional": true,
+     "description": "Search for one or more comma-separated locations. A location can be a city or a country. E.g. \u2018Berlin\u2019, 'United States'",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Berlin, United States"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_description_keywords",
+     "displayName": "Description Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the company's description. E.g 'trusted, experts'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_description_keywords_exclude",
+     "displayName": "Exclude Description Keywords",
+     "optional": true,
+     "description": "Exclude one or more comma-separated keywords in the company's description. E.g 'remote, beginners'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_sizes",
+     "displayName": "Company size",
+     "optional": true,
+     "description": "Search for one or more company sizes. e.g 11-50, 51-200",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": true
+     },
+     "type": "select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_annual_revenues",
+     "displayName": "Annual revenue ranges",
+     "optional": true,
+     "description": "Search for companies with specific annual revenue ranges",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_industries_include",
+     "displayName": "Industries to include",
+     "optional": true,
+     "description": "Include one or more industries",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "company_industries_exclude",
+     "displayName": "Industries to exclude",
+     "optional": true,
+     "description": "Exclude one or more industries",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "locations_exclude",
+     "displayName": "Exclude Locations",
+     "optional": true,
+     "description": "Exclude one or more comma-separated locations. A location can be a city or a country. E.g. \u2018Berlin\u2019, 'United States'",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Berlin, United States"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_cities_include",
+     "displayName": "Include cities",
+     "optional": true,
+     "description": "Include one or more cities",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_cities_exclude",
+     "displayName": "Exclude cities",
+     "optional": true,
+     "description": "Exclude one or more cities",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_states_include",
+     "displayName": "Include states, provinces, or municipalities",
+     "optional": true,
+     "description": "Include states, provinces, or municipalities",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_states_exclude",
+     "displayName": "Exclude states, provinces, or municipalities",
+     "optional": true,
+     "description": "Exclude states, provinces, or municipalities",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_countries_include",
+     "displayName": "Include countries",
+     "optional": true,
+     "description": "Include one or more countries",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_countries_exclude",
+     "displayName": "Exclude countries",
+     "optional": true,
+     "description": "Exclude one or more countries",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_regions_include",
+     "displayName": "Include regions",
+     "optional": true,
+     "description": "Exclude one or more regions",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_regions_exclude",
+     "displayName": "Exclude regions",
+     "optional": true,
+     "description": "Exclude one or more regions",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "headline_keywords",
+     "displayName": "Headline keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the profile headline",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "SWE, PM"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "about_keywords",
+     "displayName": "About keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the profile about section",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "NLP, LLMs"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "profile_keywords",
+     "displayName": "Profile keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords across the whole profile",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Python, data science"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_description_keywords",
+     "displayName": "Experience Description Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the person's experience description. E.g 'success, management'",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "success, management"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "job_description_include_past_experiences",
+     "displayName": "Exp. Description Incl. Past Experiences",
+     "optional": true,
+     "description": "Toggle to include past experiences in the experience description search",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "languages",
+     "displayName": "Languages",
+     "optional": true,
+     "description": "Search for one or more comma-separated languages spoken by the person",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "English, French"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "school_names",
+     "displayName": "School Names",
+     "optional": true,
+     "description": "Search for one or more comma-separated schools that were attended by the person",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "Stanford, Harvard"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "certification_keywords",
+     "displayName": "Certification Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the profile's certifications",
+     "typeSettings": {
+      "type": "tags",
+      "placeholderText": "AWS, PMP"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "names",
+     "displayName": "Names",
+     "optional": true,
+     "description": "Search for one or more comma-separated names. Can be first name, last name, or both",
+     "typeSettings": {
+      "placeholderText": "John, Smith",
+      "constant": false,
+      "type": "text"
+     },
+     "type": "text",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "experience_count",
+     "displayName": "Minimum Number of Experiences",
+     "optional": true,
+     "description": "The minimum number of experiences that the person has",
+     "typeSettings": {
+      "placeholderText": "3",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "max_experience_count",
+     "displayName": "Maximum Number of Experiences",
+     "optional": true,
+     "description": "The maximum number of experiences that the person has",
+     "typeSettings": {
+      "placeholderText": "5",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "follower_count",
+     "displayName": "Minimum Number of Followers",
+     "optional": true,
+     "description": "The minimum number of followers that the person has",
+     "typeSettings": {
+      "placeholderText": "500",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "max_follower_count",
+     "displayName": "Maximum Number of Followers",
+     "optional": true,
+     "description": "The maximum number of followers that the person has",
+     "typeSettings": {
+      "placeholderText": "1000",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "connection_count",
+     "displayName": "Minimum Number of Connections",
+     "optional": true,
+     "description": "The minimum number of connections that the person has",
+     "typeSettings": {
+      "placeholderText": "100",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "max_connection_count",
+     "displayName": "Maximum Number of Connections",
+     "optional": true,
+     "description": "The maximum number of connections that the person has",
+     "typeSettings": {
+      "placeholderText": "400",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "limit",
+     "displayName": "Limit",
+     "optional": true,
+     "description": "Limit number of results returned. Defaults to 10. Maximum 10",
+     "typeSettings": {
+      "placeholderText": "10",
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "identifiers_only",
+     "displayName": "Reduce Data for More Results",
+     "optional": true,
+     "description": "Only return minimal data (name, title, and professional profile URL). Allows up to 500 results instead of 10.",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": false
+     },
+     "type": "boolean",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [],
+   "requiredInputCombinations": [
+    [
+     "company_identifier"
+    ]
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "create-object",
+   "displayName": "Create record",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "object_type",
+     "optional": false,
+     "description": "The object type to look for in your Salesforce instance.",
+     "displayName": "Salesforce Object",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "duplicate_rule_override",
+     "optional": true,
+     "description": "If switched on and you have a [duplicate rule](https://help.salesforce.com/s/articleView?id=sf.duplicate_rules_map_of_reference.htm&type=5), Clay will override the duplicate rule and create a new record even if it's a duplicate.",
+     "displayName": "Duplicate Rule Override",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "name": "object_fields",
+     "optional": true,
+     "description": " ",
+     "displayName": "Object Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "object_type",
+     "type": "select"
+    },
+    {
+     "parameterPath": "object_fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "e251a70e-46d7-4f3a-b3ef-a211ad3d8bd2",
+   "actionKey": "find-company-lookalikes-v2",
+   "displayName": "Find company lookalikes",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "schemaVersion": 2,
+     "name": "company_identifier",
+     "displayName": "Company Identifiers",
+     "description": "Comma-separated List of Company LinkedIn URLs or Company Domains E.g. 'seamless.com, doordash.com'",
+     "typeSettings": {
+      "constant": false,
+      "type": "text"
+     },
+     "type": "text",
+     "required": true
+    },
+    {
+     "schemaVersion": 2,
+     "name": "country_names",
+     "displayName": "Include Countries",
+     "optional": true,
+     "description": "Search for one or more countries.",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "country_names_exclude",
+     "displayName": "Exclude Countries",
+     "optional": true,
+     "description": "Exclude one or more countries from search results.",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "types",
+     "displayName": "Type",
+     "optional": true,
+     "description": "Search for one or more company types. E.g Public Company, Non Profit",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "sizes",
+     "displayName": "Size",
+     "optional": true,
+     "description": "Search for one or more reported company sizes. E.g 11-50, 51-200",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "funding_amounts",
+     "displayName": "Funding amount",
+     "optional": true,
+     "description": "Search for companies with specific funding amount ranges",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "annual_revenues",
+     "displayName": "Annual revenue ranges",
+     "optional": true,
+     "description": "Search for companies with specific annual revenue ranges",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "minimum_member_count",
+     "displayName": "Minimum Member Count",
+     "optional": true,
+     "description": "Search for companies with at least this many associated members",
+     "typeSettings": {
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "maximum_member_count",
+     "displayName": "Maximum Member Count",
+     "optional": true,
+     "description": "Search for companies with at most this many associated members",
+     "typeSettings": {
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "industries",
+     "displayName": "Industries",
+     "optional": true,
+     "description": "Search for one or more comma-separated industries in the company's description. E.g 'Utilities, Manufacturing'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "industries_exclude",
+     "displayName": "Exclude Industries",
+     "optional": true,
+     "description": "Exclude one or more comma-separated industries in the company's description. E.g 'Utilities, Manufacturing'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "description_keywords",
+     "displayName": "Description Keywords",
+     "optional": true,
+     "description": "Search for one or more comma-separated keywords in the company's description. E.g 'trusted, experts'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "description_keywords_exclude",
+     "displayName": "Exclude Description Keywords",
+     "optional": true,
+     "description": "Exclude one or more comma-separated keywords in the company's description. E.g 'remote, beginners'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "locations",
+     "displayName": "Locations",
+     "optional": true,
+     "description": "Search for one or more comma-separated locations. A location can be a city or a sate. E.g. 'Berlin', 'Texas'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "locations_exclude",
+     "displayName": "Exclude Locations",
+     "optional": true,
+     "description": "Exclude one or more comma-separated locations. A location can be a city or a state. E.g. 'Berlin', 'Texas'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_cities_include",
+     "displayName": "Include Cities",
+     "optional": true,
+     "description": "Include one or more comma-separated cities. E.g. \"San Francisco\", \"London\"",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_cities_exclude",
+     "displayName": "Exclude Cities",
+     "optional": true,
+     "description": "Exclude one or more comma-separated cities. E.g. \"San Francisco\", \"London\"",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_regions_include",
+     "displayName": "Include Regions",
+     "optional": true,
+     "description": "Search for one or more comma-separated regions. E.g. 'EMEA', 'North America'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_regions_exclude",
+     "displayName": "Exclude Regions",
+     "optional": true,
+     "description": "Exclude one or more comma-separated regions. E.g. 'EMEA', 'North America'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_postal_codes_include",
+     "displayName": "Include Postal Codes",
+     "optional": true,
+     "description": "Search for one or more comma-separated postal codes. E.g. '10001', '94105'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_postal_codes_exclude",
+     "displayName": "Exclude Postal Codes",
+     "optional": true,
+     "description": "Exclude one or more comma-separated postal codes. E.g. '10001', '94105'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_states_include",
+     "displayName": "Include states, provinces, or municipalities",
+     "optional": true,
+     "description": "Search for one or more comma-separated states, provinces, or municipalities. E.g. 'California', 'New York'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_states_exclude",
+     "displayName": "Exclude states, provinces, or municipalities",
+     "optional": true,
+     "description": "Exclude one or more comma-separated states, provinces, or municipalities. E.g. 'California', 'New York'",
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "location_headquarters_only",
+     "displayName": "Headquarters Only",
+     "optional": true,
+     "description": "When enabled, location filters apply only to company headquarters",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "derived_industries",
+     "displayName": "[AI filters] Industries",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "derived_subindustries",
+     "displayName": "[AI filters] Subindustries",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "derived_subindustries_exclude",
+     "displayName": "[AI filters] Subindustries exclude",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "derived_revenue_streams",
+     "displayName": "[AI filters] Revenue streams",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "derived_business_types",
+     "displayName": "[AI filters] Business types",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "technographics_vendors",
+     "displayName": "Technographics vendors",
+     "optional": true,
+     "description": "Filter companies by installed technology vendors. Options are loaded dynamically (top 1000 by frequency); refine other technographics selections to narrow the list.",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": true
+     },
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "technographics_products",
+     "displayName": "Technographics products",
+     "optional": true,
+     "description": "Filter companies by installed technology products. Options are loaded dynamically (top 1000 by frequency); refine other technographics selections to narrow the list.",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": true
+     },
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "technographics_main_categories",
+     "displayName": "Technographics main categories",
+     "optional": true,
+     "description": "Filter companies by installed technology main categories.",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": true
+     },
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "technographics_parent_categories",
+     "displayName": "Technographics parent categories",
+     "optional": true,
+     "description": "Filter companies by installed technology parent categories.",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": true
+     },
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "has_resolved_domain",
+     "displayName": "Has domain",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "resolved_domain_is_live",
+     "displayName": "Domain is live",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "resolved_domain_redirects",
+     "displayName": "Domain redirects to another domain",
+     "optional": true,
+     "typeSettings": {
+      "type": "tags"
+     },
+     "type": "tags",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "limit",
+     "displayName": "Limit",
+     "optional": true,
+     "description": "Limit number of results returned. Defaults to 10. Maximum 50",
+     "typeSettings": {
+      "constant": false,
+      "type": "number"
+     },
+     "type": "number",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "technographics_vendors",
+     "type": "select"
+    },
+    {
+     "parameterPath": "technographics_products",
+     "type": "select"
+    },
+    {
+     "parameterPath": "technographics_main_categories",
+     "type": "select"
+    },
+    {
+     "parameterPath": "technographics_parent_categories",
+     "type": "select"
+    }
+   ]
+  },
+  {
+   "packageId": "b52dbb55-6b36-4b63-9f8c-21d923353045",
+   "actionKey": "google-sheets-add-row-v2",
+   "displayName": "Add row",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "id",
+     "optional": false,
+     "description": "This must be a spreadsheet you have edit access to, e.g. https://docs.google.com/spreadsheets/d/<spreadsheetId>/",
+     "displayName": "Google Spreadsheet URL",
+     "typeSettings": {
+      "type": "google-file-picker",
+      "customInputMode": "constant",
+      "filePickerSubType": "spreadsheets"
+     },
+     "schemaVersion": 2,
+     "type": "google-file-picker",
+     "required": true
+    },
+    {
+     "name": "columnMapping",
+     "optional": true,
+     "displayName": "Column Mapping",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "columnMapping",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "a2584689-b965-4a25-847d-17b7abcddca3",
+   "actionKey": "hubspot-create-association",
+   "displayName": "Create association",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "schemaVersion": 2,
+     "name": "fields",
+     "displayName": "Fields",
+     "optional": true,
+     "description": " ",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "a2584689-b965-4a25-847d-17b7abcddca3",
+   "actionKey": "hubspot-create-object",
+   "displayName": "Create object",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "schemaVersion": 2,
+     "name": "objectTypeId",
+     "displayName": "Object Type",
+     "optional": false,
+     "description": "The Hubspot object type you want to interact with.",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "associationFields",
+     "optional": true,
+     "description": " ",
+     "displayName": "Association Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    },
+    {
+     "name": "includeSubdomains",
+     "optional": true,
+     "description": "If set to true, the Company domain is written with its subdomain kept (e.g. shop.example.com). If false, the domain is reduced to its root domain (example.com).",
+     "displayName": "Keep subdomains in Company domain",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": false
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "fields",
+     "optional": true,
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "objectTypeId",
+     "type": "select"
+    },
+    {
+     "parameterPath": "associationFields",
+     "type": "input"
+    },
+    {
+     "parameterPath": "fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "a2584689-b965-4a25-847d-17b7abcddca3",
+   "actionKey": "hubspot-find-owner",
+   "displayName": "Find owner",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "ownerId",
+     "optional": true,
+     "description": "The HubSpot owner ID to search for. If both ID and email are provided, the email will be validated against the owner found by ID.",
+     "displayName": "Owner ID",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "unknown"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": false
+    },
+    {
+     "name": "email",
+     "optional": true,
+     "description": "The email address of the owner to search for. If both ID and email are provided, the email will be validated against the owner found by ID.",
+     "displayName": "Email",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "unknown"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": false
+    }
+   ],
+   "dynamicParameters": []
+  },
+  {
+   "packageId": "a2584689-b965-4a25-847d-17b7abcddca3",
+   "actionKey": "hubspot-lookup-object",
+   "displayName": "Look up object",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "schemaVersion": 2,
+     "name": "objectTypeId",
+     "displayName": "Object Type",
+     "optional": false,
+     "description": "The Hubspot object type you want to interact with.",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "schemaVersion": 2,
+     "name": "fields",
+     "optional": true,
+     "description": " ",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "type": "dynamic-fields"
+    },
+    {
+     "name": "includeSubdomains",
+     "optional": true,
+     "description": "If set to true, the Domain filter keeps subdomains (e.g. purchasing.utah.edu). If false, the Domain filter is reduced to the root domain (utah.edu).",
+     "displayName": "Match subdomains in Domain filter",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": false
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "removeBlankValues",
+     "displayName": "Remove blank values from results",
+     "optional": true,
+     "description": "If set to true, blank values will be removed from found objects. This is helpful when trying to reduce response size.",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": true
+     },
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "schemaVersion": 2,
+     "name": "limit",
+     "displayName": "Limit",
+     "optional": true,
+     "description": "The maximum number of objects to return. Defaults to 10.",
+     "typeSettings": {
+      "constant": false,
+      "type": "number",
+      "max": 200,
+      "min": 1
+     },
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "number",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "objectTypeId",
+     "type": "select"
+    },
+    {
+     "parameterPath": "fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "a4b885be-3778-4a54-a812-27f770a6c203",
+   "actionKey": "outreach-create-task",
+   "displayName": "Create task",
+   "outputParameters": [
+    {
+     "outputPath": "data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.links.self",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.attributes.note",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.dueAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.state",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.action",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.taskType",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.completed",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "data.attributes.createdAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.updatedAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.autoskipAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.completedAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.scheduledAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.stateChangedAt",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.opportunityAssociation",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.attributes.compiledSequenceTemplateHtml",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.call",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.call.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.call.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.call.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.team",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.team.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.team.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.team.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.calls",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.calls.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.calls.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.owner",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.owner.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.owner.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.owner.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.account",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.account.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.account.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.account.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.creator",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.creator.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.creator.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.creator.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.mailing",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.mailing.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.mailing.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.mailing.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.subject",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.subject.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.subject.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.subject.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.mailings",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.mailings.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.mailings.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospect",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospect.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospect.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospect.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequence",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequence.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequence.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequence.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.template",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.template.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.template.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.template.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.completer",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.completer.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.completer.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.completer.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.taskTheme",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskTheme.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskTheme.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.taskTheme.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.opportunity",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.opportunity.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.opportunity.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.opportunity.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.taskPurpose",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskPurpose.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskPurpose.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.taskPurpose.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStep",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStep.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStep.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStep.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.taskPriority",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskPriority.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskPriority.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.taskPriority.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectOwner",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectOwner.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectOwner.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectOwner.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectStage",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectStage.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectStage.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectStage.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceState",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceState.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceState.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceState.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectAccount",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectAccount.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectAccount.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectAccount.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.taskDisposition",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskDisposition.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.taskDisposition.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.taskDisposition.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.data",
+     "type": "array"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.data[0].id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.data[0].type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.meta",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.meta.count",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectContacts.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplate",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplate.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplate.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplate.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.defaultPluginMapping",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.defaultPluginMapping.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.defaultPluginMapping.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.defaultPluginMapping.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.data",
+     "type": "array"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.data[0].id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.data[0].type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.meta",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.meta.count",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.prospectPhoneNumbers.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.data",
+     "type": "array"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.data[0].id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.data[0].type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.meta",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.meta.count",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceSequenceSteps.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplateTemplate",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplateTemplate.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplateTemplate.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceTemplateTemplate.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStep",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStep.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStep.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStep.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateStartingTemplate",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateStartingTemplate.data",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateStartingTemplate.data.id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateStartingTemplate.data.type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.data",
+     "type": "array"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.data[0].id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.data[0].type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.meta",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.meta.count",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.links",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStepOverrideTemplates.links.related",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides.data",
+     "type": "array"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides.data[0].id",
+     "type": "number"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides.data[0].type",
+     "type": "text"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides.meta",
+     "type": "object"
+    },
+    {
+     "outputPath": "data.relationships.sequenceStateSequenceStepOverrides.meta.count",
+     "type": "number"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "action",
+     "optional": false,
+     "description": "The type of action to create.",
+     "displayName": "Action type",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": false
+     },
+     "schemaVersion": 2,
+     "type": "select",
+     "required": true
+    },
+    {
+     "name": "subject_type",
+     "optional": false,
+     "description": "The type of subject this task will be created on.",
+     "displayName": "Subject type",
+     "typeSettings": {
+      "type": "select",
+      "isMultiSelect": false
+     },
+     "schemaVersion": 2,
+     "type": "select",
+     "required": true
+    },
+    {
+     "name": "subject_id",
+     "optional": false,
+     "description": "The unique ID of the subject. Use the Lookup Prospect action to get this ID.",
+     "displayName": "Subject ID",
+     "typeSettings": {
+      "min": 1,
+      "type": "number",
+      "placeholderText": "1"
+     },
+     "schemaVersion": 2,
+     "type": "number",
+     "required": true
+    },
+    {
+     "name": "owner_id",
+     "optional": false,
+     "description": "The User ID of the owner of the task. To get this, use the Lookup Mailbox by Email Address action. Within the response, you'll see the User Id within the Attributes section.",
+     "displayName": "Owner ID",
+     "typeSettings": {
+      "min": 1,
+      "type": "number",
+      "placeholderText": "1"
+     },
+     "schemaVersion": 2,
+     "type": "number",
+     "required": true
+    },
+    {
+     "name": "taskDisposition",
+     "optional": true,
+     "description": "A way to categorize and track the different ways a task can be completed.",
+     "displayName": "Task disposition",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": false
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "name": "taskPriority",
+     "optional": true,
+     "description": "A descriptor of importance used for categorizing Tasks.",
+     "displayName": "Task priority",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": false
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "name": "taskPurpose",
+     "optional": true,
+     "description": "A collection of task purposes that help categorize your tasks.",
+     "displayName": "Task purpose",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "isMultiSelect": false
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": false
+    },
+    {
+     "name": "additionalFields",
+     "optional": true,
+     "displayName": "Additional Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "taskDisposition",
+     "type": "select"
+    },
+    {
+     "parameterPath": "taskPriority",
+     "type": "select"
+    },
+    {
+     "parameterPath": "taskPurpose",
+     "type": "select"
+    },
+    {
+     "parameterPath": "additionalFields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "salesforce-lookup-by-id",
+   "displayName": "Look up record by ID (batch-enabled)",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "object_type",
+     "optional": false,
+     "description": "The object type to look for in your Salesforce instance.",
+     "displayName": "Salesforce object",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": true,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "dynamicFields",
+     "optional": true,
+     "displayName": "Lookup settings",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "object_type",
+     "type": "select"
+    },
+    {
+     "parameterPath": "dynamicFields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "salesforce-lookup-record-v2",
+   "displayName": "Look up record",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "object_type",
+     "optional": false,
+     "description": "The object type to look for in your Salesforce instance.",
+     "displayName": "Salesforce Object",
+     "typeSettings": {
+      "type": "dynamic-options-select",
+      "constant": true
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": true,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "dynamicFields",
+     "optional": true,
+     "displayName": "Dynamic Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    },
+    {
+     "name": "exact_match",
+     "optional": true,
+     "description": "When looking for an item in SFDC, look for an exact match in all search fields. By default, we do a contains search for all search fields.",
+     "displayName": "Exact Match?",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "object_type",
+     "type": "select"
+    },
+    {
+     "parameterPath": "dynamicFields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "salesforce-lookup-via-soql",
+   "displayName": "Look up records with SOQL",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "soql_query",
+     "optional": false,
+     "description": "The SOQL query to execute. You can [learn more about SOQL here](https://developer.salesforce.com/docs/atlas.en-us.soql_sosl.meta/soql_sosl/sforce_api_calls_soql.htm).",
+     "displayName": "SOQL Query",
+     "typeSettings": {
+      "type": "native-query",
+      "queryLanguage": "salesforce-soql",
+      "placeholderText": "SELECT Id, Name FROM Account WHERE Name LIKE '%Acme%'"
+     },
+     "schemaVersion": 2,
+     "type": "native-query",
+     "required": true
+    }
+   ],
+   "dynamicParameters": []
+  },
+  {
+   "packageId": "ad402586-6ea0-418c-8f42-3eae964728e9",
+   "actionKey": "send-message-to-channel-botname",
+   "displayName": "Send message to channel",
+   "outputParameters": [
+    {
+     "outputPath": "wasSent",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "channel",
+     "type": "text"
+    },
+    {
+     "outputPath": "message_ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "thread_ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "request_ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "message_text",
+     "type": "text"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "targetSlackChannel",
+     "optional": false,
+     "description": "The Slack channel you'd like to post the message to. Only channels the Clay app has been added to appear in this dropdown \u2014 add the app to a channel to see it here. You can also manually enter the channel ID: Click gear icon > switch to 'Text with tokens' > paste channel ID",
+     "displayName": "Slack channel",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "summary",
+     "optional": true,
+     "description": "Text at the beginning of the message (e.g. 'A new response has been submitted'). You can use [Slack markdown](https://api.slack.com/reference/surfaces/formatting#basic-formatting) to format this message.",
+     "displayName": "Message",
+     "typeSettings": {
+      "type": "text"
+     },
+     "displayHeader": {
+      "description": "Include a message, form information, or both.",
+      "displayName": "Message content"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    },
+    {
+     "name": "formData",
+     "optional": true,
+     "description": "You can use this field to add structured form data to your message (i.e. First Name -> Kareem). The form will be sorted alphabetically based on field name.",
+     "displayName": "Form information",
+     "typeSettings": {
+      "type": "object"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "object",
+     "required": false
+    },
+    {
+     "name": "botName",
+     "optional": true,
+     "description": "The name of the Bot that will post the message",
+     "displayName": "Bot name",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    },
+    {
+     "name": "emoji",
+     "optional": true,
+     "description": "The emoji the Bot will use when posting the message",
+     "displayName": "Emoji",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    },
+    {
+     "name": "threadTs",
+     "optional": true,
+     "description": "To reply in a thread, enter the parent message's ID (1731427200.123456 or p1731427200123456) or paste its Slack link (More actions > Copy link). A link to a reply also works. The parent message must be in the selected channel. Leave empty to post a new message.",
+     "displayName": "Thread message ID",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    },
+    {
+     "name": "replyBroadcast",
+     "optional": true,
+     "description": "When replying in a thread, also show the reply in the channel. Ignored if no thread message ID is set.",
+     "displayName": "Also send to channel",
+     "typeSettings": {
+      "type": "boolean"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "boolean",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "targetSlackChannel",
+     "type": "select"
+    }
+   ],
+   "requiredInputCombinations": [
+    [
+     "targetSlackChannel",
+     "summary"
+    ],
+    [
+     "targetSlackChannel",
+     "formData"
+    ]
+   ]
+  },
+  {
+   "packageId": "ad402586-6ea0-418c-8f42-3eae964728e9",
+   "actionKey": "slack-lookup-user-by-email",
+   "displayName": "Find Slack user by email",
+   "outputParameters": [
+    {
+     "outputPath": "id",
+     "type": "text"
+    },
+    {
+     "outputPath": "team_id",
+     "type": "text"
+    },
+    {
+     "outputPath": "name",
+     "type": "text"
+    },
+    {
+     "outputPath": "deleted",
+     "type": "boolean",
+     "semanticType": "boolean"
+    },
+    {
+     "outputPath": "color",
+     "type": "text"
+    },
+    {
+     "outputPath": "real_name",
+     "type": "text",
+     "semanticType": "full-name"
+    },
+    {
+     "outputPath": "tz",
+     "type": "text"
+    },
+    {
+     "outputPath": "tz_label",
+     "type": "text"
+    },
+    {
+     "outputPath": "tz_offset",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile",
+     "type": "object"
+    },
+    {
+     "outputPath": "profile.title",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.phone",
+     "type": "number",
+     "semanticType": "phone-number"
+    },
+    {
+     "outputPath": "profile.skype",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.real_name",
+     "type": "text",
+     "semanticType": "full-name"
+    },
+    {
+     "outputPath": "profile.real_name_normalized",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.display_name",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.display_name_normalized",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.status_text",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.status_emoji",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.status_expiration",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.avatar_hash",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.image_original",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.is_custom_image",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "profile.email",
+     "type": "email",
+     "semanticType": "email"
+    },
+    {
+     "outputPath": "profile.pronouns",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.huddle_state",
+     "type": "text"
+    },
+    {
+     "outputPath": "profile.huddle_state_expiration_ts",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.first_name",
+     "type": "text",
+     "semanticType": "first-name"
+    },
+    {
+     "outputPath": "profile.last_name",
+     "type": "text",
+     "semanticType": "last-name"
+    },
+    {
+     "outputPath": "profile.image_24",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_32",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_48",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_72",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_192",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_512",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.image_1024",
+     "type": "url"
+    },
+    {
+     "outputPath": "profile.status_text_canonical",
+     "type": "number"
+    },
+    {
+     "outputPath": "profile.team",
+     "type": "text"
+    },
+    {
+     "outputPath": "is_admin",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_owner",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_primary_owner",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_restricted",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_ultra_restricted",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_bot",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "is_app_user",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "updated",
+     "type": "number"
+    },
+    {
+     "outputPath": "is_email_confirmed",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "has_2fa",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "who_can_share_contact_card",
+     "type": "text"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "email",
+     "optional": false,
+     "description": "The email address of the slack user you want to find",
+     "displayName": "User email",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "email"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": true
+    }
+   ],
+   "dynamicParameters": []
+  },
+  {
+   "packageId": "ad402586-6ea0-418c-8f42-3eae964728e9",
+   "actionKey": "slack-send-message-to-dm",
+   "displayName": "Send message to DM",
+   "outputParameters": [
+    {
+     "outputPath": "wasSent",
+     "type": "boolean"
+    },
+    {
+     "outputPath": "slack_user_id",
+     "type": "text"
+    },
+    {
+     "outputPath": "channel",
+     "type": "text"
+    },
+    {
+     "outputPath": "message.ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "message.thread_ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "ts",
+     "type": "text"
+    },
+    {
+     "outputPath": "message.text",
+     "type": "text"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "recipientType",
+     "optional": false,
+     "description": "Choose whether to identify the Slack user by their email address or Slack user ID.",
+     "displayName": "Recipient identifier type",
+     "typeSettings": {
+      "type": "select",
+      "constant": true,
+      "defaultValue": "email",
+      "placeholderText": "Select an identifier type"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "select",
+     "required": true
+    },
+    {
+     "name": "recipient",
+     "optional": false,
+     "description": "The recipient\u2019s email address or Slack user ID (e.g. U0123456789), matching the selected identifier type.",
+     "displayName": "Recipient",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": true
+    },
+    {
+     "name": "summary",
+     "optional": true,
+     "description": "Text at the beginning of the message (e.g. 'A new response has been submitted'). You can use [Slack markdown](https://api.slack.com/reference/surfaces/formatting#basic-formatting) to format this message.",
+     "displayName": "Message",
+     "typeSettings": {
+      "type": "text"
+     },
+     "displayHeader": {
+      "description": "Include a message, form information, or both.",
+      "displayName": "Message content"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    },
+    {
+     "name": "formData",
+     "optional": true,
+     "description": "You can use this field to add structured form data to your message (i.e. First Name -> Kareem). The form will be sorted alphabetically based on field name.",
+     "displayName": "Form information",
+     "typeSettings": {
+      "type": "object"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "object",
+     "required": false
+    },
+    {
+     "name": "threadTs",
+     "optional": true,
+     "description": "To reply in a thread, enter the parent message's ID (1731427200.123456 or p1731427200123456) or paste its Slack link (More actions > Copy link). A link to a reply also works. Leave empty to post a new message.",
+     "displayName": "Thread message ID",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "refreshDynamicFieldsOnValueChange": false,
+     "type": "text",
+     "required": false
+    }
+   ],
+   "dynamicParameters": [],
+   "requiredInputCombinations": [
+    [
+     "recipientType",
+     "recipient",
+     "summary"
+    ],
+    [
+     "recipientType",
+     "recipient",
+     "formData"
+    ]
+   ]
+  },
+  {
+   "packageId": "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029",
+   "actionKey": "smartlead-lookup-lead-status",
+   "displayName": "Look up lead status in campaign",
+   "outputParameters": [
+    {
+     "outputPath": "lead_id",
+     "type": "number"
+    },
+    {
+     "outputPath": "campaign_id",
+     "type": "number"
+    },
+    {
+     "outputPath": "email",
+     "type": "email"
+    },
+    {
+     "outputPath": "number_of_campaign_steps",
+     "type": "number"
+    },
+    {
+     "outputPath": "number_of_sent_emails",
+     "type": "number"
+    },
+    {
+     "outputPath": "status",
+     "type": "text"
+    }
+   ],
+   "inputParameters": [
+    {
+     "name": "campaign_id",
+     "optional": false,
+     "description": "The Smartlead campaign to check",
+     "displayName": "Campaign ID",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "email",
+     "optional": false,
+     "description": "The email address of the lead",
+     "displayName": "Email Address",
+     "typeSettings": {
+      "type": "column-select",
+      "semanticType": "email"
+     },
+     "schemaVersion": 2,
+     "type": "column-select",
+     "required": true
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "campaign_id",
+     "type": "select"
+    }
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "update-object",
+   "displayName": "Update record",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "recordId",
+     "optional": false,
+     "description": "Use this to retrieve a single record by ID",
+     "displayName": "Record ID",
+     "typeSettings": {
+      "type": "text"
+     },
+     "schemaVersion": 2,
+     "type": "text",
+     "required": true
+    },
+    {
+     "name": "object_type",
+     "optional": false,
+     "description": "The object type to look for in your Salesforce instance.",
+     "displayName": "Salesforce Object",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "removeNullValues",
+     "optional": true,
+     "description": "If set to true, blank values being sent from Clay will be ignored in Salesforce. If set to false, blank values will be sent to Salesforce and will overwrite existing values with blank ones. This only applies to text fields \u2014 a blank number column is dropped before it reaches Salesforce. To clear a number field, switch its mapping to formula mode and add a fallback to null, e.g. `{{Employees}} ?? null`.",
+     "displayName": "Ignore blank values",
+     "typeSettings": {
+      "type": "boolean",
+      "defaultValue": true
+     },
+     "schemaVersion": 2,
+     "type": "boolean",
+     "required": false
+    },
+    {
+     "name": "object_fields",
+     "optional": true,
+     "description": " ",
+     "displayName": "Object Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "object_type",
+     "type": "select"
+    },
+    {
+     "parameterPath": "object_fields",
+     "type": "input"
+    }
+   ]
+  },
+  {
+   "packageId": "d0c0a70d-7c1e-40de-b214-9d8d82672770",
+   "actionKey": "upsert-object",
+   "displayName": "Create or update record",
+   "outputParameters": [],
+   "inputParameters": [
+    {
+     "name": "object_type",
+     "optional": false,
+     "description": "The object type to look for in your Salesforce instance.",
+     "displayName": "Salesforce Object",
+     "typeSettings": {
+      "type": "dynamic-options-select"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-options-select",
+     "required": true
+    },
+    {
+     "name": "object_fields",
+     "optional": true,
+     "description": " ",
+     "displayName": "Object Fields",
+     "typeSettings": {
+      "type": "dynamic-fields"
+     },
+     "schemaVersion": 2,
+     "type": "dynamic-fields"
+    }
+   ],
+   "dynamicParameters": [
+    {
+     "parameterPath": "object_type",
+     "type": "select"
+    },
+    {
+     "parameterPath": "object_fields",
+     "type": "input"
+    }
+   ]
+  }
+ ]
+}
