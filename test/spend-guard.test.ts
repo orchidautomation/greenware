@@ -8,7 +8,7 @@ import { showJson } from "../src/cli/views.ts";
 import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
-import { readMeter } from "../src/core/meter.ts";
+import { readMeter, recordRuns } from "../src/core/meter.ts";
 import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { fakeClayBin, metered, tempFactory, type TempFactory } from "./helpers.ts";
@@ -782,6 +782,44 @@ describe("second review, the rest", () => {
       t.cleanup();
     }
     live();
+  });
+
+  test("a finished run's new figure counts after the clock is set back, now and once it has caught up", () => {
+    const d = live();
+    const { id } = d.row({ status: "completed", data: 5 });
+    later(300);
+    fits(d);
+    expect(d.spent()).toMatchObject({ total: 5, assumed: 0 });
+    // Everything read so far is a day ahead of the clock.
+    later(-86_400);
+    d.set(id, { status: "completed", data: 45 });
+    d.clay("workflows", "runs", "get", id);
+    expect(d.spent()).toMatchObject({ total: 45, assumed: 0 });
+    // A correction down counts too, and nothing goes back to the old figure when the clock passes the old lines.
+    d.set(id, { status: "completed", data: 30 });
+    d.clay("workflows", "runs", "get", id);
+    expect(d.spent().total).toBe(30);
+    later(2 * 86_400);
+    expect(d.spent()).toMatchObject({ total: 30, assumed: 0 });
+  });
+
+  test("a finished run stays finished after the clock is set back", () => {
+    const d = live();
+    const { id } = d.row({ status: "completed", data: 5 });
+    later(300);
+    fits(d);
+    later(-86_400);
+    d.set(id, { status: "running", data: 0 });
+    d.clay("workflows", "runs", "get", id);
+    expect(d.spent()).toMatchObject({ total: 5, assumed: 0 });
+  });
+
+  test("a read that took two minutes doesn't undo a newer figure: that is not a clock set back", () => {
+    const d = live();
+    const { id } = d.row({ status: "completed", data: 45 });
+    fits(d);
+    recordRuns(t.f, d.play, "live", Date.now() - 120_000, [{ runId: id, workflowId: "wf_mine", status: "completed", cost: { data: 5, action: 0 } }]);
+    expect(d.spent().total).toBe(45);
   });
 
   /** What v0.20.1 left in the ledger for one call: no `starts`, and `testRuns` when Clay named the rows' runs. */

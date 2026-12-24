@@ -169,8 +169,10 @@ export function costShape(graph: unknown, workflowId: string, triggers: readonly
   ]);
 }
 
-/** Milliseconds since a ledger time. One over a minute ahead means the clock was set back since: any wait from it is over. */
-export const since = (ts: number): number => (ts - Date.now() > 60_000 ? Infinity : Date.now() - ts);
+/** A time this far ahead of a later one means the clock was set back in between. */
+const CLOCK_SET_BACK_MS = 60_000;
+/** Milliseconds since a ledger time. One from before the clock was set back is over: so is any wait from it. */
+export const since = (ts: number): number => (ts - Date.now() > CLOCK_SET_BACK_MS ? Infinity : Date.now() - ts);
 
 interface MeterLine {
   phase?: string;
@@ -261,6 +263,7 @@ function mayHaveStarted(c: Call, r: MeteredRun, ahead: number): boolean {
  * What is known of a run once `next` is read too. Several processes may read one run at once, so the order of the lines
  * says nothing: a finished run never starts again, whatever a slower read says; of two other reads the one Clay was asked
  * for after the other was written down is the later; and of two at the same time the higher cost stands until the next.
+ * `prior` is from earlier lines. That is judged by the two lines alone, so the answer is the same whenever it is read.
  */
 function merged(prior: MeteredRun | undefined, next: Omit<RunReading, "runId" | "workflowId">, from: number, to: number): Pick<MeteredRun, "status" | "cost" | "stale" | "final" | "read"> {
   const status = next.status ?? prior?.status ?? "unknown";
@@ -273,7 +276,8 @@ function merged(prior: MeteredRun | undefined, next: Omit<RunReading, "runId" | 
   if (!prior?.read) return taken;
   const was = SETTLED_RUN.includes(prior.status);
   if (was !== done) return was ? prior : taken;
-  if (from >= prior.read.to) return taken;
+  // Lines are written in order, so an earlier one dated over a minute later was written before the clock was set back.
+  if (from >= prior.read.to || prior.read.to - to > CLOCK_SET_BACK_MS) return taken;
   if (prior.read.from >= to) return prior;
   const higher = !prior.stale && costOf(prior.cost) > costOf(taken.cost) ? prior.cost : taken.cost;
   return { ...taken, cost: higher, read: { from: Math.min(from, prior.read.from), to: Math.max(to, prior.read.to) } };
