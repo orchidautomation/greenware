@@ -13,7 +13,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
 import { showJson } from "../src/cli/views.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -42,7 +42,7 @@ function twinDraft() {
   const perRun = c.data + c.action;
   const rows: string[] = json(clayx(["workflows", "test-data", "seed", wf], verify)).data.map((r: { id: string }) => r.id);
   const run = (ids: string[], o = verify) => clayx(["workflows", "test-data", "run", wf, "--rows", ids.join(",")], o);
-  const spent = () => loadPlay(t.f, play).spend.actualCredits;
+  const spent = () => metered(t.f, play).credits;
   const runCount = () => Object.keys(JSON.parse(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")).runs).length;
   return { client, play, build, verify, wf, nodes, perRun, rows, run, spent, runCount };
 }
@@ -195,7 +195,7 @@ test("a Build node test whose run pauses settles for Build, so later node tests 
   const o = { factory: t.f, client, play, stage: "build" as const, mode: "live" as const };
   const nodeTest = () => clayx(["workflows", "nodes", "test", "wf_mine", "nd_1", "--inputs", "{}"], o);
   expect(nodeTest().exitCode).toBe(0);
-  expect(loadPlay(t.f, play).spend.buildTestPending).toBeUndefined();
+  expect(metered(t.f, play, "live").buildTestPending).toBeUndefined();
   expect(nodeTest().exitCode).toBe(0);
   expect(nodeTest().exitCode).toBe(0);
 });

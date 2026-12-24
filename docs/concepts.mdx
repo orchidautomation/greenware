@@ -39,7 +39,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage; entries retire in place and a create that timed out is held as pending until it is read back by name |
 | `gold/` | holdouts: labeled records only the Verify stage reads |
 | `suppression/` | factory-held suppression lists, for [workspaces without Audiences](/guides/no-audiences) |
-| `ledger.jsonl` | every Clay call, with its class and result; append-only. A call that never answered stays here as a `started` line until a person records what it did with `gw client resolve-call` |
+| `ledger.jsonl` | every Clay call, with its class and result, and what each test run cost, which a play's spend is summed from; append-only. A call that never answered stays here as a `started` line until a person records what it did with `gw client resolve-call` |
 
 See [Onboarding a client](/guides/onboarding).
 
@@ -47,7 +47,7 @@ See [Onboarding a client](/guides/onboarding).
 
 One idea on its way to a workflow, saved segment or workflow function, addressed as `<client>/<play>` (for example `acme/lookalikes-01`). A play is a folder under `plays/<client>/<play>/` holding:
 
-- `state.json`: the deliverable kind, stage, status, attempts, build loops and spend. Engine-owned and signed.
+- `state.json`: the deliverable kind, stage, status, attempts and build loops. Engine-owned and signed.
 - `events.jsonl`: every event (stage starts and ends, tool calls, Clay calls, answers, gate decisions). `gw logs` reads it.
 - the artifacts each stage writes: `breakdown.md`, `questions.json`, `research.md`, `spec.md`, `contract.json`, `plan.md`, `workflow.mmd`, `prereqs.json`, `build.json`, `verification.md`, `audit.md`, `deliverables/` and more.
 - `approvals/`: signed gate decisions. `feedback/`: your comments, rulings and stop reasons, which later stages obey.

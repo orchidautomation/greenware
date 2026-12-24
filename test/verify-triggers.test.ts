@@ -147,10 +147,13 @@ async function triggerPass(pathNode: string, cite: "through" | "none" | "other t
   const list = (clayx(["workflows", "test-data", "list", wf, "--trigger", from], { ...o, stage: "verify" }).json as { data: Array<{ id: string; origin: string }> }).data;
   const real = list.filter((r) => isRealOrigin(r.origin)).map((r) => r.id);
   expect(real.length).toBeGreaterThanOrEqual(f.config.minRealRowsPerAssertion);
-  const run = clayx(["workflows", "test-data", "run", wf, "--trigger", from, "--rows", real.join(",")], { ...o, stage: "verify" });
-  expect({ exit: run.exitCode, error: run.stderr }).toMatchObject({ exit: 0 });
-  const answered = run.json as { runs?: Array<{ rowId: string; workflowRunId: string }>; data?: Array<{ row: { id: string }; run: { id: string } }> };
-  const runs = answered.runs?.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId })) ?? answered.data!.map((r) => ({ runId: r.run.id, rowId: r.row.id }));
+  // One row first: how many more may start depends on what it cost.
+  const runs = [real.slice(0, 1), real.slice(1)].flatMap((rows) => {
+    const run = clayx(["workflows", "test-data", "run", wf, "--trigger", from, "--rows", rows.join(",")], { ...o, stage: "verify" });
+    expect({ exit: run.exitCode, error: run.stderr }).toMatchObject({ exit: 0 });
+    const answered = run.json as { runs?: Array<{ rowId: string; workflowRunId: string }>; data?: Array<{ row: { id: string }; run: { id: string } }> };
+    return answered.runs?.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId })) ?? answered.data!.map((r) => ({ runId: r.run.id, rowId: r.row.id }));
+  });
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [
     { name: "won-companies", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }, { name: "new-members", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
   ], fields: [], audiences: [], records: [], external: [] }));

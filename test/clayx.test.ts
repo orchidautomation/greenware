@@ -29,7 +29,8 @@ import { loadResources } from "../src/clay/resources.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { STAGES } from "../src/core/schemas.ts";
-import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { readMeter } from "../src/core/meter.ts";
+import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory, callRecord, metered } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -660,7 +661,7 @@ esac
     const { play } = setup();
     expect(approve(play, "aar_test").exitCode).toBe(0);
     expect(approved()).toEqual(["approvals approve aar_test"]);
-    expect(loadPlay(t.f, play).spend.actualCredits).toBe(0);
+    expect(metered(t.f, play, "live").credits).toBe(0);
   });
 
   test("a person's approval is refused when it isn't their draft's test run, or is a standing rule", () => {
@@ -720,7 +721,7 @@ describe("help is inert", () => {
     expect((clayx(["workflows", "list"], twin("research")).json as { data: unknown[] }).data).toEqual([]);
     expect(existsSync(join(t.f.root, ".greenware", "twin", "state.json"))).toBe(false);
     expect(loadResources(t.f, loadClient(t.f, "acme"))).toEqual([]);
-    expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
+    expect(metered(t.f, play)).toMatchObject({ credits: 0, runs: [] });
     // Logged as reads, never as builds.
     const ledger = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l));
     expect(ledger.filter((e) => e.args.includes("create")).every((e) => e.class === "read" && e.exitCode === 0)).toBe(true);
@@ -755,13 +756,13 @@ describe("help is inert", () => {
       expect(clayx(["workflows", "create", "--help"], o).exitCode).toBe(0);
       expect(clayx(["workflows", "runs", "get", "run_1", "--help"], o).exitCode).toBe(0);
       expect(loadResources(t.f, o.client)).toEqual([]);
-      expect(loadPlay(t.f, play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
+      expect(readMeter(t.f, play, "live").runs.size).toBe(0);
       const calls = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8");
       expect(calls).toContain("workflows create --help");
       // Control: the same answer to the real command is metered.
       expect(clayx(["workflows", "create", "--name", "Test workflow"], { ...o, stage: "build" }).exitCode).toBe(0);
       expect(clayx(["workflows", "runs", "get", "run_1"], o).exitCode).toBe(0);
-      expect(loadPlay(t.f, play).spend.actualCredits).toBe(50);
+      expect(readMeter(t.f, play, "live").runs.get("run_1")?.cost?.data).toBe(50);
     } finally {
       delete process.env.GW_CLAY_BIN;
     }

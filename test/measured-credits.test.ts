@@ -9,7 +9,7 @@ import { ledgerPath } from "../src/core/ledger.ts";
 import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 // Some tests here start real `gw clay` processes.
 setDefaultTimeout(30_000);
@@ -43,7 +43,7 @@ function draft(extra: object[] = []) {
   const run = (n: number, o: typeof build | typeof verify = verify) => clayx(["workflows", "test-data", "run", wf, "--rows", rows.slice(0, n).join(",")], o);
   const edit = (id: string, change: object) => expect(clayx(["workflows", "nodes", "update", wf, id, "--input", JSON.stringify(change)], build).exitCode).toBe(0);
   const twin = () => JSON.parse(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")) as { runs: Record<string, { status: string }> };
-  return { client, play, build, verify, wf, nodes, rows, run, edit, spent: () => loadPlay(t.f, play).spend.actualCredits, runs: () => Object.values(twin().runs) };
+  return { client, play, build, verify, wf, nodes, rows, run, edit, spent: () => metered(t.f, play).credits, runs: () => Object.values(twin().runs) };
 }
 
 /** A live play owning wf_mine, against a fake `clay` answering `cases`. */
@@ -189,7 +189,7 @@ describe("reading what was spent", () => {
     expect(d.run(1).exitCode).toBe(0);
     const path = join(playDir(t.f, d.play), "state.json");
     const state = JSON.parse(readFileSync(path, "utf8"));
-    writeFileSync(path, JSON.stringify({ ...state, spend: { ...state.spend, actualCredits: 0 } }));
+    writeFileSync(path, JSON.stringify({ ...state, spend: { ...state.spend, actualCredits: -100 } }));
     expect(() => d.run(1)).toThrow("state.json");
     expect(d.runs()).toHaveLength(1);
   });
@@ -233,7 +233,7 @@ describe("runs that don't finish", () => {
     // Once it has finished, Clay's total is the cost, whatever the node said.
     const done = at(run("completed", 12, 600));
     clayx(["workflows", "runs", "get", "wfr_a"], done.o);
-    expect(loadPlay(t.f, done.play).spend.actualCredits).toBe(12);
+    expect(readMeter(t.f, done.play, "live").runs.get("wfr_a")?.cost).toEqual({ data: 12, action: 0 });
     expect(done.calls()).not.toContain("runs pause");
   });
 
@@ -314,7 +314,7 @@ describe("concurrent and killed calls", () => {
     // Clay lists it: it is billed to the play, and sizes nothing, because it could be anyone's run.
     writeFileSync(join(t.f.root, "listed"), "");
     const many = d.run(Array.from({ length: 12 }, (_, i) => `wfts_${i}`).join(","));
-    expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 42, countedRuns: ["wfr_k"] });
+    expect(metered(t.f, d.play, "live")).toMatchObject({ credits: 42, runs: ["wfr_k"] });
     // The one listed may be a person's, so the wait goes on to its end: the killed call's own could still appear.
     expect(errorOf(many)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
     const path = ledgerPath(t.f, "acme");

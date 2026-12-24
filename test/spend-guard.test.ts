@@ -11,7 +11,7 @@ import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { readMeter } from "../src/core/meter.ts";
 import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, metered, tempFactory, type TempFactory } from "./helpers.ts";
 
 // One test here starts a real process and kills it.
 setDefaultTimeout(30_000);
@@ -301,7 +301,6 @@ describe("6. a run that finished before Clay settled its cost", () => {
     later(70);
     fits(d);
     expect(d.spent()).toMatchObject({ total: 25, assumed: 0 });
-    expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 25, countedRuns: [id] });
     const reads = d.calls("workflows runs get");
     fits(d);
     expect(d.calls("workflows runs get")).toBe(reads);
@@ -946,7 +945,7 @@ describe("third review", () => {
   test("3. a workflow's runs from before the play's first call are not paged through", () => {
     const d = live();
     const old = { status: "running", created: Date.now() - 3_600_000 };
-    paged(d, Array.from({ length: 70 }, (_, n) => [0, 1].map((i) => ({ ...old, created: old.created - (n * 2 + i) * 1000 }))), 99);
+    paged(d, Array.from({ length: 70 }, (_, n) => [0, 1].map((i) => ({ ...old, created: old.created - (n * 2 + i) * 61_000 }))), 99);
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     expect(listCalls(d)).toHaveLength(1);
     // From then on Clay is asked only for what is newer, by its own clock.
@@ -1081,9 +1080,9 @@ describe("fourth review", () => {
     d.set("wfr_listed", { status: "completed", data: 1, created: listed });
     d.lost(1);
     later(61);
-    d.set("wfr_older", { status: "completed", data: 90, created: listed - 61_001 });
-    // Created at the very same moment: it may be the call's.
-    d.set("wfr_same", { status: "completed", data: 7, created: listed - 61_000 });
+    d.set("wfr_older", { status: "completed", data: 90, created: listed - 61_000 - 60_001 });
+    // Dated just before it: Clay may not date runs in the exact order it made them, so it may be the call's.
+    d.set("wfr_same", { status: "completed", data: 7, created: listed - 61_000 - 5_000 });
     d.call(1);
     expect(d.spent()).toMatchObject({ total: 7, assumed: 0, others: { runs: 2 } });
   });
@@ -1145,21 +1144,66 @@ describe("fourth review", () => {
     expect(d.spent()).toMatchObject({ total: 230, assumed: 0 });
   });
 
-  test("5. a kill between the ledger write and state.json loses no correction, and no first cost", () => {
+  test("5. a kill after any write loses no cost and counts none twice: every write adds a ledger line, and none is to state.json", () => {
     const d = live();
     const state = join(t.f.root, "plays", "acme", "guard", "state.json");
+    const before = readFileSync(state, "utf8");
     const { id } = d.row({ status: "completed", data: 5 });
-    d.set(id, { status: "completed", data: 105 });
-    later(70);
-    for (const total of [105, 145]) {
-      const before = readFileSync(state);
+    d.answer(d.named("wfr_b0", "wfr_b1", "wfr_b2"), batch("b", 3, { status: "completed", data: 40 }));
+    expect(d.call(3).exitCode).toBe(0);
+    expect(readFileSync(state, "utf8")).toBe(before);
+    d.set(id, { status: "completed", data: 25 });
+    later(1000);
+    fits(d);
+    expect(d.spent()).toMatchObject({ total: 145, assumed: 0 });
+    const path = ledgerPath(t.f, "acme");
+    const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+    const calls = lines.flatMap((l, at) => (l.includes('"starts":') ? [at] : []));
+    expect(calls).toHaveLength(2);
+    for (let cut = calls[0]! + 1; cut <= lines.length; cut++) {
+      // Killed after this many lines, partway through the next one.
+      writeFileSync(path, `${lines.slice(0, cut).join("\n")}\n${(lines[cut] ?? "").slice(0, 40)}`);
       fits(d);
-      writeFileSync(state, before);
-      fits(d);
-      expect(d.spent().total).toBe(total);
-      d.row({ status: "completed", data: 40 });
+      const { total } = d.spent();
+      expect([cut, total >= (cut > calls[1]! ? 145 : 25), total <= 145]).toEqual([cut, true, true]);
     }
-    expect(d.spent().total).toBe(185);
+  });
+
+  test("Build's allowance comes from the ledger too: its last test is pending until it stops, or until the next attempt", () => {
+    const d = live("build");
+    d.answer({ runId: "wfr_node" }, { wfr_node: { status: "running", data: 0 } });
+    expect(d.clay("workflows", "nodes", "test", "wf_mine", "nd_1", "--inputs", "{}").exitCode).toBe(0);
+    expect(metered(t.f, d.play, "live")).toMatchObject({ buildTestCredits: 1, buildTestPending: "wfr_node" });
+    const p = loadPlay(t.f, d.play);
+    savePlay(t.f, { ...p, attempts: [{ stage: "build", attempt: 2, runner: "scripted", startedAt: new Date(Date.now() + 1000).toISOString(), errors: [] }] });
+    expect(metered(t.f, d.play, "live").buildTestPending).toBeUndefined();
+    savePlay(t.f, p);
+    d.set("wfr_node", { status: "completed", data: 7 });
+    d.clay("workflows", "runs", "get", "wfr_node");
+    expect(metered(t.f, d.play, "live")).toMatchObject({ credits: 7, buildTestCredits: 7, buildTestPending: undefined });
+  });
+
+  test("a call with a run Clay already lists can't be recorded as did-not-happen", () => {
+    const d = live();
+    d.row({ status: "completed", data: 200 });
+    killed();
+    d.set("wfr_seen", { status: "completed", data: 30, created: Date.now() - 310_000 });
+    d.call(1);
+    expect(() => resolveInterruptedCall(t.f, "acme", "killed", "did-not-happen", { by: "someone" })).toThrow("wfr_seen");
+    expect(d.spent()).toMatchObject({ total: 230 });
+    resolveInterruptedCall(t.f, "acme", "killed", "happened", { by: "someone" });
+    expect(d.spent()).toMatchObject({ total: 230 });
+  });
+
+  test("a finished run that shows no cost yet isn't measured by what it had used before", () => {
+    const d = live();
+    const { id } = d.row({ status: "running", data: 10 });
+    d.set(id, { status: "completed" });
+    d.call(1);
+    expect(d.spent()).toMatchObject({ total: 50, assumed: 40 });
+    d.set(id, { status: "completed", data: 30 });
+    d.call(1);
+    expect(d.spent()).toMatchObject({ total: 30, assumed: 0 });
   });
 });
 

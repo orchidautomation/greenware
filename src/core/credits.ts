@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { readJson } from "./fsutil.ts";
-import { creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
+import { costOf, creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { type AuditRecord, Contract } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -124,9 +124,12 @@ export function creditsShort(e: CreditEstimate | null): string {
 }
 
 /** What the play's tests have spent against the limit, and how much of that is assumed because Clay hasn't shown it. */
-export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number; others: { runs: number; credits: number } } {
-  const s = creditsSpent(readMeter(f, ref, f.config.clay), loadPlay(f, ref).spend, f.config.maxCreditsPerPlay);
-  return { total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed, others: { runs: s.others.runs, credits: round(s.others.credits) } };
+export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number; others: { runs: number; credits: number }; metered: number } {
+  const meter = readMeter(f, ref, f.config.clay);
+  const { spend } = loadPlay(f, ref);
+  const s = creditsSpent(meter, spend, f.config.maxCreditsPerPlay);
+  const metered = new Set([...spend.countedRuns, ...[...meter.runs.values()].filter((r) => r.kind && costOf(r.cost) > 0).map((r) => r.runId)]).size;
+  return { metered, total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed, others: { runs: s.others.runs, credits: round(s.others.credits) } };
 }
 
 /** `8 of 500 credits`, plus `, 4 of them assumed for 1 run whose cost Clay hasn't shown` when any is. */

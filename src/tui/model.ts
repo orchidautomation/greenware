@@ -259,7 +259,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
         { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
-        { text: `Spent in tests:    ${spentLine(f, play)}  (${play.spend.countedRuns.length} metered runs)` },
+        { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const snap = read(dir, "snapshot.json");
