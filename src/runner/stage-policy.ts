@@ -21,8 +21,11 @@ export const ENGINE_OWNED_PLAY_FILES = [
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
 export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"] as const;
 
-/** Config and memory files an agent harness reads from the session's folder: an agent that wrote them would steer later stages. */
-const AGENT_CONFIG_FILES = [".claude/**", "CLAUDE.md", "CLAUDE.local.md"] as const;
+/**
+ * Config and memory files an agent harness reads from the session's folder: an agent that wrote them would steer later
+ * stages. `gw clay` refuses to write them too (clayx.ts). A new harness adds the ones it reads here.
+ */
+export const AGENT_CONFIG_FILES = [".claude/**", "CLAUDE.md", "CLAUDE.local.md"] as const;
 
 /** One denial: an absolute path or glob, and what the stage may not do there. `write` covers every tool that changes files. */
 export interface PathRule {
@@ -42,8 +45,14 @@ export interface StagePolicy {
 /**
  * The path rules for one stage. A stage may never read or write the factory's client folders (holdouts, Clay logins,
  * ledgers), its private .greenware folder (the signing secret, the gw shim) or factory.yaml, nor overwrite the
- * engine-owned records in its own play folder. These rules are not the whole boundary: a stage's file tools must also
- * stay inside its play folder (`ctx.dir`), and each harness has to enforce that itself.
+ * engine-owned records in its own play folder.
+ *
+ * These rules are not the whole boundary. Each harness also has to enforce, itself:
+ * - file tools stay inside the play folder (`ctx.dir`);
+ * - the shell runs `gw clay` and nothing else: no raw `clay`, no `curl`, and none of the `gw` commands that act for a
+ *   person (`accept`, `action`, `retire`, `todo`). No web tools (headless.ts STAGE_ALLOWED_TOOLS, STAGE_DISALLOWED_TOOLS);
+ * - no settings, hooks, skills or MCP servers load from the user or the play folder;
+ * - its own start-up checks pass before a stage runs (harness.ts).
  */
 export function stagePolicy(ctx: StageContext): StagePolicy {
   const root = ctx.factory.root;
