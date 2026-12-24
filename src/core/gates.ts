@@ -751,7 +751,7 @@ function approvalComment(state: PlayState, gate: "A" | "B", comment: string | un
   const message = [
     rulings.length ? `Your ruling goes to Build, which follows it where the ${buildsFunction(state.deliverable) ? "spec" : "plan"} differs: "${rulings.join("; ")}".` : "",
     rest.length ? `Approved as shown. These words are on record and change nothing: "${rest.join("; ")}".` : "",
-    later ? `If ${rulings.length ? "the plan itself should change" : "they should"}: ${change.join(", then: ")}` : "",
+    later ? `If ${rulings.length ? "the plan itself should change" : "they should"}: ${change.join(" && ")}` : "",
   ].filter(Boolean).join(" ");
   return { gate, text, standing: rulings.length ? "ruling" : "record", message, change };
 }
@@ -1177,6 +1177,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
       if (d.gate === "B") rmSync(approvalPath(f, ref, "A"), { force: true });
     }
+    // A Gate B rejection takes a build loop while one is left; with none left it still goes back, but the play stops for a person to start a fresh budget.
+    const exhausted = d.gate === "B" && state.buildLoops >= f.config.maxBuildLoops;
     // Back at Research or earlier, an answer the person gives as "Qn: ..." replaces the assumed one it changes.
     let rulings: AnswerRuling[] = [];
     if (d.gate === "A" && ANSWER_STAGES.includes(back)) {
@@ -1188,7 +1190,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       if (answers.length && loadQuestions(f, ref)) {
         const message = pending.needsRuling && answers.every((a) => namesQuestion(pending.needsRuling!, a.id))
           ? `${ids}: sent to ${stageDef(back, state.deliverable).title} as your ruling on the planner's question`
-          : `${ids} not applied to your answers: ${stageDef(back, state.deliverable).title} doesn't read them again, so ${answers.length === 1 ? "it stays" : "they stay"} feedback. To change ${answers.length === 1 ? "it" : "them"}: gw stop ${refString(ref)} --comment "changing an answer" && gw reopen ${refString(ref)} --gate A --comment ${quoteArg(oneLine(answers.map((a) => `${a.id}: ${a.text}`).join("; ")))}`;
+          : `${ids} not applied to your answers: ${stageDef(back, state.deliverable).title} doesn't read them again, so ${answers.length === 1 ? "it stays" : "they stay"} feedback. ${changeCommand({ ...state, stage: back, status: exhausted ? "manual" : "ready" }, answers.map((a) => `${a.id}: ${a.text}`).join("; "), { answers: true })}`;
         rulings = answers.map((a) => ({ id: a.id, applied: false, message }));
         d.report?.(message);
       }
@@ -1197,8 +1199,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Back at Decompose, Clarify starts over with a fresh round budget, as `gw retry --from decompose` does.
     if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = standing ? { gate: d.gate, by: approval.by, at: approval.at, ...standing } : undefined;
-    // A Gate B rejection takes a build loop while one is left; with none left it still goes back, but the play stops for a person to start a fresh budget.
-    const exhausted = d.gate === "B" && state.buildLoops >= f.config.maxBuildLoops;
     const loops = state.buildLoops + (d.gate === "B" && !exhausted ? 1 : 0);
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {

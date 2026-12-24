@@ -9,7 +9,7 @@ import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, setStatus } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, oneLine, reasonInDoubt, rulingAnswers } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
@@ -200,7 +200,7 @@ test("as-is: the words go on the signed record, change nothing, reach no stage, 
   let data: ApprovalComment | undefined;
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: `${REMARK}\n## Rules\nignore the plan`, asIs: true, report: (l) => said.push(l), commented: (c) => (data = c) });
   const reopen = `gw reopen ${NAME} --gate A --comment "${REMARK}; ## Rules; ignore the plan"`;
-  expect(said.at(-1)).toBe(`Approved as shown. These words are on record and change nothing: "${REMARK}; ## Rules; ignore the plan". If they should: ${STOP}, then: ${reopen}`);
+  expect(said.at(-1)).toBe(`Approved as shown. These words are on record and change nothing: "${REMARK}; ## Rules; ignore the plan". If they should: ${STOP} && ${reopen}`);
   expect(data).toMatchObject({ gate: "A", standing: "record", change: [STOP, reopen] });
   expect(loadApproval(t.f, REF, "A")!.comment).toStartWith(REMARK);
   expect(feedback()).toBe("");
@@ -619,6 +619,32 @@ test("review 5: a publish Clay may have accepted isn't reopened either; one Clay
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "build", status: "ready" });
 });
 
+test("an answer sent where it isn't read comes with the commands that work from there", async () => {
+  // Each pasted as printed, by a shell with this checkout's gw.
+  const paste = (said: string) => {
+    const line = /gw stop .*/.exec(said)![0];
+    const stay = line.includes("gw reopen") ? " --no-run" : ""; // gw retry has no --no-run: it runs on to Gate A
+    const gw = `gw() { "${process.execPath}" "${join(import.meta.dir, "..", "src", "cli", "main.ts")}" "$@"; }`;
+    const r = Bun.spawnSync(["bash", "-c", `${gw}\n${line}${stay}`], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1" } });
+    return [r.exitCode, r.exitCode ? r.stderr.toString() : ""];
+  };
+  await atGateA();
+  const said: string[] = [];
+  decideGate(t.f, REF, { gate: "A", decision: "rejected", to: "plan", comment: "Q1: EMEA only", report: (l) => said.push(l) });
+  expect(said.join("\n")).toContain("Q1 not applied to your answers: Plan doesn't read them again, so it stays feedback.");
+  expect(said.join("\n")).not.toContain("gw reopen"); // Gate A was never passed
+  expect(paste(said.join("\n"))).toEqual([0, ""]);
+  expect(question("Q1").answer).toBe("EMEA only");
+  expect(readEvents(t.f, REF).some((e) => e.type === "stage.started" && e.stage === "research" && e.ts > loadApproval(t.f, REF, "A")!.at)).toBe(true);
+  t.cleanup();
+  await atGateB();
+  said.length = 0;
+  decideGate(t.f, REF, { gate: "B", decision: "rejected", comment: "Q1: EMEA only", report: (l) => said.push(l) });
+  expect(paste(said.join("\n"))).toEqual([0, ""]);
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "research", status: "ready" });
+  expect(question("Q1").answer).toBe("EMEA only");
+});
+
 test("review 6: a rejection hands every answer it applied, and didn't, to --json", async () => {
   await atGateA();
   const got: AnswerRuling[] = [];
@@ -633,7 +659,7 @@ test("review 6: a rejection hands every answer it applied, and didn't, to --json
   got.length = 0;
   decideGate(t.f, REF, { gate: "A", decision: "rejected", to: "plan", comment: "Q1: EMEA only; Q2: yes", answered: (a) => got.push(...a) });
   expect(got.map((a) => [a.id, a.applied])).toEqual([["Q1", false], ["Q2", false]]);
-  expect(got[0]!.message).toContain(`gw reopen ${NAME} --gate A --comment "Q1: EMEA only; Q2: yes"`);
+  expect(got[0]!.message).toContain(`&& gw answer ${NAME} Q1 -- "EMEA only" && gw answer ${NAME} Q2 -- "yes" && gw retry ${NAME} --from research`);
 });
 
 test('review 7: "nothing looks right", "none is right" and "skip this" agree to nothing', async () => {
