@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { actionReach, isUseAi } from "../clay/action-reach.ts";
 import type { ClayCallResult } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
 import { canonical } from "./integrity.ts";
+import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
@@ -189,28 +191,26 @@ export function withValueAt(obj: unknown, path: string[], value: unknown): unkno
 const VOLATILE = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
 export const stable = (obj: unknown) => (obj && typeof obj === "object" && !Array.isArray(obj) ? Object.fromEntries(Object.entries(obj).filter(([k]) => !VOLATILE.has(k))) : obj);
 
-// ---------- One-way and two-way edits (ORCHID-337) ----------
+// ---------- One-way and two-way edits (ORCHID-337, ORCHID-752) ----------
 
 /**
- * Whether a go-live edit can be taken back. A two-way edit can be set back and nothing outside Clay kept it: a
- * formula, a filter, an enrichment, the run mode, or when and on which records the workflow runs (a trigger's
- * schedule, audience or batch). A one-way edit turns on something people and systems outside Clay see once it runs:
- * a declared write switch going live (ORCHID-296), or a step that reaches outside Clay (sends an email or message,
- * writes a CRM, posts to Slack or a webhook, creates a rep task). The engine labels every edit from the signed
- * snapshot (what Build left each node as) and the client's declared write switches, never from the plan's prose,
- * and a node it can't place is one-way: guessing two-way is the mistake that costs.
+ * Whether a go-live edit can be taken back. A two-way edit can be set back and nothing outside Clay kept what ran in
+ * between. A one-way edit changes what people and systems outside Clay see once the workflow runs: it turns a declared
+ * write switch on (ORCHID-296), or it changes a step at or before one that sends or writes outside Clay (an email or
+ * message, a CRM, Slack, a webhook, a rep task). Setting the value back doesn't recall what was sent. The engine labels
+ * every edit from the signed snapshot (what Build left each node as) and the client's declared write switches, never
+ * from the plan's prose, and an edit it can't place is one-way: guessing two-way is the mistake that costs.
  *
  * The rule, in full (the only place it lives), first match wins:
- *   - trigger edit → two-way (when or on which records the workflow runs; set it back to undo)
+ *   - trigger edit (its schedule, audience, batch) → two-way only when no step in the draft can reach outside Clay
+ *   - an edit of a node the snapshot has no record of, or has twice → one-way
  *   - node edit of a declared write switch's input, on a node that calls the switched function → one-way when it
  *     sets the value that turns writes on, two-way when it sets the dry-run value
- *   - run-mode edit (its path or node names the run mode) → two-way
- *   - node edit → two-way only when the node is one of INSIDE_CLAY_NODE_TYPES, or a tool or agent node whose every
- *     tool is a Clay action that INSIDE_CLAY_ACTION says stays inside Clay (a tool or agent node with no recorded
- *     tool is one-way: its tools may live outside the node body)
- *   - anything else → one-way: a message or rep task, a Clay action that writes, sends, posts or syncs, a table
- *     function or workflow function (Greenware can't see what they reach), a node type it doesn't know, a node
- *     the snapshot has no record of, and every node of a snapshot recorded before node types were (older plays)
+ *   - node edit that changes what the step calls (its action, function, AI use case or tools) → one-way: the snapshot
+ *     says what the step called when it was tested, not what it will call
+ *   - any other node edit, the run mode and a sends_enabled value included → two-way only when neither the node nor
+ *     any step after it can reach outside Clay (nodeReach)
+ * "After it" is read from the wiring the snapshot records. A snapshot that doesn't record it makes every step count.
  */
 export type Door = "one-way" | "two-way";
 
@@ -229,18 +229,40 @@ export interface DoorSwitch {
 /** An input name as Clay may key it: case, spaces and separators ignored (`Dry Run` = `dryRun` = `dry_run`). */
 export const inputKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** Node types that run their logic inside Clay and call nothing outside it. */
-const INSIDE_CLAY_NODE_TYPES = new Set(["code", "conditional", "merge", "delay", "map", "reduce", "repeat", "fork", "waterfall"]);
+/**
+ * Node types that run their logic inside Clay and call nothing outside it by themselves. An action nested in one (a
+ * waterfall's providers) is recorded by nodeFacts as a tool, and decides instead.
+ */
+const INSIDE_CLAY_NODE_TYPES = new Set(["trigger", "code", "conditional", "merge", "delay", "map", "reduce", "repeat", "fork", "waterfall"]);
 
-/** Clay actions that stay inside Clay: Audiences reads and writes are Clay's own records. */
-const INSIDE_CLAY_ACTIONS = new Set(["lookup-audiences-record", "upsert-audiences-record", "use-ai"]);
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-/** An action key that names a write, send or sync, or a CRM or outreach tool, reaches outside Clay unless INSIDE_CLAY_ACTIONS lists it. */
-const OUTSIDE_VERBS = /(?:^|-)(?:send|email|message|slack|post|webhook|http|request|enroll|sequence|campaign|create|update|upsert|delete|write|push|sync|task|notify|tag|assign|log|add|insert|remove|convert|subscribe|unsubscribe|import|export|upload|salesforce|hubspot|outreach|salesloft|pipedrive|attio|zoho|dynamics|marketo|pardot|intercom|zendesk|gmail|outlook|smartlead|instantly|lemlist|heyreach)(?:-|$)/;
+/** The value a mapped input holds as a literal (`{type:"static", value}`), or undefined when it is a reference or unset. */
+const literal = (v: unknown) => (isRecord(v) && v.type === "static" ? v.value : undefined);
 
-/** A Clay action stays inside Clay: listed as such, or an enrichment or search whose key names no write. */
-function insideClayAction(actionKey: string): boolean {
-  return INSIDE_CLAY_ACTIONS.has(actionKey) || (actionKey.length > 0 && !OUTSIDE_VERBS.test(actionKey));
+/** What nodeFacts adds to a Use AI step it read and found to be Classify: it sorts into fixed categories and has no tools. */
+const CLASSIFY = "?useCase=decision";
+
+/** A Use AI step is Classify, with no tool or MCP connection in its settings. Any other Use AI step may act on its own. */
+function isClassify(config: unknown): boolean {
+  if (!isRecord(config) || literal(config.useCase) !== "decision") return false;
+  return !Object.entries(config).some(([k, v]) => /tool|mcp|claygent|browser/i.test(k) && v !== null && !(isRecord(v) && v.value === null));
+}
+
+function toolFact(x: Record<string, unknown>): string {
+  const pkg = str(x.actionPackageId) || str(x.tableId);
+  // The marker is Greenware's to add, never a key's to carry.
+  const key = str(x.actionKey).replaceAll("?", "%3F");
+  return `${str(x.toolType)}:${pkg}/${key}${str(x.toolType) === "clay_action" && isUseAi(pkg, key) && isClassify(x.inputMappingConfig) ? CLASSIFY : ""}`;
+}
+
+/** Every action or tool configured anywhere inside a value, in the order found: a waterfall's providers and validation, a nested step. */
+function nestedTools(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(nestedTools);
+  if (!isRecord(v)) return [];
+  const own = typeof v.actionKey === "string" || typeof v.toolType === "string" ? [toolFact({ toolType: "clay_action", ...v })] : [];
+  return [...own, ...Object.values(v).flatMap(nestedTools)];
 }
 
 /** What the snapshot records about a node for the rule: its type and the tools it calls. */
@@ -252,28 +274,31 @@ export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; t
   // Clay keeps a workflow function's id on the node or under nodeConfig (as function-contracts.ts reads it); bare, so a prefixed id still matches.
   const sub = body.subworkflowId ?? (body.nodeConfig as { subworkflowId?: unknown } | undefined)?.subworkflowId;
   if (typeof sub === "string" && sub) tools.push(`subworkflow:${sub.replace(/^workflow:/, "")}`);
-  for (const t of Array.isArray(body.tools) ? body.tools : []) {
-    const x = (t ?? {}) as Record<string, unknown>;
-    const str = (v: unknown) => (typeof v === "string" ? v : "");
-    tools.push(`${str(x.toolType)}:${str(x.actionPackageId) || str(x.tableId)}/${str(x.actionKey)}`);
-  }
+  const { tools: own, ...rest } = body;
+  for (const t of Array.isArray(own) ? own : []) tools.push(toolFact((t ?? {}) as Record<string, unknown>));
+  // A trigger's own source (Find leads) only brings records in.
+  if (nodeType !== "trigger") tools.push(...new Set(nestedTools(rest)));
   return { ...(nodeType ? { nodeType } : {}), tools };
 }
 
 /** One tool, as nodeFacts records it, stays inside Clay. */
 function insideClayTool(tool: string): boolean {
-  const m = /^clay_action:[^/]*\/(.*)$/.exec(tool);
-  return Boolean(m && insideClayAction(m[1]!));
+  const m = /^clay_action:([^/]*)\/([^?]*)(.*)$/.exec(tool);
+  if (!m) return false;
+  if (m[3] === CLASSIFY) return isUseAi(m[1]!, m[2]!);
+  return !m[3] && actionReach(m[1]!, m[2]!).reach === "inside";
 }
 
-/** A node calls a function: a table function by its table id, a workflow function by its subworkflow id. */
-const callsFunction = (tools: readonly string[], id: string) =>
-  tools.some((x) => x.startsWith(`clay_function:${id}/`) || x.startsWith(`clay_function:function:${id}/`) || x === `subworkflow:${id}`);
+/** A tool as a person reads it: the action's key, or the function it calls. */
+const toolName = (tool: string) => tool.replace(/^clay_action:[^/]*\//, "").replace(CLASSIFY, "");
+
+/** A tool is a call to a function: a table function by its table id, a workflow function by its subworkflow id. */
+const isCallTo = (tool: string, id: string) => tool.startsWith(`clay_function:${id}/`) || tool.startsWith(`clay_function:function:${id}/`) || tool === `subworkflow:${id}`;
 
 /** The door of an edit to a declared write switch's input on a node that calls the switched function, or null. */
 function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readonly DoorSwitch[]): { door: Door; why: string } | null {
   for (const w of switches) {
-    if (!callsFunction(tools, w.function)) continue;
+    if (!tools.some((x) => isCallTo(x, w.function))) continue;
     for (const [input, on] of Object.entries(w.writesWhen)) {
       if (!edit.path.some((seg) => inputKey(seg) === inputKey(input))) continue;
       const fn = w.name ? `${w.name} (${w.function})` : w.function;
@@ -286,19 +311,95 @@ function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readon
 
 const RUN_MODE = /run[\s_-]*mode/i;
 
+/** A field that decides what a step calls, wherever it sits in the node. */
+const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|message|repTask|useCase|providers|validation|agentClaygentId)$|mcp|claygent/i;
+
+/** An edit that changes what the step calls: one of those fields, a whole tool entry, or a value that holds one. */
+const changesCall = (edit: GoLiveEdit) =>
+  edit.path.some((seg) => CALLS.test(seg)) || (edit.path[0] === "tools" && edit.path.length <= 2) || nestedTools(edit.to).length > 0;
+
+/** The snapshot's record of a draft's nodes, by id. `from` (stepsBefore) is there when Build recorded the wiring. */
+export type DoorNodes = Readonly<Record<string, { name: string; nodeType?: string; tools?: readonly string[]; from?: readonly string[] }>>;
+
+/** The pseudo-node that fingerprints the graph's wiring (freeze.ts); it is not a step. */
+const EDGES = "(edges)";
+
+const factsReach = (n: { nodeType?: string; tools?: readonly string[] }) =>
+  n.nodeType ? nodeReach(n.nodeType, n.tools) : { inside: false, why: "the snapshot doesn't record the node's type" };
+
+type Wire = readonly [from: string, to: string];
+
+/** A node's id as `graph get` returns it, or "". */
+const idOf = (body: Record<string, unknown>) => str(body.id) || str(body.nodeId);
+
+/**
+ * Every connection of a draft, read the way clayx's downstream check reads it: `summary.edges` and each node's own
+ * incomingEdges and outgoingEdges, in either key spelling. `complete` is false when one has an end that can't be read.
+ */
+function wiringOf(nodes: ReadonlyArray<Record<string, unknown>>, edges: readonly unknown[]): { wires: Wire[]; complete: boolean } {
+  const wired: Array<[string | null, string | null]> = edges.map((e) => [edgeSource(e), edgeTarget(e)]);
+  for (const body of nodes) {
+    const id = idOf(body) || null;
+    for (const e of Array.isArray(body.incomingEdges) ? body.incomingEdges : []) wired.push([edgeSource(e), id]);
+    for (const e of Array.isArray(body.outgoingEdges) ? body.outgoingEdges : []) wired.push([id, edgeTarget(e)]);
+  }
+  const wires = wired.filter((w): w is [string, string] => w[0] !== null && w[1] !== null);
+  return { wires, complete: wires.length === wired.length };
+}
+
+/**
+ * The ids of the steps wired into each step, for the snapshot to record as `from`; null when the wiring can't be read
+ * in full, so nothing is recorded and every step in the draft counts as running after an edited one.
+ */
+export function stepsBefore(nodes: unknown, edges: unknown): Map<string, string[]> | null {
+  if (!Array.isArray(nodes) || !nodes.every(isRecord) || !Array.isArray(edges)) return null;
+  const { wires, complete } = wiringOf(nodes, edges);
+  if (!complete) return null;
+  return new Map(nodes.map((n) => [idOf(n), [...new Set(wires.filter(([, to]) => to === idOf(n)).map(([from]) => from))].sort()]));
+}
+
+/** Every id reached from `start` along the wiring, `start` included. */
+function reachedFrom(start: string, wired: readonly Wire[]): Set<string> {
+  const reached = new Set([start]);
+  for (const id of reached) for (const [from, to] of wired) if (from === id) reached.add(to);
+  return reached;
+}
+
+/** Why an edit can't be taken back: the first step it feeds that can reach outside Clay. Null when there is none. */
+function feedsOutside(nodes: DoorNodes, start?: string): string | null {
+  const steps = Object.entries(nodes).filter(([id]) => id !== EDGES);
+  const wired = steps.every(([, n]) => n.from) ? steps.flatMap(([id, n]) => n.from!.map((from) => [from, id] as const)) : null;
+  const after = start && wired ? reachedFrom(start, wired) : null;
+  for (const [id, n] of steps) {
+    if (id === start || (after && !after.has(id))) continue;
+    const reach = factsReach(n);
+    if (reach.inside) continue;
+    if (start && !after) return `the snapshot doesn't record what runs after it, and the draft has "${n.name}": ${reach.why}`;
+    return `it feeds "${n.name}": ${reach.why}`;
+  }
+  return null;
+}
+
 /** The door of one go-live edit, and why, against the signed snapshot's record of the draft's nodes and the client's declared write switches. */
-export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] | undefined, switches: readonly DoorSwitch[] = []): { door: Door; why: string } {
+export function editDoor(edit: GoLiveEdit, nodes: DoorNodes | undefined, switches: readonly DoorSwitch[] = []): { door: Door; why: string } {
   const t = edit.target;
-  if (t.kind === "trigger") return { door: "two-way", why: "changes when or on which records the workflow runs; set it back to undo" };
-  const found = Object.values(nodes ?? {}).filter((n) => n.name === t.name);
-  const switched = found.length === 1 ? switchDoor(edit, found[0]!.tools ?? [], switches) : null;
-  if (switched) return switched;
-  if (RUN_MODE.test(edit.path.join(".")) || RUN_MODE.test(t.name)) return { door: "two-way", why: "sets the run mode; set it back to undo" };
+  const steps = Object.entries(nodes ?? {}).filter(([id]) => id !== EDGES);
+  if (t.kind === "trigger") {
+    const outside = steps.length ? feedsOutside(nodes!) : "the snapshot has no record of the steps it starts";
+    if (outside) return { door: "one-way", why: `changes when or on which records the workflow runs, and ${outside}` };
+    return { door: "two-way", why: "changes when or on which records the workflow runs; set it back to undo" };
+  }
+  const found = steps.filter(([, n]) => n.name === t.name);
   if (found.length !== 1) return { door: "one-way", why: found.length ? "the snapshot has more than one node by that name" : "the snapshot has no record of this node" };
-  const { nodeType, tools } = found[0]!;
-  if (!nodeType) return { door: "one-way", why: "the snapshot doesn't record the node's type" };
-  const reach = nodeReach(nodeType, tools);
-  return { door: reach.inside ? "two-way" : "one-way", why: reach.why };
+  const [id, node] = found[0]!;
+  const switched = switchDoor(edit, node.tools ?? [], switches);
+  if (switched) return switched;
+  const reach = factsReach(node);
+  if (!reach.inside) return { door: "one-way", why: reach.why };
+  if (changesCall(edit)) return { door: "one-way", why: "changes what the step calls, which the tested draft doesn't show" };
+  const outside = feedsOutside(nodes!, id);
+  if (outside) return { door: "one-way", why: outside };
+  return { door: "two-way", why: RUN_MODE.test(edit.path.join(".")) || RUN_MODE.test(t.name) ? "sets the run mode; set it back to undo" : reach.why };
 }
 
 /**
@@ -306,16 +407,92 @@ export function editDoor(edit: GoLiveEdit, nodes: SnapshotRecord["draftNodes"] |
  * Anything Greenware can't place is outside: a go-live door is then one-way, and clayx won't run it unnamed.
  */
 export function nodeReach(nodeType: string, tools: readonly string[] | undefined): { inside: boolean; why: string } {
+  const list = tools ?? [];
+  const isStep = nodeType === "tool" || nodeType === "agent";
+  if (!isStep && !INSIDE_CLAY_NODE_TYPES.has(nodeType) && !list.length) return { inside: false, why: `a ${nodeType} node: Greenware can't tell what it reaches` };
+  const outside = list.filter((x) => !insideClayTool(x));
+  if (outside.length) return { inside: false, why: `calls ${outside.map(toolName).join(", ")}, which can reach outside Clay` };
+  // No recorded tool is absence of evidence, not evidence of none.
+  if (isStep && !list.length) return { inside: false, why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
+  if (nodeType === "waterfall" && !list.length) return { inside: false, why: "a waterfall with no recorded provider: Greenware can't tell what it reaches" };
+  // A Claygent's tools (MCP servers, functions) are set on the Claygent, never on its node, so the node can't prove it has none.
+  if (nodeType === "agent") return { inside: false, why: "an agent, whose own tools its step doesn't show: Greenware can't tell what it reaches" };
+  if (isStep || (INSIDE_CLAY_NODE_TYPES.has(nodeType) && list.length)) return { inside: true, why: `calls ${list.map(toolName).join(", ")}, inside Clay` };
   if (INSIDE_CLAY_NODE_TYPES.has(nodeType)) return { inside: true, why: `a ${nodeType} node stays inside Clay` };
-  if (nodeType === "tool" || nodeType === "agent") {
-    const list = tools ?? [];
-    const outside = list.filter((x) => !insideClayTool(x));
-    if (outside.length) return { inside: false, why: `calls ${outside.map((x) => x.replace(/^clay_action:[^/]*\//, "")).join(", ")}, which can reach outside Clay` };
-    // No recorded tool is absence of evidence, not evidence of none: a Claygent's tools may live outside its node body.
-    if (!list.length) return { inside: false, why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };
-    return { inside: true, why: `calls ${list.map((x) => x.replace(/^[^/]*\//, "")).join(", ")}, inside Clay` };
-  }
   return { inside: false, why: `a ${nodeType} node: Greenware can't tell what it reaches` };
+}
+
+// ---------- What a test run would reach (ORCHID-752) ----------
+
+/** A step that can send or write outside Clay when it runs. */
+export interface OutsideStep {
+  /** The node's id, or "" when the graph itself is what can't be read. */
+  id: string;
+  /** What a person calls it: the node's name, or its id when it has none. */
+  name: string;
+  why: string;
+}
+
+/** A function call whose every declared write switch input holds its dry-run value as a real boolean on this node, so it writes nothing. */
+function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
+  const declared = switches.filter((w) => isCallTo(tool, w.function));
+  if (!declared.length) return false;
+  // A table function's inputs are on its tool entry; a workflow function's are on the node.
+  const calls = tool.startsWith("subworkflow:")
+    ? [body.inputMappingConfig, isRecord(body.nodeConfig) ? body.nodeConfig.inputMappingConfig : undefined].filter((c) => c !== undefined)
+    : (Array.isArray(body.tools) ? body.tools : []).filter((t) => isRecord(t) && toolFact(t) === tool).map((t) => (t as Record<string, unknown>).inputMappingConfig);
+  return calls.length > 0 && calls.every((config) => isRecord(config) && declared.every((w) => {
+    const inputs = Object.entries(w.writesWhen);
+    return inputs.length > 0 && inputs.every(([input, on]) => {
+      const held = Object.entries(config).filter(([k]) => inputKey(k) === inputKey(input));
+      return held.length > 0 && held.every(([, v]) => literal(v) === !on);
+    });
+  }));
+}
+
+/**
+ * The steps a run would execute that can reach outside Clay, in the order they run. Empty means every step it would
+ * execute is proven to stay inside Clay; anything that can't be read is in the list, so an empty list is the only yes.
+ *
+ * `nodes` and `edges` are `workflows graph get --mode full`'s `nodes` and `summary.edges`, as Clay returns them;
+ * wiring is read from both, in either key spelling. `start` is the first node that runs: it and every step after it
+ * count. Without it the whole graph does. A call to a function with a declared write switch doesn't count while the
+ * draft holds every switch input at its dry-run value; it does when one is missing, mapped or not a real boolean.
+ * Pure: it makes no Clay call.
+ */
+export function outsideSteps(nodes: unknown, edges: unknown, switches: readonly DoorSwitch[] = [], start?: string): OutsideStep[] {
+  const unread = (why: string): OutsideStep[] => [{ id: "", name: "the draft's graph", why }];
+  if (!Array.isArray(nodes) || !nodes.every(isRecord) || !Array.isArray(edges)) return unread("its steps and wiring can't be read, so Greenware can't tell what would run");
+  const steps = nodes.map((body) => ({ id: idOf(body), body }));
+  const { wires, complete } = wiringOf(nodes, edges);
+  // A lost edge hides the steps after it. It can't hide one from a run of the whole graph.
+  if (start !== undefined && !complete) return unread("it has a connection whose ends can't be read, so Greenware can't tell what runs after this step");
+  const runs = start === undefined ? null : reachedFrom(start, wires);
+  const present = new Set(steps.map((s) => s.id));
+  const missing = [...(runs ?? [])].filter((id) => !present.has(id)).map((id): OutsideStep => ({ id, name: id, why: "it is not in the draft's graph" }));
+  const outside = inRunOrder(steps.filter((s) => !runs || runs.has(s.id)), wires).flatMap(({ id, body }): OutsideStep[] => {
+    const { nodeType, tools = [] } = nodeFacts(body);
+    const name = str(body.name).trim() || id || "a step with no name or id";
+    if (!nodeType) return [{ id, name, why: "its type is unknown" }];
+    const live = tools.filter((x) => !isDryRun(body, x, switches));
+    // Every call it makes is a function held in dry run.
+    if (tools.length && !live.length && (nodeType === "tool" || nodeType === "subworkflow_call")) return [];
+    const reach = nodeReach(nodeType, live);
+    return reach.inside ? [] : [{ id, name, why: reach.why }];
+  });
+  return [...outside, ...missing];
+}
+
+/** Steps so that each comes after every step wired into it; a loop, and steps with nothing between them, keep the graph's order. */
+function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
+  const left = [...steps];
+  const out: T[] = [];
+  while (left.length) {
+    const waiting = new Set(left.map((s) => s.id));
+    const next = left.findIndex((s) => !wired.some(([from, to]) => to === s.id && from !== s.id && waiting.has(from)));
+    out.push(...left.splice(Math.max(next, 0), 1));
+  }
+  return out;
 }
 
 // ---------- Reading the draft ----------

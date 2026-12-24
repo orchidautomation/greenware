@@ -9,7 +9,7 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
-import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames } from "../src/core/golive.ts";
+import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -187,7 +187,8 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     expect(text).toContain("Run mode: as tested: golive.md changes no run mode");
     expect(text).toContain("Schedule: daily from 2026-12-05T09:00:00Z (America/New_York) · end date: 2027-01-31");
     expect(text).toContain("Batch: 50 per run");
-    expect(text).toContain('Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)');
+    expect(text).toContain('Go-live edit [one-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (');
+    expect(text).toContain('"Suppression check": calls clay_function:function:t_suppress/, which can reach outside Clay');
     expect(gateBReport(t.f, play).goLive?.triggers).toEqual([
       { id: expect.stringMatching(/^trg_/), type: "audience_scheduled", audience: null, schedule: "daily from 2026-12-05T09:00:00Z (America/New_York)", batch: "50 per run", endDate: "2027-01-31" },
     ]);
@@ -529,58 +530,78 @@ describe("a play past Gate A with a free-form golive.md from before 0.15.0 (ORCH
   }, 60_000);
 });
 
-describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () => {
-  test("from the signed snapshot: a function call is one-way and listed first; trigger and enrichment edits are two-way", async () => {
+describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID-752)", () => {
+  /** The play at Gate B with its signed snapshot changed, as Build would have signed it. */
+  const resign = (play: PlayRef, change: (nodes: NonNullable<NonNullable<ReturnType<typeof snapshotOf>>["draftNodes"]>) => void) => {
+    const file = join(playDir(t.f, play), "snapshot.json");
+    const { mac: _, ...snap } = JSON.parse(readFileSync(file, "utf8"));
+    change(snap.draftNodes);
+    writeFileSync(file, JSON.stringify(signRecord(t.f.root, snap)));
+  };
+
+  test("from the signed snapshot: every edit of a draft that calls a function is one-way, the trigger's and an enrichment's included", async () => {
     t = tempFactory();
-    // A function the twin draft calls (Suppression check → t_suppress): Greenware can't see what it reaches.
+    // The twin draft calls a function (Suppression check → t_suppress): Greenware can't see what it reaches.
     const golive = `${GOLIVE}- node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}"\n`;
     const { play, snap } = await toGateB(golive);
     const findSimilar = Object.values(snap.draftNodes!).find((n) => n.name === "Find similar companies")!;
     expect(findSimilar).toMatchObject({ nodeType: "tool", tools: ["clay_action:pkg_clay/find-similar-companies"] });
     const report = gateBReport(t.f, play);
-    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "two-way", "two-way", "two-way"]);
+    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "one-way", "one-way"]);
     const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit"));
+    const fn = "calls clay_function:function:t_suppress/, which can reach outside Clay";
     expect(lines.map((l) => l.text)).toEqual([
-      '  Go-live edit [one-way]: node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}" (calls clay_function:function:t_suppress/, which can reach outside Clay)',
-      '  Go-live edit [two-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (calls find-similar-companies, inside Clay)',
-      '  Go-live edit [two-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when or on which records the workflow runs; set it back to undo)',
-      `  Go-live edit [two-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when or on which records the workflow runs; set it back to undo)`,
+      // "it feeds" when the snapshot records the wiring, "doesn't record what runs after it" when it doesn't.
+      expect.stringMatching(/^  Go-live edit \[one-way\]: node "Find similar companies" tools\.0\.inputMappingConfig\.limit\.value: 25 → 50 \(.*"Suppression check": calls clay_function/),
+      `  Go-live edit [one-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when or on which records the workflow runs, and it feeds "Suppression check": ${fn})`,
+      `  Go-live edit [one-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when or on which records the workflow runs, and it feeds "Suppression check": ${fn})`,
+      `  Go-live edit [one-way]: node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}" (${fn})`,
     ]);
-    expect(lines.map((l) => l.tone)).toEqual(["warn", undefined, undefined, undefined]);
+    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", "warn", "warn"]);
     // The board's approve confirm line says it too.
-    expect(gateSummary(t.f, play, "B")).toContain("1 one-way go-live edit (can't be taken back)");
+    expect(gateSummary(t.f, play, "B")).toContain("4 one-way go-live edits (can't be taken back)");
   }, 60_000);
 
-  test("a play whose edits are all two-way says nothing about one-way edits in the approve line", async () => {
+  test("a play that only enriches: its edits are all two-way, and the approve line says nothing about one-way edits", async () => {
     t = tempFactory();
     const { play } = await toGateB();
-    expect(gateBReport(t.f, play).goLive!.doors.every((d) => d.door === "two-way")).toBe(true);
+    resign(play, (nodes) => {
+      const [id] = Object.entries(nodes).find(([, n]) => n.name === "Suppression check")!;
+      nodes[id]!.tools = ["clay_action:pkg_clay/enrich-company"];
+    });
+    expect(gateBReport(t.f, play).goLive!.doors.map((d) => d.door)).toEqual(["two-way", "two-way", "two-way"]);
     expect(gateSummary(t.f, play, "B")).not.toContain("one-way");
   }, 60_000);
 
   const edit = (line: string) => parseGoLive(line).edits[0]!;
+  const alone: string[] = [];
   const nodes = {
-    nd_crm: { name: "Create SF task", hash: "h1", nodeType: "tool", tools: ["clay_action:pkg_salesforce/create-task"] },
-    nd_code: { name: "Score fit", hash: "h2", nodeType: "code", tools: [] },
-    nd_new: { name: "Hologram", hash: "h3", nodeType: "teleport", tools: [] },
-    nd_old: { name: "Recorded before types", hash: "h4" },
-    nd_msg: { name: "Tell the AE", hash: "h5", nodeType: "tool", tools: ["message"] },
-    nd_fn: { name: "Call function", hash: "h6", nodeType: "tool", tools: ["clay_function:t_123/"] },
-    nd_ai: { name: "Classify", hash: "h7", nodeType: "tool", tools: ["clay_action:pkg_clay/use-ai"] },
-    nd_agent: { name: "Research agent", hash: "h8", nodeType: "agent", tools: [] },
-    nd_add: { name: "Add contact", hash: "h9", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/add-contact"] },
-    nd_hs: { name: "HubSpot lookup", hash: "h10", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/hubspot-company"] },
-    nd_sw: { name: "Push to CRM", hash: "h11", nodeType: "tool", tools: ["clay_function:function:t_crm/"] },
-    nd_sub: { name: "Save deal", hash: "h12", nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"] },
+    nd_crm: { name: "Create SF task", hash: "h1", nodeType: "tool", tools: ["clay_action:pkg_salesforce/create-task"], from: alone },
+    nd_code: { name: "Score fit", hash: "h2", nodeType: "code", tools: [], from: alone },
+    nd_new: { name: "Hologram", hash: "h3", nodeType: "teleport", tools: [], from: alone },
+    nd_old: { name: "Recorded before types", hash: "h4", from: alone },
+    nd_msg: { name: "Tell the AE", hash: "h5", nodeType: "tool", tools: ["message"], from: alone },
+    nd_fn: { name: "Call function", hash: "h6", nodeType: "tool", tools: ["clay_function:t_123/"], from: alone },
+    nd_ai: { name: "Classify", hash: "h7", nodeType: "tool", tools: ["clay_action:67ba01e9-1898-4e7d-afe7-7ebe24819a57/use-ai?useCase=decision"], from: alone },
+    nd_ai_old: { name: "Classify, settings not recorded", hash: "h7", nodeType: "tool", tools: ["clay_action:67ba01e9-1898-4e7d-afe7-7ebe24819a57/use-ai"], from: alone },
+    nd_agent: { name: "Research agent", hash: "h8", nodeType: "agent", tools: [], from: alone },
+    nd_add: { name: "Add contact", hash: "h9", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/add-contact"], from: alone },
+    nd_hs: { name: "HubSpot lookup", hash: "h10", nodeType: "tool", tools: ["clay_action:3f2a9c1e-uuid/hubspot-company"], from: alone },
+    nd_sw: { name: "Push to CRM", hash: "h11", nodeType: "tool", tools: ["clay_function:function:t_crm/"], from: ["nd_mode"] },
+    nd_sub: { name: "Save deal", hash: "h12", nodeType: "subworkflow_call", tools: ["subworkflow:wf_save"], from: alone },
+    nd_mode: { name: "Run mode", hash: "h15", nodeType: "code", tools: [], from: alone },
+    nd_mode2: { name: "Run mode, enrichment only", hash: "h16", nodeType: "code", tools: [], from: alone },
+    "(edges)": { name: "edges", hash: "h17" },
   };
   const switches: DoorSwitch[] = [
     { function: "t_crm", writesWhen: { "Dry Run": false }, label: "standard `crm.writes` (v2)", name: "CRM upsert" },
     { function: "wf_save", writesWhen: { Production: true }, label: "the write switch functions.md declares for wf_save" },
   ];
   test.each([
-    ["a trigger's schedule", 'trigger audience_scheduled scheduleConfig: null → {"a":1}', "two-way", "changes when or on which records the workflow runs; set it back to undo"],
-    ["a trigger's audience", 'trigger audience_scheduled segmentId: "seg_test" → "seg_live"', "two-way", "changes when or on which records the workflow runs; set it back to undo"],
-    ["the run mode, even on a node that reaches outside Clay", 'node "Tell the AE" inputs.run_mode: "test" → "production"', "two-way", "sets the run mode; set it back to undo"],
+    ["the run mode on a node that reaches outside Clay", 'node "Tell the AE" inputs.run_mode: "test" → "production"', "one-way", "calls message, which can reach outside Clay"],
+    ["the run mode upstream of a write", 'node "Run mode" code: "test" → "live"', "one-way", 'it feeds "Push to CRM": calls clay_function:function:t_crm/, which can reach outside Clay'],
+    ["the run mode with no step after it that writes", 'node "Run mode, enrichment only" code: "test" → "live"', "two-way", "sets the run mode; set it back to undo"],
+    ["the run mode on a node the snapshot doesn't have", 'node "Nowhere" run_mode: "test" → "live"', "one-way", "the snapshot has no record of this node"],
     ["a write switch turned on", 'node "Push to CRM" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "turns on writes: CRM upsert (t_crm) writes to its system of record once `Dry Run` is false, per standard `crm.writes` (v2)"],
     ["a write switch kept in dry run", 'node "Push to CRM" tools.0.inputMappingConfig.dryRun.value: false → true', "two-way", "keeps CRM upsert (t_crm) in dry run (`Dry Run: true`), per standard `crm.writes` (v2)"],
     ["a workflow function's switch turned on", 'node "Save deal" inputMappingConfig.production.value: false → true', "one-way", "turns on writes: wf_save writes to its system of record once `Production` is true, per the write switch functions.md declares for wf_save"],
@@ -593,12 +614,78 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337)", () =
     ["a node the snapshot doesn't have", 'node "Nowhere" x: 1 → 2', "one-way", "the snapshot has no record of this node"],
     ["a message node", 'node "Tell the AE" message: "a" → "b"', "one-way", "calls message, which can reach outside Clay"],
     ["a table function call", 'node "Call function" x: 1 → 2', "one-way", "calls clay_function:t_123/, which can reach outside Clay"],
-    ["a Use AI node", 'node "Classify" x: 1 → 2', "two-way", "calls use-ai, inside Clay"],
+    ["a Use AI node Build read as Classify", 'node "Classify" x: 1 → 2', "two-way", "calls use-ai, inside Clay"],
+    ["a Use AI node whose settings weren't recorded", 'node "Classify, settings not recorded" x: 1 → 2', "one-way", "calls use-ai, which can reach outside Clay"],
     ["an agent with no recorded tools", 'node "Research agent" x: 1 → 2', "one-way", "an agent with no recorded tool: Greenware can't tell what it reaches"],
-    ["a write whose verb is add", 'node "Add contact" x: 1 → 2', "one-way", "calls add-contact, which can reach outside Clay"],
-    ["an action naming a CRM", 'node "HubSpot lookup" x: 1 → 2', "one-way", "calls hubspot-company, which can reach outside Clay"],
+    ["an action Clay's list doesn't have", 'node "Add contact" x: 1 → 2', "one-way", "calls add-contact, which can reach outside Clay"],
+    ["a harmless-looking action Clay's list doesn't have", 'node "HubSpot lookup" x: 1 → 2', "one-way", "calls hubspot-company, which can reach outside Clay"],
   ])("%s", (_name, line, door, why) => {
     expect(editDoor(edit(line), nodes, switches)).toEqual({ door: door as "one-way" | "two-way", why });
+  });
+
+  /** find → route → send, and a score beside them; `last` is what the send step is. */
+  const draft = (last: { nodeType: string; tools: string[] }, wired = true) => {
+    const from = (...ids: string[]) => (wired ? { from: ids } : {});
+    return {
+      nd_find: { name: "Find email", nodeType: "tool", tools: ["clay_action:pkg_clay/find-people"], ...from("nd_trigger") },
+      nd_route: { name: "Good fit?", nodeType: "conditional", tools: [], ...from("nd_find") },
+      nd_send: { name: "Tell the AE", ...last, ...from("nd_route") },
+      nd_score: { name: "Score fit", nodeType: "code", tools: [], ...from("nd_find") },
+      "(edges)": { name: "edges" },
+    };
+  };
+  const SEND = { nodeType: "tool", tools: ["message"] };
+  const ENRICH = { nodeType: "tool", tools: ["clay_action:pkg_clay/enrich-company"] };
+  const sends = '"Tell the AE": calls message, which can reach outside Clay';
+  const doorOf = (line: string, nodes: Parameters<typeof editDoor>[1]) => editDoor(edit(line), nodes);
+
+  test.each([
+    ["the run mode", 'node "Good fit?" run_mode: "test" → "live"'],
+    ["sends_enabled", 'node "Good fit?" inputs.sends_enabled: false → true'],
+    ["a batch size", 'node "Find email" batchRunSettings.maxBatchSize: 5 → 50'],
+    ["an enrichment's limit", 'node "Find email" tools.0.inputMappingConfig.limit.value: 3 → 25'],
+  ])("%s upstream of a send step is one-way, and two-way when nothing after it sends", (_name, line) => {
+    expect(doorOf(line, draft(SEND))).toEqual({ door: "one-way", why: `it feeds ${sends}` });
+    expect(doorOf(line, draft(ENRICH)).door).toBe("two-way");
+  });
+
+  test.each([
+    ["audience", 'trigger audience_scheduled segmentId: "seg_test" → "seg_live"'],
+    ["schedule", 'trigger audience_scheduled scheduleConfig: null → {"a":1}'],
+    ["batch size", 'trigger audience_scheduled batchProcessing: null → {"batchSize":50}'],
+  ])("a trigger's %s is one-way when the draft has a send step, and two-way when it has none", (_name, line) => {
+    expect(doorOf(line, draft(SEND))).toEqual({ door: "one-way", why: `changes when or on which records the workflow runs, and it feeds ${sends}` });
+    expect(doorOf(line, draft(ENRICH))).toEqual({ door: "two-way", why: "changes when or on which records the workflow runs; set it back to undo" });
+    // Nothing recorded about the steps it starts.
+    const none: Array<Parameters<typeof editDoor>[1]> = [undefined, {}, { "(edges)": { name: "edges" } }];
+    for (const nodes of none) expect(doorOf(line, nodes).door).toBe("one-way");
+  });
+
+  test("a step beside the send, not before it, stays two-way only when the snapshot records the wiring", () => {
+    const line = 'node "Score fit" code: "a" → "b"';
+    expect(doorOf(line, draft(SEND))).toEqual({ door: "two-way", why: "a code node stays inside Clay" });
+    expect(doorOf(line, draft(SEND, false))).toEqual({ door: "one-way", why: `the snapshot doesn't record what runs after it, and the draft has ${sends}` });
+    expect(doorOf(line, draft(ENRICH, false)).door).toBe("two-way");
+  });
+
+  test.each([
+    ["its action", 'node "Find email" tools.0.actionKey: "find-people" → "send-message"'],
+    ["a whole tool entry", 'node "Find email" tools.0: null → {"toolType":"clay_function"}'],
+    ["all its tools", 'node "Find email" tools: null → []'],
+    ["an AI step's use case", 'node "Find email" tools.0.inputMappingConfig.useCase.value: "decision" → "claygent"'],
+    ["an MCP connection", 'node "Find email" tools.0.inputMappingConfig.mcpSettings.value: null → "crm"'],
+    ["a waterfall's providers", 'node "Find email" waterfallConfig: null → {"providers":[{"actionKey":"push-data"}]}'],
+    ["a message on a step that had none", 'node "Score fit" message: null → {"body":"hi"}'],
+  ])("an edit that changes what an inside step calls is one-way: %s", (_name, line) => {
+    expect(doorOf(line, draft(ENRICH))).toEqual({ door: "one-way", why: "changes what the step calls, which the tested draft doesn't show" });
+  });
+
+  test("stepsBefore reads every place Clay keeps a connection, and says nothing when one can't be read", () => {
+    const steps = [{ id: "a", outgoingEdges: [{ targetNode: "b" }] }, { id: "b", incomingEdges: [] }, { id: "c", incomingEdges: [{ sourceNodeId: "b" }] }];
+    // An empty incomingEdges doesn't mean nothing is wired in: the summary or the other node may hold the edge.
+    expect(stepsBefore(steps, [{ sourceNodeId: "a", targetNodeId: "c" }])).toEqual(new Map([["a", []], ["b", ["a"]], ["c", ["a", "b"]]]));
+    expect(stepsBefore(steps, [{ sourceNodeId: "a" }])).toBeNull();
+    expect(stepsBefore(steps, undefined)).toBeNull();
   });
 
   test("the snapshot records which workflow function a subworkflow_call node calls", () => {
