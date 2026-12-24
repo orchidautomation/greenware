@@ -34,11 +34,12 @@ describe("what the scrub replaces in any text", () => {
     ["an API key by its label", "api_key = f4k3f4k3", "api_key = {{secret}}"],
     ["a long random string", "header x: aB3dE5gH7jK9mN1pQ3sT5v", "header x: {{secret}}"],
     ["a private key", "-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\nnext", "{{secret}}\nnext"],
-    ["a webhook address", `posts to ${WEBHOOK}, then stops`, "posts to {{link}}, then stops"],
+    ["a webhook address", `posts to ${WEBHOOK}, then stops`, "posts to {{secret link}}, then stops"],
+    ["a login in a link", "from postgres://reader:f4kef4ke@db.globex.example/crm daily", "from {{secret link}} daily"],
     ["a CRM record", "see https://app.hubspot.com/contacts/1234567/record/0-1/99.", "see {{link}}."],
     ["a profile with no https", "(linkedin.com/in/priya-raman-demo)", "({{link}})"],
-    ["a link with a variable in it", "GET https://api.globex.example/{{recordId}}/key?x=1 daily", "GET {{link}} daily"],
-    ["a link in a graph node", "A[Post to https://globex.example/hook]-->B", "A[Post to {{link}}]-->B"],
+    ["a link with a variable in it", "GET https://api.globex.example/{{recordId}}/notes?x=1 daily", "GET {{link}} daily"],
+    ["a link in a graph node", "A[Post to https://globex.example/page]-->B", "A[Post to {{link}}]-->B"],
     ["another company's domain", "skip globex-demo.com and @initech.example", "skip {{company domain}} and @{{company domain}}"],
     ["the client's own domain", "anyone at acme.example", "anyone at {{client domain}}"],
     ["an email", "ask jo@globex-demo.com first", "ask {{email}} first"],
@@ -75,7 +76,7 @@ describe("what the scrub replaces in any text", () => {
   });
 
   test("a help page's address with a token or a question mark in it isn't public", () => {
-    expect(scrub(`https://docs.clay.com/x?key=1 https://docs.clay.com/${STRIPE}`)).toBe("{{link}} {{link}}");
+    expect(scrub(`https://docs.clay.com/x?key=1 https://docs.clay.com/${STRIPE}`)).toBe("{{secret link}} {{link}}");
   });
 
   test("an answer that holds a link or an address is replaced whole, and a placeholder is never rewritten", () => {
@@ -86,9 +87,9 @@ describe("what the scrub replaces in any text", () => {
 
   test("the replacement list never prints a token", () => {
     const s = new Scrubber(draftRules(TERMS));
-    s.scrub(`Bearer ${STRIPE}`, "plan.md");
-    expect(s.replacements()).toMatchObject([{ kind: "secret", placeholder: "{{secret}}", count: 1 }]);
-    expect(JSON.stringify(s.replacements())).not.toContain("51Zz");
+    s.scrub(`Bearer ${STRIPE} to ${WEBHOOK}`, "plan.md");
+    expect(s.replacements()).toMatchObject([{ kind: "secret", placeholder: "{{secret link}}", count: 1 }, { kind: "secret", placeholder: "{{secret}}", count: 1 }]);
+    expect(JSON.stringify(s.replacements())).not.toMatch(/51Zz|T00FAKE/);
   });
 });
 

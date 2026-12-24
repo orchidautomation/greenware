@@ -94,6 +94,8 @@ const LINKS: RegExp[] = [
   new RegExp(`\\b(?:[a-z][a-z0-9+.-]*://|www\\.)${LINK_REST}`, "gi"),
   new RegExp(`(?<![A-Za-z0-9_-])${DOMAIN}(?::\\d+)?/${LINK_REST}`, "gi"),
 ];
+/** A link that is a credential itself: a webhook, a login in the address, a key in the query. Never printed whole. */
+const SECRET_LINK = new RegExp(`\\b[a-z][a-z0-9+.-]*://(?=[^\\s/]*(?:hook|@)|\\S*/(?:web)?hooks?(?![a-z])|\\S*[?&][\\w-]*(?:token|key|sig|signature|secret|password|auth)=)${LINK_REST}`, "gi");
 const BARE_DOMAIN = new RegExp(`(?<![A-Za-z0-9_-])${DOMAIN}(?![A-Za-z0-9-])`, "gi");
 
 /** Vendors' public documentation. A whole host is listed only when nothing on it belongs to a customer. */
@@ -367,6 +369,7 @@ const isHelpPage = (link: string): boolean => HELP_PAGE.test(link) && !SECRETS.s
 /** What is private in any text, in the order the rules run: a link goes whole before the token or id inside it. */
 const PRIVATE = {
   before: [
+    ...patternRules("secret", [SECRET_LINK], "{{secret link}}", "a Clay connection, never the plan"),
     ...patternRules("link", LINKS, "{{link}}", "the client's context", isHelpPage),
     ...patternRules("secret", SECRETS, "{{secret}}", "a Clay connection, never the plan"),
   ],
@@ -443,7 +446,7 @@ export function draftLeaks(markdown: string, terms: ScrubTerms = NO_TERMS): stri
   const literals = terms === NO_TERMS ? [] : findLeaks(text, terms).filter((l) => !l.startsWith("secret "));
   return [...new Set([...literals, ...privateLeaks(text, [...PRIVATE.before, email, id, ...PRIVATE.numbers, ...PRIVATE.after])])].sort();
 }
-const PLACEHOLDER = /^(?:email|client|client domain|company domain|play|person|secret|link|phone|(?:[a-z]+ )*id \d+|fill in: .*)$/;
+const PLACEHOLDER = /^(?:email|client|client domain|company domain|play|person|secret|secret link|link|phone|(?:[a-z]+ )*id \d+|fill in: .*)$/;
 
 /** The lines of `markdown` a leak is on, so a person can go to it. */
 export function leakLines(markdown: string, leak: string): number[] {
