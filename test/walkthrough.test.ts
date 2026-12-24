@@ -70,7 +70,7 @@ class Machine {
       return [`${name.startsWith("tmp/") ? "temp" : name}: ${runner} on ${clay} Clay`];
     }
     // Not through ~/.greenware/app, the link to this checkout.
-    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => this.factories(join(dir, e.name)));
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => this.factories(join(dir, e.name))).sort();
   }
 
   remembered(): string {
@@ -101,7 +101,7 @@ test.concurrent("agency playbook: the rehearsal is simulated, leaves your own fa
   await machine.terminal("gw init ~/factory");
   const out = await machine.terminal(block(PLAYBOOK, "walkthrough: rehearsal") + STATUS);
   expect(plays(out)).toEqual({ "kestrel/lookalikes-01": "done" });
-  expect(machine.factories()).toEqual(["factory: headless on live Clay", "factory-rehearsal: scripted on twin Clay"]);
+  expect(machine.factories()).toEqual(["factory-rehearsal: scripted on twin Clay", "factory: headless on live Clay"]);
   expect(machine.remembered()).toBe("factory");
   // Someone whose gw remembers the rehearsal follows the way back.
   await machine.terminal("gw init ~/factory-rehearsal --remember");
