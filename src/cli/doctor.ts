@@ -35,9 +35,12 @@ export interface Check {
   fix?: string;
 }
 
-function version(bin: string, args = ["--version"]): string | null {
+/** Ask an installed program for its version: the one place doctor starts one. */
+const askVersion = (bin: string, args = ["--version"]) => spawnSync(bin, args, { encoding: "utf8", timeout: 10_000 });
+
+function version(bin: string, args?: string[]): string | null {
   try {
-    const r = spawnSync(bin, args, { encoding: "utf8", timeout: 10_000 });
+    const r = askVersion(bin, args);
     return r.status === 0 ? (r.stdout || r.stderr).trim().split("\n")[0]! : null;
   } catch {
     return null;
@@ -67,7 +70,7 @@ export function bunCheck(version = Bun.version, minimum = minimumBun()): Check {
 /** Whether Claude Code is there and starts: one that is installed but crashes needs a repair, not an install. */
 export function claudeCheck(bin = process.env.GW_CLAUDE_BIN ?? "claude"): { check: Check; version: string | null } {
   const name = "claude (Claude Code)";
-  const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000 });
+  const r = askVersion(bin);
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ENOENT") return { version: null, check: { name, ok: false, detail: "not found", fix: "Install Claude Code and sign in: https://code.claude.com" } };
   if (!r.error && r.status === 0) {
