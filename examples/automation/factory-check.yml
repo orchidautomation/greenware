@@ -25,7 +25,7 @@ jobs:
           GREENWARE_NO_START: "1"
           GREENWARE_NO_PROFILE: "1"
         run: |
-          curl -fsSL greenware.sh | sh -s -- v0.21.0
+          curl -fsSL greenware.sh | sh -s -- v0.20.1
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
 
@@ -33,20 +33,26 @@ jobs:
         env:
           GW_HOME: ${{ github.workspace }}
         run: |
-          gw status                       # fails if factory.yaml or any state.json doesn't parse
-          gw client list
-          for c in $(gw client list | cut -f1); do
+          set -euo pipefail
+          # Names what doesn't load: factory.yaml, a client, a play's state.json. It also says each play "can't be
+          # run here", because a clone has no signing secret. That's expected in CI, so only the rest fails the push.
+          problems="$(mktemp)"
+          gw status 2> "$problems" || true
+          if grep -vE "can't be run here|^docs: " "$problems"; then exit 1; fi
+          clients="$(gw client list --json | jq -r '.[].id')"
+          for c in $clients; do
             gw client standards "$c"
             gw client decisions "$c"
           done
 
       - name: Twin smoke run (no Clay account, no model calls)
         run: |
-          export GREENWARE_STATE_DIR="$(mktemp -d)" GW_HOME="$(mktemp -d)"
+          # seeded: the simulated workspace starts with the saved audience the sample play uses.
+          export GREENWARE_STATE_DIR="$(mktemp -d)" GW_HOME="$(mktemp -d)" GW_TWIN_WORKSPACE=seeded
           gw init "$GW_HOME" --clay twin --runner scripted
           gw client add smoke --workspace-id ws_demo
           gw idea smoke "lookalikes off last 45 days of closed-won, routed to AEs" --id smoke-01
           gw answer smoke/smoke-01 --defaults
-          gw approve smoke/smoke-01 --gate A
-          gw approve smoke/smoke-01 --gate B
+          gw approve smoke/smoke-01 --gate A --waive-gold "CI smoke run has no holdouts"
+          gw approve smoke/smoke-01 --gate B --accept-unverified "CI smoke run has no holdouts" --ack-no-standards
           gw status --json | jq -e '.[] | select(.id == "smoke-01") | .status == "done"'

@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic Clay twin catalog. Shapes follow `clay workflows actions schema`; keys and parameters are illustrative, not Clay's real catalog. Live mode always uses the workspace's real catalog.",
+  "_note": "Synthetic Clay twin catalog. Shapes follow `clay workflows actions schema`; keys and parameters are illustrative, not Clay's real catalog, except the inputs of the actions in fixtures/twin/recorded-action-shapes.json. Live mode always uses the workspace's real catalog.",
   "actions": [
     { "packageId": "pkg_clay", "actionKey": "find-similar-companies", "displayName": "Find similar companies", "category": "search",
       "inputParameters": [
@@ -27,17 +27,21 @@
       "creditsPerRun": 0 },
     { "packageId": "pkg_clay", "actionKey": "upsert-audiences-record", "displayName": "Write to Audiences", "category": "audiences",
       "inputParameters": [
-        { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
-        { "schemaVersion": 2, "name": "match_key", "displayName": "Match on", "type": "text", "required": true, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "recordFields", "displayName": "Fields to write", "type": "dynamic-fields", "typeSettings": { "type": "dynamic-fields" } } ],
+        { "schemaVersion": 2, "name": "entityType", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "ACCOUNT", "displayName": "Company" }, { "value": "CONTACT", "displayName": "Person" } ] } },
+        { "schemaVersion": 2, "name": "lookupFields", "displayName": "Look up by", "description": "Which record to write to. Name the fields to match on in lookupFields|selectedLookupFields, then bind each one's value as lookupFields|<field id> (for example lookupFields|domain).", "type": "grouped",
+          "typeSettings": { "type": "grouped", "elements": [
+            { "schemaVersion": 2, "name": "lookupFields|selectedLookupFields", "displayName": "Fields to match on", "type": "select", "required": true, "typeSettings": { "type": "select", "isMultiSelect": true, "constant": true } } ] } },
+        { "schemaVersion": 2, "name": "recordFields", "displayName": "Fields to write", "description": "What to write. Name the field ids in recordFields|selectedRecordFields, then bind each one's value as recordFields|<field id>.", "type": "grouped",
+          "typeSettings": { "type": "grouped", "elements": [
+            { "schemaVersion": 2, "name": "recordFields|selectedRecordFields", "displayName": "Fields to write", "type": "select", "required": true, "typeSettings": { "type": "select", "isMultiSelect": true, "constant": true } } ] } } ],
       "outputParameters": [ { "outputPath": "recordId", "type": "string" }, { "outputPath": "created", "type": "boolean" } ],
       "creditsPerRun": 0 },
     { "packageId": "pkg_clay", "actionKey": "use-ai", "displayName": "Use AI (Classify)", "category": "ai",
       "inputParameters": [
         { "schemaVersion": 2, "name": "useCase", "displayName": "Use case", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "decision", "displayName": "Classify" } ] } },
-        { "schemaVersion": 2, "name": "prompt", "displayName": "Input", "type": "text", "required": true, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "categories", "displayName": "Categories", "type": "list", "required": true, "typeSettings": { "type": "list", "maxItems": 255 } } ],
-      "outputParameters": [ { "outputPath": "categoryId", "type": "string" }, { "outputPath": "reasoning", "type": "string" } ],
+        { "schemaVersion": 2, "name": "decisionConfig", "displayName": "Categories", "description": "A JSON string: {\"instructions\", \"categories\": [{\"id\", \"name\", \"description\"}], \"minimumProbability\"}, with 2 to 255 categories.", "type": "text", "required": true, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "prompt", "displayName": "Input", "description": "A reference to an upstream output. Leave it out to use the parent node's full output.", "type": "text", "required": false, "typeSettings": { "type": "text" } } ],
+      "outputParameters": [ { "outputPath": "categoryId", "type": "string" }, { "outputPath": "usedUncertain", "type": "boolean" } ],
       "creditsPerRun": 1 },
     { "packageId": "pkg_salesforce", "actionKey": "create-task", "displayName": "Salesforce: create Task", "category": "crm", "requiresAppAccount": "salesforce", "writesOutsideClay": true,
       "inputParameters": [

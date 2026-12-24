@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Queue a list of ideas as plays without running them (gw idea --no-run).
-# Usage: bash examples/automation/queue-ideas.sh <file>
+# Usage: bash queue-ideas.sh <file>   (a sample file: ~/.greenware/app/examples/ideas/ideas.txt)
 # File format: one "<client>|<raw idea>" per line; blank lines and lines starting with # are skipped.
 # A later `gw run` (by hand, or advance-plays.sh from cron) takes each queued play through
 # Decompose and Clarify until it needs you.

@@ -4,7 +4,6 @@ description: Turn every demo request into a resolved, scored, owned lead in unde
 ---
 
 **Blueprint:** `inbound-routing` ([blueprint catalog](/reference/blueprints)). No-Audiences variant: the same webhook trigger (one lead per POST), with `customers`, `open-opps` and `dnc` suppression lists and tier, owner and route per lead in the run export; a connected CRM, Slack or sequencer action still receives the routed lead after Gate B.
-**Verification:** illustrative. The commands and the holdout import were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 
 ## The raw idea
 
@@ -12,7 +11,7 @@ description: Turn every demo request into a resolved, scored, owned lead in unde
 gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
 ```
 
-A real Decompose (the headless runner) matched `inbound-routing`:
+With real agents the reading matches the `inbound-routing` blueprint:
 
 ```text
 makes:    workflow (blueprint inbound-routing)
@@ -20,7 +19,7 @@ does:     Every inbound demo request reaches the right AE within 5 minutes; exis
 starts:   Webhook: one POST per demo-request form submission, real time (optional CSV backfill for testing).
 ```
 
-On the twin with the scripted runner, the reading says `blueprint lookalikes`: that runner replays the lookalikes recording whatever you type.
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading says `blueprint lookalikes` instead, because the practice agents replay the lookalikes recording whatever you type.
 
 ## Client setup this play needs
 
@@ -28,13 +27,13 @@ On the twin with the scripted runner, the reading says `blueprint lookalikes`: t
 |---|---|
 | `routing.owner` decision with the rule order | `gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"` |
 | The rep roster | `gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"` |
-| `reach.person.exclude` standard | Students, job seekers, competitors and restricted countries never get a sequence (they still get a path) |
+| `reach.person.exclude` standard | `gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"` (they still get a path) |
 | A routing holdout | 50–100 historical leads with who they went to and what happened, plus about 10 personal-email cases |
 
 The CRM export becomes the holdout. Contact fields are removed on import unless you pass `--keep-contact`, so key the rows by lead id and company domain, not by email:
 
 ```bash
-gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv
+gw client gold acme inbound_history --csv ~/.greenware/app/examples/csv/gold-inbound-history.csv
 ```
 
 Any column whose name contains `email` or `phone`, and any value that looks like an email, is dropped. That's why the sample uses `personal_domain`, not `personal_email_domain`.
@@ -92,7 +91,7 @@ Check:
 
 **The cost** is per submission, and it's small next to the cost of a lost demo. The levers are fill-gaps-only enrichment (conditional on the field being empty), one company enrichment shared by several fills from the same domain (look it up in Audiences first), Classify instead of a Claygent for persona, and phone lookups for T1 only.
 
-**The contract** (from the B01 card):
+**The contract:**
 
 | Assertion | Kind |
 |---|---|
@@ -112,7 +111,8 @@ Verify replays the historical leads through the draft and compares `routed_to` a
 ```bash
 gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"
 gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"
-gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv
+gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"
+gw client gold acme inbound_history --csv ~/.greenware/app/examples/csv/gold-inbound-history.csv
 gw idea acme "route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path" --id inbound-01
 gw questions acme/inbound-01
 gw answer acme/inbound-01 Q7 "Object body: email, first_name, last_name, company, employees, country, form_id; our backend sets X-Clay-Webhook-Idempotency-Key"   # the payload question
@@ -120,6 +120,15 @@ gw answer acme/inbound-01 --defaults
 gw show acme/inbound-01
 gw approve acme/inbound-01 --gate A
 gw approve acme/inbound-01 --gate B
+```
+
+The holdout here is the sample file. For a real client, use your own export with the same columns.
+
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these two lines instead:
+
+```bash
+gw approve acme/inbound-01 --gate A --waive-gold "practice run"
+gw approve acme/inbound-01 --gate B --accept-unverified "practice run"
 ```
 
 After publish, point your form backend at the published webhook URL. A live webhook runs the **published** version only, so a draft you're still editing never takes production traffic.
@@ -140,11 +149,3 @@ After publish, point your form backend at the published webhook URL. A live webh
 | Customers' demo requests go to a new AE | The account match missed a sub-brand | A `customer.definition` golden record for it |
 | A customer gets the SDR sequence | The owner branch isn't upstream of the sequence on every path | Graph assertion; reject at Gate A |
 | DQ leads hear nothing | A default route that ends the run | Every route gets a next step |
-
-## Verification
-
-**Illustrative.** On an isolated twin factory with the scripted runner (v0.12.0), both `gw client decide` lines, `gw client gold acme inbound_history --csv examples/csv/gold-inbound-history.csv` (8 of 8 rows imported) and the play commands ran. The scripted runner replays the lookalikes recording for any idea, so on the twin: the questions are the lookalikes ones (answer `Q1`; there is no `Q7`), the recorded contract wants a `closed_won` holdout that `inbound_history` doesn't satisfy, so Gate A needed `--waive-gold "<reason>"` and Gate B `--accept-unverified "<reason>"`, and because another play in that factory had already published `wf_twin1`, Gate B also needed `--ack-live wf_twin1`. None of those flags belong to the real recipe. The graph and contract above come from the `inbound-routing` blueprint and `01-clay-workflows-mechanics.md`, not from twin output.
-
-**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory with no decisions recorded, matched `inbound-routing` and asked the seven questions described above (the payload question was `Q7`).
-
-**Not run:** a live webhook, idempotency behavior in Clay, real CRM writes, Research through Document with real agents.

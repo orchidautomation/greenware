@@ -4,7 +4,6 @@ description: Run a real play on a Clay plan that can't query Audiences. A CSV tr
 ---
 
 **Blueprint:** `lookalikes`, No-Audiences variant ([blueprint catalog](/reference/blueprints)). The Audiences version is [Closed-won lookalikes routed to AEs](01-closed-won-lookalikes.md). Every shipped blueprint names its own no-Audiences path; the catalog lists them.
-**Verification:** verified on the twin with `GW_SCENARIO=no-audiences`, except `gw export` (details at the bottom).
 
 Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most of the house doctrine assumes Audiences: segments as triggers, suppression segments, writebacks, holdout exports. Greenware has a buildable path without them, and every piece of it is a workflow primitive. Nobody builds a table by hand.
 
@@ -21,7 +20,7 @@ Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most 
 gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
 ```
 
-A real Decompose (the headless runner) matched `lookalikes` and read the source as a CSV:
+With real agents the reading matches the `lookalikes` blueprint and takes a CSV as the source:
 
 ```text
 makes:    workflow (blueprint lookalikes)
@@ -29,7 +28,7 @@ starts:   CSV upload of the previous quarter's closed-won export to a manual/CSV
 results:  Run export: deliverables/results.csv; AE routing via the export (per-AE filter or split) unless a CRM task or Slack destination is confirmed
 ```
 
-**To try it on the twin**, set up the factory as in [Try any recipe on the twin first](index.md#try-any-recipe-on-the-twin-first), then also run `export GW_SCENARIO=no-audiences` before `gw client refresh`. That scenario answers every Audiences call with `plan_upgrade_required`, like a plan without Audiences. Without it, the twin has Audiences and `gw client refresh` won't report them unavailable.
+**To try it on simulated Clay**, set up [a practice factory](index.md#try-any-recipe-on-the-twin-first), then also run `export GW_SCENARIO=no-audiences` in that terminal before anything below. It makes the simulated workspace answer every Audiences call with `plan_upgrade_required`, like a plan without Audiences.
 
 ## Client setup this play needs
 
@@ -37,18 +36,20 @@ First let Greenware find out what the plan allows:
 
 ```bash
 gw client refresh acme
-# acme: Audiences unavailable on this Clay plan, so audience lists, record counts and field ids were skipped
-#   (This workspace's plan does not include querying Audiences from the CLI, MCP or API.) → clients/acme/workspace.json
+```
+
+```text
+acme: Audiences unavailable on this Clay plan, so audience lists, record counts and field ids were skipped (This workspace's plan does not include querying Audiences from the CLI, MCP or API.) → /home/you/factory/clients/acme/workspace.json
 ```
 
 Every stage reads that, so the planner knows to use CSV, suppression lists and the result node.
 
-**Suppression lists** are the client's do-not-reach data: customer domains, competitor domains, do-not-contact emails. One CSV each. The sample files are in [`examples/csv/`](https://github.com/orchidautomation/greenware/tree/main/examples/csv/).
+**Suppression lists** are the client's do-not-reach data: customer domains, competitor domains, do-not-contact emails. One CSV each. The sample files came with Greenware, in `~/.greenware/app/examples/csv/` ([on GitHub](https://github.com/orchidautomation/greenware/tree/main/examples/csv/)).
 
 ```bash
-gw client suppression acme customers   --csv examples/csv/suppression-customers.csv   --yes
-gw client suppression acme competitors --csv examples/csv/suppression-competitors.csv --yes
-gw client suppression acme dnc         --csv examples/csv/suppression-dnc-emails.csv  --yes
+gw client suppression acme customers   --csv ~/.greenware/app/examples/csv/suppression-customers.csv   --yes
+gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
+gw client suppression acme dnc         --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv  --yes
 gw client suppression acme             # lists what's saved
 ```
 
@@ -72,29 +73,32 @@ def handler(context):
     return {"suppressed": key in SUPPRESSED, "key": key}
 ```
 
-It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, ask at Gate A for a registrable-domain step before the node (field lesson 13), or list the subdomains.
+It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, ask at Gate A for a step before the node that reduces each address to its main domain, or list the subdomains.
 
 **Holdouts** come from a CRM export:
 
 ```bash
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
-gw client gold acme known_bad  --csv examples/csv/gold-known-bad.csv
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
+gw client gold acme known_bad  --csv ~/.greenware/app/examples/csv/gold-known-bad.csv
 ```
 
 Contact fields are dropped: `owner_email` in the sample doesn't reach `gold/closed_won.jsonl` unless you pass `--keep-contact`.
 
 ## What Clarify asks
 
-On the twin, the same questions as the Audiences version (hard ICP filters, competitor variant), with the closed-won definition and approver answered from the client's files. See [Closed-won lookalikes](01-closed-won-lookalikes.md#what-clarify-asks-and-good-answers).
+On a practice run, the same questions as the Audiences version (hard ICP filters, competitor variant), with the closed-won definition and approver answered from the client's files. See [Closed-won lookalikes](01-closed-won-lookalikes.md#what-clarify-asks-and-good-answers).
 
 A real Clarify asks more, because the CSV replaces things Audiences would have told it: which columns the closed-won export has, what to suppress against, how AEs receive candidates (one export filterable by AE, or a CRM task each), who owns a lookalike, which personas, whether the play stops at AE review, and the credit ceiling. Save the suppression lists before the idea and Clarify can name them instead of asking.
 
 ## The plan waits for missing lists
 
-If the plan needs a suppression list the client hasn't saved, Plan stops and names the exact command. It doesn't retry or guess:
+If the plan needs a suppression list the client hasn't saved, Plan stops and `gw status` names the exact command. It doesn't retry or guess:
 
 ```text
-acme/csv-01  Plan · waiting_human · The plan needs 1 suppression list acme hasn't saved: gw client suppression acme customers --csv <file>
+PLAY         STAGES        STATUS
+acme/csv-01  ✓✓✓✓?·······  waiting on you · The plan needs 1 suppression list acme hasn't saved
+
+next: gw client suppression acme customers --csv <file>   # save the suppression list it needs
 ```
 
 Save the list and the play moves on to Gate A by itself, with no replan:
@@ -112,7 +116,7 @@ The plan's `## Audiences` table names a role and origin for every list:
 
 | Role | Audience | Origin | Expected count |
 |---|---|---|---|
-| source | Closed-won accounts, last 45 days (CRM export) | csv: uploaded weekly | ~40 seeds |
+| source | Closed-won accounts, last 45 days (CRM export) | csv: uploaded weekly with `triggers csv run` | ~40 seeds |
 | suppression | `suppression/customers` | list: from gw client suppression | as saved |
 | output | [GREENWARE] result | export: deliverables/results.csv | ~25 per seed |
 
@@ -124,24 +128,35 @@ Check that node 4 is the suppression node, "the handler from suppression/custome
 
 ## The commands, in order
 
+<!-- walkthrough: no-audiences-recipe -->
+
 ```bash
 gw client refresh acme
-gw client suppression acme customers --csv examples/csv/suppression-customers.csv --yes
-gw client suppression acme competitors --csv examples/csv/suppression-competitors.csv --yes
-gw client suppression acme dnc --csv examples/csv/suppression-dnc-emails.csv --yes
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
+gw client suppression acme customers --csv ~/.greenware/app/examples/csv/suppression-customers.csv --yes
+gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
+gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
 gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
-gw approve acme/csv-01 --gate B
-# each week, after you run the CSV trigger in Clay:
+gw approve acme/csv-01 --gate B --accept-unverified "practice run: the sample holdout is too small to score" --ack-no-standards
+```
+
+The CSVs above are the sample files; use your own exports for a real client. Then look at the two flags at the end of the Gate B line:
+
+- `--accept-unverified` is there because six sample wins are too few to test against. With your own holdout, leave it out: if Gate B still asks for it, a test didn't pass, so read which one first.
+- `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
+
+Each week, after you run the CSV trigger in Clay, pull the results:
+
+```bash
 gw export acme/csv-01                         # → plays/acme/csv-01/deliverables/results.csv
 ```
 
-**Running the CSV each week is your step, in Clay.** `gw clay workflows triggers csv run` is a spend-class command, and `gw clay` lets people run reads and save `[GREENWARE]` audiences only. On the twin it refuses with `stage_permission_denied` (exit 77). Upload the week's export to the published workflow's CSV trigger in the Clay app. [`examples/csv/closed-won-seeds.csv`](https://github.com/orchidautomation/greenware/blob/main/examples/csv/closed-won-seeds.csv) shows the shape: one row per seed, with its domain and owner AE. Two things to know about CSV runs (from `01-clay-workflows-mechanics.md`): a `csv run` executes the **current draft**, and it is not idempotent, so check the runs list before you rerun after a timeout.
+**Running the CSV each week is your step, in Clay.** `gw clay workflows triggers csv run` is a spend-class command, and `gw clay` lets people run reads and save `[GREENWARE]` audiences only. `gw` refuses it with `stage_permission_denied` (exit 77). Upload the week's export to the published workflow's CSV trigger in the Clay app. [`closed-won-seeds.csv`](https://github.com/orchidautomation/greenware/blob/main/examples/csv/closed-won-seeds.csv) shows the shape: one row per seed, with its domain and owner AE. Two things to know about CSV runs: a run executes the **current draft**, and it is not idempotent, so check the runs list before you rerun after a timeout.
 
-`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. `--status` picks which runs (default `completed`).
+`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
 
 ## Cost levers
 
@@ -157,11 +172,3 @@ The same as the Audiences version, plus one: the suppression code nodes cost not
 | The plan waits on a list you thought you saved | The name differs (`customer` vs `customers`) | Save it under the exact name the message prints |
 | `gw export`: no `[GREENWARE] result` node | The play writes its results elsewhere (an Audiences play) | Read `deliverables/README.md` |
 | Duplicate columns in the CSV collapse | Clay keeps the last column of a duplicated header | Dedupe headers in the export |
-
-## Verification
-
-**Verified on the twin** (`GW_SCENARIO=no-audiences`, isolated factory, v0.12.0): `gw client refresh` reported Audiences unavailable; `gw idea` then `gw answer --defaults` stopped at Plan waiting for the `customers` list; `gw client suppression … ` without `--yes` exited 1 with "Not saved"; with `--yes` it saved 7 domains (1 row skipped) and the play moved to Gate A by itself; the `competitors` (3) and `dnc` (3 emails, 1 skipped) lists saved; `gw client gold … --csv` imported 6 and 5 rows with `owner_email` removed; both gates approved with no extra flags (the `closed_won` holdout was on file) and the play finished. `gw clay workflows triggers csv run` was refused for a person (`stage_permission_denied`). The suppression saves ran in a pseudo-terminal, standing in for you at a terminal.
-
-**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory, matched `lookalikes` with a CSV source and asked the questions described above.
-
-**Not run:** `gw export`. The twin has no recording for `clay workflows runs export start`, so it fails there. Also not run: a real CSV upload in Clay and real stage agents.
