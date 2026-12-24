@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { VERSION } from "../version.ts";
-import type { Factory } from "./factory.ts";
+import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { gateAArtifactProblem } from "./gates.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
-import { playDir, readEvents, refString } from "./play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
 
 /**
@@ -81,6 +81,41 @@ export function replanSummary(r: GateReplan): string {
   return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
 
+/** A play one unreadable file stops gw from showing: in its own folder, or in its client's. Named, never repaired or hidden. */
+export interface PlayDamage {
+  ref: string;
+  client: string;
+  id: string;
+  /** The file, from the factory's root (`plays/acme/p-01/state.json`); null when the error names none. */
+  file: string | null;
+  /** The reader's own message, with paths from the factory's root. */
+  problem: string;
+}
+
+/** The damage behind an error raised while reading a play. `path` is the file, when the caller knows it. */
+export function damageFrom(f: Factory, ref: PlayRef, e: unknown, path?: string): PlayDamage {
+  const err = (e ?? {}) as { code?: unknown; path?: unknown };
+  const local = (s: string) => s.replaceAll(`${f.root}/`, "");
+  const message = local(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
+  const known = path ?? (typeof err.path === "string" ? err.path : undefined);
+  const file = known ? local(known) : (/(?:^|[\s"'(])((?:plays|clients)\/[^\s:"',)]*[^\s:"',).])/.exec(message)?.[1] ?? null);
+  const said = err.code === "EACCES" || err.code === "EPERM" || /^(EACCES|EPERM)\b/.test(message)
+    ? "your user has no permission to read it"
+    : message.replace(/\s*(Restore it from git, or move (the play|it) aside|Fix it by hand, or restore it from git)\.?$/, "").replace(/\.$/, "");
+  return { ref: refString(ref), client: ref.client, id: ref.id, file, problem: file && !said.includes(file) ? `${file}: ${said}` : said };
+}
+
+/**
+ * A play still in flight needs its client's client.yaml: without it the client's standards and decisions read as
+ * "none", so a view must say the client can't be read, not offer the play's next step.
+ */
+export function requireClient(f: Factory, play: PlayState): void {
+  if (play.status === "done" || play.status === "retired") return;
+  const file = join(clientDir(f, play.client), "client.yaml");
+  if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
+  loadClient(f, play.client);
+}
+
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */
 export interface InFlightReplan {
   ref: string;
@@ -91,32 +126,45 @@ export interface InFlightReplan {
   /** The checks it fails, as the refusal words them. */
   checks: string[];
   command: string;
+  /** Set when the play couldn't be checked because a file of its own or its client's can't be read. */
+  damaged?: true;
+}
+
+/** A damaged play as `gw recheck` lists it: it wasn't checked, so it is never counted as passing. */
+export function uncheckedReplan(d: PlayDamage): InFlightReplan {
+  return { ref: d.ref, where: "damaged", summary: "couldn't be checked", checks: [d.problem], command: "gw doctor", damaged: true };
 }
 
 /**
  * Every play this gw would refuse to take forward on its artifacts alone: a gate its approval refuses (gateReplan),
  * or a play past Gate A whose contract or golive.md predates what Verify and Publish need (upgrade.ts). What
  * `gw recheck` reports, and what `gw update` runs from the new code once it has replaced the old (ORCHID-569).
- * Read-only: it never migrates or rewrites a play.
+ * Read-only: it never migrates or rewrites a play. One that can't be read is listed as such; the rest are still checked.
  */
 export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[] {
-  const out: InFlightReplan[] = [];
-  for (const play of plays) {
-    if (play.status === "done" || play.status === "retired") continue;
-    const ref = refString(play);
-    const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
-    const gate = gateReplan(f, play);
-    if (gate) {
-      out.push({ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command });
-      continue;
+  return plays.flatMap((play) => {
+    try {
+      return inFlightReplan(f, play);
+    } catch (e) {
+      return [uncheckedReplan(damageFrom(f, play, e))];
     }
-    const noPathNode = assertionsWithoutPathNode(f, play);
-    if (noPathNode) {
-      out.push({ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` });
-      continue;
-    }
-    const golive = goLiveNeedsReplan(f, play);
-    if (golive) out.push({ ref, where, summary: "replan needed (planned before v0.15.0)", checks: [golive], command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"` });
+  });
+}
+
+function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
+  if (play.status === "done" || play.status === "retired") return [];
+  requireClient(f, play);
+  const ref = refString(play);
+  const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
+  const gate = gateReplan(f, play);
+  if (gate) {
+    return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
   }
-  return out;
+  const noPathNode = assertionsWithoutPathNode(f, play);
+  if (noPathNode) {
+    return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];
+  }
+  const golive = goLiveNeedsReplan(f, play);
+  if (golive) return [{ ref, where, summary: "replan needed (planned before v0.15.0)", checks: [golive], command: `gw reopen ${ref} --gate A --comment "rewrite golive.md as edits"` }];
+  return [];
 }
