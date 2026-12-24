@@ -27,7 +27,7 @@ export interface SkillLink {
   state: SkillLinkState;
   /** Where the link is, or would be. */
   path: string;
-  /** A Greenware link to a skill this gw doesn't have: `link` removes it instead of repointing it. */
+  /** A broken Greenware link to a skill this gw doesn't have: `link` removes it instead of repointing it. */
   retired?: true;
 }
 
@@ -84,20 +84,23 @@ function shippedSkills(source: string): string[] {
   return entriesOf(source).filter((name) => existsSync(join(source, name, "SKILL.md")));
 }
 
-/** Every skill this gw ships and how `target` has it, then Greenware links to skills it doesn't ship. Reads only. */
+/**
+ * Every skill this gw ships and how `target` has it, then broken Greenware links to skills it doesn't ship (an update
+ * dropped them). One that still works is left out: it can be the user's own, or a clone's. Reads only.
+ */
 export function skillLinks(o: SkillFolders): SkillLink[] {
   const shipped = shippedSkills(o.source);
-  const greenwareLink = (path: string): SkillLinkState => (existsSync(join(path, "SKILL.md")) ? "other-install" : "broken");
+  const works = (path: string) => existsSync(join(path, "SKILL.md"));
   const links = shipped.map((name): SkillLink => {
     const path = join(o.target, name);
     if (!entry(path)) return { name, state: "missing", path };
     // However it gets there, an agent reading `path` reads this gw's skill.
     if (realpath(path) === realpath(join(o.source, name))) return { name, state: "linked", path };
-    return { name, state: isGreenwareLink(path, name) ? greenwareLink(path) : "conflict", path };
+    return { name, state: !isGreenwareLink(path, name) ? "conflict" : works(path) ? "other-install" : "broken", path };
   });
   for (const name of entriesOf(o.target)) {
     const path = join(o.target, name);
-    if (!shipped.includes(name) && isGreenwareLink(path, name)) links.push({ name, state: greenwareLink(path), path, retired: true });
+    if (!shipped.includes(name) && isGreenwareLink(path, name) && !works(path)) links.push({ name, state: "broken", path, retired: true });
   }
   return links;
 }

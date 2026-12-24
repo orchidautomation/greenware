@@ -19,6 +19,7 @@ jobs:
       - name: Install gw (pinned release, CLI only)
         env:
           GREENWARE_SKIP_CLAUDE: "1"
+          GREENWARE_SKIP_SKILLS: "1"
           GREENWARE_SKIP_HERDR: "1"
           GREENWARE_SKIP_CLAY: "1"
           GREENWARE_NO_START: "1"

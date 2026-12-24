@@ -418,7 +418,7 @@ test("~/.agents being a file is a note, the file is kept and the install finishe
   using m = machine("codex");
   writeFileSync(join(m.home, ".agents"), "mine\n");
   const out = m.install(m.release());
-  expect(out).toContain("· Couldn't link every Greenware skill for Codex and OpenCode. To try again: gw skills link.");
+  expect(out).toContain("· Couldn't link every Greenware skill for Codex and OpenCode. Fix what it says here, then run gw skills link:");
   expect(out).toContain(`${join(m.home, ".agents")} is a file, not a folder`);
   expect(readFileSync(join(m.home, ".agents"), "utf8")).toBe("mine\n");
 }, 60_000);
@@ -434,17 +434,34 @@ test("a release without skills, or from before gw skills, is a note and the inst
   expect(existsSync(join(m.home, ".agents"))).toBe(false);
 }, 60_000);
 
-test("a second run moves links from an older app folder to the new one, adds new skills and removes a retired one", () => {
+/** A release with one skill this checkout doesn't have, and without one it does. */
+const older = (dir: string) => {
+  const skills = join(dir, "claude-plugin", "skills");
+  cpSync(join(skills, "greenware-idea"), join(skills, "greenware-retired"), { recursive: true });
+  rmSync(join(skills, "greenware-guide"), { recursive: true });
+};
+const OLDER = [...SHIPPED.filter((n) => n !== "greenware-guide"), "greenware-retired"];
+
+test("an update links the skill a release added, and removes and names the one it dropped", () => {
   using m = machine("opencode");
-  const older = join(m.home, "older-app");
-  m.install(m.release("older", (dir) => {
-    const skills = join(dir, "claude-plugin", "skills");
-    cpSync(join(skills, "greenware-idea"), join(skills, "greenware-retired"), { recursive: true });
-    rmSync(join(skills, "greenware-guide"), { recursive: true });
-  }), { GREENWARE_HOME: older });
-  expect(m.links()).toEqual(linksInto(older, [...SHIPPED.filter((n) => n !== "greenware-guide"), "greenware-retired"]));
-  expect(m.install(m.release())).toContain(LINKED);
+  m.install(m.release("older", older));
+  expect(m.links()).toEqual(linksInto(m.app, OLDER));
+  const out = m.install(m.release());
+  expect(out).toContain("✓ Linked 1 Greenware skill into ~/.agents/skills.");
+  expect(out).toContain("  greenware-retired: removed (this gw has no such skill)");
   expect(m.links()).toEqual(linksInto(m.app));
+}, 60_000);
+
+test("links to another Greenware copy move to this one and are named; a working link this release has no skill for stays", () => {
+  using m = machine("opencode");
+  const other = join(m.home, "other-app");
+  m.install(m.release("older", older), { GREENWARE_HOME: other });
+  expect(m.links()).toEqual(linksInto(other, OLDER));
+  const out = m.install(m.release());
+  expect(out).toContain(LINKED);
+  expect(out).toContain("  greenware-idea: repointed (it was another install's)");
+  expect(out).not.toContain("greenware-retired");
+  expect(m.links()).toEqual({ ...linksInto(m.app), ...linksInto(other, ["greenware-retired"]) });
 }, 60_000);
 
 test("after gw skills unlink, GREENWARE_SKIP_SKILLS=1 keeps the links off and the next run without it links them again", () => {

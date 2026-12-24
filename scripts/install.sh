@@ -12,8 +12,9 @@
 #   3. Claude Code (if installed): adds the release as the `greenware` plugin marketplace and installs
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
 #   4. Codex or OpenCode (if installed): links the same skills into ~/.agents/skills with `gw skills link`, which
-#      never replaces anything Greenware didn't create. After `gw skills unlink` the next update links them again,
-#      unless GREENWARE_SKIP_SKILLS=1 is set.
+#      never replaces anything Greenware didn't create. Links to another copy of Greenware move to this one, and the
+#      output names them. After `gw skills unlink` the next update links them again, unless GREENWARE_SKIP_SKILLS=1
+#      is set.
 #   5. Herdr (if installed): links the plugin from ~/.greenware/app/herdr-plugin and adds its keys
 #      (prefix+i idea, prefix+u questions, prefix+y gates, prefix+m board) if your config has none,
 #      leaving out any key your config already binds (Herdr would disable the second binding).
@@ -148,9 +149,9 @@ elif ! command -v codex >/dev/null 2>&1 && ! command -v opencode >/dev/null 2>&1
 elif [ -z "$SKILLS_CMD" ]; then
   note "gw $VERSION can't link its skills for Codex and OpenCode; newer releases can (gw update)."
 elif linked_skills="$("$BIN_DIR/gw" skills link </dev/null 2>&1)"; then
-  say "$(printf '%s\n' "$linked_skills" | head -n 1)"
+  say "$linked_skills"
 else
-  note "Couldn't link every Greenware skill for Codex and OpenCode. To try again: gw skills link. It said:"
+  note "Couldn't link every Greenware skill for Codex and OpenCode. Fix what it says here, then run gw skills link:"
   printf '%s\n' "$linked_skills" | sed 's/^/    /'
 fi
 
