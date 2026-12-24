@@ -190,7 +190,7 @@ const LIMITS = new RegExp(
  * the rest of the reason is still read.
  */
 const NO_TEST_DATA =
-  /\b(?:do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|no|without|not enough)(?: (?:any|a|enough|real|usable|clean|good|past|previous|historical|existing|known|closed[- ]won|closed[- ]lost|won|labell?ed|client|customer|crm|deal|sample|test|gold|golden|holdout|backtest|outcome))* (?:data|holdouts?|labels?|examples?|samples?|records?|deals|history|backtests?|gold|domains|ground truth)(?: set)?(?: exists?| available)?(?: to test (?:on|with|against))?(?: for this (?:play|pilot|client|demo))?(?: yet)?(?= *(?:$|[.,;:)]| - |[–—]))/gm;
+  /\b(?:do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|no|without|not enough)(?: (?:any|a|enough|real|usable|clean|good|past|previous|historical|existing|known|closed[- ]won|closed[- ]lost|won|labell?ed|client|customer|crm|deal|sample|test|gold|golden|holdout|backtest|outcome))* (?:(?:holdouts?|labels?|examples?|backtests?|gold|ground truth|history)(?: (?:rows?|labels?|data|set))?(?: exists?| available)?(?: in (?:the|this|our|your|their) (?:crm|fixture|export|sample|workspace))?|(?:data|samples?|records?|deals|domains)(?: set)?(?: exists?| available)?)(?: to test (?:on|with|against))?(?: for this (?:play|pilot|client|demo))?(?: yet)?(?= *(?:$|[.,;:)]| - |[–—]))/gm;
 /** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
 const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
 

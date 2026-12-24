@@ -1188,7 +1188,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       if (answers.length && loadQuestions(f, ref)) {
         const message = pending.needsRuling && answers.every((a) => namesQuestion(pending.needsRuling!, a.id))
           ? `${ids}: sent to ${stageDef(back, state.deliverable).title} as your ruling on the planner's question`
-          : `${ids} not applied to your answers: ${stageDef(back, state.deliverable).title} doesn't read them again, so ${answers.length === 1 ? "it stays" : "they stay"} feedback. To change ${answers.length === 1 ? "it" : "them"}: gw stop ${refString(ref)} --comment "changing an answer", then: gw reopen ${refString(ref)} --gate A --comment ${quoteArg(oneLine(answers.map((a) => `${a.id}: ${a.text}`).join("; ")))}`;
+          : `${ids} not applied to your answers: ${stageDef(back, state.deliverable).title} doesn't read them again, so ${answers.length === 1 ? "it stays" : "they stay"} feedback. To change ${answers.length === 1 ? "it" : "them"}: gw stop ${refString(ref)} --comment "changing an answer" && gw reopen ${refString(ref)} --gate A --comment ${quoteArg(oneLine(answers.map((a) => `${a.id}: ${a.text}`).join("; ")))}`;
         rulings = answers.map((a) => ({ id: a.id, applied: false, message }));
         d.report?.(message);
       }

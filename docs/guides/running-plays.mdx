@@ -447,7 +447,7 @@ Expect the odd refusal of a comment you meant as a yes, such as "yes, and thanks
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy" --as-is
-Approved as shown. These words are on record and change nothing: "Bob in finance wants a copy". If they should: gw stop acme/lookalikes-01 --force --comment "changing the plan", then: gw reopen acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy"
+Approved as shown. These words are on record and change nothing: "Bob in finance wants a copy". If they should: gw stop acme/lookalikes-01 --force --comment "changing the plan" && gw reopen acme/lookalikes-01 --gate A --comment "Bob in finance wants a copy"
 ✓ Approved Gate A for acme/lookalikes-01
 ```
 
@@ -783,7 +783,7 @@ Any command that can't change a play past Gate A names the one that can. Changin
 
 ```txt
 $ gw reject acme/lookalikes-01 --gate A --comment "only US"
-gw: acme/lookalikes-01 is not waiting at Gate A: it's ready at Build. To change it, stop it first: gw stop acme/lookalikes-01 --comment "changing the plan", then: gw reopen acme/lookalikes-01 --gate A --comment "only US"
+gw: acme/lookalikes-01 is not waiting at Gate A: it's ready at Build. To change it, stop it first: gw stop acme/lookalikes-01 --comment "changing the plan" && gw reopen acme/lookalikes-01 --gate A --comment "only US"
 
 $ gw stop acme/lookalikes-01 --comment "client changed the target"
 ✓ Stopped acme/lookalikes-01 at Build. Nothing runs it until you retry.
