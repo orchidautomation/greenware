@@ -198,6 +198,10 @@ export function literalRe(value: string): RegExp {
 /** Enough of a secret to recognise it by, never the secret: this is printed, and an agent may be the one reading. */
 const masked = (secret: string): string => `${secret.slice(0, Math.min(8, Math.floor(secret.length / 3)))}…`;
 
+/** A found value as it may be printed: a secret masked, and so is any secret inside a longer value, such as a webhook in an answer. */
+const printable = (kind: ScrubKind, value: string): string =>
+  kind === "secret" ? masked(value) : [SECRET_LINK, ...SECRETS].reduce((text, re) => text.replace(re, masked), value);
+
 /**
  * What an id becomes. The default is a `{{table id 1}}` placeholder, numbered per kind; the real-plan corpus passes
  * one that keeps the id's shape (`t_synth0001`), so checks that read ids still run on the scrubbed text.
@@ -230,7 +234,7 @@ export class Scrubber {
         if (rule.keep?.(value)) return hold(value);
         const placeholder = rule.kind === "id" ? this.idPlaceholder(value) : rule.placeholder(value);
         const key = `${rule.kind}\u0000${value.toLowerCase()}`;
-        const r = this.byKey.get(key) ?? { kind: rule.kind, placeholder, original: rule.kind === "secret" ? masked(value) : value, suppliedBy: rule.suppliedBy(value), count: 0, sources: [] };
+        const r = this.byKey.get(key) ?? { kind: rule.kind, placeholder, original: printable(rule.kind, value), suppliedBy: rule.suppliedBy(value), count: 0, sources: [] };
         r.count += 1;
         if (!r.sources.includes(source)) r.sources.push(source);
         this.byKey.set(key, r);
@@ -512,7 +516,9 @@ function privateLeaks(text: string, rules: Rule[]): string[] {
   for (const rule of rules) {
     rest = rest.replace(rule.match as RegExp, (value: string, ...args: unknown[]) => {
       const at = args.find((x): x is number => typeof x === "number")!;
-      if (!rule.keep?.(value)) found.add(rule.kind === "secret" ? `secret ${masked(value)} on line ${lineOf(text, at)}` : `${rule.kind} ${value}`);
+      const shown = printable(rule.kind, value);
+      // A masked value can't be searched for afterwards, so its line is named here.
+      if (!rule.keep?.(value)) found.add(shown === value ? `${rule.kind} ${value}` : `${rule.kind} ${shown} on line ${lineOf(text, at)}`);
       return value.replace(/[^\n]/g, "\u0000"); // the same length, so later positions still hold
     });
   }
@@ -534,7 +540,13 @@ export function findLeaks(text: string, terms: ScrubTerms): string[] {
     ["play", [terms.playId]],
     ["person", terms.people],
   ];
-  for (const [kind, values] of literals) for (const v of values) if (literalRe(v).test(text)) found.add(`${kind} "${v}"`);
+  for (const [kind, values] of literals)
+    for (const v of values) {
+      const at = literalRe(v).exec(text)?.index;
+      if (at === undefined) continue;
+      const shown = printable("answer", v);
+      found.add(shown === v ? `${kind} "${v}"` : `${kind} "${shown}" on line ${lineOf(text, at)}`);
+    }
   return [...found].sort();
 }
 

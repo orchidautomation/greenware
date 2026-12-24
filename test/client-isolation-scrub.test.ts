@@ -131,6 +131,29 @@ describe("what stops the save", () => {
   });
 });
 
+describe("a secret inside a longer answer", () => {
+  const ANSWER = `Post to ${WEBHOOK} once Jo signs, with ${STRIPE}`;
+  const terms: ScrubTerms = { ...TERMS, answers: [{ question: "Where do reps hear about it?", values: [ANSWER] }] };
+
+  test("is masked in the list of what was replaced", () => {
+    const s = new Scrubber(draftRules(terms));
+    const out = s.scrub(`Handoff: ${ANSWER}.`, "plan.md");
+    const printed = JSON.stringify(s.replacements());
+    for (const part of ["fakefakefakefake", "T00FAKE00", "51Zz00FakeFake00"]) {
+      expect(out).not.toContain(part);
+      expect(printed).not.toContain(part);
+    }
+    expect(printed).toContain("once Jo signs");
+  });
+
+  test("is masked when it stops the save", () => {
+    const text = `# Draft\n\nHandoff: ${ANSWER}.\n`;
+    const leaks = draftLeaks(text, terms).map((l) => describeLeak(text, l)).join("\n");
+    expect(leaks).toContain("on line 3");
+    for (const part of ["fakefakefakefake", "T00FAKE00", "51Zz00FakeFake00"]) expect(leaks).not.toContain(part);
+  });
+});
+
 describe("the names left for a person", () => {
   test("customers and people are listed with their lines; everyday, Clay and tool words aren't", () => {
     const text = [
