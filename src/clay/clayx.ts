@@ -25,7 +25,7 @@ import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, si
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
-import { BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/headless.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
@@ -604,7 +604,7 @@ function protectedInPlay(rel: string): boolean {
     if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
     return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;
   });
-  return planted || [...ENGINE_OWNED_PLAY_FILES, ".greenware/**", ".claude/**", "CLAUDE.md", "CLAUDE.local.md", "questions.json"].some(under) ||
+  return planted || [...ENGINE_OWNED_PLAY_FILES, ...AGENT_CONFIG_FILES, ".greenware/**", "questions.json"].some(under) ||
     /^questions-round-.*\.json$/.test(path);
 }
 

@@ -290,6 +290,8 @@ test("a stage does not run when managed settings carry allow rules or a permissi
   expect(play.statusMessage).toContain("managed settings");
   expect(play.statusMessage).toContain(`${join(config, "remote-settings.json")} (allow Bash(python3:*))`);
   expect(play.statusMessage).toContain(`gw retry acme/${play.id}`);
+  // The refusal is on the record as an attempt that ended, not one still running.
+  expect(play.attempts.map((a) => ({ stage: a.stage, outcome: a.outcome, errors: a.errors }))).toEqual([{ stage: play.stage, outcome: "blocked", errors: [play.statusMessage!] }]);
 });
 
 test("gw doctor fails on managed settings that would widen a stage, and reads the managed-settings.d drop-ins", () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, ClayUnavailableError, definitelyNotAccepted, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -10,6 +10,7 @@ import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { checkSegmentCount } from "../src/core/segments.ts";
+import { harnessProblem } from "../src/runner/harness.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
@@ -287,7 +288,19 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
   delete process.env.GW_CLAY_BIN;
   t.f.config.clay = "twin";
   resetForRetry(t.f, ref);
-  play = await advance(t.f, ref, { runner, maxSteps: 1 });
+  // A re-check starts no agent, so settings that would refuse one (stage-sandbox.test.ts) don't stop it.
+  const claudeConfig = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(t.f.root, "claude-config");
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR);
+  writeFileSync(join(process.env.CLAUDE_CONFIG_DIR, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
+  t.f.config.runner = "headless";
+  expect(harnessProblem("headless", "Build", "acme/p1")).toContain("managed settings");
+  try {
+    play = await advance(t.f, ref, { runner, maxSteps: 1 });
+  } finally {
+    if (claudeConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = claudeConfig;
+  }
   expect(buildRuns).toBe(1);
   // The blocked attempt stays in the record; the recheck's success follows it.
   expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["blocked", "success"]);
