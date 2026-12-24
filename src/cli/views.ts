@@ -2,7 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
-import { type GateReplan, gateReplan, replanSummary } from "../core/gate-replan.ts";
+import { type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts
 import { currentRulings } from "../core/rulings.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
+import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
@@ -93,8 +94,19 @@ function credits(f: Factory, play: PlayState) {
   };
 }
 
+/**
+ * A damaged play as a `gw status --json` item: the usual keys with what is still known (`status` is "damaged" when
+ * state.json itself can't be read), plus `damaged` with the file and what is wrong.
+ */
+export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
+  const next: Next = { action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` };
+  return { ref: d.ref, client: d.client, id: d.id, stage: play?.stage ?? null, status: play?.status ?? ("damaged" as const), statusMessage: play?.statusMessage ?? null, updatedAt: play?.updatedAt ?? null, credits: null, damaged: { file: d.file, problem: d.problem }, next };
+}
+
 /** One compact `gw status --json` item. */
 export function statusItem(f: Factory, play: PlayState) {
+  const damage = playDamage(f, play);
+  if (damage) return damagedStatusItem(damage, play);
   const r = inspectRun(f, play);
   const since = waitingSince(f, play);
   return {
@@ -327,8 +339,9 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
   }
 }
 
-/** `manual · Plan failed validation`: the board's status cell. */
-export function statusCell(play: PlayState, replan?: GateReplan | null): string {
+/** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: RunInspection): string {
+  if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
@@ -365,10 +378,11 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",
     record_todo: "once you've done it, with its value",
-    retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "once you've done the to-do" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
+    retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "once you've done the to-do" : play.status === "blocked" && /clay_session_expired|Clay session expired/.test(play.statusMessage ?? "") ? `once you've signed in: gw client login ${play.client}` : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
     resume: "resumes a stopped play",
     reword: "the idea needs rewording",
     logs: "the stage's events",
+    login: "its Clay login expired: sign in again first",
     approve_gate: gate ? `approve Gate ${gate} once you've reviewed it` : "approve once you've reviewed it",
     reject_gate: n.replan ? "replan it under this gw, with any rulings you've made" : "send it back with your changes",
     rule: "rule on what the planner asked",
@@ -386,7 +400,7 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: RunInspection): string {
   const ref = refString(play);
   const s = statusSummary(play, replan);
   const title = stageDef(play.stage, play.deliverable).title;
@@ -395,7 +409,7 @@ export function showHeadline(play: PlayState, width = termWidth(), replan?: Gate
     blocked: `${ref} is blocked: ${s || title}`,
     waiting_human: `${ref} is waiting on you: ${s}`,
     gate: `${ref} is ${statusLabel(play)}: ${s}`,
-    running: `${ref} is running ${title}`,
+    running: run?.state === "stale" ? `${ref} stopped partway through ${title}: nothing is running it` : `${ref} is running ${title}`,
     ready: `${ref} is ready to run ${title}`,
     done: `${ref} is done`,
     stopped: `${ref} was stopped${s ? `: ${s}` : ""}`,
