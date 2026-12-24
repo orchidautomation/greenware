@@ -73,7 +73,7 @@ for (const [key, outcome, edge] of [
     ]);
     const write = "Write to Audiences: " + outcome;
     const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", {
-      entity_type: lit("companies"), match_key: lit("domain"), "lookupFields|domain": ref("{{domain}}"),
+      entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
       "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
       ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
     }), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });

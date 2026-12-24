@@ -12,7 +12,7 @@ import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "
 import { sleepSync, withTwinLock } from "./twin-store.ts";
 import { invalidOption as invalidOptionOf, PINNED_CLAY_VERSION, type ParsedArgs, parseClayArgs, recordedCommands } from "./twin-args.ts";
 import pinnedCatalog from "./commands.json" with { type: "json" };
-import { assertFilter, type EntityType, InvalidScope, matchFilter, RECORDS, runQuery, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, DEAL_FIELDS, deals, type EntityType, type FieldTypes, InvalidScope, matchFilter, RECORDS, runQuery, UnmodelledScope } from "./twin-records.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -27,7 +27,8 @@ import { assertFilter, type EntityType, InvalidScope, matchFilter, RECORDS, runQ
  * - arguments and flags are checked against what `clay --help` declares (fixtures/twin/clay-<version>.json,
  *   recorded by scripts/record-twin-help.ts), so a call live Clay refuses is refused here too. A twin models the
  *   pinned CLI unless built with another recorded `cliVersion` (tests of a release before the pin moves to it)
- * - search counts and id pages are computed from the filter, over a small set of records (twin-records.ts)
+ * - search counts and id pages are computed from the filter, over a small set of records (twin-records.ts): companies,
+ *   people, and deals linked to companies; a field the workspace doesn't have is refused by name
  * - a workspace starts empty (no audiences, no ledger fields) unless GW_TWIN_WORKSPACE=seeded
  * Commands it does not simulate fall back to recorded fixtures (see clayx).
  */
@@ -105,6 +106,8 @@ interface CatalogParam {
   name: string;
   required?: boolean;
   type?: string;
+  /** A "grouped" parameter is a container: its elements are the inputs, each named `<container>|<field>`. */
+  typeSettings?: { type?: string; elements?: CatalogParam[] };
 }
 interface CatalogAction {
   packageId: string;
@@ -133,6 +136,45 @@ let catalogCache: Catalog | null = null;
 export function twinCatalog(): Catalog {
   if (!catalogCache) catalogCache = JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", "default", "catalog.json"), "utf8")) as Catalog;
   return catalogCache;
+}
+
+/** The inputs a node can bind: a container's elements in place of the container (`workflows actions schema --help`). */
+function bindable(params: CatalogParam[]): CatalogParam[] {
+  return params.flatMap((p) => (p.type === "grouped" ? bindable(p.typeSettings?.elements ?? []) : [p]));
+}
+
+/** Clay's Audiences writes. Only upsert's inputs are recorded (fixtures/twin/recorded-action-shapes.json). */
+const AUDIENCE_WRITE = /^(?:upsert|update)-audiences-record$/;
+const UNRECORDED_ACTION = "update-audiences-record";
+const unrecordedAction = `${UNRECORDED_ACTION}: its inputs are not recorded. Use upsert-audiences-record, whose schema is`;
+
+/**
+ * What a Write to Audiences node maps wrongly (mechanics reference, 4.2 and the worked example): the record is matched by
+ * `lookupFields|<field>`, the values are `recordFields|<field>`, and every field a selected* list names needs its binding.
+ */
+function audienceWriteIssues(action: CatalogAction | undefined, mapping: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const params = action?.inputParameters ?? [];
+  const known = new Set(bindable(params).map((p) => p.name));
+  const groups = params.filter((p) => p.type === "grouped").map((p) => p.name);
+  for (const key of Object.keys(mapping)) {
+    if (key === "match_key") out.push('maps "match_key", an input Clay does not have: list the field to match on in lookupFields|selectedLookupFields and bind it as lookupFields|<field>');
+    else if (action && !known.has(key) && !groups.some((g) => key.startsWith(`${g}|`) && key.length > g.length + 1)) out.push(`maps "${key}", which is not an input of ${action.actionKey} (inputs: ${[...known].join(", ")})`);
+  }
+  if (!action) return out;
+  const fixed = (key: string) => {
+    const m = mapping[key] as { type?: unknown; value?: unknown } | undefined;
+    return m?.type === "static" ? m.value : undefined;
+  };
+  const entity = fixed("entityType");
+  if (mapping.entityType !== undefined && entity !== "ACCOUNT" && entity !== "CONTACT") out.push('needs entityType as the static value "ACCOUNT" or "CONTACT"');
+  for (const [group, selected] of [["lookupFields", "selectedLookupFields"], ["recordFields", "selectedRecordFields"]] as const) {
+    const ids = fixed(`${group}|${selected}`);
+    if (mapping[`${group}|${selected}`] === undefined) continue;
+    if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string")) out.push(`needs ${group}|${selected} as a static list of field ids`);
+    else for (const id of ids) if (!Object.hasOwn(mapping, `${group}|${id}`)) out.push(`selects "${id}" in ${group}|${selected} without binding ${group}|${id}`);
+  }
+  return out;
 }
 
 function toolOf(n: NodeT): { toolType?: string; actionKey?: string; actionPackageId?: string; tableId?: string; inputMappingConfig?: Record<string, unknown> } | null {
@@ -361,8 +403,12 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
         let required: string[] = [];
         if (tool.toolType === "clay_action") {
           const a = twinCatalog().actions.find((x) => x.actionKey === tool.actionKey && x.packageId === tool.actionPackageId);
-          if (!a) errors.push({ code: "unknown_action", message: `Tool node "${n.name}" uses ${tool.actionPackageId}/${tool.actionKey}, which is not in the workspace catalog`, nodeId: n.id });
-          else required = a.inputParameters.filter((p) => p.required).map((p) => p.name);
+          if (AUDIENCE_WRITE.test(tool.actionKey ?? "")) {
+            for (const why of audienceWriteIssues(a, tool.inputMappingConfig ?? {})) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${why}`, nodeId: n.id });
+          }
+          if (!a && tool.actionKey === UNRECORDED_ACTION) errors.push({ code: "twin_unsupported", message: `Tool node "${n.name}": simulated Clay does not model ${unrecordedAction}`, nodeId: n.id });
+          else if (!a) errors.push({ code: "unknown_action", message: `Tool node "${n.name}" uses ${tool.actionPackageId}/${tool.actionKey}, which is not in the workspace catalog`, nodeId: n.id });
+          else required = bindable(a.inputParameters).filter((p) => p.required).map((p) => p.name);
         } else if (tool.toolType === "clay_function") {
           const fn = twinCatalog().functions.find((x) => x.id === tool.tableId);
           if (!fn) errors.push({ code: "unknown_function", message: `Tool node "${n.name}" calls function ${tool.tableId}, which does not exist`, nodeId: n.id });
@@ -547,7 +593,12 @@ export class ClayTwin {
     const takesId = / (get|update|archive|delete|segments)$/.test(key);
     if (positionals.length !== Number(takesId)) return invalid(`${key} expects ${takesId ? "one ID" : "no positional arguments"}`);
     const entity = values["entity-type"];
-    if (key === "audiences fields list" && entity === "deals") return null;
+    if (key === "audiences fields list" && entity === "deals") {
+      const only = values.filter;
+      if (only !== undefined && !/^id=[\w,-]+$/.test(only)) return unsupported(`field filter ${only}`);
+      const ids = only?.slice(3).split(",");
+      return ok({ data: DEAL_FIELDS.filter((f) => !ids || ids.includes(f.id)).map((f) => ({ ...f, entityType: "deals" })) });
+    }
     if (flags.includes("entity-type")) {
       if (entity === undefined) return invalid("required option '--entity-type <type>' not specified");
       if (entity !== "people" && entity !== "companies") return invalid("--entity-type must be one of: people, companies" + (key === "audiences fields list" ? ", deals." : "."));
@@ -626,6 +677,14 @@ export class ClayTwin {
         filter = Filter.parse(readInput(values.filter, cwd));
         assertFilter(filter);
       } catch (e) { return invalid(e instanceof InvalidScope ? `--filter: ${e.message}` : "--filter must contain a JSON object"); }
+      const saved = (audience?.entityType ?? entity) as EntityType;
+      try {
+        matchFilter(saved, filter, this.fieldTypes(s, saved));
+      } catch (e) {
+        // A filter the twin can't evaluate is still saved; counting it answers exit 80. A field that doesn't exist is refused here.
+        if (e instanceof InvalidScope) return invalid(`--filter: ${e.message}`);
+        if (!(e instanceof UnmodelledScope)) throw e;
+      }
     }
     if (!filter) return invalid("--filter is required");
     const now = new Date().toISOString();
@@ -638,24 +697,51 @@ export class ClayTwin {
     return commit(created);
   }
 
+  /** The fields this workspace defines on an entity: the seeded ones and those created since. */
+  private fieldTypes(s: State, entity: EntityType): FieldTypes {
+    const recorded = join(PACKAGE_ROOT, "fixtures", "twin", "default", "clay", "audiences_fields_list.json");
+    const seeds = s.workspace === "seeded" ? readJson(recorded, z.object({ stdout: z.object({ data: z.array(Resource) }) })).stdout.data : [];
+    return new Map([...seeds, ...s.fields].flatMap((f) => (f && f.entityType === entity ? [[f.id, String(f.dataType)] as const] : [])));
+  }
+
+  /**
+   * `audiences fields list-values` on deals, counted over the twin's deals: ordered by count, then value; blanks form
+   * one null group; booleans are not supported (its --help). People and company fields have no recording.
+   */
+  private listValues(args: string[], fieldId: string | undefined): TwinResult | null {
+    if (flag(args, "entity-type") !== "deals") return null;
+    const invalid = (why: string) => fail(2, "validation_error", why);
+    const field = DEAL_FIELDS.find((f) => f.id === fieldId);
+    if (!field) return invalid(`unknown field "${fieldId ?? ""}" on deals. This workspace's deals fields: ${DEAL_FIELDS.map((f) => f.id).join(", ")}`);
+    if (field.dataType === "boolean") return invalid(`unsupported field "${field.id}": list-values reads text, number and date fields, not boolean ones`);
+    const rawLimit = flag(args, "limit");
+    if (rawLimit !== undefined && !(/^\d+$/.test(rawLimit) && Number(rawLimit) >= 1 && Number(rawLimit) <= 24_999)) return invalid("--limit must be between 1 and 24999");
+    const counts = new Map<string | number | boolean | null, number>();
+    for (const d of deals()) counts.set(d.fields[field.id] ?? null, (counts.get(d.fields[field.id] ?? null) ?? 0) + 1);
+    const groups = [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || (String(a.value) < String(b.value) ? -1 : 1));
+    const limit = Number(rawLimit ?? 50);
+    return ok({ data: groups.slice(0, limit), truncated: groups.length > limit });
+  }
+
   /** audiences records search-count | search-ids | get: counted and paged over the twin's records, by the query, saved audience or filter given. */
   private records(key: string, parsed: ParsedArgs, cwd: string): TwinResult {
     const invalid = (why: string) => fail(2, "validation_error", why);
     const flagOf = (name: string) => parsed.flags.get("--" + name) as string | undefined;
     const entityFlag = flagOf("entity-type");
     if (entityFlag !== undefined && !["people", "companies", "deals"].includes(entityFlag)) return invalid("--entity-type must be one of: people, companies, deals.");
-    const unmodelledDeals = () => fail(80, "twin_unsupported", "Simulated Clay does not model deal records");
 
     if (key === "audiences records get") {
       if (entityFlag === undefined) return invalid("required option '--entity-type <type>' not specified");
       const rawIds = flagOf("ids");
       if (rawIds === undefined) return invalid("required option '--ids <ids>' not specified");
-      if (entityFlag === "deals") return unmodelledDeals();
       const ids = rawIds.split(",").map((x) => x.trim());
       if (ids.length > 100) return invalid(invalidOption(key, "--ids", rawIds, "--ids accepts at most 100 ids"));
       if (ids.some((x) => !/^\d+$/.test(x))) return invalid(invalidOption(key, "--ids", rawIds, "every id must be an integer"));
       const wanted = ids.map(Number);
-      return ok({ data: RECORDS[entityFlag as EntityType].filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields, relatedRecords: { items: [], hasMore: false } })) });
+      // relatedRecords is left out, which its help allows and says does not mean there are none: the records are related
+      // (a company's deals), and the value Clay gives `relationship` is not recorded.
+      const held = entityFlag === "deals" ? deals() : RECORDS[entityFlag as EntityType];
+      return ok({ data: held.filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields })) });
     }
 
     const query = flagOf("query");
@@ -684,18 +770,25 @@ export class ClayTwin {
         return invalid("--filter is not a valid filter AST: " + (e as Error).message);
       }
     }
-    if (entityFlag === "deals") return unmodelledDeals();
+    const s = this.load();
+    if (entityFlag === "deals") {
+      const items = (filter as { items?: unknown[] } | undefined)?.items;
+      if (audienceId !== undefined || (filter !== undefined && !(Array.isArray(items) && items.length === 0))) {
+        return invalid("--entity-type deals takes no --audience-id and no --filter with conditions; filter deals with --query and the opportunities root");
+      }
+    }
 
     let ids: number[];
     try {
-      if (query !== undefined) ids = runQuery(query).ids;
+      if (query !== undefined) ids = runQuery(query, (entity) => this.fieldTypes(s, entity)).ids;
+      else if (entityFlag === "deals") ids = deals().map((d) => d.id);
       else if (audienceId !== undefined) {
-        const s = this.load();
         const audience = s.audiences.find((a) => a?.id === audienceId);
         const seeded = s.workspace === "seeded" && audienceId === SEEDED_AUDIENCE_ID;
         if (!audience && !seeded) return fail(6, "not_found", "No audience with id " + audienceId);
-        ids = matchFilter((audience?.entityType ?? "companies") as EntityType, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] });
-      } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter);
+        const saved = (audience?.entityType ?? "companies") as EntityType;
+        ids = matchFilter(saved, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, this.fieldTypes(s, saved));
+      } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter, this.fieldTypes(s, entityFlag as EntityType));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
       if (e instanceof InvalidScope) return invalid((query !== undefined ? "--query: " : "--filter: ") + e.message);
@@ -719,9 +812,10 @@ export class ClayTwin {
     if (query === undefined) return invalid("required option '--query <dsl>' not specified");
     if (query === "" || query === true) return invalid("Too small: expected string to have >=1 characters");
     if (/\b(?:group|order)\s+by\b/i.test(query)) return fail(80, "twin_unsupported", "Simulated Clay does not model group by or order by in an Audiences query");
-    let result: { entity: EntityType; ids: number[] };
+    const s = this.load();
+    let result: ReturnType<typeof runQuery>;
     try {
-      result = runQuery(query);
+      result = runQuery(query, (entity) => this.fieldTypes(s, entity));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
       if (e instanceof InvalidScope) return invalid("--query: " + e.message);
@@ -730,10 +824,12 @@ export class ClayTwin {
     const limit = /\slimit\s+(\d+)\s*$/i.exec(query)?.[1];
     const ids = limit === undefined ? result.ids : result.ids.slice(0, Number(limit));
     if (/^\s*count\b/i.test(query)) return ok({ data: [{ count: ids.length }], cursor: null });
+    const { entity } = result;
+    if (entity === "deals") return fail(80, "twin_unsupported", "Simulated Clay does not model deal rows in records search; use search-ids with the same query, then records get --entity-type deals");
     const cursor = parsed.flags.get("--cursor");
     const start = typeof cursor === "string" ? Number(cursor) : 0;
     if (!Number.isInteger(start) || start < 0) return invalid("--cursor is not a cursor from this query");
-    const page = ids.slice(start, start + 300).map((id) => RECORDS[result.entity].find((r) => r.id === id)!);
+    const page = ids.slice(start, start + 300).map((id) => RECORDS[entity].find((r) => r.id === id)!);
     return ok({
       data: page.map((r) => ({ recordId: r.id, fields: Object.fromEntries(Object.entries(r.fields).map(([k, v]) => [k, v === null ? null : String(v)])) })),
       cursor: start + 300 < ids.length ? String(start + 300) : null,
@@ -767,8 +863,9 @@ export class ClayTwin {
     const entity = (audience?.entityType ?? "companies") as EntityType;
     let total: number;
     try {
-      total = matchFilter(entity, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }).length;
+      total = matchFilter(entity, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, this.fieldTypes(s, entity)).length;
     } catch (e) {
+      if (e instanceof InvalidScope) return fail(2, "validation_error", e.message);
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
       throw e;
     }
@@ -941,6 +1038,8 @@ export class ClayTwin {
     switch (key) {
       case "whoami":
         return ok({ user: { id: "usr_demo", name: "Demo User", email: "demo@example.com" }, onboarded: true });
+      case "audiences fields list-values":
+        return scenario === "no-audiences" ? null : this.listValues(args, pos0[0]);
       case "audiences records search-count":
       case "audiences records search-ids":
       case "audiences records get":
@@ -955,6 +1054,7 @@ export class ClayTwin {
       }
       case "workflows actions schema": {
         const a = cat.actions.find((x) => x.packageId === pos0[0] && x.actionKey === pos0[1]);
+        if (!a && pos0[1] === UNRECORDED_ACTION) return fail(80, "twin_unsupported", `Simulated Clay does not model ${unrecordedAction}`);
         if (!a) return fail(6, "not_found", `No action ${pos0[0]}/${pos0[1]} in this workspace`);
         const { creditsPerRun: _c, category: _k, ...schema } = a;
         return ok({ ...schema, inputOptionsIncluded: args.includes("--include-options"), dynamicParameters: [] });

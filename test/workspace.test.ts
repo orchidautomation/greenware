@@ -19,7 +19,7 @@ afterEach(() => {
 test("refresh writes workspace facts: counts, saved audiences and field ids", async () => {
   t = tempFactory();
   const w = await refreshWorkspace(t.f, "acme");
-  expect(w.recordCounts).toEqual({ companies: 3, people: 3, deals: null });
+  expect(w.recordCounts).toEqual({ companies: 3, people: 3, deals: 3 });
   expect(w.audiencesAvailable).toBe(true);
   expect(w.audiences.companies?.[0]).toMatchObject({
     id: "audseg_closedwon45d",
