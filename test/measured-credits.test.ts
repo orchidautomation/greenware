@@ -80,16 +80,28 @@ describe("sizing", () => {
 
   test("a run that failed doesn't count as a measurement of a whole run, but its cost still raises the highest", () => {
     const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s" }] as const;
-    expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null });
-    expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30 });
+    expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
+    expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
     // A free run is sized as one credit, never as "any number fits".
-    expect(runsThatFit({ runs: new Map([run("a", "completed", 0)]), unlisted: [] }, "s", 90)).toEqual({ fit: 90, highest: 0 });
+    expect(runsThatFit({ runs: new Map([run("a", "completed", 0)]), unlisted: [] }, "s", 90)).toEqual({ fit: 10, highest: 0, completed: 1 });
   });
 
   test("a single-node test isn't a measurement of a whole run", () => {
     const d = draft();
     expect(clayx(["workflows", "nodes", "test", d.wf, d.nodes[1]!, "--inputs", "{}"], d.verify).exitCode).toBe(0);
     expect(errorOf(d.run(2)).details.runsThatFit).toBe(1);
+  });
+});
+
+describe("a first row that says little", () => {
+  test("a first row that took a cheap branch never opens a call of hundreds: 10 rows for each finished run", () => {
+    const d = draft();
+    setRunCosts(t.f.root, [{ data: 1, action: 0 }]);
+    expect(d.run(1).exitCode).toBe(0);
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), play: d.play, stage: "verify" as const, mode: "twin" as const };
+    const many = clayx(["workflows", "test-data", "run", d.wf, "--rows", Array.from({ length: 200 }, (_, i) => `wfts_${i}`).join(",")], o);
+    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 10, retryable: true } });
+    expect(errorOf(many).message).toContain("only 1 run of this draft has finished");
   });
 });
 

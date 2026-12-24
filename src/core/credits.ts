@@ -139,8 +139,7 @@ export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[]
   const plan = planEstimate(f, ref);
   return [
     ...(plan ? [`cost: ~${plan.perRun}/run · ${plan.perMonth}/month planned, a guess: nothing is refused on it`] : []),
-    `test limit: ${cap} metered credits for the whole play. The first test run is one row; later ones are sized from the costliest run measured. No run starts once the limit is reached, but one already going can pass it: ` +
-      "Clay's help doesn't say it reports a run's cost before the run finishes, so expect to go over by up to one run (more if several rows started together each cost more than any run measured before them)",
+    `test limit: ${cap} metered credits for the whole play, one row first. Clay may not report a run's cost until it ends, so tests can go over by one run (more if rows run together cost more than any run before them)`,
     ...signals,
   ];
 }

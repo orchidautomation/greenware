@@ -170,16 +170,20 @@ export function creditsSpent(meter: PlayMeter, spend: { actualCredits: number; c
   return [...meter.runs.values()].reduce((sum, r) => (counted.has(r.runId) ? sum : sum + costOf(r.cost)), spend.actualCredits);
 }
 
+/** Rows one call may start for each finished run of the draft: a first row that took a cheap branch says little about a hundred. */
+export const RUNS_PER_FINISHED = 10;
+
 /**
- * How many whole runs of this draft fit in `room` credits. One until a run of the same shape has completed; then what
- * the costliest measured run of it says. A run that cost under one credit is sized as one credit, so a free first row
- * never opens an unlimited call.
+ * How many whole runs of this draft the next call may start with `room` credits left. One until a run of the same shape
+ * has completed; then what the costliest measured run of it says, and never more than RUNS_PER_FINISHED for each
+ * completed one. A run that cost under one credit is sized as one credit.
  */
-export function runsThatFit(meter: PlayMeter, shape: string | null, room: number): { fit: number; highest: number | null } {
+export function runsThatFit(meter: PlayMeter, shape: string | null, room: number): { fit: number; highest: number | null; completed: number } {
   const same = shape === null ? [] : [...meter.runs.values()].filter((r) => r.kind === "full" && r.shape === shape && r.cost);
-  if (!same.some((r) => r.status === "completed")) return { fit: 1, highest: null };
+  const completed = same.filter((r) => r.status === "completed").length;
+  if (!completed) return { fit: 1, highest: null, completed };
   const highest = Math.max(...same.map((r) => costOf(r.cost)));
-  return { fit: Math.floor(room / Math.max(1, highest)), highest };
+  return { fit: Math.min(Math.floor(room / Math.max(1, highest)), completed * RUNS_PER_FINISHED), highest, completed };
 }
 
 export interface MeasuredCredits {

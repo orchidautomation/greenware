@@ -10,8 +10,12 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
 │▸ acme/la-01                            ││                                                        │
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
 │  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
-│                                        ││cost: ~40/run planned · 1300/month planned · hard       │
-│                                        ││ceiling 500 credits for the whole play                  │
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
+│                                        ││refused on it                                           │
+│                                        ││test limit: 500 metered credits for the whole play, one │
+│                                        ││row first. Clay may not report a run's cost until it    │
+│                                        ││ends, so tests can go over by one run (more if rows run │
+│                                        ││together cost more than any run before them)            │
 │                                        ││Approving Gate A creates, in the client's Clay workspace│
 │                                        ││(prereqs.json):                                         │
 │                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
@@ -24,10 +28,6 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 │                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    

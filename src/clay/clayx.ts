@@ -8,7 +8,7 @@ import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { ledgerPath, readLedger } from "../core/ledger.ts";
-import { costOf, costShape, creditsSpent, type MeteredRun, type PlayMeter, readMeter, recordRun, runCost, runsThatFit, SETTLED_RUN, type SpendStart, STOPPED_RUN, UNLISTED_RUN_MS } from "../core/meter.ts";
+import { costOf, costShape, creditsSpent, type MeteredRun, type PlayMeter, readMeter, recordRun, runCost, runsThatFit, RUNS_PER_FINISHED, SETTLED_RUN, type SpendStart, STOPPED_RUN, UNLISTED_RUN_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
@@ -1317,16 +1317,18 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
   // An unreadable graph is no measurement, so the call is held to one run. It never stops one.
   const shape = costShape(meterRead(["workflows", "graph", "get", workflowId, "--mode", "full"], o, deadline), workflowId);
   const room = cap - spent;
-  const { fit, highest } = runsThatFit(meter, shape, room);
+  const { fit, highest, completed } = runsThatFit(meter, shape, room);
   if (plan.runs > fit) {
     const left = `${round(room)} of the play's ${cap} credits are left`;
     return refuse(EXIT_BUDGET, "budget_would_exceed", highest === null
       ? `this call starts ${plan.runs} runs, but no run of this draft has completed yet, so what one costs isn't known: start exactly 1`
+      : fit === completed * RUNS_PER_FINISHED
+      ? `this call starts ${plan.runs} runs, but only ${completed} run${completed === 1 ? "" : "s"} of this draft ${completed === 1 ? "has" : "have"} finished, and a call may start ${RUNS_PER_FINISHED} for each: start ${fit}`
       : `this call starts ${plan.runs} run${plan.runs === 1 ? "" : "s"}, and the costliest finished run of this draft cost ${round(highest)} credits, but only ${left}: ${fit} fit${fit === 1 ? "s" : ""}`, {
       retryable: fit > 0,
       runsThatFit: fit,
       hint: fit > 0
-        ? `run ${fit} row${fit === 1 ? "" : "s"}${highest === null ? ", wait for it to finish, then run the rest: they are sized from what it cost" : ""}`
+        ? `run ${fit} row${fit === 1 ? "" : "s"}${highest === null || fit === completed * RUNS_PER_FINISHED ? ", wait for it to finish, then run the rest: they are sized from what it cost" : ""}`
         : "stop and record what is untested in your artifact; a person may raise maxCreditsPerPlay in the factory config",
     });
   }
