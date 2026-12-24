@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import {
   type ClayCallResult,
   clayx,
   clayxReads,
+  clayPinProblem,
   clampWait,
   definitelyNotAccepted,
   extractTestRuns,
@@ -20,10 +21,12 @@ import {
 } from "../src/clay/clayx.ts";
 import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
+import known from "../src/clay/commands.json" with { type: "json" };
 import { signRecord } from "../src/core/integrity.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { manageTestData } from "../src/core/test-data.ts";
-import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
+import { STAGES } from "../src/core/schemas.ts";
 import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -105,6 +108,183 @@ describe("classify (fails closed)", () => {
   for (const [cmd, cls] of cases) {
     test(`clay ${cmd} → ${cls}`, () => expect(classify(cmd.split(" ")).cls).toBe(cls as never));
   }
+});
+
+/** The Clay CLI's flags that any command takes, each as separate words and joined. */
+const GLOBAL_FLAGS = [["--intent", "x"], ["--intent=x"], ["--approval", "aar_1"], ["--approval=aar_1"], ["--version"], ["-v"]];
+
+describe("a flag between a command group and its subcommand", () => {
+  test("every catalog command, with every global flag between any two of its words, keeps its class or is refused", () => {
+    let checked = 0;
+    const loose: string[] = [];
+    for (const command of known.commands) {
+      const words = command.split(" ");
+      const plain = classify(words);
+      for (let at = 1; at < words.length; at++) {
+        for (const flag of GLOBAL_FLAGS) {
+          checked++;
+          const c = classify([...words.slice(0, at), ...flag, ...words.slice(at)]);
+          if (!c.unknown && c.cls !== plain.cls) loose.push(`${command} with ${flag.join(" ")} after word ${at}: ${c.cls}, plain ${plain.cls}`);
+          if (plain.cls === "never" && c.cls !== "never") loose.push(`${command} with ${flag.join(" ")} after word ${at}: ${c.cls}, plain never`);
+        }
+      }
+    }
+    expect(loose).toEqual([]);
+    expect(checked).toBeGreaterThan(2000);
+  });
+
+  test("the commands Greenware never runs stay never, and a gated one is no longer a read", () => {
+    for (const args of [["sequences", "--intent", "x", "launch"], ["credits", "--intent", "x", "top-up"], ["workspaces", "--intent=x", "switch", "ws_2"], ["approvals", "tier", "--intent", "x", "set"], ["approvals", "--intent", "x", "tier", "set"]]) {
+      expect([args.join(" "), classify(args).cls]).toEqual([args.join(" "), "never"]);
+    }
+    expect(classify(["sequences", "steps", "edit", "st_1"]).cls).toBe("gated");
+    expect(classify(["sequences", "steps", "--intent", "x", "edit", "st_1"])).toMatchObject({ unknown: true, misplacedFlag: "--intent" });
+  });
+
+  test("an empty word after a group is refused like any other word that isn't its subcommand", () => {
+    expect(classify(["sequences", "steps", "", "edit", "st_1"])).toMatchObject({ cls: "gated", unknown: true });
+  });
+
+  test("flags, ids and values after a complete command, and help on a group, classify as before", () => {
+    for (const [args, cls] of [
+      [["workflows", "list", "--intent", "x"], "read"],
+      [["workflows", "runs", "get", "run_1", "--intent=x"], "read"],
+      [["workflows", "nodes", "update", "wf_1", "n_1", "--input", "{}", "--intent", "x"], "build"],
+      [["workflows", "nodes", "update", "--input", "{}", "wf_1", "n_1"], "build"],
+      [["workflows", "runs", "test", "wf_1", "--wait"], "spend"],
+      [["sequences", "launch", "--intent", "x"], "never"],
+    ] as const) {
+      const c = classify([...args]);
+      expect([args.join(" "), c.cls, c.unknown]).toEqual([args.join(" "), cls, undefined]);
+    }
+    for (const args of [["workflows", "--help"], ["sequences", "steps", "-h"], ["workflows", "--intent", "x", "--help"]]) expect(classify(args)).toMatchObject({ cls: "read", help: true });
+  });
+
+  test("clayx calls nothing for any of them, in every stage, and says where the flag goes", () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, "");
+    try {
+      const client = loadClient(t.f, "acme");
+      const play = createPlay(t.f, "acme", "lookalikes");
+      const hidden = [
+        ["sequences", "steps", "--intent", "x", "edit", "st_1"],
+        ["sequences", "steps", "--intent=x", "edit", "st_1"],
+        ["sequences", "--intent", "x", "launch", "seq_1"],
+        ["credits", "--intent", "x", "top-up"],
+        ["workspaces", "--intent", "x", "switch", "ws_2"],
+        ["approvals", "tier", "--intent", "x", "set"],
+        ["workflows", "--intent", "x", "publish", "wf_1"],
+        ["sequences", "steps", "--approval", "aar_1", "edit", "st_1"],
+        ["sequences", "steps", "--", "edit", "st_1"],
+        ["sequences", "--", "launch", "seq_1"],
+      ];
+      for (const stage of [...STAGES, "human"] as const) {
+        for (const args of hidden) {
+          const r = clayx(args, { factory: t.f, client, stage, play, mode: "live" });
+          expect([stage, args.join(" "), r.exitCode]).toEqual([stage, args.join(" "), EXIT_DENIED]);
+        }
+      }
+      expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
+      const e = errorOf(clayx(hidden[0]!, { factory: t.f, client, stage: "research", play, mode: "live" }));
+      expect(e).toMatchObject({ code: "unknown_command", details: { retryable: true, permittedStages: [] } });
+      expect(e.message).toBe("`clay sequences steps --intent` is not a Clay command: flags go after the full command, as in `clay sequences steps <subcommand> --intent …`");
+      expect(e.details!.subcommands).toContain("edit");
+      // The same words in the right order do reach Clay, so the fake above would have recorded a call.
+      expect(clayx(["sequences", "steps", "spam-check", "st_1", "--intent", "x"], { factory: t.f, client, stage: "research", play, mode: "live" }).exitCode).toBe(0);
+      expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).toContain("sequences steps spam-check st_1 --intent x");
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  });
+
+  test("a flag before the whole command only ever runs Clay's help", () => {
+    t = tempFactory();
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, "");
+    try {
+      for (const args of [["--intent", "x", "sequences", "launch", "seq_1"], ["--intent=x", "workflows", "create", "--name", "y"], ["--approval", "aar_1", "credits", "top-up"]]) {
+        rmSync(join(t.f.root, "clay-calls.txt"), { force: true });
+        clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "live" });
+        const calls = existsSync(join(t.f.root, "clay-calls.txt")) ? readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n") : [];
+        expect([args.join(" "), calls.filter((c) => c !== "whoami" && c !== "--help")]).toEqual([args.join(" "), []]);
+      }
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  });
+});
+
+describe("a tsconfig.json or jsconfig.json in the play folder", () => {
+  const withClay = async (run: (calls: () => string[]) => unknown) => {
+    t = tempFactory();
+    const log = join(t.f.root, "clay-starts.txt");
+    // Records every start, the version check included (fakeClayBin leaves that one out).
+    process.env.GW_CLAY_BIN = join(t.f.root, "recording-clay");
+    writeFileSync(process.env.GW_CLAY_BIN, `#!/bin/sh\necho "$*" >> '${log}'\n[ "$1" = --version ] && { echo ${known.version}; exit 0; }\necho '{"workspace":{"id":"ws_demo"},"data":[]}'\n`, { mode: 0o755 });
+    try {
+      await run(() => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []));
+    } finally {
+      delete process.env.GW_CLAY_BIN;
+    }
+  };
+
+  for (const name of ["tsconfig.json", "jsconfig.json", "TSCONFIG.json", "dangling link"]) {
+    test(`${name}: clayx starts no Clay for a stage, the engine or a bulk read, and names the file`, () => withClay(async (calls) => {
+      const play = createPlay(t.f, "acme", "lookalikes");
+      const file = join(playDir(t.f, play), name === "dangling link" ? "tsconfig.json" : name);
+      if (name === "dangling link") symlinkSync("nowhere", file);
+      else writeFileSync(file, "{}");
+      const o = { factory: t.f, client: loadClient(t.f, "acme"), play, mode: "live" as const };
+      for (const r of [
+        ...(["research", "plan", "gate_a", "build", "verify", "publish"] as const).map((stage) => clayx(["workflows", "list"], { ...o, stage })),
+        clayx(["workflows", "create", "--help"], { ...o, stage: "build" }),
+        clayx(["workflows", "create", "--name", "x"], { ...o, stage: "build" }),
+        ...(await clayxReads([["workflows", "list"], ["users", "list"]], { ...o, stage: "research" })),
+      ]) {
+        expect(r.exitCode).toBe(EXIT_DENIED);
+        expect(errorOf(r)).toMatchObject({ code: "play_folder_config", details: { retryable: false } });
+        expect(errorOf(r).message).toContain(`Delete ${file},`);
+        expect(definitelyNotAccepted(r)).toBe(true);
+      }
+      expect(calls()).toEqual([]);
+      rmSync(file);
+      expect(clayx(["workflows", "list"], { ...o, stage: "research" }).exitCode).toBe(0);
+      expect(calls()).toContain("workflows list");
+    }));
+  }
+
+  test("a person's call and the engine's version check are refused when gw itself runs in the play folder or below it", () => withClay((calls) => {
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const dir = playDir(t.f, play);
+    mkdirSync(join(dir, "build", "deep"), { recursive: true });
+    writeFileSync(join(dir, "build", "tsconfig.json"), "{}");
+    const cwd = process.cwd();
+    try {
+      process.chdir(join(dir, "build", "deep"));
+      expect(errorOf(clayx(["workflows", "list"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "live" })).code).toBe("play_folder_config");
+      expect(clayPinProblem()).toContain(join("build", "tsconfig.json"));
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(calls()).toEqual([]);
+  }));
+
+  test("a factory kept inside a TypeScript project still works", () => withClay((calls) => {
+    const play = createPlay(t.f, "acme", "lookalikes");
+    for (const at of [t.f.root, join(t.f.root, "plays"), join(t.f.root, "plays", "acme")]) writeFileSync(join(at, "tsconfig.json"), "{}");
+    writeFileSync(join(t.f.root, "state.json"), '{"version":4}'); // another tool's state file
+    expect(clayx(["workflows", "list"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", play, mode: "live" }).exitCode).toBe(0);
+    expect(calls()).toContain("workflows list");
+  }));
+
+  test("--output can't write either file, in any letter case, anywhere in the play folder", () => withClay((calls) => {
+    const play = createPlay(t.f, "acme", "lookalikes");
+    mkdirSync(join(playDir(t.f, play), "build"));
+    for (const out of ["tsconfig.json", "jsconfig.json", "TSCONFIG.JSON", "build/JsConfig.json", "build/new/tsconfig.json", "tscon\uFB01g.json"]) {
+      const r = clayx(["workflows", "runs", "export", "get", "exp_1", "--output", out], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", play, mode: "live" });
+      expect([out, errorOf(r).code]).toEqual([out, "output_protected"]);
+    }
+    expect(calls()).toEqual([]);
+  }));
 });
 
 describe("clayx", () => {

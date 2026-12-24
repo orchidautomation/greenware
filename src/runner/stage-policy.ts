@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { CLAY_SKILLS } from "../clay/official.ts";
 import { privateClayLauncher } from "../clay/bin.ts";
+import { anyCase, BUN_PATH_CONFIGS } from "../core/factory.ts";
 import type { StageContext } from "./types.ts";
 
 /**
@@ -19,7 +20,7 @@ export const ENGINE_OWNED_PLAY_FILES = [
 ] as const;
 
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */
-export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"] as const;
+export const BUN_PLANT_FILES = ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**", ...BUN_PATH_CONFIGS] as const;
 
 /**
  * Config and memory files an agent harness reads from the session's folder: an agent that wrote them would steer later
@@ -69,6 +70,9 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json
     // or node_modules a later tool could resolve, anywhere in the folder.
     ...BUN_PLANT_FILES.flatMap((p) => [p, `**/${p}`]).map((p) => write(inPlay(p))),
+    // Bun finds these two in any letter case, and no flag turns them off (ORCHID-720), so every spelling is denied by
+    // name instead of resting on how a harness compares case.
+    ...BUN_PATH_CONFIGS.map(anyCase).flatMap((p) => [p, `**/${p}`]).map((p) => write(inPlay(p))),
     // The person's answers: Clarify writes the questions, every later stage only reads them.
     write(inPlay("questions-round-*.json")),
     ...(ctx.stage === "clarify" ? [] : [write(inPlay("questions.json"))]),

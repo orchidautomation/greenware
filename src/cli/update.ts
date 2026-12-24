@@ -173,7 +173,7 @@ export function recheckArgv(dir: string = PACKAGE_ROOT): string[] {
   return [process.execPath, ...(existsSync(config) ? [`--config=${config}`] : []), "--no-env-file", join(dir, "src", "cli", "main.ts"), "recheck"];
 }
 
-type Run = (cmd: string, args: string[], opts: { stdio: "inherit" }) => { status: number | null; error?: Error };
+type Run = (cmd: string, args: string[], opts: { stdio: "inherit"; cwd: string; env: NodeJS.ProcessEnv }) => { status: number | null; error?: Error };
 
 /**
  * After an update, re-check every play in flight against the new rules (ORCHID-569). This process still runs the
@@ -181,9 +181,11 @@ type Run = (cmd: string, args: string[], opts: { stdio: "inherit" }) => { status
  * run it is a warning and never fails the update. Nothing to do outside a factory.
  */
 export function recheckAfterUpdate(dir: string = PACKAGE_ROOT, run: Run = spawnSync): void {
-  if (!findFactoryRoot()) return;
+  const root = findFactoryRoot();
+  if (!root) return;
   console.log("");
   const [cmd, ...args] = recheckArgv(dir);
-  const r = run(cmd!, args, { stdio: "inherit" });
+  // From the install, not the current folder, which may be a play's (ORCHID-720); GW_HOME keeps it on the same factory.
+  const r = run(cmd!, args, { stdio: "inherit", cwd: dir, env: { ...process.env, GW_HOME: root } });
   if (r.status !== 0) console.error(yellow(`gw update: couldn't re-check the plays in flight (${r.error?.message ?? `exit ${r.status}`}); run gw recheck`));
 }

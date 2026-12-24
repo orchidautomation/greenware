@@ -95,7 +95,8 @@ function writePinnedLauncher(bun: string, p: ClayPaths): void {
   mkdirSync(p.dir, { recursive: true });
   writeAtomic(p.config, "# Greenware pins this empty Bun config for the Clay launcher so a bunfig.toml in the\n# folder `clay` runs from never loads (ORCHID-448). Keep it empty; `.env` files are skipped by flag.\n");
   const [exe, ...args] = launcherArgv(bun, p);
-  const probe = spawnSync(exe!, [...args, "--version"], { encoding: "utf8", timeout: 20_000 });
+  // From the install's own folder: this starts Bun directly, and the current folder may be a play's (ORCHID-720).
+  const probe = spawnSync(exe!, [...args, "--version"], { cwd: p.dir, encoding: "utf8", timeout: 20_000 });
   if (probe.status !== 0 || withoutBuildMetadata(probe.stdout.trim()) !== CLAY_VERSION) {
     throw new Error(`Installed ${CLAY_PACKAGE}@${CLAY_VERSION} did not report version ${CLAY_VERSION}`);
   }

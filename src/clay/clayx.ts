@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
+import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PLAY_CONFIG_CODE, PLAY_CONFIG_HINT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
@@ -356,6 +356,20 @@ function callDir(o: ClayCallOptions): string {
   return o.play && o.stage !== "human" ? playDir(o.factory, o.play) : process.cwd();
 }
 
+/**
+ * The tsconfig.json or jsconfig.json in a play folder that stops this call (ORCHID-720): the Clay CLI runs on Bun, in
+ * callDir, and its version check in gw's own folder. `prepare` refuses the call; `startRefusal` holds the line for
+ * the calls that reach the CLI without it (metering, readbacks).
+ */
+function playConfigOf(o: ClayCallOptions): string | null {
+  return playConfigFile(callDir(o)) ?? playConfigFile(process.cwd());
+}
+
+function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; stderr: string } | null {
+  const file = playConfigOf(o);
+  return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
+}
+
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args)): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
@@ -389,6 +403,8 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     const err = rec.stderr === undefined ? "" : `${JSON.stringify(rec.stderr)}\n`;
     return { exitCode: code, stdout: out, stderr: err };
   }
+  const refused = startRefusal(o);
+  if (refused) return refused;
   const bin = clayBin();
   const r = spawnSync(bin, args, {
     cwd: callDir(o),
@@ -1081,6 +1097,8 @@ function installedClayVersion(bin: string): string | null {
  * absent (its own error is clearer), or it reports no version.
  */
 export function clayPinProblem(bin = clayBin()): string | null {
+  const config = playConfigFile(process.cwd()); // where the version check would run
+  if (config) return playConfigMessage(config);
   const found = installedClayVersion(bin);
   return found && found !== known.version
     ? `Clay CLI ${found} is installed; Greenware's reviewed commands are for ${known.version}. A person runs \`gw doctor --fix\`, then \`gw retry\`.`
@@ -1115,9 +1133,23 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let heldFromSource = false;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
+  // Before anything starts the CLI, help and the version check included. The twin refuses it too, as live would.
+  const config = playConfigOf(o);
+  if (config) return deny(EXIT_DENIED, PLAY_CONFIG_CODE, playConfigMessage(config), { retryable: false, permittedStages: [], hint: PLAY_CONFIG_HINT });
+
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
   // help included, so nothing runs. Unlike a permission denial, fixing the words is the right next step.
   if (classified.unknown) {
+    if (classified.misplacedFlag !== undefined) {
+      const flag = classified.misplacedFlag.slice(0, 40);
+      return deny(EXIT_DENIED, "unknown_command", `\`clay ${command} ${flag}\` is not a Clay command: flags go after the full command, as in \`clay ${command} <subcommand> ${flag} …\``, {
+        retryable: true,
+        permittedStages: [],
+        suggestions: [],
+        subcommands: subcommandsOf(classified.path),
+        hint: `put the subcommand right after \`clay ${command}\`, then its ids and flags; \`gw clay ${command} --help\` lists the subcommands`,
+      });
+    }
     const lead = args.findIndex((a) => a.startsWith("-"));
     // After a real group the wrong word is the next one. Otherwise the path already holds it, and what follows is an argument.
     const words = classified.path.length + (args[0] === "help" ? 1 : 0) + (isKnownCommand(classified.path) ? 1 : 0);
@@ -2121,6 +2153,8 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
 
 function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   if (o.mode === "twin") return Promise.resolve(exec(args, o));
+  const refused = startRefusal(o);
+  if (refused) return Promise.resolve(refused);
   const bin = clayBin();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
   return new Promise((finish) => {

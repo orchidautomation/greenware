@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
@@ -14,6 +14,115 @@ export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..
  * first) and .env files from its working directory, which may be a play folder a stage agent wrote (ORCHID-332).
  */
 export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "src", "runtime.bunfig.toml")}`, "--no-env-file"] as const;
+
+/**
+ * Files Bun reads from its working directory and every folder above it, and that no Bun flag turns off quietly: their
+ * `paths` choose which file an import, or the script Bun was given, resolves to (ORCHID-720). Bun finds them in any
+ * letter case.
+ */
+export const BUN_PATH_CONFIGS = ["tsconfig.json", "jsconfig.json"] as const;
+
+/** What marks the folder holding a state.json as a play, and not another tool's state file. */
+const PLAY_STATE_MARK = "greenware.play/";
+
+/** The refusal's error code, in the envelope `gw clay` prints. */
+export const PLAY_CONFIG_CODE = "play_folder_config";
+export const PLAY_CONFIG_HINT = "no play needs this file. A stage that cannot delete it stops and records its path as a blocker; a person deletes it";
+const PLAY_CONFIG_WHY = "Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete";
+const PLAY_CONFIG_NEXT = "then run the command again";
+
+export function playConfigMessage(file: string): string {
+  return `${PLAY_CONFIG_WHY} ${file.replace(/[\u0000-\u001f\u007f]/g, "?")}, ${PLAY_CONFIG_NEXT}.`;
+}
+
+/**
+ * The tsconfig.json or jsconfig.json that Bun, started in `from`, would read from a play folder; null when there is
+ * none. It looks from `from` up to the play folder, on real paths, as Bun does. One above the play folder (a factory
+ * kept inside a TypeScript project) is the person's own and doesn't count. PLAY_GUARD_SH is the same rule in sh.
+ */
+export function playConfigFile(from: string): string | null {
+  let dir: string;
+  try {
+    dir = realpathSync(from);
+  } catch {
+    return null; // no such folder: nothing starts there
+  }
+  let found: string | null = null;
+  for (;;) {
+    found ??= pathConfigIn(dir);
+    if (found && isPlayFolder(dir)) return found;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function pathConfigIn(dir: string): string | null {
+  // By name first: on a disk that folds case, that also finds every spelling the disk takes for the same file.
+  for (const name of BUN_PATH_CONFIGS) if (lstatSync(join(dir, name), { throwIfNoEntry: false })) return join(dir, name);
+  try {
+    const hit = readdirSync(dir).find((n) => (BUN_PATH_CONFIGS as readonly string[]).includes(n.toLowerCase()));
+    return hit ? join(dir, hit) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPlayFolder(dir: string): boolean {
+  const state = join(dir, "state.json");
+  if (!existsSync(state)) return false;
+  try {
+    return readFileSync(state, "utf8").includes(PLAY_STATE_MARK);
+  } catch {
+    return true; // unreadable: assume it is one
+  }
+}
+
+/** `name` as a glob that matches it in any letter case: `[tT][sS]…`. */
+export const anyCase = (name: string): string => name.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
+
+/**
+ * playConfigFile in POSIX sh, for the launchers: it has to run before Bun does. `gw_planted` succeeds when Bun must not
+ * start in the current folder and leaves the message in gw_text; `gw_refuse "$@"` prints it, for `gw clay` in the JSON
+ * envelope clayx uses, and exits 77 like every clayx refusal (EXIT_DENIED). When the current folder can't be read the
+ * check passes: Bun can't start there either. scripts/install.sh and herdr-plugin/bin/gw-plugin can't import this, so
+ * they carry copies, and test/bun-start.test.ts keeps the copies the same.
+ */
+export const PLAY_GUARD_CHECK_SH = `gw_planted() {
+  gw_at=$(pwd -P 2>/dev/null; echo x)
+  gw_at=\${gw_at%?x}
+  case "$gw_at" in /*) ;; *) return 1 ;; esac
+  gw_at=\${gw_at%/}
+  gw_file=
+  while :; do
+    if [ -z "$gw_file" ]; then
+      for gw_f in ${BUN_PATH_CONFIGS.map((n) => `"$gw_at/${n}"`).join(" ")} ${BUN_PATH_CONFIGS.map((n) => `"$gw_at"/${anyCase(n)}`).join(" ")}; do
+        if [ -e "$gw_f" ] || [ -L "$gw_f" ]; then gw_file=$gw_f; break; fi
+      done
+    fi
+    if [ -n "$gw_file" ] && [ -e "$gw_at/state.json" ]; then
+      gw_rc=0
+      grep -q '${PLAY_STATE_MARK.replace(".", "\\.")}' "$gw_at/state.json" 2>/dev/null || gw_rc=$?
+      [ "$gw_rc" = 1 ] || break
+    fi
+    [ -n "$gw_at" ] || return 1
+    gw_at=\${gw_at%/*}
+  done
+  gw_file=$(printf '%s\\n' "$gw_file" | LC_ALL=C sed -e ':a' -e '$!{' -e 'N' -e 'ba' -e '}' -e 's/[[:cntrl:]]/?/g')
+  gw_text="${PLAY_CONFIG_WHY} $gw_file, ${PLAY_CONFIG_NEXT}."
+}
+`;
+
+export const PLAY_GUARD_SH = `${PLAY_GUARD_CHECK_SH}gw_refuse() {
+  case "\${1:-}" in
+    clay | clay-read)
+      gw_text=$(printf '%s\\n' "$gw_text" | LC_ALL=C sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g')
+      printf '{"error":{"code":"${PLAY_CONFIG_CODE}","message":"%s","details":{"retryable":false,"hint":"${PLAY_CONFIG_HINT}"}}}\\n' "$gw_text" >&2 ;;
+    *) printf 'gw: %s\\n' "$gw_text" >&2 ;;
+  esac
+  exit 77
+}
+`;
 
 export { FactoryError };
 
@@ -268,8 +377,9 @@ export function ensureShim(f: Factory): string {
   // Agents call gw through this shim: it must run the same copy of Greenware as the engine running them,
   // so it follows whichever copy runs the factory now (after an update or a move), not the first one.
   // gw clay runs from the play folder, which stage agents write: Bun must not read a bunfig.toml (preload scripts)
-  // or .env file from there (ORCHID-332), so the shim pins Greenware's own config and skips .env files.
-  const body = `#!/bin/sh\nexec bun ${BUN_RUN_FLAGS.map((a) => `"${a}"`).join(" ")} "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`;
+  // or .env file from there (ORCHID-332), so the shim pins Greenware's own config and skips .env files. No flag does
+  // that for a tsconfig.json, so the shim refuses to start Bun over one (ORCHID-720).
+  const body = `#!/bin/sh\n${PLAY_GUARD_SH}if gw_planted; then gw_refuse "$@"; fi\nexec bun ${BUN_RUN_FLAGS.map((a) => `"${a}"`).join(" ")} "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`;
   if (!existsSync(shim) || readFileSync(shim, "utf8") !== body) {
     mkdirSync(bin, { recursive: true });
     writeFileSync(shim, body);

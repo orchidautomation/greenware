@@ -761,6 +761,27 @@ The audience was updated, the approval then failed, and putting the old filter b
 
 No such Clay command: usually a typo. The message suggests the closest one. Fix it and run it again.
 
+When the message says "flags go after the full command", a flag sits between a command group and its subcommand. Write the whole command first, then its ids and flags:
+
+```txt
+$ gw clay workflows --intent "check the drafts" list
+{"error":{"code":"unknown_command","message":"`clay workflows --intent` is not a Clay command: flags go after the full command, as in `clay workflows <subcommand> --intent …`", …}}
+$ gw clay workflows list --intent "check the drafts"
+```
+
+### "Not run: a play folder may not hold a tsconfig.json or jsconfig.json" (exit 77)
+
+`gw` and the Clay CLI run on Bun, and Bun reads a `tsconfig.json` or `jsconfig.json` from the folder it starts in and every folder above it. A play never needs either file, so `gw`, `gw clay` and the Clay CLI don't start in a play folder (or a folder inside one) that holds one. Nothing ran and nothing was sent to Clay.
+
+```txt
+$ gw status
+gw: Not run: a play folder may not hold a tsconfig.json or jsconfig.json, because Bun reads it whenever gw or clay runs there. Delete /home/you/factory/plays/acme/lookalikes-01/tsconfig.json, then run the command again.
+```
+
+Delete the file the message names (a link with that name counts too) and run the command again. If a stage stopped on it, `gw retry <client>/<play>` afterwards. From `gw clay`, the same message comes as an error with the code `play_folder_config`. A stage agent can't create or delete these files, so if you didn't put it there, look at what else changed in the play folder before you go on.
+
+A `tsconfig.json` above the play is fine: a factory can live inside a TypeScript project.
+
 ### `twin_unsupported`
 
 The Clay twin (`clay: twin`) doesn't simulate that command. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing.

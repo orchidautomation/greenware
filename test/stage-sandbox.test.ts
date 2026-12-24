@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CLAY_VERSION, installClayCli } from "../src/cli/claycli.ts";
 import { claudeManagedRulesCheck } from "../src/cli/doctor.ts";
 import { advance } from "../src/core/engine.ts";
-import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { BUN_RUN_FLAGS, ensureShim, PACKAGE_ROOT, PLAY_GUARD_SH } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { ensureMaestro, maestroArgs } from "../src/herdr/maestro.ts";
 import type { Herdr } from "../src/herdr/cli.ts";
@@ -52,7 +52,7 @@ test("the gw shim pins Greenware's own Bun config and skips .env files", () => {
   const body = readFileSync(join(ensureShim(t.f), "gw"), "utf8");
   const config = join(PACKAGE_ROOT, "src", "runtime.bunfig.toml");
   expect(BUN_RUN_FLAGS).toEqual([`--config=${config}`, "--no-env-file"]);
-  expect(body).toBe(`#!/bin/sh\nexec bun "--config=${config}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
+  expect(body).toBe(`#!/bin/sh\n${PLAY_GUARD_SH}if gw_planted; then gw_refuse "$@"; fi\nexec bun "--config=${config}" "--no-env-file" "${join(PACKAGE_ROOT, "src", "cli", "main.ts")}" "$@"\n`);
   // The config it pins sets nothing (it ships in src/, so every install has it).
   expect(readFileSync(config, "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"))).toEqual([]);
 });
@@ -185,9 +185,15 @@ test("stages may not write the files that steer Bun, anywhere in their play fold
   const dir = playDir(t.f, ref);
   const ctx: StageContext = { factory: t.f, play: loadPlay(t.f, ref), stage: "build", dir, attempt: 1, previousErrors: [], prompt: "", model: "sonnet", env: {} };
   const deny = stagePermissions(ctx).deny;
-  for (const p of ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**"]) {
+  for (const p of ["bunfig.toml", ".env", ".env.*", "package.json", "node_modules/**", "tsconfig.json", "jsconfig.json"]) {
     expect(deny).toContain(`Edit(/${dir}/${p})`);
     expect(deny).toContain(`Edit(/${dir}/**/${p})`);
+  }
+  // The two Bun finds in any letter case are denied in any letter case, whatever case rule the harness matches with.
+  for (const name of ["TSCONFIG.JSON", "TsConfig.json", "JSconfig.Json"]) {
+    for (const at of [name, `build/deep/${name}`]) {
+      expect(deny.some((rule) => rule.startsWith("Edit(/") && new Bun.Glob(rule.slice(6, -1)).match(`${dir}/${at}`)), at).toBe(true);
+    }
   }
   // Herdr's settings file carries the same denies.
   const interactive = interactiveClaudeArgs(ctx);
