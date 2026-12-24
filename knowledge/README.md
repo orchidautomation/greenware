@@ -19,7 +19,7 @@ None of these are committed. The Greenware installer and `gw upgrade` refresh th
 
 | Path | Contents | Size |
 |---|---|---|
-| `clay-official/agent-plugins/` | [Clay plugin clay-cli-v1.39.0](https://github.com/clay-run/agent-plugins/tree/fe9cf1c443b41c6b8f7678086b46441ba7d21a24/clay): skill Markdown and cited metadata (including `clay/cli-min-version`, which declares CLI 1.33.0) | ~65 md |
+| `clay-official/agent-plugins/` | [Clay's plugin](https://github.com/clay-run/agent-plugins) at the tag and commit in [`src/clay/pin.json`](../src/clay/pin.json): skill Markdown and cited metadata (including `clay/cli-min-version`, the oldest CLI it declares) | ~65 md |
 | `clay-official/cli-reference.md`, `clay-official/commands.json` | Help and command paths captured on upgrade from the installed version; the exact version under review is in [`src/clay/commands.json`](../src/clay/commands.json) | ~700 KB |
 | `clay-official/developers/` | `llms.txt` and `llms-full.txt` from developers.clay.com | 80 KB |
 | `linkedin/corpus.jsonl` | About 7,400 relevant LinkedIn posts, deduplicated, from keyword searches and the feeds of GTM authors over the last year | 15 MB |
@@ -40,5 +40,5 @@ python3 -I scripts/ingest/li_build.py knowledge/linkedin/raw knowledge/linkedin/
 python3 -I scripts/ingest/yt.py knowledge/youtube 120 "clay workflows" ...
 python3 -I scripts/ingest/web_fetch.py knowledge/web/<dir> <url> ...
 python3 -I scripts/ingest/substack.py knowledge/newsletters https://<pub>.substack.com
-bun scripts/gen-clay-commands.ts <path/to/clay>  # maintainer: updates the checked-in command catalog too
+bun scripts/bump-clay.ts <version>  # maintainer: moves the Clay pin and refreshes the checked-in catalog (MAINTAINING.md)
 ```

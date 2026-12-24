@@ -209,7 +209,7 @@ export function renderPluginReport(diff: PluginDiff): string {
     for (const s of diff.removedSkills) out.push(`- -${code(s)}`);
     out.push("");
   }
-  out.push("Nothing was changed: `src/clay/official.ts` moves only in a reviewed pull request.", "");
+  out.push("Nothing was changed: `src/clay/pin.json` moves only in a reviewed pull request (`scripts/bump-clay.ts`).", "");
   return out.join("\n");
 }
 
@@ -231,7 +231,7 @@ export function renderReport(diff: CatalogDiff, plugin?: PluginDiff): string {
       "Classes come from `src/clay/classes.ts`: added commands and flag changes against the new catalog, removed ones against the pinned one. " +
       "A command `classify` doesn't recognise is `gated` (fail closed).",
     "",
-    "Nothing was changed: the pin (`src/clay/commands.json`) moves only in a reviewed pull request (`scripts/gen-clay-commands.ts`).",
+    "Nothing was changed: the pin (`src/clay/pin.json`) moves only in a reviewed pull request (`scripts/bump-clay.ts`).",
     "",
   ];
   if (!lines.length) out.push("No command or flag changes.", "");

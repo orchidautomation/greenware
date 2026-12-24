@@ -1,5 +1,5 @@
 # Clay CLI & agent-plugins watch: once a day, check npm for a Clay CLI newer than the version Greenware pins
-# (src/clay/commands.json) and GitHub for a clay-run/agent-plugins release newer than src/clay/official.ts,
+# (src/clay/commands.json) and GitHub for a clay-run/agent-plugins release newer than src/clay/pin.json,
 # and report what changed against the reviewed catalog / pin.
 #
 #   gh workflow run clay-cli-watch.yml
