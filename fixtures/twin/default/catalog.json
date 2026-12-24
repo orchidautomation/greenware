@@ -1,17 +1,39 @@
 {
-  "_note": "Synthetic Clay twin catalog. Shapes follow `clay workflows actions schema`; keys and parameters are illustrative, not Clay's real catalog, except the inputs of the actions in fixtures/twin/recorded-action-shapes.json. Live mode always uses the workspace's real catalog.",
+  "_note": "The simulated workspace's action catalog, in two parts. `recorded` names the real actions whose definitions are read from ../recorded-handoff-actions.json and never copied here, and adds what that recording lacks: the provider's name, the connection type and an illustrative price. `actions` are the simulator's own; the ones with `madeUpFor` do not exist in Clay, are left out of `actions list` and `actions search`, and stay only for the scripted sample plays and tests that build with them. Live mode always uses the workspace's real catalog.",
+  "recorded": {
+    "salesforce-lookup-via-soql": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "salesforce-lookup-record-v2": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "salesforce-lookup-by-id": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "create-object": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "update-object": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "upsert-object": { "provider": "Salesforce", "category": "crm", "app": "salesforce", "creditsPerRun": 0 },
+    "hubspot-lookup-object": { "provider": "HubSpot", "category": "crm", "app": "hubspot", "creditsPerRun": 0 },
+    "hubspot-find-owner": { "provider": "HubSpot", "category": "crm", "app": "hubspot", "creditsPerRun": 0 },
+    "hubspot-create-object": { "provider": "HubSpot", "category": "crm", "app": "hubspot", "creditsPerRun": 0 },
+    "hubspot-create-association": { "provider": "HubSpot", "category": "crm", "app": "hubspot", "creditsPerRun": 0 },
+    "slack-lookup-user-by-email": { "provider": "Slack", "category": "messaging", "app": "slack", "creditsPerRun": 0 },
+    "slack-send-message-to-dm": { "provider": "Slack", "category": "messaging", "app": "slack", "creditsPerRun": 0 },
+    "send-message-to-channel-botname": { "provider": "Slack", "category": "messaging", "app": "slack", "creditsPerRun": 0 },
+    "outreach-create-task": { "provider": "Outreach", "category": "sequencer", "app": "outreach", "creditsPerRun": 0 },
+    "google-sheets-add-row-v2": { "provider": "Google Sheets", "category": "spreadsheet", "app": "google-sheets", "creditsPerRun": 0 },
+    "smartlead-lookup-lead-status": { "provider": "Smartlead", "category": "sequencer", "app": "smartlead", "creditsPerRun": 0 },
+    "add-lead-to-campaign": { "provider": "Smartlead", "category": "sequencer", "app": "smartlead", "creditsPerRun": 0 },
+    "find-company-lookalikes-v2": { "provider": "Clay", "category": "search", "creditsPerRun": 2 },
+    "cpj-enrich-company-v2": { "provider": "Clay", "category": "enrichment", "creditsPerRun": 1 },
+    "cpj-find-lists-of-people-v2": { "provider": "Clay", "category": "search", "creditsPerRun": 2 }
+  },
   "actions": [
-    { "packageId": "pkg_clay", "actionKey": "find-similar-companies", "displayName": "Find similar companies", "category": "search",
+    { "packageId": "pkg_clay", "actionKey": "find-similar-companies", "madeUpFor": "find-company-lookalikes-v2", "displayName": "Find similar companies", "category": "search",
       "inputParameters": [
         { "schemaVersion": 2, "name": "domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } },
         { "schemaVersion": 2, "name": "limit", "displayName": "Max results", "type": "number", "required": false, "typeSettings": { "type": "number", "min": 1, "max": 50, "defaultValue": 25 } } ],
       "outputParameters": [ { "outputPath": "companies", "type": "array" }, { "outputPath": "companies[].domain", "type": "string", "semanticType": "domain" }, { "outputPath": "companies[].name", "type": "string" }, { "outputPath": "companies[].similarity", "type": "number" } ],
       "creditsPerRun": 2 },
-    { "packageId": "pkg_clay", "actionKey": "enrich-company", "displayName": "Enrich company", "category": "enrichment",
+    { "packageId": "pkg_clay", "actionKey": "enrich-company", "madeUpFor": "cpj-enrich-company-v2", "displayName": "Enrich company", "category": "enrichment",
       "inputParameters": [ { "schemaVersion": 2, "name": "domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } } ],
       "outputParameters": [ { "outputPath": "name", "type": "string" }, { "outputPath": "employee_count", "type": "number" }, { "outputPath": "country", "type": "string" }, { "outputPath": "industry", "type": "string" }, { "outputPath": "linkedin_company_id", "type": "string" } ],
       "creditsPerRun": 1 },
-    { "packageId": "pkg_clay", "actionKey": "find-people", "displayName": "Find people at company", "category": "search",
+    { "packageId": "pkg_clay", "actionKey": "find-people", "madeUpFor": "cpj-find-lists-of-people-v2", "displayName": "Find people at company", "category": "search",
       "inputParameters": [
         { "schemaVersion": 2, "name": "company_domain", "displayName": "Company domain", "type": "text", "required": true, "typeSettings": { "type": "text", "semanticType": "domain" } },
         { "schemaVersion": 2, "name": "job_titles", "displayName": "Job titles", "type": "list", "required": true, "typeSettings": { "type": "list" } },
@@ -42,15 +64,7 @@
         { "schemaVersion": 2, "name": "decisionConfig", "displayName": "Categories", "description": "A JSON string: {\"instructions\", \"categories\": [{\"id\", \"name\", \"description\"}], \"minimumProbability\"}, with 2 to 255 categories.", "type": "text", "required": true, "typeSettings": { "type": "text" } },
         { "schemaVersion": 2, "name": "prompt", "displayName": "Input", "description": "A reference to an upstream output. Leave it out to use the parent node's full output.", "type": "text", "required": false, "typeSettings": { "type": "text" } } ],
       "outputParameters": [ { "outputPath": "categoryId", "type": "string" }, { "outputPath": "usedUncertain", "type": "boolean" } ],
-      "creditsPerRun": 1 },
-    { "packageId": "pkg_salesforce", "actionKey": "create-task", "displayName": "Salesforce: create Task", "category": "crm", "requiresAppAccount": "salesforce", "writesOutsideClay": true,
-      "inputParameters": [
-        { "schemaVersion": 2, "name": "OwnerId", "displayName": "Assigned to (User Id)", "type": "text", "required": true, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "WhatId", "displayName": "Related to (Account Id)", "type": "text", "required": true, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "Subject", "displayName": "Subject", "type": "text", "required": true, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "Description", "displayName": "Description", "type": "longtext", "required": false, "typeSettings": { "type": "longtext" } } ],
-      "outputParameters": [ { "outputPath": "id", "type": "string" }, { "outputPath": "success", "type": "boolean" } ],
-      "creditsPerRun": 0 }
+      "creditsPerRun": 1 }
   ],
   "functions": [
     { "id": "function:t_suppress", "kind": "table_function", "name": "suppression_check", "description": "Is this company a customer, open opportunity, partner or competitor? Fails closed.", "source": "custom",
@@ -60,5 +74,12 @@
       "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
       "outputSchema": { "type": "object", "properties": { "owner_email": { "type": "string" }, "owner_name": { "type": "string" }, "territory": { "type": "string" } } } }
   ],
-  "appAccounts": [ { "id": "aa_salesforce_demo", "app": "salesforce", "name": "Salesforce (twin)", "abilities": { "canAccess": true } } ]
+  "appAccounts": [
+    { "id": "aa_salesforce_demo", "app": "salesforce", "name": "Salesforce (twin)", "abilities": { "canAccess": true } },
+    { "id": "aa_hubspot_demo", "app": "hubspot", "name": "HubSpot (twin)", "abilities": { "canAccess": true } },
+    { "id": "aa_slack_demo", "app": "slack", "name": "Slack (twin)", "abilities": { "canAccess": true } },
+    { "id": "aa_outreach_demo", "app": "outreach", "name": "Outreach (twin)", "abilities": { "canAccess": true } },
+    { "id": "aa_google_sheets_demo", "app": "google-sheets", "name": "Google Sheets (twin)", "abilities": { "canAccess": true } },
+    { "id": "aa_smartlead_demo", "app": "smartlead", "name": "Smartlead (twin)", "abilities": { "canAccess": true } }
+  ]
 }

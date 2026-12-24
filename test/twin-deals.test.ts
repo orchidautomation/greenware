@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { OWNER_ID } from "../src/clay/twin-records.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Deals on the twin (ORCHID-737): records linked to companies, and the DSL and saved-filter forms that cut by them. */
@@ -71,7 +72,7 @@ test("the deals are the ones the field values report, and close inside 45 days w
   const values = (id: string) => clay("audiences", "fields", "list-values", id, "--entity-type", "deals").json.data;
   expect(values("stage")).toEqual([{ value: "Closed Won", count: 2 }, { value: "Rejected", count: 1 }]);
   expect(values("opportunity_type")).toEqual([{ value: "rt_new_business", count: 2 }, { value: "rt_expansion", count: 1 }]);
-  expect(values("owner_id")).toEqual([{ value: "owner_demo", count: 2 }, { value: null, count: 1 }]);
+  expect(values("owner_id")).toEqual([{ value: OWNER_ID, count: 2 }, { value: null, count: 1 }]);
   const dates = values("close_date") as { value: string; count: number }[];
   expect(dates.map((d) => d.count)).toEqual([2, 1]);
   for (const { value } of dates) {
@@ -107,15 +108,15 @@ test("what is not recorded stays twin_unsupported", () => {
     byQuery("opportunities.count(is_won = true) >= 2"),
     byQuery('opportunities.exists(close_date >= "2026-11-01")'),
     byQuery("opportunities.exists(close_date >= today() - interval 2 month)"),
-    byQuery('opportunities.exists(owner_id != "owner_demo")'),
-    byQuery('opportunities.exists(not owner_id = "owner_demo")'),
+    byQuery(`opportunities.exists(owner_id != "${OWNER_ID}")`),
+    byQuery(`opportunities.exists(not owner_id = "${OWNER_ID}")`),
     byQuery('opportunities.exists(amount > "20000")'),
     clay("audiences", "records", "search-count", "--query", "count from people where opportunities.exists(is_won = true)"),
     clay("audiences", "records", "search-ids", "--query", "select from opportunities where is_won = true order by amount desc"),
     byFilter(all("And", deal("is_won", "True")), "people"),
     byFilter(all("And", deal("close_date", "WithinLast", 2, { timeUnit: "month" }))),
     byFilter(all("And", deal("stage", "WithinLast", 45, { timeUnit: "day" }))),
-    byFilter(all("And", deal("owner_id", "NotEqual", "owner_demo"))),
+    byFilter(all("And", deal("owner_id", "NotEqual", OWNER_ID))),
   ];
   expect(refused.map((r) => [r.code, r.error?.code])).toEqual(refused.map(() => [80, "twin_unsupported"]));
 });

@@ -1,5 +1,6 @@
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
+import { handoffAnswer } from "./twin-crm.ts";
 import { deals, type EntityType, RECORDS } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
@@ -52,6 +53,17 @@ export interface Claygent {
   outputSchema?: unknown;
 }
 
+/** What the executor reads of a catalog action. */
+export interface CatalogTool {
+  actionKey: string;
+  displayName: string;
+  inputParameters: { name: string; required?: boolean }[];
+  outputParameters: unknown[];
+  /** For an action whose definition is recorded from Clay: the inputs it doesn't have, and the container its fields go in. */
+  dropped?: (inputs: Record<string, unknown>) => string[];
+  container?: string;
+}
+
 /** What the executor reads of the workspace around the graph. */
 export interface World {
   root: string;
@@ -64,7 +76,7 @@ export interface World {
   budget: CodeBudget;
   python?: HandlerOptions["python"];
   creditsOf: (n: Node) => number;
-  action: (packageId: string, actionKey: string) => { actionKey: string; displayName: string; category?: string; writesOutsideClay?: boolean; outputParameters: unknown[] } | undefined;
+  action: (packageId: string, actionKey: string) => CatalogTool | undefined;
   /** A table function of the catalog, by id. */
   tableFunction: (id: string) => { name: string; outputSchema?: unknown } | undefined;
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
@@ -84,6 +96,8 @@ export interface Job {
 export interface Ran {
   steps: Step[];
   error?: string;
+  /** The run failed because another tool turned a record down (see Outcome). */
+  declined?: true;
 }
 
 /** Functions calling functions: deeper than this the twin stops, as a function that calls itself would never end. */
@@ -91,6 +105,7 @@ const MAX_DEPTH = 5;
 const OPEN = "*";
 const DEFAULT = "default";
 const NONE = "none";
+const STILL_FAILS = "onNodeFailure continue_empty does not go past this: Clay's help says missing inputs, credits, account problems, misconfigured steps and Clay errors still fail the run (ASSUMED for a failure that could be one of those)";
 
 export const isRepeat = (n: Record<string, unknown>) => n.listMode === true;
 const quote = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
@@ -112,7 +127,9 @@ function ordered(world: World, only?: ReadonlySet<string>): { order: Node[]; loo
 }
 
 /** The branch of a conditional an edge belongs to, by the id it carries, or the edge's own when it carries none. */
-const branchOf = (e: Edge) => e.ruleId ?? e.routeId ?? e.transitionId ?? e.id;
+const branchOf = (e: Edge) => routeOf(e.ruleId ?? e.routeId ?? e.transitionId ?? e.id);
+/** A step's route for a branch id. A rule may itself be called "none" or "default", which must not read as the twin's own marks. */
+const routeOf = (id: string | undefined) => (id === OPEN || id === DEFAULT || id === NONE ? `branch:${id}` : id);
 
 /** Which edges out of a step are open: all of an ordinary one's, the taken branch's of a conditional. */
 function opens(step: Step | undefined, e: Edge): boolean {
@@ -126,6 +143,12 @@ function opens(step: Step | undefined, e: Edge): boolean {
 interface Outcome {
   output?: unknown;
   error?: string;
+  /**
+   * The failure is another tool turning this record down. Clay's help (`workflows update --help`): under continue_empty
+   * "missing inputs, credits, account problems, misconfigured steps, and Clay errors still fail the run". So a failure
+   * fails the run unless it says it is this one kind. ASSUMED: that this is the kind Clay goes past.
+   */
+  declined?: true;
   notes?: string[];
   route?: string;
 }
@@ -151,7 +174,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
   const runs = jobs.map((job) => {
     const saved = new Map((job.saved ?? []).map((s) => [s.nodeId, s]));
     const kept = [...saved.values()].filter((s) => s.status === "completed").map((s) => [s.nodeId, s.output]);
-    return { job, saved, outputs: { ...Object.fromEntries(kept), ...job.outputs } as Record<string, unknown>, steps: new Map<string, Step>(), error: undefined as string | undefined };
+    return { job, saved, outputs: { ...Object.fromEntries(kept), ...job.outputs } as Record<string, unknown>, steps: new Map<string, Step>(), error: undefined as string | undefined, declined: false };
   });
   type Run = (typeof runs)[number];
 
@@ -165,7 +188,9 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
         continue;
       }
       const from = (e: Edge) => run.steps.get(e.sourceNode) ?? run.saved.get(e.sourceNode);
-      const open = run.job.start?.nodeId === n.id || world.edges(n).some((e) => (from(e) ? opens(from(e), e) : world.triggerIds.includes(e.sourceNode) && Object.hasOwn(run.outputs, e.sourceNode)));
+      // A step that failed in a run still going is one onNodeFailure continues past, so what follows it runs.
+      const continued = (e: Edge) => run.steps.get(e.sourceNode)?.status === "failed";
+      const open = run.job.start?.nodeId === n.id || world.edges(n).some((e) => continued(e) || (from(e) ? opens(from(e), e) : world.triggerIds.includes(e.sourceNode) && Object.hasOwn(run.outputs, e.sourceNode)));
       if (looped.has(n.id)) skip(run, "the step is on a loop, which simulated Clay does not run");
       else if (!open) skip(run, "no branch the run took leads here");
       else ready.push({ run, ...prepare(world, n, run.outputs, run.job.start?.nodeId === n.id ? run.job.start.given : undefined) });
@@ -175,19 +200,24 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     for (const { run, calls, items } of ready) {
       const mine = outcomes.slice(at, (at += calls.length));
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
+      const declined = step.status === "failed" && mine.every((o) => o.error === undefined || o.declined);
       if (step.status === "failed" && world.onNodeFailure === "continue_empty" && ["tool", "subworkflow_call"].includes(n.nodeType)) {
-        // The step still shows its failure; the run goes on with nothing from it.
-        step.detail = [step.detail, "the workflow continues with an empty output (onNodeFailure continue_empty)"].filter(Boolean).join("; ");
-        run.steps.set(n.id, step);
-        run.outputs[n.id] = {};
-        continue;
+        // The step shows its failure either way; past a refusal, the run goes on with nothing from it.
+        step.detail = [step.detail, declined ? "the workflow continues with an empty output (onNodeFailure continue_empty; ASSUMED for a record the other tool refuses)" : STILL_FAILS].filter(Boolean).join("; ");
+        if (declined) {
+          run.steps.set(n.id, step);
+          run.outputs[n.id] = {};
+          continue;
+        }
       }
       run.steps.set(n.id, step);
-      if (step.status === "failed") run.error = `${n.name}: ${step.error}`;
-      else run.outputs[n.id] = step.output;
+      if (step.status === "failed") {
+        run.error = `${n.name}: ${step.error}`;
+        run.declined = declined;
+      } else run.outputs[n.id] = step.output;
     }
   }
-  return runs.map((r) => ({ steps: [...r.steps.values()], ...(r.error === undefined ? {} : { error: r.error }) }));
+  return runs.map((r) => ({ steps: [...r.steps.values()], ...(r.error === undefined ? {} : { error: r.error }), ...(r.declined ? { declined: true as const } : {}) }));
 
   /** The node's inputs for one run: once, or once per item of a Repeat. */
   function prepare(w: World, n: Node, outputs: Record<string, unknown>, given?: Record<string, unknown>): { calls: Call[]; items?: unknown[] } {
@@ -335,7 +365,7 @@ function conditional(world: World, n: Node, calls: Call[]): Outcome[] {
   const took = (route: string, label: string, notes: string[] = []): Outcome => {
     const to = leads(route);
     if (route === DEFAULT && !to.length) return { error: "no default route connected", notes };
-    return { route, output: { branchId: route, branchName: label, nextNodes: to }, notes: [`took ${route === DEFAULT ? "the default branch" : `branch "${label}"`} to ${to.length ? quote(to) : "nothing: no edge leaves it"}`, ...notes] };
+    return { route, output: { branchId: route.replace(/^branch:/, ""), branchName: label, nextNodes: to }, notes: [`took ${route === DEFAULT ? "the default branch" : `branch "${label}"`} to ${to.length ? quote(to) : "nothing: no edge leaves it"}`, ...notes] };
   };
   const rules = isObject(n.rulesConditionalConfig) && Array.isArray(n.rulesConditionalConfig.rules) ? (n.rulesConditionalConfig.rules as Record<string, unknown>[]) : undefined;
   const routes = isObject(n.agentConditionalConfig) && Array.isArray(n.agentConditionalConfig.routes) ? (n.agentConditionalConfig.routes as Record<string, unknown>[]) : undefined;
@@ -356,7 +386,7 @@ function conditional(world: World, n: Node, calls: Call[]): Outcome[] {
   if (n.conditionalMode === "agentic" && routes?.length) {
     return calls.map((c) => {
       const route = pick(routes, [n.agentConditionalConfig, c.inputs])!;
-      return took(String(route.id), String(route.name ?? route.id), ["the choice is simulated: no model ran"]);
+      return took(routeOf(String(route.id))!, String(route.name ?? route.id), ["the choice is simulated: no model ran"]);
     });
   }
   if (!rules) {
@@ -369,7 +399,7 @@ function conditional(world: World, n: Node, calls: Call[]): Outcome[] {
       const unread = [...new Set(rules.flatMap((r) => fieldsRead(r.condition)))].filter((f) => !Object.hasOwn(c.inputs, f));
       const notes = unread.length ? [`its rules read ${quote(unread)}, which the node's inputSchema does not pin, so ${unread.length > 1 ? "they are" : "it is"} empty`] : [];
       const hit = rules.find((r) => holds(r.condition, c.inputs, c.variables));
-      if (hit) return took(String(hit.id), String(hit.name ?? hit.id), notes);
+      if (hit) return took(routeOf(String(hit.id))!, String(hit.name ?? hit.id), notes);
       if (stops) return { route: NONE, output: { branchId: null, branchName: null, nextNodes: [] }, notes: ["no rule matched, so the run ends here (endRunOnNoMatch)", ...notes] };
       return took(DEFAULT, "default", notes);
     } catch (e) {
@@ -455,9 +485,39 @@ function tool(world: World, n: Node, c: Call): Outcome {
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
   }
   if (action.actionKey === "use-ai" && c.inputs.useCase === "decision") return classify(c, done);
+  if (action.dropped) return recordedAction(action, action.dropped, c);
   const limit = Number(c.inputs.limit);
   const result = simulate(resultSchema(action.outputParameters), [action.actionKey, c.inputs, c.item?.value ?? null], Number.isInteger(limit) && limit >= 0 ? Math.min(limit, 3) : 3);
-  return done(result, action.writesOutsideClay ? NOTHING_SENT : `simulated result: ${action.displayName} did not run`);
+  return done(result, `simulated result: ${action.displayName} did not run`);
+}
+
+/** An action whose definition is recorded from Clay (twin-crm.ts says what else is recorded of it). */
+function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call): Outcome {
+  const dropped = droppedOf(c.inputs);
+  const inputs = Object.fromEntries(Object.entries(c.inputs).filter(([k]) => !dropped.includes(k)));
+  const notes = dropped.length ? [`${quote(dropped)} ${dropped.length > 1 ? "are" : "is"} not an input of ${action.actionKey}, so Clay drops ${dropped.length > 1 ? "them" : "it"}${action.container ? `: bind a field as ${action.container}|<field>` : ""}`] : [];
+  const empty = action.inputParameters.filter((p) => p.required && (inputs[p.name] === undefined || inputs[p.name] === null || inputs[p.name] === "")).map((p) => p.name);
+  // ASSUMED: Clay stops a step whose required input is empty. Passing it on could search for, or write, a blank.
+  if (empty.length) return { error: `the required input${empty.length > 1 ? "s" : ""} ${quote(empty)} of ${action.actionKey} ${empty.length > 1 ? "are" : "is"} empty`, notes };
+  const answer = handoffAnswer(action.actionKey, inputs);
+  if (answer?.error !== undefined) return { error: answer.error, ...(answer.declined ? { declined: true } : {}), notes: [answer.note, ...notes] };
+  if (answer) return { output: { success: true, result: answer.result, ...(answer.assumed ? { simulatorAssumption: answer.assumed } : {}) }, notes: [answer.note, ...notes] };
+  return { ...simulatedAction(action, inputs, c.item?.value), notes: [action.actionKey === "outreach-create-task" ? NOTHING_SENT : `simulated result: ${action.displayName} did not run`, ...notes] };
+}
+
+const LOOKALIKES = { companies: { type: "array", items: { type: "object", properties: { name: { type: "string" }, domain: { type: "string" } } } } };
+function simulatedAction(action: CatalogTool, inputs: Fields, item: unknown): Outcome {
+  const limit = Number(inputs.limit);
+  const count = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, 3) : 3;
+  if (action.actionKey === "outreach-create-task") {
+    const odd = ["subject_id", "owner_id"].filter((k) => !(Number(inputs[k]) >= 1));
+    if (odd.length) return { error: `${quote(odd)} must be a number: Outreach's own id, not an email or a CRM id` };
+  }
+  const undeclared = !action.outputParameters.length;
+  const result = simulate(undeclared ? LOOKALIKES : resultSchema(action.outputParameters), [action.actionKey, inputs, item ?? null], count);
+  if (Array.isArray(result.people)) result.peopleCount = result.people.length;
+  if (action.actionKey === "cpj-enrich-company-v2" && /^[^\s/]+\.[^\s/]+$/.test(String(inputs.company_identifier))) result.domain = String(inputs.company_identifier).toLowerCase();
+  return { output: { success: true, result, ...(undeclared ? { simulatorAssumption: "Clay declares no output for this action, so this shape is the simulator's own. Read the real paths from `runs steps` of a test in the client's workspace" } : {}) } };
 }
 
 /** Writes change no stored record: the answer says which record Clay would have matched, by the lookup fields. */
@@ -496,8 +556,8 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   if ("outputSchema" in fn) return calls.map((c) => ({ output: { success: true, result: simulate(fn.outputSchema, [id, c.inputs]) }, notes: ["simulated result: the function did not run"] }));
   if (depth >= MAX_DEPTH) return calls.map(() => ({ error: `functions call each other more than ${MAX_DEPTH} deep` }));
   const ran = runGraph(fn.world, calls.map((c) => ({ outputs: Object.fromEntries(fn.world.triggerIds.map((t) => [t, c.inputs])) })), undefined, depth + 1);
-  return ran.map(({ steps, error }) => {
-    if (error !== undefined) return { error: `the function failed at ${error}` };
+  return ran.map(({ steps, error, declined }) => {
+    if (error !== undefined) return { error: `the function failed at ${error}`, ...(declined ? { declined: true as const } : {}) };
     const outputs = Object.fromEntries(steps.map((s) => [s.nodeId, s.output]));
     const returned = steps.find((s) => s.status === "completed" && /return|output/i.test(s.nodeType));
     const bound = Object.entries(fn.outputs);

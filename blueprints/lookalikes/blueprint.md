@@ -13,7 +13,7 @@
 
 ## Node graph (reference)
 1. Trigger: segment schedule, "Closed-won last N days".
-2. Similarity: the catalog's find-similar-companies action, or Clay Search lookalikes. Optional Claygent "top 5 direct competitors of {company}" (competitor variant). Cap candidates per seed (default 25).
+2. Similarity: the catalog's `find-company-lookalikes-v2` action, or Clay Search lookalikes. Optional Claygent "top 5 direct competitors of {company}" (competitor variant). Cap candidates per seed (default 25).
 3. Code: union, dedupe on domain, drop the seed and accounts already surfaced (look up earlier receipts in run history or the approved CRM task).
 4. Per candidate: resolve the company (domain → LinkedIn company id), match against CRM accounts, then the **suppression check**: customers, open opportunities, accounts owned by other reps, partners, competitors.
 5. Per candidate: hard ICP filters in rules first (geography, headcount band, business model), then a fit score. Use a formula or code; use Claygent only for the judgment calls, with fixed labels.
