@@ -12,7 +12,7 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
-import { gateReviewLines } from "../core/review.ts";
+import { gateReviewLines, plainText } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -20,7 +20,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -144,6 +144,8 @@ Decide
       approve a gate (A: plan, B: publishing)
       A --comment that asks for a change ("yes but only US") is refused with the
       gw reject command that makes it; start it with note: when it's only a note
+      At Gate B, which publishes at once, only a plain yes, a note: or no
+      comment passes
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
       --update-audience <id> (workflow A): change that saved audience, named by
@@ -576,11 +578,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     }
     for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
-    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  ")).join("\n")}`);
+    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${plainText(pending.needsRuling).split("\n").map((l) => block(l, "  ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
-    for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, "  "));
+    for (const b of pending.blocked) say(block(plainText(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`), "  "));
     const cuts = loadCutCounts(playDir(f, ref));
-    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(plainText(cutLine(c)), "  ")).join("\n")}`);
   }
   const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
   if (signals.length) {
@@ -589,7 +591,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   const stopped = stoppedOn(f, play);
   if (stopped.length) say("");
-  for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
+  for (const x of stopped) say(block(plainText(`needs a human: ${x.id}: ${x.text}`) + `${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
     const hash = recordGatePreview(f, ref, "B");
@@ -602,7 +604,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
   // The credit warning already printed above; the rest of the engine's message is here whole.
-  const message = (play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "").replace(/\s*·\s*$/, "").trim();
+  const message = plainText(play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "").replace(/\s*·\s*$/, "").trim();
   if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
@@ -1331,10 +1333,10 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
       }
       for (const x of q.questions) {
-        const head = `${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`;
+        const head = plainText(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
         io.print("");
         io.print(wrap(head, width - 4, "").map((l, i) => (i === 0 && x.status === "open" ? yellow(l) : i === 0 ? l : `    ${l}`)).join("\n"));
-        io.print(fields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
+        io.print(fields([["why", plainText(x.why)], ["default", plainText(x.default)], ["answer", x.answer ? `${plainText(x.answer)}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
         for (const h of x.history ?? []) io.print(dim(wrap(`replaced: ${h.answer} (${h.answeredBy})`, width, "    ").join("\n")));
       }
       io.print("");
@@ -1421,6 +1423,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         console.error("--max-fanout does nothing now: test runs start with one row and are sized from what it cost. You can drop the flag.");
       }
       let comment: ApprovalComment | undefined;
+      let answers: AnswerRuling[] | undefined;
       try {
         decideGate(f, ref, {
           gate,
@@ -1442,6 +1445,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           // With --json, console.log is stderr, so stdout stays one JSON object.
           report: (line) => console.log(line),
           commented: (c) => void (comment = c),
+          answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
         });
@@ -1456,7 +1460,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1484,13 +1488,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { reopenGate } = await import("../core/gates.ts");
       const gate = gateArg(p.str("gate"));
       const comment = need(p.str("comment"), '--comment "<rulings>"');
+      let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, approve: p.bool("approve") });
+        reopenGate(f, ref, { gate, comment, approve: p.bool("approve"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);

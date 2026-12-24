@@ -7,7 +7,7 @@ import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
 import { classifyReply, WHAT_IS_WRONG } from "../core/reasons.ts";
-import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
@@ -136,7 +136,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         console.log("");
         header(refString(play), play.idea);
         say("How the agent read your idea", bold, 0);
-        for (const l of readingLines(reading)) say(`  ${l}`);
+        for (const l of readingLines(reading)) say(plainText(`  ${l}`));
         const fix = await r.question("right? (enter = yes, or type what's wrong) › ");
         if (fix === null) return 0;
         const said = isSkip(fix) ? "" : await whatIsWrong(r, fix.trim());
@@ -161,9 +161,9 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       for (const q of openQuestions(loadQuestions(f, play))) {
         console.log("");
         header(refString(play), play.idea);
-        say(`${q.id} [${q.priority}] ${q.question}`, bold);
-        say(`why: ${q.why}`, dim, 5);
-        say(`default: ${q.default}`, dim, 9);
+        say(plainText(`${q.id} [${q.priority}] ${q.question}`), bold);
+        say(plainText(`why: ${q.why}`), dim, 5);
+        say(plainText(`default: ${q.default}`), dim, 9);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
@@ -274,15 +274,15 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef(loadPlay(f, play).stage, play.deliverable).title} with your comment`);
         }
       };
-      const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
+      const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
       console.log("");
-      header(`Gate ${gate} · ${refString(play)}`, play.idea);
+      header(`Gate ${gate} · ${refString(play)}`, plainText(play.idea));
       if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
       if (play.deliverable !== "workflow") {
-        say(play.statusMessage ?? "");
-        say(clayTarget(f, play));
+        say(plainText(play.statusMessage ?? ""));
+        say(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         for (const file of gateArtifacts(play.deliverable, gate)) {
           console.log(bold(file));
@@ -298,20 +298,20 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const assumed = assumedAnswers(loadQuestions(f, play));
         if (assumed.length) {
           say("Assumed answers (defaults and the agent's own answers)", bold, 0);
-          for (const x of assumed) say(`  ${assumedLine(x)}`);
+          for (const x of assumed) say(plainText(`  ${assumedLine(x)}`));
           say(`  change one: ${changeAssumed(play)}`, dim);
         }
         if (pending.needsRuling) {
           say("The planner needs your ruling", bold, 0);
-          say(pending.needsRuling.split("\n").slice(0, 24).join("\n"), undefined, 0);
+          say(plainText(pending.needsRuling).split("\n").slice(0, 24).join("\n"), undefined, 0);
         }
         if (pending.blocked.length) {
           say("Blocked requirements (only you can answer)", bold, 0);
-          for (const b of pending.blocked) say(`  ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`);
+          for (const b of pending.blocked) say(plainText(`  ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));
         }
         say(`full review, in ${dir}: ${gateReviewFiles(f, play, "A").join(", ")}`, dim);
       } else {
-        say(play.statusMessage ?? "");
+        say(plainText(play.statusMessage ?? ""));
         // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
         for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         say(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
