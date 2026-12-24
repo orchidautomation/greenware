@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { asksToWait, changesWho, classifyReply, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
@@ -578,7 +578,7 @@ function rejectCommand(state: PlayState, gate: "A" | "B", comment: string): stri
   const who = changesWho(comment);
   // Gate B can go back as far as Plan; before Gate A, who the play targets is settled by Research.
   const to = state.deliverable !== "workflow" || asksToWait(comment) ? "" : gate === "A" ? ` --to ${who ? "research" : "plan"}` : who ? " --to plan" : "";
-  return `gw reject ${refString(state)} --gate ${gate}${to} --comment ${classifyReply(comment) === "vague" ? `"<what is wrong>"` : quoteArg(asTyped(comment))}`;
+  return `gw reject ${refString(state)} --gate ${gate}${to} --comment ${classifyReply(comment) === "vague" || isBareAcknowledgement(comment) ? `"<what is wrong>"` : quoteArg(asTyped(comment))}`;
 }
 
 /** What approving the gate does at once. */

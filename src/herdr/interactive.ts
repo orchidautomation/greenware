@@ -6,7 +6,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
-import { classifyReply, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
+import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -66,13 +66,14 @@ const isYes = (reply: string | null) => ["y", "yes"].includes(word(reply));
 const isSkip = (reply: string) => ["s", "skip"].includes(word(reply));
 
 /**
- * A person's words for what is wrong. When they only say that something is ("not quite right"), ask what, once: a
+ * A person's words for what is wrong. When they only say that something is ("not quite right"; on a rejection "👎" too), ask what, once: a
  * second reply that still doesn't say comes back empty, and the caller says nothing changed.
  */
-async function whatIsWrong(r: Asker, reply: string): Promise<string> {
-  if (!reply || classifyReply(reply) !== "vague") return reply;
+async function whatIsWrong(r: Asker, reply: string, rejecting = false): Promise<string> {
+  const unsaid = (words: string) => classifyReply(words) === "vague" || (rejecting && isBareAcknowledgement(words));
+  if (!reply || !unsaid(reply)) return reply;
   const more = ((await r.question(`${WHAT_IS_WRONG} › `)) ?? "").trim();
-  return classifyReply(more) === "vague" ? "" : more;
+  return unsaid(more) ? "" : more;
 }
 
 /**
@@ -283,7 +284,6 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (e instanceof WordsRefused) {
             const choice = await chooseFor(r, e, d.decision === "rejected");
             if (choice === "as-is") return decide({ ...d, asIs: [...(Array.isArray(d.asIs) ? d.asIs : []), e.words] });
-            if (choice === "set-aside") return decide({ ...d, comment: setAside(e.words), asIs: [setAside(e.words)] });
             if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(e.words);
             return leave();
           }
@@ -299,7 +299,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       /** Reject with the person's words, asking what is wrong when they don't say. */
       const sendBack = async (words: string): Promise<void> => {
-        const comment = await whatIsWrong(r, words);
+        const comment = await whatIsWrong(r, words, true);
         if (!comment) return say("You didn't say what to change, so nothing was rejected.");
         const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
         const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;

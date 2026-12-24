@@ -159,6 +159,8 @@ test("as-is: at Gate B every other comment publishes nothing, writes nothing, an
     const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
     expect([comment, said]).toEqual([comment, expect.stringMatching(/^Nothing was approved: ".*" isn't a plain yes, and approving publishes the draft right away\./)]);
     expect([comment, said]).toEqual([comment, expect.stringMatching(/ --as-is\. To send it back with your words: .*gw reject acme\/p-01 --gate B /)]);
+    // A rejection has to say something: words that don't aren't printed as a command that would be refused.
+    expect([comment, said.includes(`--comment "<what is wrong>"`)]).toEqual([comment, isBareAcknowledgement(comment) || classifyReply(comment) === "vague"]);
     // Whatever was typed, the message and its commands are one clean line.
     expect([comment, /[\p{Cc}\u200b\u202e]/u.test(said)]).toEqual([comment, false]);
   }
@@ -345,6 +347,10 @@ test("as-is: the popup keeps refused words on screen, and the person chooses wha
   expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", comment: `Typed at the gate and set aside before approving: ${hold}` });
   t.cleanup();
   await atGateA();
+  // A rejection has to say what to change, so words that don't are asked about first.
+  const thumb = await popup(gatesPopup, ["👎", "reject", "", "n"]);
+  expect(thumb.asked[2]).toContain("What is wrong");
+  expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
   await popup(gatesPopup, ["yes but only US", "reject", "n"]);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "plan", status: "ready" });
   expect(feedback()).toContain("yes but only US");
@@ -367,6 +373,18 @@ test("as-is: the popup asks the same about a reason, and about words given with 
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
   await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", comment: "Bob wants a copy", acceptUnverified: why });
+  t.cleanup();
+  await atGateA();
+  // Words typed at the rulings prompt get the same choice; approve there can't answer what is open, so nothing is decided.
+  writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "1. Which AE field?\n");
+  const mixed = "1: owner; Bob wants a copy";
+  for (const choice of ["cancel", "approve"]) {
+    expect((await popup(gatesPopup, ["approve", mixed, choice])).out).toContain('"Bob wants a copy" isn\'t a plain yes or a ruling');
+    expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
+  }
+  await popup(gatesPopup, ["approve", mixed, "as is"]);
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", comment: mixed });
+  expect(feedback()).toEndWith("\n\n1: owner\n");
   t.cleanup();
   await atGateA();
   const words = `${LIMIT}; only US`;
