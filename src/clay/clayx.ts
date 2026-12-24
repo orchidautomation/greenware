@@ -25,7 +25,7 @@ import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, si
 import { ClayTwin } from "./twin.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
 import { loadSetup } from "../core/setup.ts";
-import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
+import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
 import { z } from "zod";
 
@@ -598,8 +598,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
 }
 
 /**
- * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun or Claude Code
- * load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
+ * Whether a play-relative path is one no Clay command may write: the engine's own records, what Bun, Claude Code or gw
+ * itself load from the play folder, the person's answers, and the context snapshot the stage is validated against. The
  * same files stageDisallowedTools denies to a stage's Edit tool. Case and compatibility forms are folded, as a
  * macOS folder folds them (`STATE.JSON` and `bun\uFB01g.toml` name the same files).
  */
@@ -613,7 +613,7 @@ function protectedInPlay(rel: string): boolean {
     const dir = p.slice(0, -3);
     return path === dir || path.startsWith(`${dir}/`);
   };
-  const planted = BUN_PLANT_FILES.some((pattern) => {
+  const planted = [...BUN_PLANT_FILES, FACTORY_FILE].some((pattern) => {
     const p = pattern.toLowerCase();
     if (p.endsWith("/**")) return parts.includes(p.slice(0, -3));
     return p.endsWith(".*") ? name.startsWith(p.slice(0, -1)) : name === p;

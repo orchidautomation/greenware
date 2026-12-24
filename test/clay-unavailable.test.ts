@@ -294,7 +294,7 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
   mkdirSync(process.env.CLAUDE_CONFIG_DIR);
   writeFileSync(join(process.env.CLAUDE_CONFIG_DIR, "remote-settings.json"), JSON.stringify({ permissions: { allow: ["Bash(python3:*)"] } }));
   t.f.config.runner = "headless";
-  expect(harnessProblem("headless", "Build", "acme/p1")).toContain("managed settings");
+  expect(harnessProblem("headless", "Build", "acme/p1", t.f.root)).toContain("managed settings");
   try {
     play = await advance(t.f, ref, { runner, maxSteps: 1 });
   } finally {

@@ -151,7 +151,7 @@ test("the shortlist agent gets files only: no shell, no web, no MCP", () => {
   expect(denied.some((x) => x.startsWith("Write("))).toBe(false);
   // Its work folder is under onboarding/: nothing there may change what Bun runs (any letter case) or steer a later agent.
   const work = (p: string) => `Edit(/${t.f.root}/onboarding/**/${p})`;
-  for (const p of [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase), ...AGENT_CONFIG_FILES]) expect(denied).toContain(work(p));
+  for (const p of [...BUN_PLANT_FILES, ...BUN_PATH_CONFIGS.map(anyCase), "factory.yaml", ...AGENT_CONFIG_FILES]) expect(denied).toContain(work(p));
 });
 
 test("plan validation rejects function ids that aren't in the client's catalog", () => {

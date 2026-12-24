@@ -20,6 +20,8 @@ import {
   permittedStages,
 } from "../src/clay/clayx.ts";
 import { ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../src/clay/target.ts";
+import { bunProcess } from "../src/cli/drive.ts";
+import { stageEnv } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient } from "../src/core/factory.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { signRecord } from "../src/core/integrity.ts";
@@ -277,15 +279,53 @@ describe("a tsconfig.json or jsconfig.json in the play folder", () => {
     expect(calls()).toContain("workflows list");
   }));
 
-  test("--output can't write either file, in any letter case, anywhere in the play folder", () => withClay((calls) => {
+  test("--output can't write either file or a factory.yaml, in any letter case, anywhere in the play folder", () => withClay((calls) => {
     const play = createPlay(t.f, "acme", "lookalikes");
     mkdirSync(join(playDir(t.f, play), "build"));
-    for (const out of ["tsconfig.json", "jsconfig.json", "TSCONFIG.JSON", "build/JsConfig.json", "build/new/tsconfig.json", "tscon\uFB01g.json"]) {
+    for (const out of ["tsconfig.json", "jsconfig.json", "TSCONFIG.JSON", "build/JsConfig.json", "build/new/tsconfig.json", "tscon\uFB01g.json", "factory.yaml", "build/Factory.yaml"]) {
       const r = clayx(["workflows", "runs", "export", "get", "exp_1", "--output", out], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", play, mode: "live" });
       expect([out, errorOf(r).code]).toEqual([out, "output_protected"]);
     }
     expect(calls()).toEqual([]);
   }));
+});
+
+test("a relative GW_CLAY_BIN is one program: the version check, a call, a bulk read, a stage and a background run agree", async () => {
+  t = tempFactory();
+  const cwd = process.cwd();
+  const saved = process.env.GW_CLAY_BIN;
+  const log = join(t.f.root, "clay-starts.txt");
+  const play = createPlay(t.f, "acme", "lookalikes");
+  const here = join(t.f.root, "here");
+  // The same relative path leads to another program from the folder the calls start in.
+  for (const [at, name] of [[here, "mine"], [playDir(t.f, play), "other"], [t.f.root, "other"]] as const) {
+    mkdirSync(join(at, "tools"), { recursive: true });
+    writeFileSync(join(at, "tools", "clay"), `#!/bin/sh\necho "${name} $1" >> '${log}'\n[ "$1" = --version ] && { echo ${known.version}; exit 0; }\necho '{"workspace":{"id":"ws_demo"},"data":[]}'\n`, { mode: 0o755 });
+  }
+  const calls = () => readFileSync(log, "utf8").trim().split("\n");
+  try {
+    process.chdir(here);
+    process.env.GW_CLAY_BIN = "tools/clay";
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "build" as const, mode: "live" as const };
+    expect(clayPinProblem()).toBeNull();
+    expect(clayx(["workflows", "list"], o).exitCode).toBe(0);
+    expect((await clayxReads([["workflows", "list"], ["users", "list"]], { ...o, stage: "research" })).map((r) => r.exitCode)).toEqual([0, 0]);
+    expect(calls()).toContain("mine --version");
+    expect(calls()).toContain("mine users");
+    expect(calls().filter((c) => !c.startsWith("mine "))).toEqual([]);
+    // Both start in another folder, so they get the program's full path.
+    const bin = join(process.cwd(), "tools", "clay");
+    expect(stageEnv(t.f, loadPlay(t.f, play)).GW_CLAY_BIN).toBe(bin);
+    expect(bunProcess(t.f, []).env.GW_CLAY_BIN).toBe(bin);
+    process.env.GW_CLAY_BIN = "clay"; // a name is looked up in PATH, wherever it runs
+    expect(stageEnv(t.f, loadPlay(t.f, play)).GW_CLAY_BIN).toBe("clay");
+    delete process.env.GW_CLAY_BIN;
+    expect(stageEnv(t.f, loadPlay(t.f, play)).GW_CLAY_BIN).toBeUndefined();
+  } finally {
+    process.chdir(cwd);
+    if (saved === undefined) delete process.env.GW_CLAY_BIN;
+    else process.env.GW_CLAY_BIN = saved;
+  }
 });
 
 describe("clayx", () => {

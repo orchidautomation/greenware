@@ -3,7 +3,7 @@
  * and the exit code is non-zero (ORCHID-433).
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import reviewed from "../src/clay/commands.json" with { type: "json" };
@@ -85,5 +85,21 @@ test("clayCatalogCheck and clayOfficialSkillsCheck report missing, stale, and va
     expect(clayOfficialSkillsCheck(dir, true)).toMatchObject({ name: "clay official skills", ok: true });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gw doctor prints the folder Claude Code can't match, and the way out", () => {
+  t = tempFactory();
+  const root = `${t.f.root}[1]`;
+  renameSync(t.f.root, root);
+  home = process.env.GW_HOME;
+  process.env.GW_HOME = root;
+  try {
+    const check = runDoctor().find((c) => c.name === "factory folder name");
+    expect(check).toMatchObject({ ok: null, fix: "Rename or move that folder, run gw init <new folder> --remember, then gw doctor again" });
+    expect(check!.detail).toContain(root);
+    expect(doctorGroup(check!.name)).toBe("factory");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -302,7 +302,7 @@ export async function shortlistFunctions(f: Factory, clientId: string, opts: Sho
 
   const runner = opts.runner ?? (f.config.runner === "scripted" ? "scripted" : "headless");
   // After the unchanged check, which starts no agent.
-  if (runner !== "scripted") assertClientAgentIsolated();
+  if (runner !== "scripted") assertClientAgentIsolated(f, clientId);
   cpSync(join(KNOWLEDGE_DIR), join(contextDir, "knowledge"), { recursive: true });
   const claudeMd = join(cdir, "CLAUDE.md");
   if (existsSync(claudeMd)) cpSync(claudeMd, join(contextDir, "CLAUDE.md"));

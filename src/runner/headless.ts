@@ -1,10 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { privateClayLauncher } from "../clay/bin.ts";
+import { CLAY_SKILLS } from "../clay/official.ts";
 import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
-import type { Factory } from "../core/factory.ts";
+import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -22,8 +24,73 @@ export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw 
  * tool that changes files (Write included); Claude Code warns that a path-scoped `Write(...)` rule never matches.
  */
 export function stageDisallowedTools(ctx: StageContext): string[] {
-  // "/abs/path" -> "//abs/path"
-  return [...STAGE_DISALLOWED_TOOLS, ...stagePolicy(ctx).rules.map((r) => `${r.deny === "read" ? "Read" : "Edit"}(/${r.path})`)];
+  return [...STAGE_DISALLOWED_TOOLS, ...stagePolicy(ctx).rules.map((r) => denyPathRule(r.deny === "read" ? "Read" : "Edit", r.path))];
+}
+
+/**
+ * Claude Code reads a path rule as a glob. In a folder's own name, `[`, `]` and `\` mean something else there, so the
+ * rule can miss the real folder without a word (ORCHID-722). Escaping isn't safe either: each sign needs another form,
+ * and a wrong one is as silent. `*`, `?`, braces, parentheses and the rest still match themselves.
+ */
+const UNMATCHABLE = /[[\]\\]/;
+const unmatchable = (path: string) => !isAbsolute(path) || UNMATCHABLE.test(path);
+const ANY_CASE_NAMES = BUN_PATH_CONFIGS.map(anyCase);
+
+/**
+ * One path denial in Claude Code's form: "/abs/path" -> "Read(//abs/path)". It throws for a path the rule wouldn't
+ * match. The checks before an agent starts say so with what to do; this is for the caller that skipped them.
+ */
+export function denyPathRule(tool: "Read" | "Edit", path: string): string {
+  const name = ANY_CASE_NAMES.find((n) => path.endsWith(`/${n}`)); // our own brackets: this one is meant as a glob
+  if (unmatchable(name ? path.slice(0, -name.length) : path)) throw new Error(`Claude Code would not match ${tool}(/${path}): it isn't an absolute path without [, ] or \\`);
+  return `${tool}(/${path})`;
+}
+
+/** A folder that Claude Code's path rules can't match. `path` is how gw spells it, `real` where that leads when it is elsewhere. */
+export interface UnmatchableFolder {
+  what: "factory" | "play" | "skills" | "clay";
+  path: string;
+  real?: string;
+}
+
+/** `path` when a rule for it, as spelled or as its real path, would not match; null when both would. */
+export function unmatchableFolder(what: UnmatchableFolder["what"], path: string): UnmatchableFolder | null {
+  let real = path;
+  try {
+    real = realpathSync(path);
+  } catch {
+    /* not there, or not readable: only its spelling is known */
+  }
+  if (!unmatchable(path) && !unmatchable(real)) return null;
+  return { what, path, ...(real !== path && isAbsolute(path) ? { real } : {}) };
+}
+
+/** The folders an agent's path rules name that those rules can't match: the factory, this play's own folder when given, and Greenware's Clay skills and Clay CLI. */
+export function unmatchableRuleFolders(root: string, play?: string): UnmatchableFolder[] {
+  return [
+    unmatchableFolder("factory", root),
+    play === undefined ? null : unmatchableFolder("play", play),
+    unmatchableFolder("skills", CLAY_SKILLS),
+    unmatchableFolder("clay", dirname(dirname(privateClayLauncher()))),
+  ].filter((x) => x !== null);
+}
+
+/** What is wrong with such a folder, and the way out: two parts of a sentence for each check that refuses it. */
+export function unmatchableFolderText(x: UnmatchableFolder): { why: string; fix: string } {
+  const at = `${x.path}${x.real ? ` (really ${x.real})` : ""}`;
+  const names = { factory: `the factory's folder ${at}`, play: `the play's folder ${at}`, skills: `Greenware's Clay skills folder ${at}`, clay: `the folder of Greenware's own Clay CLI ${at}` };
+  const fixes = {
+    factory: "Rename or move that folder, run gw init <new folder> --remember",
+    play: "Rename or move the folder that link leads to, and point the link at its new place",
+    skills: "Install Greenware in another folder (curl -fsSL greenware.sh | GREENWARE_HOME=<new folder> sh, or move your checkout)",
+    clay: "Set GREENWARE_STATE_DIR to an absolute path without those characters, run gw init --remember and gw doctor --fix in the factory's folder",
+  };
+  return {
+    why: isAbsolute(x.path)
+      ? `${names[x.what]} has [, ] or \\ in its path, and Claude Code's file rules don't match such a path`
+      : `${names[x.what]} isn't an absolute path, and Claude Code's file rules match only those`,
+    fix: fixes[x.what],
+  };
 }
 
 /**

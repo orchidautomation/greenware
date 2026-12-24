@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { clayBinEnv } from "../clay/bin.ts";
 import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
@@ -132,15 +133,16 @@ const MAIN = join(import.meta.dir, "main.ts");
 
 /**
  * How a running gw starts Bun again (`gw run` in the background, `gw board` and its plays, `gw start`'s first play):
- * `args` are Bun's, after the flags every Greenware process gets. The gw that asks may have been open for hours in a play folder, so what its launcher checked no longer holds: the new one starts
- * in the factory folder, which no stage can write to. When `ref` names the play it will run and that play's folder
- * holds a tsconfig.json or jsconfig.json, this throws before anything starts, so the play stays ready instead of
- * spending an attempt on a stage whose every `gw clay` is refused (ORCHID-720).
+ * `args` are Bun's, after the flags every Greenware process gets. The gw that asks may have been open for hours in a
+ * play folder, so what its launcher checked no longer holds: the new one starts in the factory folder, which no stage
+ * can write to. When `ref` names the play it will run and that play's folder holds a tsconfig.json or jsconfig.json,
+ * this throws before anything starts, so the play stays ready instead of spending an attempt on a stage whose every
+ * `gw clay` is refused (ORCHID-720).
  */
 export function bunProcess(f: Factory, args: string[], ref?: PlayRef): { argv: string[]; cwd: string; env: NodeJS.ProcessEnv } {
   const file = playConfigFile(f.root) ?? (ref ? playConfigFile(playDir(f, ref)) : null);
   if (file) throw new FactoryError(playConfigMessage(file, ref ? `then run gw run ${refString(ref)}` : undefined));
-  return { argv: [process.execPath, ...BUN_RUN_FLAGS, ...args], cwd: f.root, env: { ...process.env, GW_HOME: f.root } };
+  return { argv: [process.execPath, ...BUN_RUN_FLAGS, ...args], cwd: f.root, env: { ...process.env, ...clayBinEnv(), GW_HOME: f.root } };
 }
 
 /** bunProcess for another gw: `args` are the command and its arguments. */
