@@ -11,6 +11,9 @@ export function printable(s: string): string {
   return s.replace(/\s+/g, " ").replace(CONTROL, "").trim();
 }
 
+/** "a", "a or b", "a, b or c". */
+export const listed = (names: readonly string[], word: "and" | "or"): string => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`);
+
 /** `s` as one shell word that is always quoted: double quotes, or single ones when the shell would act on what's inside. */
 export function quoted(s: string): string {
   const clean = s.replace(/\r\n?/g, "\n").replace(CONTROL, (c) => (c === "\n" || c === "\t" ? c : ""));

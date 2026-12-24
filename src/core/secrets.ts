@@ -447,15 +447,17 @@ export function shownBack(typed: string, max = 80): string {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-/** The arguments of a command to show back, null for each that holds some of a secret when they are read together. */
+/** The arguments of a command to show back, null for each that holds a secret, or some of one when they are read together. */
 export function hideSecrets(args: readonly string[]): (string | null)[] {
   const parts = args.map(plain);
   const found = findSecrets(parts.join(" "));
-  if (!found.length) return [...args];
+  // Each by itself too: what follows it on the command line can make "password: …" read like a sentence.
+  const alone = parts.map((part) => findSecrets(part).length > 0);
+  if (!found.length && !alone.includes(true)) return [...args];
   let at = 0;
   return parts.map((part, i) => {
     const [start, end] = [at, at + part.length];
     at = end + 1;
-    return found.length >= MOST || found.some((x) => x.start < end && start < x.end) ? null : args[i]!;
+    return alone[i] || found.length >= MOST || found.some((x) => x.start < end && start < x.end) ? null : args[i]!;
   });
 }

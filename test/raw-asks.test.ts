@@ -22,9 +22,17 @@ import { saidYes, yesOr } from "../src/cli/yes.ts";
 import { addClient, clientDir, type Factory, findClient, initFactory, listClients, loadClient, loadFactory, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, parseRef, playDir, playDirs, refString, resolveRef, savePlay, setStatus } from "../src/core/play.ts";
+import { advance } from "../src/core/engine.ts";
+import { heldPlays, isHeld, releaseHold } from "../src/core/hold.ts";
+import { playDamage } from "../src/core/inbox.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
-import type { Asker } from "../src/herdr/interactive.ts";
+import { chromeState } from "../src/herdr/chrome.ts";
+import { type Asker, inboxPopup } from "../src/herdr/interactive.ts";
+import { maestroMessage } from "../src/herdr/maestro.ts";
+import { attentionFor, renderPlay, runWatch } from "../src/herdr/watch.ts";
+import { loadBoard } from "../src/tui/model.ts";
+import { nowLines } from "../src/tui/now.ts";
 
 setDefaultTimeout(90_000); // some tests here run gw itself, and CI machines are busy
 
@@ -306,6 +314,8 @@ describe("3. a pasted password or key is refused before anything is written", ()
     // Typed without quotes, no word alone looks like a password.
     const words = ["idea", "acme", "sync", "deals,", "password:", ["hunt", "er2"].join(""), "thanks"];
     expect(gwCommand(words)).toBe('gw idea acme sync deals, password: "…" thanks');
+    // What comes after it on the command line doesn't make it read like a sentence.
+    expect(gwCommand(["approve", "acme/p-01", "--waive-gold", "the login is password: goodbye", "--no-run"])).toBe('gw approve acme/p-01 --waive-gold "…" --no-run');
     expect(message(() => parseCommand("status", ["acme", "password:", words[5]!], () => new UsageError("sub")))).not.toContain(words[5]!);
   });
 
@@ -359,7 +369,7 @@ describe("4. one line warns about an idea that is probably a slip", () => {
     const text = "lookalikes of Globex customers, over $50M";
     const r = await idea(f, ["acme", text, "--id", "p-01"], { json: true, run: true });
     expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ ref: "acme/p-01", ok: true, created: true, idea: text, ran: [], to: { status: "ready" }, held: { clients: ["globex"], run: "gw run acme/p-01" }, next: { needsHuman: true } });
+    expect(r.json).toMatchObject({ ref: "acme/p-01", ok: true, created: true, idea: text, ran: [], to: { stage: "decompose", status: "waiting_human" }, held: { clients: ["globex"], run: "gw run acme/p-01" }, next: { action: "rule", command: "gw run acme/p-01", needsHuman: true } });
     const { move } = r.json!.held as { move: string };
     expect(move).toStartWith('gw stop acme/p-01 --force --comment "meant for globex" && ');
     expect((r.json!.warnings as string[]).join("\n")).toContain(`so it is saved and not started. If it is for acme: gw run acme/p-01. If it is for globex: ${move}`);
@@ -784,5 +794,187 @@ describe("a new client starts clean", () => {
     for (const text of ["a -- b", "routes -", "—lookalikes—", "x".repeat(200), "one & two / three - ", "日本", "a-b--c---d", `${"ab ".repeat(30)}- -`]) {
       expect(createPlay(f, "acme", text).id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
     }
+  });
+});
+
+describe("a held idea never starts by accident", () => {
+  /** These run src/cli/main.ts and the views, whose calls into hold.ts are in the shared-file patch. */
+  const wiredHold = test.skipIf(!readFileSync(MAIN, "utf8").includes("releaseHold("));
+  const held = { client: "acme", id: "held-01" };
+  const text = "lookalikes of Globex customers";
+  const MOVE = /gw stop acme\/held-01 --force --comment "meant for globex" && tail -n \+3 \S+idea\.md \| gw idea globex -/;
+  async function withHeld(...more: string[]): Promise<Factory> {
+    const f = factory("acme", "globex");
+    expect((await idea(f, ["acme", text, "--id", held.id])).code).toBe(0);
+    for (const id of more) await idea(f, ["acme", `route inbound demos for ${id}`, "--id", id]);
+    return f;
+  }
+  const inStage = (vars: Record<string, string>, run: () => void) => {
+    Object.assign(process.env, vars);
+    try {
+      run();
+    } finally {
+      for (const k of Object.keys(vars)) delete process.env[k];
+    }
+  };
+
+  test("it isn't ready, the engine won't advance it, and only naming it starts it", async () => {
+    const f = await withHeld("p-01");
+    expect(listPlays(f).map((p) => [p.id, p.status])).toEqual([["held-01", "waiting_human"], ["p-01", "ready"]]);
+    expect(heldPlays(f)).toMatchObject([{ ref: "acme/held-01", clients: ["globex"], run: "gw run acme/held-01", move: expect.stringMatching(MOVE) }]);
+    // Every driver (gw run, the Herdr viewer, the bench) starts a stage through advance().
+    expect(await advance(f, held)).toMatchObject({ stage: "decompose", status: "waiting_human", attempts: [] });
+    expect(releaseHold(f, held).status).toBe("ready");
+    expect(heldPlays(f)).toEqual([]);
+    expect(releaseHold(f, held).status).toBe("ready");
+  });
+
+  test("an agent inside a stage can't start it, by any of the names a stage has", async () => {
+    const f = await withHeld();
+    for (const vars of [{ GW_STAGE: "decompose" }, { GW_PLAY: "acme/p-02" }, { GW_STAGE_PROOF: "x" }] as Record<string, string>[]) {
+      inStage(vars, () => expect(message(() => releaseHold(f, held))).toContain("waits for a person to say which client it is for"));
+      expect(isHeld(loadPlay(f, held))).toBe(true);
+    }
+    // Nor by writing the file: the hold is in the state the engine signs.
+    const path = join(playDir(f, held), "state.json");
+    writeFileSync(path, readFileSync(path, "utf8").replace('"waiting_human"', '"ready"'));
+    expect(message(() => releaseHold(f, held))).toContain("signature mismatch");
+    expect(message(() => loadPlay(f, held))).toContain("signature mismatch");
+  });
+
+  test("it survives a crash right after the play is saved, a git commit and a fresh clone", async () => {
+    const f = await withHeld();
+    // state.json is the only record needed: the event may never have been written.
+    rmSync(join(playDir(f, held), "events.jsonl"));
+    expect(heldPlays(f)).toMatchObject([{ clients: [], run: "gw run acme/held-01", move: expect.stringContaining("| gw idea <client> -") }]);
+    const copy = join(tmp(), "f");
+    const git = (dir: string, ...a: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dir }).exitCode).toBe(0);
+    git(f.root, "init", "-q");
+    git(f.root, "add", "-A");
+    git(f.root, "commit", "-qm", "factory");
+    git(f.root, "clone", "-q", f.root, copy);
+    mkdirSync(join(copy, ".greenware"), { recursive: true });
+    writeFileSync(join(copy, ".greenware", "secret"), readFileSync(join(f.root, ".greenware", "secret")));
+    expect(heldPlays({ ...f, root: copy })).toMatchObject([{ ref: "acme/held-01" }]);
+  });
+
+  test("the play's event log is not trusted: only clients this factory has are named", async () => {
+    const f = await withHeld();
+    const path = join(playDir(f, held), "events.jsonl");
+    writeFileSync(path, readFileSync(path, "utf8").replace('"namesClients":["globex"]', '"namesClients":["globex","\\u001b[31m; rm -rf x","acme",7]'));
+    expect(heldPlays(f)[0]!.clients).toEqual(["globex"]);
+    writeFileSync(path, readFileSync(path, "utf8").replace('"namesClients":["globex"', '"namesClients":{"a":["globex"}'));
+    expect(heldPlays(f)[0]!.clients).toEqual([]);
+  });
+
+  test("an idea a person cleared with --not-a-secret moves with the flag", async () => {
+    const f = factory("acme", "globex");
+    const r = await idea(f, ["acme", "Globex subject line - password: goodbye", "--not-a-secret"], { json: true });
+    expect((r.json!.held as { move: string }).move).toEndWith("| gw idea globex - --not-a-secret");
+  });
+
+  wiredHold("[shared patch] gw run with no play named starts the rest and names it, in text and --json; gw run <play> starts it", async () => {
+    const f = await withHeld("p-01", "p-02");
+    const r = gw(f.root, ["run"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("acme/p-01  Clarify");
+    expect(r.out).toContain("acme/p-02  Clarify");
+    const lines = r.out.split("\n").filter((l) => l.includes("held-01"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("acme/held-01 was not started: its idea names globex too. If it is for acme: gw run acme/held-01. If it is for globex: ");
+    expect(lines[0]).toMatch(MOVE);
+    const j = JSON.parse(gw(f.root, ["run", "--json"]).out);
+    expect(j).toMatchObject({ command: "run", results: [], held: [{ ref: "acme/held-01", clients: ["globex"], run: "gw run acme/held-01", move: expect.stringMatching(MOVE) }] });
+    expect(loadPlay(f, held)).toMatchObject({ stage: "decompose", status: "waiting_human", attempts: [] });
+
+    expect(gw(f.root, ["run", "acme/held-01"], { env: { GW_STAGE: "decompose" } })).toMatchObject({ code: 1, err: expect.stringContaining("waits for a person") });
+    expect(isHeld(loadPlay(f, held))).toBe(true);
+    expect(gw(f.root, ["run", "acme/held-01"]).out).toContain("acme/held-01  Clarify");
+    expect(JSON.parse(gw(f.root, ["run", "--json"]).out)).toEqual({ command: "run", results: [], held: [] });
+  });
+
+  wiredHold("[shared patch] gw retry never starts it, held or stopped, with or without --from", async () => {
+    const f = await withHeld();
+    expect(gw(f.root, ["retry", "acme/held-01"]).code).toBe(1);
+    for (const from of [[], ["--from", "decompose"]]) {
+      expect(gw(f.root, ["stop", "acme/held-01", "--comment", "ask them on Monday"]).code).toBe(0);
+      expect(gw(f.root, ["retry", "acme/held-01", ...from]).code).toBe(0);
+      expect(loadPlay(f, held)).toMatchObject({ status: "waiting_human", attempts: [] });
+    }
+  });
+
+  wiredHold("[shared patch] show, status, inbox, board and questions all say it waits, and none offers the bare gw run", async () => {
+    const f = await withHeld();
+    const show = gw(f.root, ["show", "acme/held-01"]).out;
+    expect(show).toContain("acme/held-01 is waiting on you: The idea names Globex too");
+    // Each whole on its own line, however long: a wrapped command doesn't paste.
+    expect(show.split("\n").filter((l) => l.startsWith("  for "))).toEqual(["  for acme: gw run acme/held-01", expect.stringMatching(new RegExp(`^  for globex: ${MOVE.source}$`))]);
+    for (const args of [["status"], ["inbox"], ["questions", "acme/held-01"]]) {
+      const out = gw(f.root, args).out;
+      expect([args, out]).toEqual([args, expect.stringContaining("next: gw show acme/held-01")]);
+      expect([args, out]).toEqual([args, expect.not.stringContaining("gw run")]);
+    }
+    expect(gw(f.root, ["status"]).out).toContain("waiting on you");
+    expect(JSON.parse(gw(f.root, ["status", "--json"]).out)[0].next).toMatchObject({ action: "rule", needsHuman: true, command: "gw run acme/held-01", alternatives: [{ command: expect.stringMatching(MOVE) }] });
+    expect(JSON.parse(gw(f.root, ["inbox", "--json"]).out)).toMatchObject([{ kind: "waiting", play: "acme/held-01", title: "The idea names Globex too: which client is it for?", detail: expect.stringMatching(MOVE) }]);
+    const board = gw(f.root, ["board", "--client", "acme", "--plain"]).out;
+    expect(board).toContain("The idea names Globex too");
+    // The full-screen board's Now panel, and the counts in its header.
+    const now = nowLines(f, loadPlay(f, held)).map((l) => l.text).join("\n");
+    expect(now).toContain("for acme: gw run acme/held-01");
+    expect(now).toMatch(MOVE);
+    expect(now).not.toContain("question");
+    expect(loadBoard(f).counts).toMatchObject({ running: 0, questions: 0 });
+  });
+
+  wiredHold("[shared patch] gw doctor and gw init see nothing wrong with it", async () => {
+    const f = await withHeld();
+    const before = readFileSync(join(playDir(f, held), "state.json"), "utf8");
+    for (const args of [["doctor"], ["init", f.root], ["recheck"]]) {
+      const r = gw(f.root, args);
+      expect([args, r.out + r.err]).toEqual([args, expect.not.stringMatching(/held-01|damaged/)]);
+    }
+    expect(playDamage(f, loadPlay(f, held))).toBeNull();
+    expect(readFileSync(join(playDir(f, held), "state.json"), "utf8")).toBe(before);
+  });
+
+  wiredHold("[shared patch] Herdr: gw run opens no tab for it, a tab's driver leaves it, and every label asks which client", async () => {
+    const f = await withHeld("p-01");
+    const log = join(f.root, "herdr.log");
+    writeFileSync(log, "");
+    const env = { GW_RUNNER: "herdr", HERDR_BIN_PATH: join(import.meta.dir, "fake-herdr.ts"), FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: "{}" };
+    const watched = () => readFileSync(log, "utf8").split("\n").filter((l) => l.includes("--drive"));
+    const all = gw(f.root, ["run"], { env });
+    expect(all.out).toContain("acme/held-01 was not started");
+    expect(watched()).toHaveLength(1);
+    expect(watched()[0]).toContain("acme/p-01");
+    expect(isHeld(loadPlay(f, held))).toBe(true);
+
+    // Its tab may be open all the same (Herdr reopens every active play's): the driver in it waits.
+    const started: string[] = [];
+    await runWatch(f, held, { drive: true, intervalMs: 5, render: () => {}, maxTicks: 4, advance: async (_f, ref) => (started.push(ref.id), loadPlay(f, held)) });
+    expect(started).toEqual([]);
+    const play = loadPlay(f, held);
+    expect(attentionFor(play, 0)).toEqual({ state: "blocked", message: "The idea names Globex too: which client is it for?" });
+    expect(chromeState(play, { open: 0, total: 0, asking: null } as never).state).toBe("which client?");
+    expect(maestroMessage(f, play, 0)!.text).toContain("Ask the user, and run only the command they choose.");
+    const pane = renderPlay(f, play, { color: false, width: 100, height: 40 });
+    expect(pane).toContain("It hasn't started. gw show has both ways on.");
+    expect(pane).toContain("next: gw show acme/held-01");
+    expect(pane).not.toContain("question");
+    const said: string[] = [];
+    const print = console.log;
+    console.log = (...a: unknown[]) => void said.push(a.join(" "));
+    try {
+      await inboxPopup(f, { asker: answers([""]) });
+    } finally {
+      console.log = print;
+    }
+    expect(said.join("\n")).toContain("The idea names Globex too");
+    expect(said.join("\n")).not.toContain("Questions:");
+
+    expect(gw(f.root, ["run", "acme/held-01"], { env }).code).toBe(0);
+    expect(loadPlay(f, held).status).toBe("ready");
+    expect(watched().some((l) => l.includes("acme/held-01"))).toBe(true);
   });
 });

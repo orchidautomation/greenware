@@ -6,7 +6,7 @@ import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, write
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
-import { printable } from "./printable.ts";
+import { listed, printable } from "./printable.ts";
 import { NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
@@ -204,8 +204,11 @@ export function checkIdea(idea: string, client = "<client>", opts: { notASecret?
   if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
-/** Starts a play from the person's own words, which are saved exactly as given. */
-export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean } = {}): PlayState {
+/**
+ * Starts a play from the person's own words, which are saved exactly as given. With `namesClients` (other clients the
+ * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts.
+ */
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[] } = {}): PlayState {
   checkIdea(idea, findClient(f, named) ?? undefined, opts);
   const problem = opts.id === undefined ? null : newIdProblem(opts.id);
   if (problem) throw new UsageError(`"${printable(opts.id!)}" can't be a play id: ${problem}. Use --id ${slugify(opts.id!)}, or leave --id out and gw names the play from the idea.`);
@@ -227,19 +230,20 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
   const ts = nowIso();
+  const others = opts.namesClients ?? [];
   const state = PlayState.parse({
     schema: "greenware.play/v1",
     id,
     client,
     idea,
     stage: "decompose",
-    status: "ready",
+    ...(others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
     createdAt: ts,
     updatedAt: ts,
   });
   writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
-  appendEvent(f, ref, "play.created", { idea });
+  appendEvent(f, ref, "play.created", { idea, ...(others.length ? { namesClients: others.map((o) => o.id) } : {}) });
   return state;
 }
 

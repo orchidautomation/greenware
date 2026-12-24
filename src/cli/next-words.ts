@@ -43,6 +43,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Retry once the user has done what it says/, ". Retry once you have done what it says"],
   [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
+  [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],
   [/; resume only with their OK$/, "; resume it when you're ready"],
   [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],

@@ -7,8 +7,9 @@ import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { nowIso } from "../core/fsutil.ts";
+import { heldPlay, heldStep, waysOn } from "../core/hold.ts";
 import { checkIdea, createPlay, listPlays, playDir, type PlayRef, refString } from "../core/play.ts";
-import { printable, shellArg } from "../core/printable.ts";
+import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
 import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, shownBack } from "../core/secrets.ts";
 import type { Asker } from "../herdr/interactive.ts";
@@ -84,16 +85,16 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
 
   const twin = sameIdea(f, client, idea);
   const t0 = nowIso();
-  const play = createPlay(f, client, idea, { id: opts.id, notASecret });
+  // Nobody was there to say which client it is for, so it waits: the words are safe, and nothing runs for the wrong one.
+  const play = createPlay(f, client, idea, { id: opts.id, notASecret, namesClients: asked ? [] : others });
   const ref = refString(play);
   const undo = (why: string) => `gw stop ${ref} --force --comment "${why}"`;
   const notes: string[] = [];
   if (clientNames(f, client).some((n) => nameKey(n) === nameKey(idea))) notes.push(`That is only the client's name, so the play has nothing to build. Undo: ${undo("started without an idea")}`);
   if (twin) notes.push(`${twin} already has this exact idea. Undo: ${undo(`repeat of ${twin}`)}`);
   if (!fromStdin && LOST_DOLLARS.test(idea)) notes.push(`The shell may have dropped part of a dollar amount. If so: ${undo("the shell changed the idea")}, then put the idea in single quotes`);
-  // Nobody was there to say which client it is for, so it waits: the words are safe, and nothing runs for the wrong one.
-  const held = others.length && !asked ? hold(f, play, others, undo, notASecret && findSecrets(idea).length > 0) : null;
-  if (held) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. If it is for ${client}: ${held.run}. If it is for ${listed(held.clients, "or")}: ${held.move}`);
+  const settle = others.length && !asked ? heldPlay(f, play) : null;
+  if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
   const notOnboarded = readinessWarning(f, client);
   const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`))];
@@ -107,33 +108,12 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
     );
   }
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
-  const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(held ? { held } : {}) };
-  if (!held) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
+  const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
+  if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
   // An agent does what `next` says, so there it asks the person first instead of running the play.
-  const reason = `the idea names ${listed(held.clients, "and")} too: ask which client it is for before running it`;
-  const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: { ...(o as { next?: object }).next, needsHuman: true, reason } }) };
+  const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: heldStep(f, play) }) };
   return carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
 }
-
-interface Held {
-  /** The other clients the idea names. */
-  clients: string[];
-  /** Starts it for the client it was typed for. */
-  run: string;
-  /** Stops it and starts the same words for the client they name. */
-  move: string;
-}
-
-/** The two ways on for a play whose idea names another client. Its words are moved from its own file, byte for byte. */
-function hold(f: Factory, play: PlayRef, others: NamedClient[], undo: (why: string) => string, notASecret: boolean): Held {
-  const clients = others.map((o) => o.id);
-  const to = clients.length === 1 ? clients[0]! : "<client>";
-  const file = shellArg(join(playDir(f, play), "idea.md"));
-  return { clients, run: `gw run ${refString(play)}`, move: `${undo(clients.length === 1 ? `meant for ${to}` : "meant for another client")} && tail -n +3 ${file} | gw idea ${to} -${notASecret ? ` ${NOT_A_SECRET}` : ""}` };
-}
-
-/** "a", "a or b", "a, b or c". */
-const listed = (names: readonly string[], word: "and" | "or") => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`);
 
 /** The saved idea, read back: whole when it is short, else its start and the file that has every word. */
 function savedIdea(f: Factory, ref: PlayRef, idea: string): string[] {
