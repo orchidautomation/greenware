@@ -3,8 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { appendEvent, createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -139,4 +139,72 @@ test("the engine's own write never makes a file the agent left alone look rewrit
     expect(errorsOf(p, "research")).toStartWith("research.md was not rewritten by this run");
     expect(readFileSync(join(playDir(t.f, ref), "research.md"), "utf8")).toBe(before);
   }
+});
+
+test("--from the failed stage itself is a person starting it over: its files are written again", async () => {
+  const ref = await researchManual();
+  resetForRetry(t.f, ref, "research");
+  const p = await advance(t.f, ref, { runner: agent(risks), maxSteps: 1 });
+  expect(errorsOf(p, "research")).toStartWith("requirements.json was not rewritten by this run");
+});
+
+test("a changed answer asks for every output, also after a rejection that named another file", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Correct golive.md, the destination is wrong" });
+  // The rejection alone leaves Research's files be.
+  let p = await advance(t.f, ref, { runner: agent(noRisks) });
+  expect(p).toMatchObject({ stage: "research", status: "manual" });
+  expect(errorsOf(p, "research")).not.toContain("was not rewritten");
+  stopPlay(t.f, ref, { comment: "changing an assumed answer first" });
+  const assumed = loadQuestions(t.f, ref)!.questions.find((q) => q.status === "assumed")!;
+  answerQuestion(t.f, ref, assumed.id, "EMEA only");
+  resetForRetry(t.f, ref); // back to manual
+  resetForRetry(t.f, ref);
+  p = await advance(t.f, ref, { runner: nothing, maxSteps: 1 });
+  for (const name of ["research.md", "requirements.json"]) expect(errorsOf(p, "research")).toContain(`${name} was not rewritten by this run`);
+});
+
+test("a run that dies while its attempt is being recorded still leaves its files owed", async () => {
+  const ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "The market is EMEA, not the US" });
+  // The attempt is on record and open when the engine next asks the runner's name: die there.
+  const dies: Runner = {
+    get name(): string {
+      const last = loadPlay(t.f, ref).attempts.at(-1);
+      if (last?.stage === "research" && !last.endedAt) throw new Error("killed");
+      return "dies";
+    },
+    runStage: async () => ({ ok: true }),
+  };
+  const p = await advance(t.f, ref, { runner: dies, maxSteps: 1 });
+  expect(p).toMatchObject({ stage: "research", status: "blocked" });
+  resetForRetry(t.f, ref);
+  expect(errorsOf(await advance(t.f, ref, { runner: nothing, maxSteps: 1 }), "research")).toContain("research.md was not rewritten by this run");
+});
+
+test("a gate decision starts a new visit whatever the stage's last run looked like", async () => {
+  // A run closed as interrupted after the fact (gw stop --force racing its driver) is the last one on record.
+  const interrupted = (ref: PlayRef) => appendEvent(t.f, ref, "stage.ended", { outcome: "interrupted", errors: ["stopped"] }, "plan");
+  const owed = async (ref: PlayRef) => expect(errorsOf(await advance(t.f, ref, { runner: nothing, maxSteps: 1 }), "plan")).toContain("plan.md was not rewritten by this run");
+  let ref = await atGateA();
+  interrupted(ref);
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "plan", comment: "Fix the plan" });
+  await owed(ref);
+  t.cleanup();
+  ref = await atGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
+  expect(await advance(t.f, ref, { runner: { name: "crash", runStage: async () => ({ ok: false, error: "claude exited 1" }) } })).toMatchObject({ stage: "build", status: "blocked" });
+  interrupted(ref);
+  reopenGate(t.f, ref, { gate: "A", comment: "Replan for the EMEA market" });
+  await owed(ref);
+});
+
+test("a finished stage run again owes its files, also when an older gw sent it back without a record", async () => {
+  const ref = await atGateA();
+  stopPlay(t.f, ref, { comment: "the plan needs another look" });
+  resetForRetry(t.f, ref, "plan");
+  // An older gw recorded no `retryFrom`: the last thing in its log is Plan's own success.
+  const log = join(playDir(t.f, ref), "events.jsonl");
+  writeFileSync(log, readFileSync(log, "utf8").split("\n").filter((l) => !l.includes('"retryFrom"')).join("\n"));
+  expect(errorsOf(await advance(t.f, ref, { runner: nothing, maxSteps: 1 }), "plan")).toContain("plan.md was not rewritten by this run");
 });

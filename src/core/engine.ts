@@ -189,29 +189,32 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
   return FILE_FACT.test(text) ? new Set() : new Set(outputs);
 }
 
-/** What ends a run of a stage, and what a person says that a stage must then apply. */
-const VISIT_EVENTS: PlayEvent["type"][] = ["stage.ended", "gate.decided", "gate.reopened", "question.answered"];
+/** What a person says that a stage must then apply; `retryFrom` is the note `gw retry --from` leaves. */
+const isPersonEvent = (e: PlayEvent) => ["gate.decided", "gate.reopened", "question.answered"].includes(e.type) || (e.type === "note" && e.data.retryFrom !== undefined);
 
 /**
  * Whether this attempt carries on where an earlier one of the same visit stopped: the last thing on record is that this
- * stage failed, was blocked or was interrupted, and no person has decided or answered anything since. Read from the
- * event log, because `gw retry` drops failed attempts from the state (ORCHID-731). Anything else that brings a play back
- * to a stage (a rejection, a changed answer, a reading correction, `--from` a later stage) starts a new visit, whose
- * outputs must all be written again.
+ * stage failed, was blocked or was interrupted, and no person has decided, answered or restarted anything since. Read
+ * from the event log, because `gw retry` drops failed attempts from the state (ORCHID-731). Anything else that brings a
+ * play back to a stage (a rejection, a changed answer, a reading correction, `--from`) starts a new visit, whose outputs
+ * must be written again. So does a stage whose last run succeeded: an older gw left no `retryFrom` when it went back.
  */
-function continuesVisit(f: Factory, play: PlayState): boolean {
-  const last = readEvents(f, play).filter((e) => VISIT_EVENTS.includes(e.type)).at(-1);
-  return last?.type === "stage.ended" && last.stage === play.stage && last.data.outcome !== "success" && last.data.outcome !== "needs_clarification";
+function continuesVisit(events: PlayEvent[], stage: StageId): boolean {
+  const last = events.filter((e) => e.type === "stage.ended" || isPersonEvent(e)).at(-1);
+  return last?.type === "stage.ended" && last.stage === stage && last.data.outcome !== "success" && last.data.outcome !== "needs_clarification";
 }
 
 /**
  * The outputs this attempt must write again. A new visit owes every one the person's feedback names (all of them when
- * it names none). A later attempt of the same visit owes only those no attempt has written since: they still carry the
- * date stampOutputs gave them, however many retries ago.
+ * it names none, or when they changed an answer since: that can touch any file). A later attempt of the same visit owes
+ * only those no attempt has written since: they still carry the date stampOutputs gave them, however many retries ago.
  */
 function outputsToRewrite(f: Factory, play: PlayState, outputs: string[]): string[] {
-  const names = play.gateFeedback ? [...feedbackOutputNames(f, play, outputs)] : outputs;
-  if (!continuesVisit(f, play)) return names;
+  const events = readEvents(f, play);
+  const decided = play.gateFeedback ? Date.parse(play.gateFeedback.at) : Number.NaN;
+  const answerChanged = events.some((e) => e.type === "question.answered" && e.data.replaced !== undefined && Date.parse(e.ts) > decided);
+  const names = play.gateFeedback && !answerChanged ? [...feedbackOutputNames(f, play, outputs)] : outputs;
+  if (!continuesVisit(events, play.stage)) return names;
   const dir = playDir(f, play);
   const explained = unchangedReasons(dir);
   return names.filter((name) => !explained.has(name) && statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs === STAMP.getTime());
@@ -1351,6 +1354,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
+  if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
   // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
   const freshRounds = from === "decompose" || from === "clarify";
   if (freshRounds) clearRounds(playDir(f, play));

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { AudienceResolutionSchema, type PlayState } from "../src/core/schemas.ts";
@@ -25,7 +26,7 @@ const US = field("country", "United States");
 const TARGET = and(US, WON);
 const saved = (id: string, name: string, filter: unknown, count: number) => ({ id, name, description: null, filter, count, usedBy: [], pinnedBy: [] });
 const AUDIENCES = {
-  companies: [saved("audseg_won", "US wins", and(WON, US), 40), saved("audseg_us", "US companies", and(US), 900), saved("audseg_ca", "Canada", and(field("country", "Canada")), 12)],
+  companies: [saved("audseg_won", "US wins", and(WON, US), 40), saved("audseg_us", "US companies", and(US), 900), saved("audseg_closedwon45d", "Canada", and(field("country", "Canada")), 12)], // the audience the scripted plan reuses
   people: [saved("audseg_people", "People", and(), 70)],
 };
 const SOURCE = { role: "source", entityType: "companies", target: TARGET, expected: 41, chosen: "audseg_won" };
@@ -140,4 +141,55 @@ test("invalid JSON fails Research and stays as the agent left it", async () => {
   const p = await advance(t.f, ref, { runner: writes("{roles: ["), maxSteps: 1 });
   expect(errorsOf(p)).toEqual(["audiences.json isn't valid JSON"]);
   expect(readFileSync(join(playDir(t.f, ref), "audiences.json"), "utf8")).toBe("{roles: [");
+});
+
+/** SOURCE's agent, with research.md changed before the engine reads it. */
+const withResearch = (change: (text: string) => string, audiences: unknown = { roles: [SOURCE] }): Runner => ({
+  name: "model",
+  runStage: async (ctx) => {
+    const r = await writes(audiences).runStage(ctx);
+    const file = join(ctx.dir, "research.md");
+    writeFileSync(file, change(readFileSync(file, "utf8")));
+    return r;
+  },
+});
+const count = (text: string, part: string) => text.split(part).length - 1;
+/** The lines from a `## ` heading to the next one. */
+const sectionOf = (text: string, heading: string) => text.split(/^(?=## )/m).find((s) => s.startsWith(`${heading}\n`)) ?? "";
+
+const LIST_FENCE = "- ```bash\n  gw clay audiences list\n  ```\n";
+const QUOTE_FENCE = "> ```bash\n> # size it\n> ```\n";
+const UNCLOSED = "```bash\ngw clay audiences list\n";
+for (const [kind, fence] of [["a fence on a list line", LIST_FENCE], ["a fence in a quote", QUOTE_FENCE], ["an unclosed fence", UNCLOSED]] as const) {
+  for (const where of ["## Client context", "## Existing data"]) {
+    test(`${kind} in ${where}: the rows go under Existing data, and a rejection's rerun replaces them`, async () => {
+      const ref = await atResearch();
+      const fenced = (text: string) => text.replace(`${where}\n`, `${where}\n${fence}`);
+      let p = await advance(t.f, ref, { runner: withResearch(fenced), maxSteps: 1 });
+      expect(errorsOf(p)).toEqual([]);
+      const file = join(playDir(t.f, ref), "research.md");
+      expect(count(sectionOf(readFileSync(file, "utf8"), "## Existing data"), "**chosen** 1. reuse US wins")).toBe(1);
+      p = await advance(t.f, ref, { runner: scripted });
+      expect(p).toMatchObject({ stage: "gate_a", status: "gate" });
+      decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "research", comment: "Build a new audience, the saved one belongs to another team" });
+      // The agent keeps the file, with the engine's earlier rows in it, and changes its choice.
+      const kept = readFileSync(file, "utf8");
+      p = await advance(t.f, ref, { runner: withResearch(() => kept, { roles: [{ ...SOURCE, chosen: "new", reason: "another team owns it" }] }), maxSteps: 1 });
+      expect(errorsOf(p)).toEqual([]);
+      const after = readFileSync(file, "utf8");
+      expect(count(after, "### Audience resolution: source (companies)")).toBe(1);
+      expect(count(after, "**chosen**")).toBe(1);
+      expect(sectionOf(after, "## Existing data")).toContain("- **chosen** 3. new: ");
+    });
+  }
+}
+
+test("a verdict the inventory contradicts goes back to the agent once, naming what is missing", async () => {
+  const ref = await atResearch();
+  const claim = { ...SOURCE, chosen: "audseg_us", reason: "close enough", candidates: [{ id: "audseg_us", verdict: "reuse" }] };
+  let p = await advance(t.f, ref, { runner: writes({ roles: [claim] }), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual([`audiences.json: source calls audseg_us ("US companies") "reuse", but its saved filter makes it "remix" (missing: ${NESTED}). Choose it knowing that and leave verdict out, or choose another`]);
+  const { candidates: _, ...without } = claim;
+  p = await advance(t.f, ref, { runner: writes({ roles: [without] }), maxSteps: 1 });
+  expect(errorsOf(p)).toEqual([]);
 });

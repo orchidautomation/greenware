@@ -78,7 +78,7 @@ describe("sent back to the agent, with nothing written", () => {
     const missing = ["audiences.json: source needs target: the cut it runs on, as a saved-audience filter AST (or notApplicable with the reason)"];
     expect(refused([rest])).toEqual(missing);
     expect(refused(source({ target: null }))).toEqual(missing);
-    for (const target of ["count from companies", {}, [US]]) expect(refused(source({ target }))[0]).toContain("source needs target as a saved-audience filter AST (an object such as");
+    for (const target of ["count from companies", {}, [US], { type: "DSL", query: "count from companies" }]) expect(refused(source({ target }))[0]).toContain("source needs target as a saved-audience filter AST (an object such as");
   });
 
   test("a missing expected, or one that isn't a count; null is an answer", () => {
@@ -146,6 +146,45 @@ describe("completed", () => {
     expect(complete(dir)).toEqual([]);
     expect(read(dir, "audiences.json")).toContain("exactly this cut");
     expect(read(dir, "research.md")).not.toContain("why not rank 1");
+  });
+
+  test("a verdict is checked when given, for the choice only; without one it is computed in silence", () => {
+    const near = { chosen: "audseg_us", reason: "close" };
+    const wrong = ['audiences.json: source calls audseg_us ("US companies") "reuse", but its saved filter makes it "remix" (missing: industry Equal "Software"). Choose it knowing that and leave verdict out, or choose another'];
+    expect(refused(source({ ...near, candidates: [{ id: "audseg_us", verdict: "Reuse" }] }))).toEqual(wrong);
+    expect(refused(source({ ...near, verdict: "reuse" }))).toEqual(wrong);
+    for (const over of [{}, { candidates: ["audseg_us"] }, { verdict: "remix" }, { candidates: [{ id: "audseg_us", verdict: "close" }] }, { candidates: [{ id: "audseg_exact", verdict: "remix" }] }]) {
+      expect(complete(folder(source({ ...near, ...over })))).toEqual([]);
+    }
+  });
+
+  test("a rank 1 remix prints its reason beside what it lacks", () => {
+    const facts = inventory([saved("audseg_us", "US companies", and(US), 21400)]);
+    const dir = folder(source({ chosen: "audseg_us", reason: "the workflow filters industry itself" }));
+    expect(complete(dir, facts)).toEqual([]);
+    const row = '- **chosen** 1. remix US companies (audseg_us) 21,400 (+16,600 vs expected) · missing: industry Equal "Software" · why: the workflow filters industry itself\n';
+    expect(read(dir, "research.md")).toContain(row);
+    expect(validate(dir, facts)).toEqual([]);
+    const once = read(dir, "research.md");
+    expect(complete(dir, facts)).toEqual([]);
+    expect(read(dir, "research.md")).toBe(once);
+  });
+
+  test("the validator refuses a resolution heading or choice the engine didn't write for this file", () => {
+    const dir = folder([SOURCE]);
+    expect(complete(dir)).toEqual([]);
+    const good = read(dir, "research.md");
+    const stale = "- **chosen** 1. reuse Old list (audseg_old) 9 (+0 vs expected)";
+    const dup = "### Audience resolution: source (companies)";
+    for (const line of [stale, dup, "### Audience resolution: suppression (people)"]) {
+      writeFileSync(join(dir, "research.md"), `${good}\n${line}\n`);
+      expect(validate(dir)).toEqual([expect.stringContaining(`research.md has audience-resolution lines the engine didn't write for this audiences.json: ${JSON.stringify(line)}`)]);
+      writeFileSync(join(dir, "research.md"), `${good}\n\`\`\`\n${line}\n\`\`\`\n`); // quoted, not claimed
+      expect(validate(dir)).toEqual([]);
+      writeFileSync(join(dir, "research.md"), `${good}\n${line}\n`);
+      expect(complete(dir)).toEqual([]); // the engine repairs it without the agent
+      expect(validate(dir)).toEqual([]);
+    }
   });
 
   test("running it again writes nothing", () => {
@@ -218,6 +257,32 @@ describe("where the rows go in research.md", () => {
     expect(place(`## Existing data\n${OLD}\n\n${OLD.replace("source", "suppression")}\n`)).toBe(`## Existing data\n${BLOCK}\n`);
     // One left in another section moves; there is never a second, contradicting copy.
     expect(place(`## Client context\n${OLD}\n\n## Existing data\n- a\n`)).toBe(`## Client context\n\n## Existing data\n- a\n\n${BLOCK}\n`);
+  });
+
+  test("the whole earlier block goes, however it was spaced or wrapped, and the agent's words stay", () => {
+    const [h, target, chosen, why] = ["### Audience resolution: source (companies)", '- target: country Equal "US" AND industry Equal "Software" · expected 9', "- **chosen** 1. reuse Old (audseg_1) 9 (+0 vs expected)", "- why not rank 1: y"];
+    const other = '- 2. remix Older (audseg_2) 90 (+81 vs expected) · missing: industry Equal "Software"';
+    const done = (rest = "") => `## Existing data\n- a\n\n${BLOCK}\n${rest}\n## Risks\n- r\n`;
+    const from = (body: string) => place(`## Existing data\n- a\n\n${body}\n\n## Risks\n- r\n`);
+    expect(from([h, "", target, "", chosen, "", other].join("\n"))).toBe(done());
+    expect(from([h, "I sized both by id.", "", target, chosen, other].join("\n"))).toBe(done("\nI sized both by id.\n\n"));
+    expect(from([h, target, "Then I looked at the ids.", "", chosen, why].join("\n"))).toBe(done("\nThen I looked at the ids.\n\n"));
+    // Rows wrapped at different points.
+    expect(from([h, '- target: country Equal "US" AND', '  industry Equal "Software" · expected 9', "- **chosen** 1. reuse Old", "  (audseg_1) 9 (+0 vs expected)", "- 2. remix Older (audseg_2) 90 (+81 vs expected) · missing: industry", '  Equal "Software"'].join("\n"))).toBe(done());
+    // A note under a row, a note after one, and a list that only looks like one.
+    expect(from([h, chosen, "  I checked this by id.", `${other.split(" · ")[0]} - counted twice`, "- 1. new accounts go to AEs"].join("\n"))).toBe(done("\n  I checked this by id.\n- counted twice\n- 1. new accounts go to AEs\n"));
+    // A choice moved under another heading would contradict the new one.
+    expect(from(["### Notes", "- b", chosen].join("\n"))).toBe(`## Existing data\n- a\n\n### Notes\n- b\n\n${BLOCK}\n\n## Risks\n- r\n`);
+  });
+
+  test("a heading of the agent's own is not the engine's", () => {
+    const own = "### Audience resolution: how I chose\nBy id, not name.\n";
+    expect(place(`## Existing data\n${own}\n## Risks\n`)).toBe(`## Existing data\n${own}\n${BLOCK}\n\n## Risks\n`);
+  });
+
+  test("a heading quoted in a closed fence stays a quote", () => {
+    const quote = "```md\n## Existing data\n- like this\n```";
+    expect(place(`## Client context\n${quote}\n\n## Existing data\n- a\n`)).toBe(`## Client context\n${quote}\n\n## Existing data\n- a\n\n${BLOCK}\n`);
   });
 
   test("line endings follow the file", () => {
