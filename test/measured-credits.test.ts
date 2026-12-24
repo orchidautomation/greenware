@@ -6,7 +6,7 @@ import { addResource } from "../src/clay/resources.ts";
 import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
-import { costShape, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
+import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
@@ -79,7 +79,7 @@ describe("sizing", () => {
   });
 
   test("a run that failed doesn't count as a measurement of a whole run, but its cost still raises the highest", () => {
-    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s" }] as const;
+    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, final: true as const }] as const;
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
     // A free run is sized as one credit, never as "any number fits".
@@ -106,11 +106,17 @@ describe("a first row that says little", () => {
 });
 
 describe("a draft edited between runs", () => {
-  test("names, positions, prompts and code keep the measurement; a new paid node needs one row again", () => {
+  test("names and positions keep the measurement; a prompt, code or node change needs one row again", () => {
     const d = draft();
     expect(d.run(1).exitCode).toBe(0);
-    d.edit(d.nodes[0]!, { name: "Research the account", agentPrompt: "Find the domain and the industry" });
+    d.edit(d.nodes[0]!, { name: "Research the account" });
+    expect(d.run(2).exitCode).toBe(0);
+    d.edit(d.nodes[0]!, { agentPrompt: "Find the domain and the industry" });
+    expect(errorOf(d.run(2)).details.runsThatFit).toBe(1);
+    expect(d.run(1).exitCode).toBe(0);
     d.edit(d.nodes[1]!, { code: "def handler(c): return {'a': 1}" });
+    expect(errorOf(d.run(2)).details.runsThatFit).toBe(1);
+    expect(d.run(1).exitCode).toBe(0);
     expect(d.run(2).exitCode).toBe(0);
     const node = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "agent", name: "Second", agentPrompt: "x", incomingEdges: [{ sourceNode: d.nodes[1] }] })], d.build)).nodeId;
     expect(node).toBeString();
@@ -128,8 +134,12 @@ describe("a draft edited between runs", () => {
   });
 
   test("an unreadable graph has no shape, so it is held to one row", () => {
-    expect(costShape(undefined, "wf")).toBeNull();
-    expect(costShape({ summary: { workflowId: "wf_other", edges: [] }, nodes: [] }, "wf")).toBeNull();
+    const graph = { summary: { workflowId: "wf", edges: [] }, nodes: [] };
+    expect(costShape(graph, "wf", [{ id: "trg_1" }], { id: "wf" })).toBeString();
+    expect(costShape(undefined, "wf", [], {})).toBeNull();
+    expect(costShape({ ...graph, summary: { workflowId: "wf_other", edges: [] } }, "wf", [], {})).toBeNull();
+    expect(costShape(graph, "wf", [undefined], {})).toBeNull();
+    expect(costShape(graph, "wf", [], undefined)).toBeNull();
     const d = draft();
     expect(d.run(1).exitCode).toBe(0);
     injectFault(t.f.root, { command: "workflows graph get", kind: "error", exitCode: 5, times: 3 });
@@ -158,17 +168,19 @@ describe("reading what was spent", () => {
     ["not a number", '"dataCreditsUsed":"0","actionCreditsUsed":0'],
     ["null", '"dataCreditsUsed":null,"actionCreditsUsed":0'],
   ] as const) {
-    test(`a finished run whose cost is ${what} is unknown spend: nothing new starts, and it is never counted as zero`, () => {
+    test(`a finished run whose cost is ${what} is unknown spend: it counts as an assumed cost, never as zero, and stops nothing`, () => {
       const d = live(`
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_1","status":"completed"}]}';
     else echo '{"runId":"wfr_1","workflow":{"id":"wf_mine"},"status":"completed",${cost}}'; fi;;
   "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_2"}}]}';;`);
-      const r = d.run();
-      expect(errorOf(r)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
-      expect(errorOf(r).message).toContain("wfr_1");
-      expect(d.calls()).not.toContain("test-data run");
-      expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 0, countedRuns: [] });
+      expect(d.run().exitCode).toBe(0);
+      const { runs, unlisted } = readMeter(t.f, d.play, "live");
+      expect(runs.get("wfr_1")?.cost).toBeNull();
+      const spent = creditsSpent({ runs, unlisted }, loadPlay(t.f, d.play).spend, 500);
+      expect([spent.total, spent.assumed, spent.runs.map((x) => x.runId)]).toEqual([50, 50, ["wfr_1"]]);
+      t.f.config.maxCreditsPerPlay = 0;
+      expect(errorOf(d.run()).code).toBe("budget_exhausted");
     });
   }
 
@@ -210,8 +222,10 @@ describe("runs that don't finish", () => {
   test("a fan-out still going counts what its map node says it used, and is paused past the limit", () => {
     const run = (status: string, total: number, used: number) =>
       `{"runId":"wfr_a","workspace":{"id":"ws_demo"},"workflow":{"id":"wf_mine"},"status":"${status}","dataCreditsUsed":${total},"actionCreditsUsed":0,"nodes":[{"nodeId":"wfn_map","mapReduce":{"creditsUsed":${used}}}]}`;
-    const at = (body: string) => live(`      "workflows runs") case "$3" in pause) echo '{"success":true}';; *) echo '${body}';; esac;;\n`);
+    const at = (body: string) => live(`      "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_a"}}]}';;
+      "workflows runs") case "$3" in list) echo '{"data":[]}';; pause) echo '{"success":true}';; *) echo '${body}';; esac;;\n`);
     const going = at(run("running", 0, 600));
+    expect(going.run().exitCode).toBe(0);
     expect(clayx(["workflows", "runs", "get", "wfr_a"], going.o).exitCode).toBe(0);
     expect(going.calls()).toContain("workflows runs pause wf_mine wfr_a");
     expect(readMeter(t.f, going.play, "live").runs.get("wfr_a")?.cost).toEqual({ data: 600, action: 0 });
@@ -297,11 +311,11 @@ describe("concurrent and killed calls", () => {
     expect(errorOf(held)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
     expect(errorOf(held).details.retryAfterSeconds).toBeGreaterThan(0);
 
-    // Clay lists it: it is billed to the play, and it is a measurement of the draft.
+    // Clay lists it: it is billed to the play, and sizes nothing, because it could be anyone's run.
     writeFileSync(join(t.f.root, "listed"), "");
     const many = d.run(Array.from({ length: 12 }, (_, i) => `wfts_${i}`).join(","));
     expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 42, countedRuns: ["wfr_k"] });
-    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 10 } });
+    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
     expect(d.calls().match(/test-data run/g)).toHaveLength(1);
   });
 

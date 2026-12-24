@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { readJson } from "./fsutil.ts";
-import { type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
+import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { type AuditRecord, Contract } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -123,6 +123,18 @@ export function creditsShort(e: CreditEstimate | null): string {
   return `${lead} (${parts}${e.atLeast ? "; per-item floor, the graph fans out" : ""})`;
 }
 
+/** What the play's tests have spent against the limit, and how much of that is assumed because Clay hasn't shown it. */
+export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number } {
+  const s = creditsSpent(readMeter(f, ref, f.config.clay), loadPlay(f, ref).spend, f.config.maxCreditsPerPlay);
+  return { total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed };
+}
+
+/** `8 of 500 credits`, plus `, 4 of them assumed for 1 run whose cost Clay hasn't shown` when any is. */
+export function spentLine(f: Factory, ref: PlayRef): string {
+  const s = spentCredits(f, ref);
+  return `${s.total} of ${f.config.maxCreditsPerPlay} credits${s.assumed ? `, ${s.assumed} of them assumed for ${plural(s.runs, "run")} whose cost Clay hasn't shown` : ""}`;
+}
+
 /** What Gate B and ops.md say a run costs. */
 export function measuredLine(f: Factory, ref: PlayRef): string {
   const m = measuredCredits(f, ref);
@@ -135,7 +147,7 @@ export function measuredLine(f: Factory, ref: PlayRef): string {
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
   const cap = f.config.maxCreditsPerPlay;
   const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
-  if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, ...signals];
+  if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, `spent in tests: ${spentLine(f, ref)}`, ...signals];
   const plan = planEstimate(f, ref);
   return [
     ...(plan ? [`cost: ~${plan.perRun}/run · ${plan.perMonth}/month planned, a guess: nothing is refused on it`] : []),

@@ -668,19 +668,18 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play's test runs have spent `maxCreditsPerPlay`, as Clay metered them. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
+The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
 
 ### `budget_would_exceed` (exit 79)
 
-The call starts more rows than fit. Before a first run of the draft has completed, that is more than one row; after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
+The call starts more rows than fit. Before a first run of the draft has completed at a cost Clay has settled, that is more than one row (0 credits counts as settled about a minute after the run finished); after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
 
 ### `budget_unverifiable` (exit 79)
 
 What the play has spent isn't known yet, so nothing new starts. The message says which:
 
-- a run is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), or stop it with `gw clay workflows runs pause <workflowId> <runId>`;
-- a finished run has no usable `dataCreditsUsed` or `actionCreditsUsed`: read it again in a moment, and check it in Clay if it stays that way;
-- a call was cut off before Clay named its runs: Clay can take up to 60 seconds to list them, and `retryAfterSeconds` says how long is left;
+- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry;
+- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them;
 - Clay's runs couldn't be read after several tries: retry when Clay answers.
 
 ### `budget_unbounded` (exit 79)

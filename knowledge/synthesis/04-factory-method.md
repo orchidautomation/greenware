@@ -684,7 +684,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 
 - **At most 3 Build to Verify loops.** Audit failures count as loops.
 - **No-progress detector:** if the same set of failing assertions appears in two consecutive loops, escalate immediately.
-- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier run's cost is unknown.
+- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier test run is unfinished. A run whose cost Clay never shows (paused, no figure) counts as an assumed cost.
 - **Wall clock:** 4 hours per stage by default.
 - **Every stop** writes `state.json`, posts a Linear comment (summary plus links, never logs) and applies a label: `factory:blocked`, `factory:flawed` or `factory:needs-input`.
 
@@ -720,7 +720,7 @@ Separate agents per job, each with its own prompt and evals, follows `wf/vercel-
 |---|---|---|
 | R read | `get`, `list`, `graph get`, `runs get/steps/list`, `analysis *`, `estimate-credits`, `diagram`, `test-data list`, `knowledge-hub business-context get`, `audiences records search-count`, `actions list/schema`, `functions get`, `credits balance` | allow |
 | B build | `workflows create`, `nodes create/insert/update/delete`, `triggers create`, `groups *` (not `publish-as-function`), `graph format`, `snapshots restore` | allow for builder, only on workflow IDs in `state.json`; `restore` requires a recorded `before_id` |
-| S spend | `runs test`, `test-data seed/run`, `actions test`, `nodes test`, `routines runs start`, `searches … run`, `runs rerun` | allow for builder and verifier: one row first, then as many as the costliest measured run says fit under the limit; `nodes test` is denied on nodes listed in the writes manifest |
+| S spend | `runs test`, `test-data seed/run`, `actions test`, `nodes test`, `routines runs start`, `searches … run` | allow for builder and verifier: one row first, then as many as the costliest measured run says fit under the limit; `nodes test` is denied on nodes listed in the writes manifest |
 | G gated | `workflows publish`, `approvals approve/deny`, `groups publish-as-function`, `sequences launch`, `triggers update` (status live, or `dataSource` on a live trigger, which applies immediately), `signals create/update`, `audiences archive`, `fields delete`, `knowledge-hub … accept`, `runs bulk stop` | deny unless role = publisher, stage = publish and `gate-b.json` matches; `approvals` only through the human `/factory:approve` command |
 | X never | `--always-allow`, `workflows delete`, `credits top-up`, `api-keys`, `webhooks`, `login`, `logout`, `workspaces switch`, `CLAY_CONFIG_HOME=` overrides, raw `curl` to Clay | deny always in play sessions |
 
