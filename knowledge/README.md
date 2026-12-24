@@ -13,6 +13,7 @@ Factory agents read from this folder. The **synthesis** files are the curated la
 | `synthesis/05-field-lessons.md` | Clay behavior learned on live builds (credits, triggers, test approvals, identity and suppression) | Spec, Plan |
 | `synthesis/06-requirement-keys.md` | The canonical requirement keys, what usually answers each, and the common gotchas | Research, Clarify |
 | `synthesis/07-handoffs.md` | Giving work to a rep: the real actions per tool, lookups first, not-found routes, no duplicates on a rerun, what a person connects | Research, Spec, Plan, Build |
+| `synthesis/07-handoffs-graph.md` | A tested Salesforce handoff graph: queries and code for every case in 07 | Plan, Build |
 
 ## Corpora (raw; gitignored; regenerate with `scripts/ingest/`)
 
