@@ -10,7 +10,7 @@ import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, init
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
+import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
@@ -537,6 +537,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const spent = spentCredits(f, play);
+  const others = othersLine(f, play);
   const stamp = builtByStamp(play);
   say(
     fields(
@@ -546,6 +547,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["blueprint", play.blueprint ?? "(none yet)"],
         ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
         ["credits", `${estimate} · ${spent.total} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
+        ...(others ? [["not counted", others] as [string, string]] : []),
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],
         ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"],
