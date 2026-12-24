@@ -74,6 +74,18 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 **When a check changes.** `scripts/ci/select-tests.ts` (`ALSO_SELECTS`) runs the corpus for every change to `src/core/validate.ts`, `contract-plan.ts`, `gates.ts`, `engine.ts` and `real-plans.ts`, whether or not an import leads there; fixture changes already run everything. A moved verdict fails `validate`, and the log names the entry (`<entry>: VERDICT CHANGED Plan pass, Gate A pass -> Plan fail, …`) with the errors that appeared or went. The PR then records it with `accept --reason`, and its description names each changed entry, why, and the replan path for in-flight plays (AGENTS.md, Conventions).
 
+## Before a release: the upgrade check
+
+`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
+
+Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the script says. Each entry there names the release, the stop point, the message and the issue. When the check says an entry no longer fails, remove it. An unexpected failure keeps its temp folder and prints the command that removes it.
+
+## What a release and a merge publish
+
+**Release files.** A release publishes `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download. `greenware.sh` (the `site/` folder, on Vercel) redirects `curl` to the latest release's `install.sh` and browsers to this repo, so it never needs a redeploy for a release.
+
+**Docs site.** The site is `docs/` (content) and `docs-site/` (the Blume config). A push to `main` that touches either redeploys it; `cd docs-site && bun run validate` checks links first.
+
 ## Runners
 
 - `VERIFY_RUNNER` (repository variable, default `jog`): `ci` and `docs`.
