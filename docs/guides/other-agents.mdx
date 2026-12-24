@@ -73,9 +73,10 @@ For scripts, `gw skills status --json` prints the same facts, and exits 1 when s
 ## What's different from Claude Code
 
 :::caution[Codex and OpenCode use their own permissions]
-A skill's list of commands that run without asking, and the rule that only you start `greenware-gates`, are written for Claude Code. In Codex and OpenCode, your approval settings decide which `gw` commands run without asking. Keep approval on for `gw approve`, `gw reject`, `gw accept` and `gw reopen`, so a gate decision stays yours.
+A skill's list of commands that run without asking is written for Claude Code. In Codex and OpenCode, your approval settings decide which `gw` commands run without asking. Keep approval on for `gw approve`, `gw reject`, `gw accept` and `gw reopen`, so a gate decision stays yours.
 :::
 
+- Only you start `greenware-gates`. In Codex, type `$` and pick it from the list; in OpenCode, type `/greenware-gates` (`@greenware-gates` in OpenCode 2). OpenCode can't fully stop its model from loading the skill, so there the skill itself tells the agent to stop if you didn't start it.
 - The plugin's hook that stops Claude editing [engine files](/guides/claude-code#engine-files-are-off-limits) doesn't run. A hand edit of a signed file still voids the play's approval.
 - There is no notice of a new release at the start of a session. `gw version --check` asks.
 - Greenware's own stage agents still run on Claude Code. The skills only change which agent you talk to.

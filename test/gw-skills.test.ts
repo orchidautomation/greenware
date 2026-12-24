@@ -267,3 +267,15 @@ test("human output fits 80 columns, except a fix to paste", () => {
     else process.env.COLUMNS = columns;
   }
 });
+
+test("gw skills runs from the CLI without a factory, in the home it is given", () => {
+  const env: Record<string, string> = { HOME: home, PATH: process.env.PATH!, GW_CLAUDE_BIN: join(home, "no-claude"), GREENWARE_STATE_DIR: join(home, "state") };
+  const gw = (...args: string[]) => Bun.spawnSync(["bun", join(PACKAGE_ROOT, "src", "cli", "main.ts"), "skills", ...args], { env, cwd: home });
+  expect(gw("link").exitCode).toBe(0);
+  expect(readlinkSync(join(o.target, "greenware-idea"))).toBe(join(skillFolders().source, "greenware-idea"));
+  expect(JSON.parse(gw("status", "--json").stdout.toString())).toMatchObject({ ok: true, linked: true });
+  rmSync(join(o.target, "greenware"));
+  expect(gw("status").exitCode).toBe(1);
+  expect(gw("unlink").exitCode).toBe(0);
+  expect(readdirSync(o.target)).toEqual([]);
+});
