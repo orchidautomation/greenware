@@ -326,16 +326,27 @@ A workspace.json that was never collected is also collected before a stage start
 
 ### Research fails on `audiences.json`
 
-The client has an audience inventory (saved audiences with filters in `workspace.json`), so Research resolves the play's audience roles against it ([Which audience the play runs on](/guides/running-plays#which-audience-the-play-runs-on)). Research retries once with the error; if it lands in `manual`, fix the file (or run `gw client refresh <client>` when the inventory is stale) and `gw retry <client>/<play>`.
+The client has an audience inventory (saved audiences with filters in `workspace.json`), so Research resolves the play's audience roles against it ([Which audience the play runs on](/guides/running-plays#which-audience-the-play-runs-on)). The agent writes its judgment and the engine writes the candidates, their ranks and the rows in `research.md`, so an error here is about the judgment. Research retries once with the error. If it lands in `manual`, `gw retry <client>/<play>` runs it again; fix the file first, or run `gw client refresh <client>` when the inventory is stale.
 
-- `audiences.json is missing` or `has no resolution block for the source role`: add a `source` block, or mark it `notApplicable` with the reason when the play starts from a webhook or CSV.
+- `audiences.json is missing`, `isn't valid JSON` or `must be {"roles": [ … ]}`: write one block per role the play needs. A bare list of blocks is accepted too.
+- `has no resolution block for the source role`: add a `source` block, or mark it `notApplicable` with the reason when the play starts from a webhook or CSV.
+- `has more than one block for the … role`: keep one.
+- `needs target`: the cut as a saved-audience filter (an object whose `type` is `GroupOp`, `BinOp`, `ColOp` or `AggOp`), not a DSL query or a sentence. When only a part of it is wrong the error names it (`target.items[1]`).
+- `needs expected`, or `has expected "4,800"`: the target cut's count as a whole number, or `null` when it couldn't be counted.
+- `needs chosen`: a saved audience's id from `workspace.json`, or `"new"`.
+- `has entityType "company"`: use `companies` or `people`.
 - `is a people audience, but the source role needs companies: refused before any count`: an audience of another entity type can't serve the role. Drop it.
 - `isn't in this client's audience inventory`: the id isn't one of this client's saved audiences (another client's, or created after the last refresh). Drop it, or run `gw client refresh <client>` and retry.
-- `has <field> …, but the inventory's saved filter and counts give …`: a verdict, predicate diff, count, delta, standard, play or rank disagrees with the inventory. Use the value the error gives.
-- `is a saved audience whose filter is exactly the target cut (reuse); list it as a candidate`: a saved audience already is the cut, so it must be offered.
-- `shares no predicate with the target cut`: it isn't a remix of the cut; the `new` row covers building it.
-- `chosen … is rank N; say why not rank 1 in reason`: add a `reason`.
-- `research.md doesn't carry the audience resolution`: paste the rendered lines the error quotes under `## Existing data`, as written.
+- `has no saved filter in workspace.json`: its conditions can't be compared. Run `gw client refresh <client>`, or choose another.
+- `shares no predicate with the target cut`: the chosen audience isn't a version of the cut; choose `"new"` to build it.
+- `has chosen …, which is rank N; rank 1 is …`: choose the audience it names, or add a `reason`.
+- `calls … "reuse", but its saved filter makes it "remix" (missing: …)`: the agent gave its choice a verdict the saved filter contradicts. Keep the choice without the verdict if the missing conditions are acceptable, or choose another audience.
+- `is notApplicable, so it has no target, candidates or chosen`: keep one or the other.
+- `must be a regular file in the play folder, not a link`: the engine writes `audiences.json` and `research.md` back, so it refuses to follow a link out of the play.
+- `research.md doesn't carry the audience resolution`: the engine had nowhere to put its rows. Keep the `## Existing data` heading, outside any code fence, with your own findings under it.
+- `research.md has audience-resolution lines the engine didn't write`: a heading or a `**chosen**` row in the engine's own form (written by the agent, or left by an older Greenware) reads as a second resolution. Delete the lines it quotes and the rows under them; the engine adds its own.
+
+A play that stopped here on Greenware v0.20.0 or v0.21.0 with `expected object, received array`, `candidates.0.name`, `has missing …, but the inventory's saved filter and counts give …` or `put these lines under "## Existing data"` was asked for values the engine now writes. Update Greenware, then `gw retry <client>/<play>`.
 
 ### `gw client decide … fields.<concept>` is refused
 
@@ -1030,7 +1041,7 @@ A Gate B rejection named that row with `--rows`, and Verify has no fresh run on 
 
 ### A stage fails with "`<file>` was not rewritten"
 
-A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps the outputs that feedback names (every output when the comment names no file). A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <sentence naming a file or output and why it stays>`. A bare "fix it", or a reason that names no path or output, does not count. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
+A stage sent back by a rejection or a reading correction must address the feedback, and the engine stamps the outputs that feedback names (every output when the comment names no file). A file the feedback leaves alone does not need a rewrite. If one does, or to leave a stamped file as it is, write `unchanged.md` in the play folder with a line per file, `- <file>: <sentence naming a file or output and why it stays>`. A bare "fix it", or a reason that names no path or output, does not count. Without new feedback nothing has to be rewritten: a plain `gw retry` of a stage that failed for another reason, was blocked or was interrupted keeps the files it already wrote, and asks only for one still untouched since the feedback. Changing an answer (`gw stop`, `gw answer`, `gw retry`) asks for every output again, whatever an earlier rejection named. So does `gw retry --from <stage>`, which starts the stage over. The stage retries once with that error. If it still fails, `gw logs` shows what the agent did; reject again with the correction spelled out.
 
 ### A stage stopped as `blocked`
 
