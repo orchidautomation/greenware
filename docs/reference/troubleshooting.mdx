@@ -21,6 +21,32 @@ gw: No factory yet. Run `gw start` to set one up (or `gw init <folder>`).
 
 A key has the wrong type or an unknown value. Compare it with the [configuration reference](/reference/configuration). The message names the first problem.
 
+### `gw doctor` says "Bun … is older than …"
+
+```txt
+  ✗ bun   Bun 1.2.0 is older than 1.3.0, the oldest gw runs on. Nothing else was checked: the other
+          checks can fail for that reason alone
+          next: run `bun upgrade` (`brew upgrade bun` if Homebrew installed it), then gw doctor again
+```
+
+`gw doctor` stops at this line, because its other checks need the newer Bun. Upgrade it, then run `gw doctor` again.
+
+### `gw doctor` says Claude Code is "installed, but it doesn't start"
+
+The `claude` command is there, and `claude --version` crashed, was killed, or can't be executed. The line quotes the exit code or signal and the command's own first words. Run `claude --version` yourself to see the whole error, then reinstall Claude Code from [code.claude.com](https://code.claude.com). `not found` means something else: there is no `claude` on your PATH.
+
+### "The disk is full: couldn't write in …"
+
+The disk that holds the named folder has no space left, or your quota on it is used up. Free some space (`df -h` shows what's left), then run the same command again. Files are written whole or not at all, so what was there before is intact.
+
+### "No permission to use …"
+
+```txt
+gw: no permission to use /home/you/factory/plays/acme. Give it back to your user (chmod u+rwX /home/you/factory/plays/acme), then run the command again.
+```
+
+Your user can't read or write that folder, often because `gw` or an agent once ran as root or in a container. When another user owns it, the command is `sudo chown -R "$(id -un)" <folder>` instead. If the message says `is on a read-only disk`, no permission helps: work from a folder that can be written.
+
 ### The Clay CLI is missing
 
 `gw doctor --fix` installs it with Bun into `~/.greenware/clay-cli`, no Node or sudo needed.
@@ -31,7 +57,7 @@ Greenware pins one exact Clay CLI release: the one its command catalog (`src/cla
 
 ```txt
   ✗ clay (official Clay CLI)   1.32.0; commands.json requires exactly 1.39.0
-                               next: gw doctor --fix installs the pinned Clay CLI
+                               next: gw doctor --fix   # installs the pinned Clay CLI
 ```
 
 In live mode, `gw clay` still runs reads against the older CLI, but refuses every other command (exit 77, `clay_version_mismatch`), because writes were never reviewed for that version. Run `gw doctor --fix` to install the pinned CLI into `~/.greenware/clay-cli`. If you set `GW_CLAY_BIN`, the fix leaves that binary alone: point it at Clay 1.39.0, or unset it and run the fix again. Plays in twin mode don't call the Clay CLI, so they keep running, but `gw doctor` still reports the mismatch.
@@ -95,6 +121,16 @@ next: gw doctor --fix   # finishes the Clay setup
 ```
 
 `gw update` still re-checks the plays in flight (`gw recheck`) and exits 1, because setup isn't finished. Fix the cause, then run `gw doctor --fix`. Plays in twin mode don't need the Clay CLI and keep running in the meantime. If instead it says "couldn't reinstall … Nothing changed", the download failed and the installed release is the one you had.
+
+### `gw update` says this install "is inside another git repository"
+
+Your home folder (or a folder above the install) is kept in git, for example for dotfiles, and Greenware's copy in `~/.greenware/app` sits inside it. `gw update` never pulls or resets a repository that isn't Greenware's own checkout, so it changed nothing. Reinstall with the command it prints; the installer replaces only Greenware's folder:
+
+```bash
+curl -fsSL greenware.sh | sh
+```
+
+An install that isn't in the default place gets the same command with `GREENWARE_HOME` set to where it is.
 
 ### `clay` fails with "ENOENT … while reading config … runtime.bunfig.toml"
 
@@ -253,6 +289,8 @@ The client's Clay login now resolves to a different workspace than the one pinne
 
 The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal, then run `gw retry <play>`. The retry resumes the same attempt and runs only the engine's checks again, not the stage agent.
 
+You don't have to run into it at a gate: when the client's last call to Clay was refused this way, `gw status`, `gw inbox` and `gw show` give `gw client login <id>` as the next step of each of its plays that is ready to run or waiting at a gate, and the approval comes after it. They read that from the client's ledger and don't call Clay, so a login that expired since the last call shows up on the next one. Signing in clears it.
+
 ### `workspace_check_unavailable` (exit 82)
 
 Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
@@ -281,7 +319,7 @@ A Clay call that can change Clay or spend credits writes a `started` line to the
 1 Clay call started and never answered, so Clay may have done the work and spent credits:
 2026-12-08T23:11:43.552Z build: clay workflows create --name Killed (call
 69dd3e97-aa77-42ff-a420-f71809631a3a). Check it in Clay before running it again, then record what
-you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened|did-not-happen
+you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a "<happened or did-not-happen>"
 ```
 
 Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit limit counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
@@ -668,7 +706,7 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
+The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. It also says how much came from runs that appeared after a test call whose answer never named its runs, with their IDs: they count because they may be that call's. If you started them yourself, raise the limit by what they cost. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
 
 ### `budget_would_exceed` (exit 79)
 
@@ -678,13 +716,22 @@ The call starts more rows than fit. Before a first run of the draft has complete
 
 What the play has spent isn't known yet, so nothing new starts. The message says which:
 
-- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry;
-- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them;
-- Clay's runs couldn't be read after several tries: retry when Clay answers.
+- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry. One that only waits (`waiting`, for a person's step or a long delay) stops holding after 10 minutes with nothing changed, and counts as an assumed cost; `retryAfterSeconds` says when;
+- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed;
+- not all of the play's runs could be read from Clay in time: retry, and it goes on from where it stopped.
 
 ### `budget_unbounded` (exit 79)
 
-The call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`). Name the rows.
+The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use:
+
+```bash
+gw clay workflows test-data seed wf_abc --trigger trg_abc
+gw clay workflows test-data run wf_abc --trigger trg_abc --rows wfts_1,wfts_2
+```
+
+### `run_not_started_by_play` (exit 77)
+
+A stage tried to pause, bulk pause or resume a run that no test call of its play named: yours, the client's own automation's, or one of a call whose answer never named its runs. Stages may stop only their own runs, by run ID (`workflows runs bulk pause` with `--status` or `--query` is refused too). Pause or resume the run yourself in Clay if it should stop.
 
 ### Gate B warns "over a cost cap"
 
@@ -856,7 +903,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 ### `twin_unsupported`
 
-The Clay twin (`clay: twin`) doesn't simulate that command. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing.
+The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
+
+Three messages have a fix on your side:
+
+- **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
+- **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
+- **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
 
 ### `client_ambiguous`
 
@@ -962,9 +1015,31 @@ If a popup starts with "`<client>/<play>` isn't in this factory any more, so thi
 
 ## Plays
 
-### A play says `running` but nothing is running
+### A play or a client is "damaged"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw show <client>/<play>` reports the run as interrupted. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+```txt
+PLAY         STAGES        STATUS
+acme/bad                   damaged · plays/acme/bad/state.json: JSON Parse error: Unexpected EOF
+acme/good    ············  ready · Decompose next
+
+next: gw run acme/good --detach   # starts it in the background
+next: gw doctor   # 1 damaged play: which file, and how to put it back
+```
+
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+
+`gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
+
+- Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
+- For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- For a renamed client folder, rename it back: the folder's name is the client's id.
+- Not worth saving: move the play's folder out of `plays/`.
+
+A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
+
+### A play says `interrupted` or "stopped partway"
+
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
 ### A play is `blocked` with "stopped on an engine error"
 

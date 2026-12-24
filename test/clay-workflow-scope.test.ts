@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { postBuildChecks } from "../src/core/checks.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId } from "../src/core/lease.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { runPersonAction } from "../src/core/actions.ts";
@@ -205,6 +206,12 @@ test("runs get counts action-only and mixed credits once, ignores foreign runs, 
     esac;;
   `);
   const live = { ...o, stage: "verify" as const, mode: "live" as const };
+  // A test call of the play started both: only its own calls' runs count against the limit.
+  const call = { ts: new Date().toISOString(), callId: "c1", play: refString(play), mode: "live" };
+  appendFileSync(ledgerPath(t.f, "acme"), [
+    { phase: "started", ...call, starts: { workflowId: wf, runs: 2, kind: "full", shape: null } },
+    { ...call, started: ["wfr_action", "wfr_mix"] },
+  ].map((l) => `${JSON.stringify(l)}\n`).join(""));
   for (const id of ["wfr_action", "wfr_foreign", "wfr_action", "wfr_mix"]) {
     expect(clayx(["workflows", "runs", "get", id], live).exitCode).toBe(0);
   }

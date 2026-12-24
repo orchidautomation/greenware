@@ -124,15 +124,21 @@ export function creditsShort(e: CreditEstimate | null): string {
 }
 
 /** What the play's tests have spent against the limit, and how much of that is assumed because Clay hasn't shown it. */
-export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number } {
+export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number; others: { runs: number; credits: number } } {
   const s = creditsSpent(readMeter(f, ref, f.config.clay), loadPlay(f, ref).spend, f.config.maxCreditsPerPlay);
-  return { total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed };
+  return { total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed, others: { runs: s.others.runs, credits: round(s.others.credits) } };
 }
 
 /** `8 of 500 credits`, plus `, 4 of them assumed for 1 run whose cost Clay hasn't shown` when any is. */
 export function spentLine(f: Factory, ref: PlayRef): string {
   const s = spentCredits(f, ref);
   return `${s.total} of ${f.config.maxCreditsPerPlay} credits${s.assumed ? `, ${s.assumed} of them assumed for ${plural(s.runs, "run")} whose cost Clay hasn't shown` : ""}`;
+}
+
+/** What runs no test call of the play started have cost, which the limit leaves out; null when there are none. */
+export function othersLine(f: Factory, ref: PlayRef): string | null {
+  const { runs, credits } = spentCredits(f, ref).others;
+  return runs ? `${credits} credits in ${plural(runs, "other run")} of this workflow that no test call of the play started` : null;
 }
 
 /** What Gate B and ops.md say a run costs. */
@@ -147,7 +153,8 @@ export function measuredLine(f: Factory, ref: PlayRef): string {
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
   const cap = f.config.maxCreditsPerPlay;
   const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
-  if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, `spent in tests: ${spentLine(f, ref)}`, ...signals];
+  const others = gate === "B" && othersLine(f, ref);
+  if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, `spent in tests: ${spentLine(f, ref)}`, ...(others ? [`not counted: ${others}`] : []), ...signals];
   const plan = planEstimate(f, ref);
   return [
     ...(plan ? [`cost: ~${plan.perRun}/run · ${plan.perMonth}/month planned, a guess: nothing is refused on it`] : []),

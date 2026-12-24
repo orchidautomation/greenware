@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
-import { loadCutCounts, missingAudiences } from "./cuts.ts";
+import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -60,6 +60,10 @@ export type NextAction =
   | "reword"
   | "logs"
   | "resume"
+  /** Sign the client in to Clay again: the step it holds up is the first alternative. */
+  | "login"
+  /** A file of the play or its client can't be read (gw doctor names it). */
+  | "repair"
   | "none";
 
 const GATE_B_FILES = ["audit.md", "verification.md"];
@@ -114,7 +118,24 @@ function snapshotId(f: Factory, play: PlayState): string {
   }
 }
 
+/** Steps that go on to call Clay, so an expired login stops them. */
+const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
+
 export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
+  const n = stepFor(f, play, run);
+  if ((play.status !== "gate" && play.status !== "ready") || !CALLS_CLAY.has(n.action) || !loginExpired(f, play.client)) return n;
+  const { alternatives = [], ...held } = n;
+  return {
+    action: "login",
+    command: `gw client login ${play.client}`,
+    needsHuman: true,
+    reason: `${play.client}'s Clay login expired, and ${play.status === "gate" ? "approving" : "the next run"} needs it: the user signs in again in their own terminal first`,
+    ...(n.review ? { review: n.review } : {}),
+    alternatives: [held, ...alternatives],
+  };
+}
+
+function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   const ref = refString(play);
   const title = stageDef(play.stage).title;
   const herdr = f.config.runner === "herdr";
@@ -301,7 +322,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       const noStd = gateBStandards(f, play).requiresAck;
       return {
         action: "approve_gate",
-        command: `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? " --ack-live <workflow id, only if the user keeps it live>" : ""}`,
+        command: `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`,
         needsHuman: true,
         reason: `Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),

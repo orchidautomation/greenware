@@ -373,9 +373,9 @@ Sources: `WF/SKILL.md` "Triggers", `WF/trigger-selection.md`, `WF/csv-triggers.m
 |---|---|---|---|---|
 | `manual` | `runs test`, a routine run, or the API | `inputSchema` | Yes | `runs test --inputs`; test-data |
 | `webhook` | A POST to `webhookUrl` | `inputSchema` (JSON Schema) | Yes | test-data (AI rows or manual rows); real POST |
-| `csv_upload` | `triggers csv run` | (none) | Yes, `{"triggerType":"csv_upload"}` | `runs test --trigger`; test-data |
+| `csv_upload` | `triggers csv run` | (none) | Yes, `{"triggerType":"csv_upload"}` | test-data (`runs test --trigger` and `triggers csv run` never name their runs, so Greenware refuses them) |
 | `scheduled` | Each tick (no entity context) | `scheduleConfig` | Yes | No test dataset. Use a manual run. |
-| `audience_segment` | Segment **membership changes** | `segmentId`, `entityType` (`CONTACT` or `ACCOUNT`) | Yes | `runs test --audience-segment <id> --limit ≤10` (draft) |
+| `audience_segment` | Segment **membership changes** | `segmentId`, `entityType` (`CONTACT` or `ACCOUNT`) | Yes | `test-data seed`, then `test-data run --rows`. Clay also has `runs test --audience-segment <id> --limit ≤10`, which never names its runs, so Greenware refuses it here |
 | `audience_scheduled` | A schedule over a segment | segment fields + `scheduleConfig` (+ `batchProcessing`) | Yes | as for `audience_segment` |
 | `audience_signal` | Each signal event | `signalId` (`sig_…`), `entityType` | Yes, one trigger per signal | test-data |
 | `action_source_scheduled` ("Find leads") | A Clay search finds records, on request or on a schedule | `dataSource: {kind:"cpj_criteria", entityType, dslQuery}`, optional `scheduleConfig` | Yes, where enabled | `test-data seed` then `test-data run`. `--trigger` always runs **live**. |
@@ -622,7 +622,7 @@ gw clay workflows nodes test <wf> <nodeId> --source-run <runId> --from-here   # 
 # ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
 gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
 #   or: gw clay workflows runs test <wf> --inputs real-record.json
-#   or: gw clay workflows runs test <wf> --audience-segment <segId> --record-ids 8814
+#   an audience member: gw clay workflows test-data add <wf> --trigger <trg> --rows '[{"recordId":8814}]' first
 gw clay workflows runs get <runId> --wait 90 --verbose   # put --wait after positional args; still running → poll again later
 
 # ── 12. Inspect (read-only; any stage) ────────────────────────────────────

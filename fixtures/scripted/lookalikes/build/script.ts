@@ -82,7 +82,7 @@ for (const [key, outcome, edge] of [
   }
   const name = "Run output: " + outcome;
   const id = node(key + "-output", { name, nodeType: "code", inputSchema: inputs, outputSchema: { status: "string", receipt: "string" },
-    code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id")}\n`, incomingEdges: outputEdges });
+    code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id") or ""}\n`, incomingEdges: outputEdges });
   terminals.push({ id, name, nodeType: "code" });
 }
 // Rename one node, then read it back, as the build prompt requires.

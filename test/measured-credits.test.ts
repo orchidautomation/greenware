@@ -7,7 +7,7 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
-import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -79,7 +79,7 @@ describe("sizing", () => {
   });
 
   test("a run that failed doesn't count as a measurement of a whole run, but its cost still raises the highest", () => {
-    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, final: true as const }] as const;
+    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, changedAt: 0, line: 0, final: true as const }] as const;
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
     // A free run is sized as one credit, never as "any number fits".
@@ -173,7 +173,7 @@ describe("reading what was spent", () => {
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_1","status":"completed"}]}';
     else echo '{"runId":"wfr_1","workflow":{"id":"wf_mine"},"status":"completed",${cost}}'; fi;;
-  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_2"}}]}';;`);
+  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_1"}}]}';;`);
       expect(d.run().exitCode).toBe(0);
       const { runs, unlisted } = readMeter(t.f, d.play, "live");
       expect(runs.get("wfr_1")?.cost).toBeNull();
@@ -291,7 +291,7 @@ describe("concurrent and killed calls", () => {
     expect(d.runs()).toHaveLength(1);
   });
 
-  test("a call killed before Clay answered holds the next one until Clay lists its run, which is then counted", async () => {
+  test("a call killed before Clay answered holds the next one until its runs must be listed; the run found by then is counted", async () => {
     const d = live(`
   "workflows test-data") touch "$(dirname "$0")/sent"; sleep 20;;
   "workflows runs")
@@ -315,7 +315,13 @@ describe("concurrent and killed calls", () => {
     writeFileSync(join(t.f.root, "listed"), "");
     const many = d.run(Array.from({ length: 12 }, (_, i) => `wfts_${i}`).join(","));
     expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 42, countedRuns: ["wfr_k"] });
-    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
+    // The one listed may be a person's, so the wait goes on to its end: the killed call's own could still appear.
+    expect(errorOf(many)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+    const path = ledgerPath(t.f, "acme");
+    const earlier = (_: string, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - 200_000).toISOString()}"`;
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline)":"([^"]+)"/g, earlier));
+    savePlay(t.f, { ...loadPlay(t.f, d.play), createdAt: new Date(Date.now() - 300_000).toISOString() });
+    expect(errorOf(d.run("wfts_0,wfts_1"))).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
     expect(d.calls().match(/test-data run/g)).toHaveLength(1);
   });
 

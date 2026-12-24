@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
@@ -10,7 +11,7 @@ import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, init
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
+import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines, plainText } from "../core/review.ts";
 import { stoppedOn } from "../core/checks.ts";
@@ -26,7 +27,9 @@ import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../cor
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
-import { gateReplan, inFlightReplans } from "../core/gate-replan.ts";
+import { diskProblem } from "../core/disk.ts";
+import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
+import { damagedPlays } from "../core/inbox.ts";
 import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
@@ -35,7 +38,7 @@ import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
@@ -519,11 +522,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const run = inspectRun(f, play);
   const next = nextStep(f, play, run);
   const replan = gateReplan(f, play);
-  say(bold(showHeadline(play, width, replan)));
+  say(bold(showHeadline(play, width, replan, run)));
   say("");
+  // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
+  const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const spent = spentCredits(f, play);
+  const others = othersLine(f, play);
   const stamp = builtByStamp(play);
   say(
     fields(
@@ -533,6 +539,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["blueprint", play.blueprint ?? "(none yet)"],
         ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
         ["credits", `${estimate} · ${spent.total} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
+        ...(others ? [["not counted", others] as [string, string]] : []),
         ...runLines(play, run).map((l): [string, string] => ["run", l.replace(/^run: /, "")]),
         ["folder", playDir(f, ref)],
         ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, ref), x))).join(", ") || "(none)"],
@@ -574,7 +581,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (hash) {
       say(dim(`gate A hash ${hash}`));
       // Approving is refused until it's replanned: don't offer a command that can only fail.
-      if (!replan) say(dim(`approve with: gw approve ${refString(ref)} --gate A --expect ${hash}`));
+      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
     const pending = pendingRulings(f, ref);
@@ -597,7 +604,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     const hash = recordGatePreview(f, ref, "B");
     if (hash) {
       say(dim(`gate B hash ${hash}`));
-      if (!replan) say(dim(`approve with: gw approve ${refString(ref)} --gate B --expect ${hash}`));
+      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   }
@@ -612,7 +619,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(`error: ${e}`, width, "    "));
   }
   if (next.reason) detail.push(...wrap(`why this next step: ${next.reason}`, width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(`or: ${forPerson(a.command)} (${a.reason})`, width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(`or: ${forPerson(a.command)}   # ${a.reason}`, width, "  "));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
@@ -1025,6 +1032,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           const keys = all.map((x) => x.key);
           throw new FactoryError(`No inbox item ${key}.${keys.length ? ` Items now: ${keys.slice(0, 8).join(", ")}${keys.length > 8 ? ", …" : ""}` : " Nothing is in the inbox."}`);
         }
+        if (item.damaged) throw new FactoryError(`${item.play} can't be hidden while it is damaged: nobody can see what it needs. ${item.title}. Run gw doctor for the file and how to put it back.`);
         const untilMs = action === "snooze" ? parseDuration(p.str("for") ?? "1d") : undefined;
         if (action === "ack" && p.str("for") !== undefined) throw new UsageError("--for goes with snooze: gw inbox snooze <key> --for 3d --reason \"…\"");
         const ack = acknowledge(f, item, reason, { untilMs });
@@ -1063,7 +1071,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const l of inboxItemLines(items, width)) io.print(l);
       io.print("");
       for (const l of footer) io.print(l);
-      const first = items.find((x) => !x.ack);
+      const first = items.find((x) => !x.ack && !x.damaged);
       if (first) io.print(dim(truncate(`hide one until it changes: gw inbox ack ${first.key} --reason "<why>"`, width)));
       return 0;
     }
@@ -1237,13 +1245,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
           const plays = listPlays(f, client);
+          const damaged = damagedPlays(f, client);
           // Play refs are gw:// links while color is on: Ctrl-click focuses the play's Herdr tab.
-          process.stdout.write(`\x1b[H\x1b[2J${plays.length ? renderStatus(f, plays, { links: linksOn() }) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
+          process.stdout.write(`\x1b[H\x1b[2J${plays.length || damaged.length ? renderStatus(f, plays, { links: linksOn(), damaged }) : "No plays yet."}\n\n${dim("refreshing every 2s · ctrl+c to close")}\n`);
           await Bun.sleep(2000);
         }
       }
       const { plays, problems, unverified } = listPlaysWithProblems(f, client);
-      // An unreadable play folder is named, not hidden; the rest of the board still prints.
+      // A damaged play is a row of its own, first; the rest of the board still prints. A state.json that can't be read is
+      // also named on stderr: factories' own CI checks look for that line (examples/automation/factory-check.yml).
+      const damaged = damagedPlays(f, client);
       for (const x of problems) {
         console.error(`gw: warning: skipped ${refString(x.ref)}: ${x.message}`);
         if (!io.json) console.error(`docs: ${docsFor(x.message)}`);
@@ -1254,22 +1265,22 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!io.json) console.error(`docs: ${docsFor(x.message)}`);
       }
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
-      else if (io.json) io.emit(plays.map((x) => statusItem(f, x)));
-      else if (plays.length) console.log(renderStatus(f, plays));
+      else if (io.json) io.emit([...plays.map((x) => statusItem(f, x)), ...damaged.filter((d) => !plays.some((x) => refString(x) === d.ref)).map((d) => damagedStatusItem(d))]);
+      else if (plays.length || damaged.length) console.log(renderStatus(f, plays, { damaged }));
       else {
         // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
         const clients = client !== undefined ? [client] : listClients(f);
         console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
         console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`, "starts a play from an idea") : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
       }
-      return problems.length || unverified.length ? 1 : 0;
+      return damaged.length || unverified.length ? 1 : 0;
     }
     case "show":
       return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
     case "recheck": {
       // Re-check every play in flight against this gw's rules (ORCHID-569). Read-only: a report, so it exits 0.
       const { plays } = listPlaysWithProblems(f);
-      const found = inFlightReplans(f, plays);
+      const found = [...inFlightReplans(f, plays), ...damagedPlays(f).filter((d) => !plays.some((x) => refString(x) === d.ref)).map(uncheckedReplan)];
       if (io.json) {
         io.emit({ version: VERSION, plays: found });
         return 0;
@@ -1279,7 +1290,13 @@ async function main(argv: string[], io: Io): Promise<number> {
         return 0;
       }
       const width = termWidth();
-      console.log(bold(`${found.length} play${found.length === 1 ? "" : "s"} in flight need${found.length === 1 ? "s" : ""} a replan under gw ${VERSION}:`));
+      const damaged = found.filter((x) => x.damaged).length;
+      const replans = found.length - damaged;
+      const parts = [
+        ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
+        ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
+      ];
+      console.log(bold(`${parts.join(", ")}:`));
       for (const x of found) {
         console.log(`\n${x.ref}  ${x.where} · ${yellow(x.summary)}`);
         for (const c of x.checks.slice(0, 3)) console.log(dim(wrap(c.length > 300 ? `${c.slice(0, 299)}…` : c, width, "    ").join("\n")));
@@ -1560,11 +1577,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.bool("plain") || !process.stdout.isTTY) {
         const plays = listPlays(f, client);
         if (client === undefined) {
-          console.log(renderBoard(plays, { factory: f }));
+          console.log(renderBoard(plays, { factory: f, damaged: damagedPlays(f) }));
           return 0;
         }
         const { clientLines } = await import("../tui/now.ts");
-        console.log(plays.length ? renderBoard(plays, { factory: f }) : `No plays for ${client} yet.`);
+        const damaged = damagedPlays(f, client);
+        console.log(plays.length || damaged.length ? renderBoard(plays, { factory: f, damaged }) : `No plays for ${client} yet.`);
         console.log(`\n${renderPanel(clientLines(f, client))}`);
         return 0;
       }
@@ -1678,46 +1696,60 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { clientReadiness } = await import("../core/readiness.ts");
     const { PlayStatus } = await import("../core/schemas.ts");
     // One row per client: who it is, where it runs, whether it's onboarded (or its next onboarding step), and its plays.
-    const rows = listClients(f).map((c) => {
-      const cfg = loadClient(f, c);
-      const r = clientReadiness(f, c);
+    const row = (c: string): ClientRow => {
       const plays: Record<string, number> = {};
-      for (const pl of listPlays(f, c)) plays[pl.status] = (plays[pl.status] ?? 0) + 1;
+      const { plays: readable, problems } = listPlaysWithProblems(f, c);
+      for (const pl of readable) plays[pl.status] = (plays[pl.status] ?? 0) + 1;
+      if (problems.length) plays.damaged = problems.length;
+      let cfg: ReturnType<typeof loadClient>;
+      let r: ReturnType<typeof clientReadiness>;
+      try {
+        cfg = loadClient(f, c);
+        r = clientReadiness(f, c);
+      } catch (e) {
+        // Its own row says so; the other clients still list.
+        const problem = damageFrom(f, { client: c, id: "" }, e).problem;
+        return { id: c, name: c, domain: null, workspaceId: null, workspaceName: null, ready: false, next: "gw doctor", plays, damaged: { problem } };
+      }
       const next = r.ready ? null : (r.items.find((i) => i.required && i.state !== "done" && i.next)?.next ?? `gw client status ${c}`);
       return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null, ready: r.ready, next, plays };
-    });
+    };
+    const rows = listClients(f).map(row);
+    for (const r of rows) if (r.damaged) console.error(`gw: warning: ${r.id} can't be read: ${r.damaged.problem}`);
     if (io.json) {
       io.emit(rows);
-      return 0;
+      return rows.some((r) => r.damaged) ? 1 : 0;
     }
     if (!rows.length) {
       console.log("No clients yet.");
       console.log(nextCommand("gw client add <id> --domain <company.com>", "or gw start"));
       return 0;
     }
-    const onboarding = rows.filter((r) => !r.ready);
+    const damaged = rows.filter((r) => r.damaged);
+    const onboarding = rows.filter((r) => !r.ready && !r.damaged);
     const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
     console.log(
-      onboarding.length
-        ? `${count(rows.length, "client")}: ${rows.length - onboarding.length} ready for plays, ${onboarding.length} still onboarding`
+      onboarding.length || damaged.length
+        ? `${count(rows.length, "client")}: ${rows.length - onboarding.length - damaged.length} ready for plays${onboarding.length ? `, ${onboarding.length} still onboarding` : ""}${damaged.length ? `, ${damaged.length} damaged` : ""}`
         : `${count(rows.length, "client")}, all ready for plays`,
     );
     console.log("");
     const cells = rows.map((r) => [
       r.id,
       r.name === r.id ? (r.domain ?? "") : `${r.name}${r.domain ? ` (${r.domain})` : ""}`,
-      r.workspaceId ? `${r.workspaceName ? `${r.workspaceName} · ` : ""}${dim(r.workspaceId)}` : red("not pinned"),
-      r.ready ? green("ready") : yellow("onboarding"),
-      PlayStatus.options.filter((st) => r.plays[st]).map((st) => `${r.plays[st]} ${playStatusWord(st)}`).join(", ") || dim("none"),
+      r.damaged ? dim("unknown") : r.workspaceId ? `${r.workspaceName ? `${r.workspaceName} · ` : ""}${dim(r.workspaceId)}` : red("not pinned"),
+      r.damaged ? red("damaged") : r.ready ? green("ready") : yellow("onboarding"),
+      [...PlayStatus.options.filter((st) => r.plays[st]).map((st) => `${r.plays[st]} ${playStatusWord(st)}`), ...(r.plays.damaged ? [`${r.plays.damaged} damaged`] : [])].join(", ") || dim("none"),
     ]);
     console.log(table(["CLIENT", "NAME", "CLAY WORKSPACE", "STATUS", "PLAYS"], cells, { flex: 1 }));
     console.log("");
+    if (damaged.length) console.log(nextCommand("gw doctor", "which file, and how to put it back"));
     if (onboarding.length) {
       console.log(dim(`A client's full onboarding checklist: gw client status ${onboarding[0]!.id}`));
       for (const r of onboarding) console.log(nextCommand(forPerson(r.next!)));
     }
-    else console.log(nextCommand(`gw idea ${rows.length === 1 ? rows[0]!.id : "<client>"} "<the ask>"`));
-    return 0;
+    else if (!damaged.length) console.log(nextCommand(`gw idea ${rows.length === 1 ? rows[0]!.id : "<client>"} "<the ask>"`));
+    return damaged.length ? 1 : 0;
   }
   // Every other subcommand acts on an existing client: an unknown id fails here, before anything prints.
   if (!id) {
@@ -2267,6 +2299,20 @@ function printCommandHelp(words: string[]): number {
   return 0;
 }
 
+/** A client as `gw client list` shows it. */
+interface ClientRow {
+  id: string;
+  name: string;
+  domain: string | null;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  ready: boolean;
+  next: string | null;
+  plays: Record<string, number>;
+  /** Set when a file of the client's can't be read: nothing else about it is known. */
+  damaged?: { problem: string };
+}
+
 const NOT_FOUND = /^(No play|Unknown client|No factory|no client|No questions)/i;
 
 /**
@@ -2286,6 +2332,8 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
     return { exit: 2, code: "invalid_input", message: `invalid ${e.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}` };
   }
   const err = e instanceof Error ? e : new Error(String(e));
+  const disk = diskProblem(err, [process.env.GW_HOME, process.cwd(), join(homedir(), ".greenware"), tmpdir()]);
+  if (disk) return { exit: 1, ...disk };
   return { exit: 1, code: "internal", message: `internal error: ${err.message.split("\n")[0]} (set GW_DEBUG=1 for the stack)` };
 }
 

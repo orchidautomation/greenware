@@ -9,14 +9,15 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
-import { gateReplan, replanSummary } from "./gate-replan.ts";
+import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireClient } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
+import { inspectRun } from "./lease.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlays, refString } from "./play.ts";
+import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -44,15 +45,39 @@ export interface InboxItem {
   facts?: string;
   /** A second plain line for a person (what to check, what the numbers were), when there is one. */
   detail?: string;
+  /** Set when a file of the play or its client can't be read. Never hidden by an acknowledgement: nobody can see what the play needs. */
+  damaged?: true;
   /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
   ack?: Ack;
+}
+
+/** What stops gw from showing this play (its own files, or its client's), or null when it reads whole. */
+export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
+  try {
+    requireClient(f, play);
+    nextStep(f, play);
+    return null;
+  } catch (e) {
+    return damageFrom(f, play, e);
+  }
+}
+
+/** Every damaged play: a state.json that can't be read, then plays another unreadable file stops. */
+export function damagedPlays(f: Factory, client?: string): PlayDamage[] {
+  const { plays, problems } = listPlaysWithProblems(f, client);
+  return [...problems.map((p) => damageFrom(f, p.ref, p.message, p.path)), ...plays.flatMap((p) => playDamage(f, p) ?? [])];
+}
+
+function damagedItem(d: PlayDamage): InboxItem {
+  return { key: `stopped:${d.ref}:damaged`, kind: "stopped", client: d.client, play: d.ref, title: `damaged, can't be read: ${d.problem}`, next: "gw doctor", damaged: true };
 }
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
 export function playItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref, since: play.updatedAt };
-  const next = nextStep(f, play).command ?? undefined;
+  const step = nextStep(f, play);
+  const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
   switch (play.status) {
     case "waiting_human": {
@@ -64,12 +89,17 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
     {
       // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
       const replan = gateReplan(f, play);
-      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: review and decide`;
+      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : "review and decide"}`;
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
     case "blocked":
       return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next }];
+    case "running": {
+      // The process running it died: nothing moves until someone retries it.
+      const run = inspectRun(f, play);
+      return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
+    }
     default:
       return [];
   }
@@ -94,18 +124,27 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
  * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
- * left out unless `includeHidden`, which lists them with their `ack`.
+ * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
+ * item in place of what it would have said, and never keeps another play's items from the list.
  */
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
-  const plays = listPlays(f, opts.client);
-  const all = [...plays.flatMap((p) => playItems(f, p)), ...checkedItems(f, opts.client), ...plays.flatMap((p) => staleItems(f, p))];
+  const { plays, problems } = listPlaysWithProblems(f, opts.client);
+  const fromPlays = plays.flatMap((p) => {
+    try {
+      requireClient(f, p);
+      return [...playItems(f, p), ...staleItems(f, p)];
+    } catch (e) {
+      return [damagedItem(damageFrom(f, p, e))];
+    }
+  });
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));
     return activeAck(acks.get(x.client)!, x, opts.now);
   };
   const items = all.flatMap((x) => {
-    const ack = ackOf(x);
+    const ack = x.damaged ? null : ackOf(x);
     if (!ack) return [x];
     return opts.includeHidden ? [{ ...x, ack }] : [];
   });
