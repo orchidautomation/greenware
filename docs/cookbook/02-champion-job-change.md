@@ -147,6 +147,8 @@ gw approve acme/champions-01 --gate B
 
 In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line. The recorded play wants a holdout you don't have there, so approve its gates with these two lines instead:
 
+<!-- walkthrough: practice-gates -->
+
 ```bash
 gw approve acme/champions-01 --gate A --waive-gold "practice run"
 gw approve acme/champions-01 --gate B --accept-unverified "practice run"

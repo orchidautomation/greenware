@@ -193,11 +193,24 @@ describe("revising a factory blueprint keeps the team's own sections", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("- Never enrich a contact twice in one week; reuse the last result.");
     expect(r.out).toContain("Kept 1 section from the current blueprint.md (the play's plan doesn't produce them; copied unchanged, at the end of the draft)\n  ## Agency house rule\n");
-    const j = JSON.parse(gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`, "--json").out) as { kept: string[]; markdown: string };
+    const j = JSON.parse(gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`, "--json").out) as { kept: string[]; markdown: string; choices: unknown[] };
+    expect(Array.isArray(j.choices)).toBe(true);
     expect(j.kept).toEqual(["## Agency house rule"]);
     expect(j.markdown).toContain(HOUSE_RULE);
   }, 60_000);
 });
+
+test("gw prints the names left to check and each leak with its line, and names the blueprint files no play gets", async () => {
+  const ref = await passedGateB();
+  seedFactoryLookalikes("## Agency house rule\n\n- Skip Northwind Traders. Ask Acme first. Stay between 200 and 2,000 employees.");
+  writeFileSync(join(t.f.root, "blueprints", "lookalikes", "notes.md"), "x\n");
+  const r = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`);
+  expect(r.code).toBe(1);
+  expect(r.out).toMatch(/^! check by hand: capitalised names left in the draft.*\n  Northwind Traders \(line \d+\)$/m);
+  expect(r.out).toMatch(/^! check by hand: still in the draft from each answer.*\n  Q1: 200-2000 \(lines? \d/m);
+  expect(r.out).toMatch(/Still in the draft: client "Acme" on line \d+; client "acme" on line \d+/);
+  expect(gw(t.f.root, "blueprint", "show", "lookalikes").out).toContain("not copied to plays (blueprint.md doesn't link to them): notes.md");
+}, 60_000);
 
 describe("what promote refuses", () => {
   test("a play waiting at Gate B, a rejected one and one changed after approval are refused with the reason", async () => {

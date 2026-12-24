@@ -718,7 +718,7 @@ Source: `cost-and-budget.md`.
 - When the user asked for the run, start the test batch without asking and say that you are checking a few records first. Ask first only if the whole run needs significant-spend confirmation (§7) or the test has outside effects.
 - After the test, report results and failures, then ask whether to run the rest, giving the remaining count. Run only the records not yet processed, unless the operation changed after the test, in which case include the test records again and say so.
 - **Find leads** cannot start part of its matches. Test it on `test-data`, and treat going live as running the rest.
-- Audience enrichment default: `runs test <wf> --audience-segment <seg> --limit 10` on the draft, then separate approval, then publish. "Publish and run" means publish, then `--limit 10 --live`.
+- Audience enrichment default: `test-data seed <wf> --trigger <trg>`, then `test-data run <wf> --trigger <trg> --rows <row ids>` on the draft (Greenware refuses `runs test --audience-segment`, because Clay never names its runs), then separate approval, then publish. "Publish and run" means publish, then `--limit 10 --live`.
 - Claygent batches: validate, then test **one** representative record, then preflight cost, then publish if the source needs it, then launch. Build reports from **completed run outputs**, not search preview rows, and include completed and failed counts.
 
 ### 6.3 Other QA checks

@@ -1206,22 +1206,24 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       if (p.command !== "blueprint show") throw unknownSubcommand("blueprint", p.command.split(" ")[1]);
       // `gw blueprint show <id>`: every play that used it, across clients.
-      const { blueprintHash, resolveBlueprints } = await import("../core/blueprints.ts");
+      const { blueprintHash, resolveBlueprints, undeclaredFiles } = await import("../core/blueprints.ts");
       const { blueprintUsage, usageLine } = await import("../core/blueprint-usage.ts");
       const id = need(p.positional[0], "blueprint id");
       const blueprint = resolveBlueprints(f.root).find((b) => b.id === id) ?? null;
       const plays = blueprintUsage(f, id);
+      const notCopied = blueprint ? undeclaredFiles(blueprint.dir) : [];
       if (!blueprint && !plays.length) {
         const known = resolveBlueprints(f.root).map((b) => b.id);
         const s = closest(id, known);
         throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} See \`gw blueprints\`.`);
       }
       if (io.json) {
-        io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir) }, plays });
+        io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir), notCopied }, plays });
         return 0;
       }
       const { dim, nextLine, table, termWidth, truncate } = await import("./format.ts");
       console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
+      if (notCopied.length) console.log(dim(`  not copied to plays (blueprint.md doesn't link to them): ${notCopied.join(", ")}`));
       if (!plays.length) {
         console.log("No play has used it yet.");
         const client = listClients(f)[0] ?? "<client>";

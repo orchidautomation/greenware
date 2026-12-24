@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { closest } from "./fsutil.ts";
+import { asList, asNumber, asText, AUDIT_AREAS, auditFinding } from "./lenient.ts";
 import { fieldKey, SHARED_LEDGER_FIELDS } from "./field-budget.ts";
 import { DEFAULT_MAX_UNVERIFIED_SHARE, DEFAULT_MIN_REAL_ROWS, RECORD_ORIGINS } from "./coverage.ts";
 import { TRIGGER_NEEDS } from "./trigger-plan.ts";
@@ -240,7 +241,7 @@ export const Breakdown = z.object({
   trigger: z.string().trim().min(1),
   destinations: z.array(z.string().trim().min(1)).min(1),
   /** What the plan still needs to know. Cited by position as U1, U2, …: Clarify (or a native spec's Assumptions) settles each. */
-  unknowns: z.array(z.string().trim().min(1)),
+  unknowns: z.preprocess(asList, z.array(z.string().trim().min(1))),
 });
 export type Breakdown = z.infer<typeof Breakdown>;
 
@@ -266,7 +267,7 @@ export const Question = z.object({
 export type Question = z.infer<typeof Question>;
 
 export const QuestionsFile = z.object({
-  round: z.number().int().positive(),
+  round: z.preprocess(asNumber, z.number().int().positive()),
   questions: z.array(Question),
 });
 export type QuestionsFile = z.infer<typeof QuestionsFile>;
@@ -299,15 +300,19 @@ export type Contract = z.infer<typeof Contract>;
 
 /**
  * A structural difference between the graph Gate A approved and the draft Build made, with why it is there.
- * Build writes one for each difference it means to keep; `postBuildChecks` fails the stage on an unrecorded one.
+ * Build writes one for each difference it means to keep; `postBuildChecks` fails the stage on an unrecorded one. The
+ * engine computes the differences, so an entry only has to say which one it means and why (ORCHID-733): an edge by `from`
+ * and `to` or as `"node": "A -> B"`, a retyped node without its new `type`. An entry with no reason parses and
+ * acknowledges nothing, so the error can name the difference and the JSON to write (plan-graph.ts).
  */
-export const PlanDelta = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("node-added"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  z.object({ kind: z.literal("node-dropped"), node: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  z.object({ kind: z.literal("node-retyped"), node: z.string().trim().min(1), type: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  z.object({ kind: z.literal("edge-added"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  z.object({ kind: z.literal("edge-removed"), from: z.string().trim().min(1), to: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-]);
+export const PlanDelta = z.object({
+  kind: z.enum(["node-added", "node-dropped", "node-retyped", "edge-added", "edge-removed"]),
+  node: z.string().trim().optional(),
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+  type: z.string().trim().optional(),
+  reason: z.string().trim().optional(),
+});
 export type PlanDelta = z.infer<typeof PlanDelta>;
 
 /** Build stage output (build.json): what was built, so later stages and humans can find it. */
@@ -322,7 +327,7 @@ export const BuildRecord = z.object({
   /** Contract assertion ids the builder believes the graph satisfies (claims, not verdicts). */
   claims: z.array(z.string()).default([]),
   /** Structural changes from the graph Gate A approved, each with why. An unrecorded difference fails Build. */
-  planDeltas: z.array(PlanDelta).default([]),
+  planDeltas: z.preprocess(asList, z.array(PlanDelta)).default([]),
   notes: z.string().optional(),
   /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
@@ -421,7 +426,7 @@ const AudiencePrereq = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
   role: z.enum(["source", "suppression", "staging", "held", "output"]).optional(),
-  expectedCount: z.string().optional(),
+  expectedCount: z.preprocess(asText, z.string()).optional(),
   /** The audience's key in plan.md's `## Audiences` table (ORCHID-419): `audience.<role>.<slug>`, stable across plays. */
   key: z.string().regex(/^audience\.(source|suppression|staging|held|output)\.[a-z0-9][a-z0-9-]*$/, "use audience.<role>.<slug> (lowercase letters, digits and dashes)").optional(),
   /** Why this cut: a recipe, a `std:` key, a Research candidate, or why no candidate fits (the plan row's Justification). */
@@ -732,22 +737,23 @@ export const Verification = z.object({
     )
     .min(1),
   creditsUsed: z.number().nonnegative().default(0),
-  realRecordsTested: z.number().int().nonnegative(),
+  /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
+  realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),
 });
 export type Verification = z.infer<typeof Verification>;
 
 /** Audit stage output (audit.json). */
 export const AuditRecord = z.object({
   verdict: z.enum(["pass", "changes_requested"]),
-  findings: z.array(
-    z.object({
-      area: z.enum(["credits", "simplify", "prompts", "style", "safety"]),
+  findings: z.preprocess(asList, z.array(
+    z.preprocess(auditFinding, z.object({
+      area: z.enum(AUDIT_AREAS),
       /** needs_human: only a person can resolve it (access, a decision); another build loop won't help. A credits finding is always read as a suggestion (adviseOnCredits). */
       severity: z.enum(["blocker", "needs_human", "suggestion"]),
       finding: z.string(),
       fix: z.string().optional(),
-    }),
-  ),
+    })),
+  )),
 });
 export type AuditRecord = z.infer<typeof AuditRecord>;
 

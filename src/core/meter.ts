@@ -85,6 +85,8 @@ export interface MeteredRun {
   final?: true;
   /** Clay refused to pause it. */
   pauseRefused?: true;
+  /** Its cost is in the ledger's own total, whatever the play's state says. */
+  counted?: true;
 }
 
 /** A spend call that Clay hasn't named every run of (killed, timed out, a partial answer, or a command that returns no run ids). */
@@ -110,6 +112,8 @@ export interface PlayMeter {
   listed: Map<string, RunsListed>;
   /** Workflows a call may have started runs in. */
   called: Set<string>;
+  /** The play's settled spend as of the last ledger line that changed it. */
+  settled?: number;
 }
 
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
@@ -174,6 +178,10 @@ interface MeterLine {
   /** What was read of runs, and how far their workflow's list has come. */
   runs?: (Omit<RunReading, "runId"> & { id: string })[];
   listed?: RunsListed;
+  /** The play's settled spend with these runs in it. */
+  settled?: number;
+  /** A person's answer about a call that never answered. */
+  outcome?: unknown;
 }
 
 const cache = new Map<string, { file: string; lines: MeterLine[] }>();
@@ -194,7 +202,7 @@ function meterLines(path: string): MeterLine[] {
   if (hit?.file === file) return hit.lines;
   const lines: MeterLine[] = [];
   for (const text of readFileSync(path, "utf8").split("\n")) {
-    if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"class":"spend"')) continue;
+    if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
     try {
       const line: unknown = JSON.parse(text);
       if (line && typeof line === "object") lines.push(line as MeterLine);
@@ -210,16 +218,25 @@ function meterLines(path: string): MeterLine[] {
 /** The calls that start runs. Up to v0.20.1 the ledger has them without `starts`. */
 const STARTS_RUNS = /^(?:workflows (?:test-data run|runs test|nodes test) (\S+)|approvals approve )/;
 
-type Call = Omit<UnlistedCall, "missing" | "holds"> & { line: number; ts: number; answeredAt?: number; old?: true };
+type Call = Omit<UnlistedCall, "missing" | "holds"> & {
+  line: number; ts: number; answeredAt?: number; old?: true;
+  /** When the newest run listed right before it was created, by Clay's clock. */
+  after?: number;
+  /** The ledger line where a person recorded that it did not happen. */
+  cleared?: number;
+};
 
 /**
  * Whether a call that never named all of its runs may have started this one: it was first seen after the call (what was
- * there before had just been listed), and nothing shows it was created after every run of the call had to exist. `ahead`
- * is the most Clay's clock can be ahead of this machine's: Infinity, which settles nothing, while no run shows that.
+ * there before had just been listed), isn't older than the newest run listed then, and nothing shows it was created after
+ * every run of the call had to exist. `ahead` is the most Clay's clock can be ahead of this machine's: Infinity, which
+ * settles nothing, while no run shows that. For a call a person says did not happen, only a run that turns up later.
  */
 function mayHaveStarted(c: Call, r: MeteredRun, ahead: number): boolean {
-  if (c.workflowId !== r.workflowId || c.line > r.line) return false;
+  if (c.workflowId !== r.workflowId || (c.cleared ?? c.line) > r.line) return false;
   if (r.createdAt === undefined) return true;
+  // Both times are Clay's. An equal one settles nothing.
+  if (c.after !== undefined && r.createdAt < c.after) return false;
   // Nothing was listed right before a call from v0.20.1, so a much older run can turn up after it.
   if (c.old && r.createdAt < c.ts - RELIST_MS) return false;
   // Created after it was seen: a clock has been changed since `ahead` was measured.
@@ -237,16 +254,23 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
   // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
   const born = Date.parse(state.createdAt);
   const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  let settled: number | undefined;
   for (const [at, line] of lines.entries()) {
-    if (at < first || first < 0 || line.play !== play || line.mode !== mode) continue;
-    const ts = Date.parse(String(line.ts));
+    if (at < first || first < 0) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
+    // It names the call, not the play.
+    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;
+    if (line.play !== play) continue;
+    // Like the play's state, one total for the play, whatever the mode.
+    if (typeof line.settled === "number") settled = line.settled;
+    if (line.mode !== mode) continue;
+    const ts = Date.parse(String(line.ts));
     if (line.phase === "started" && typeof line.callId === "string") {
       const old = line.starts ? null : STARTS_RUNS.exec(Array.isArray(line.args) ? line.args.join(" ") : "");
       if (!line.starts && !old) continue;
       calls.set(line.callId, {
         ...(line.starts ?? { workflowId: old?.[1] ?? "", runs: Infinity, kind: "part", shape: null }),
-        ...(old ? { old: true as const } : {}),
+        ...(old ? { old: true as const } : { after: listed.get(line.starts!.workflowId)?.through }),
         line: at, ts, ids: [], notStarted: 0, answered: false,
         // With no answer, the `clay` it started may still be working until the call's own deadline.
         until: Date.parse(String(line.deadline)) || ts + UNLISTED_RUN_MS,
@@ -259,6 +283,7 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
         runs.set(id, {
           seenAt: ts, line: at, ...prior, final: undefined, ...run, runId: id,
           changedAt: same ? prior.changedAt : ts,
+          ...(line.settled === undefined ? {} : { counted: true as const }),
           settledAt: SETTLED_RUN.includes(run.status) ? (prior?.settledAt ?? ts) : undefined,
         });
       }
@@ -298,29 +323,40 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
   for (const [call, its] of found) {
     const owed = call.runs - call.ids.length - call.notStarted;
     for (const run of its.filter(unknownCost).slice(Math.min(owed, its.length))) run.extra = true;
-    if (call.old) continue;
+    if (call.old || call.cleared !== undefined) continue;
     const from = call.answeredAt ?? call.ts;
     const holds = !call.seed && since(from) < call.until - from;
     // Past `until`, a partial answer still owes its other rows. A lost one owes one, so that repeating it has a limit.
     const missing = Math.max(0, (holds || call.answered ? call.runs : 1) - call.ids.length - call.notStarted - its.length);
     if (missing || holds) unlisted.push({ ...call, missing, holds });
   }
-  return { runs, unlisted: unlisted.reverse(), listed, called: new Set([...calls.values()].map((c) => c.workflowId)) };
+  return { runs, unlisted: unlisted.reverse(), listed, called: new Set([...calls.values()].map((c) => c.workflowId)), settled };
+}
+
+type SettledSpend = { actualCredits: number; countedRuns: string[] };
+
+/**
+ * The play's settled spend. The ledger is written first, so when `gw` is killed before the play's state is, the ledger
+ * has the higher total and the run the state lacks.
+ */
+export function settledSpend(meter: Pick<PlayMeter, "runs" | "settled">, { actualCredits, countedRuns }: SettledSpend): SettledSpend {
+  const counted = [...meter.runs.values()].filter((r) => r.counted).map((r) => r.runId);
+  return { actualCredits: Math.max(actualCredits, meter.settled ?? 0), countedRuns: [...new Set([...countedRuns, ...counted])] };
 }
 
 export type RunReading = Pick<MeteredRun, "runId" | "workflowId" | "status" | "cost" | "createdAt" | "final" | "pauseRefused">;
 
-/** Appends what was read of runs, and how far their list has come, where it differs from what the ledger has. */
-export function recordRuns(f: Factory, ref: PlayRef, mode: string, read: RunReading[], listed?: RunsListed): void {
+/** Appends what was read of runs, and how far their list has come, where it differs from what the ledger has. `settled` is the play's settled spend once these runs are in it. */
+export function recordRuns(f: Factory, ref: PlayRef, mode: string, read: RunReading[], listed?: RunsListed, settled?: number): void {
   const known = readMeter(f, ref, mode);
   const facts = ({ status, cost, final }: RunReading) => canonical({ status, cost, final: !!final });
   const runs = read.flatMap(({ runId: id, workflowId, ...run }) => {
     const prior = known.runs.get(id);
-    const news = !prior || facts(prior) !== facts({ runId: id, workflowId, ...run }) || (run.createdAt && !prior.createdAt) || run.pauseRefused;
+    const news = settled !== undefined || !prior || facts(prior) !== facts({ runId: id, workflowId, ...run }) || (run.createdAt && !prior.createdAt) || run.pauseRefused;
     return news ? [{ id, workflowId, ...run }] : [];
   });
   const further = listed && canonical(listed) !== canonical(known.listed.get(listed.workflowId) ?? { workflowId: listed.workflowId });
-  if (runs.length || further) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: nowIso(), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  if (runs.length || further || settled !== undefined) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: nowIso(), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}), ...(settled === undefined ? {} : { settled }) });
 }
 
 /** Still going, or just started: it can spend more by itself. */
@@ -373,7 +409,8 @@ export interface PlaySpend {
  * for each run whose cost isn't known and each row whose run Clay never named. The state holds every finished run of the
  * play's workflows, so the ones that turned out to be somebody else's are taken out again.
  */
-export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted">, spend: { actualCredits: number; countedRuns: string[] }, cap: number): PlaySpend {
+export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted" | "settled">, state: SettledSpend, cap: number): PlaySpend {
+  const spend = settledSpend(meter, state);
   const counted = new Set(spend.countedRuns);
   const all = [...meter.runs.values()];
   const others = all.filter((r) => !r.kind);

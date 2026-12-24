@@ -42,6 +42,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/no build loop left|build loops without passing verify/, "a-play-stopped-with-n-build-loops-without-passing-verify"],
   [/failed with the same errors as attempt/, "attempt-2-failed-with-the-same-errors-as-attempt-1"],
   [/contract names no pathNode/, "a-play-is-blocked-with-the-contract-names-no-pathnode"],
+  [/names pathNode .*(which no row of plan\.md's|which fits more than one of the plan's names)/, "plan-fails-with-names-pathnode--which-no-row-of-planmds-graph-table-names"],
   [/golive\.md can't be applied as written/, "a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran"],
   [/^busy\b|is already running/i, "busy-exit-4"],
   [/Gate A needs gold data/, "gate-a-needs-gold-data"],

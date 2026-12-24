@@ -194,7 +194,11 @@ The factory repo's `main` takes changes only through pull requests, and the chan
 
 ### `--branch … doesn't keep clients/<id>/.clay/ … out of git`
 
-The repo's `.gitignore` would let a Clay login into the commit. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+The same message can name `clients/<id>/ledger.jsonl`. The repo's `.gitignore` would let the client's Clay login, or the record of what its Clay calls spent, into the commit. A committed ledger goes back to its old copy when git returns to your branch, and the credit limit would forget what was spent since. Add the ignores `gw init` writes (`clients/*/.clay/`, `clients/*/gold/`, `clients/*/ledger.jsonl`, `.greenware/`), commit that, then run the command again.
+
+### `--branch … git already tracks clients/<id>/…`
+
+The login or the ledger was committed earlier, and an ignore line does nothing for a file git already tracks. Run the `git rm -r --cached …` command from the message (your file stays on disk), commit, then run the command again. If it was the login, it is still in the repo's history, so treat it as leaked: revoke it in Clay, then sign in again with `gw client login <id>`. Don't rely on the new login to switch the old one off.
 
 ### "The command failed on branch client/…"
 
@@ -330,7 +334,7 @@ Once you know what Clay did, answer it once, from your own terminal:
 gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
 ```
 
-`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten, and the answer changes no credit count. Refusals:
+`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten. While a test call has no answer and Clay shows no run for it, it counts as one assumed cost against the play's credit limit. `did-not-happen` takes that cost away, unless a run of the call turns up in Clay later; `happened` keeps it. Refusals:
 
 | Message | Meaning |
 | --- | --- |
@@ -397,6 +401,28 @@ A play that stopped here on Greenware v0.20.0 or v0.21.0 with `expected object, 
 ### `clients/<id>/fields.yaml can't be read`
 
 The file was edited by hand into something gw doesn't read; the message names the entry. Fix it, or delete the file and map the fields again with `gw client decide`. gw never treats an unreadable map as an empty one.
+
+### "`<client>`'s decisions.jsonl can't be read" (or standards.json, inbox-acks.json)
+
+```txt
+gw: acme's decisions.jsonl can't be read: line 2 has an unresolved git merge conflict. Open clients/acme/decisions.jsonl, keep the lines you want from both sides, delete the <<<<<<<, ======= and >>>>>>> lines, then run the command again. Until then nothing that depends on it goes ahead.
+```
+
+One of the client's files is damaged, and the message names the line. Greenware doesn't skip the line or carry on as if the client had no rules: gates, stages and changes that read the file stop until it is fixed. A play stopped by it is `blocked`; `gw retry <client>/<play>` continues it.
+
+- **"has an unresolved git merge conflict":** two people changed the file. In `decisions.jsonl` keep both sides' lines: the latest line for a key is the one in force. In `standards.json` keep every standard, once each. Then delete the three marker lines.
+- **"isn't JSON (it may have been cut short)", "isn't valid JSON" or "ends before the JSON is complete":** fix that line, or restore the file: `git checkout -- clients/<id>/<file>`.
+- **"doesn't fit what gw writes there":** a value was edited by hand to something Greenware can't use. The message names the field.
+
+A damaged `inbox-acks.json` hides nothing, so the inbox shows every item, but it takes no new acknowledgement until it is fixed.
+
+### "Not saved: another gw process … is changing `<client>`'s files"
+
+Changes to a client's standards, decisions, field map and acknowledgements are made one at a time. This one waited 15 seconds for another `gw` and gave up, and wrote nothing. Run it again. If the process it names is stuck, stop that process first.
+
+### "Not saved: clients/`<id>`/… doesn't hold … after writing it"
+
+`gw` reads each change back before it says it is saved, and this one wasn't in the file: an editor, a sync tool or an older `gw` replaced the file at the same moment. Look at the file, then run the command again.
 
 ### Plan fails: `duplicates the client's own field`
 
@@ -528,7 +554,7 @@ On a play whose triggers cannot supply real rows on their own (dataset-less trig
 - Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
 - Code test: `gw clay workflows code test …`.
 
-Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise).
+Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise). When the contract names the plan's trigger, leave `nodeId` out: rows count when they came in through that trigger.
 
 ### Plan fails on golden records: "can't hold record test samples"
 
@@ -722,12 +748,18 @@ What the play has spent isn't known yet, so nothing new starts. The message says
 
 ### `budget_unbounded` (exit 79)
 
-The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use:
+The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use, with your workflow's and trigger's IDs:
 
 ```bash
 gw clay workflows test-data seed wf_abc --trigger trg_abc
 gw clay workflows test-data run wf_abc --trigger trg_abc --rows wfts_1,wfts_2
 ```
+
+A draft whose triggers keep no test rows (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) has no command that runs a record through it and names the run. The message says so; Verify tests the nodes one at a time, and Gate B lists what only a whole run could prove as unverified.
+
+### `quota_exceeded` or `plan_upgrade_required` (exit 1)
+
+Clay refused the call: the client's workspace is out of credits or over a quota, or its plan doesn't include what the call needs. This is Clay's limit, not `maxCreditsPerPlay`. Nothing ran, and the call costs the play nothing. Add credits or upgrade the plan in Clay, then `gw retry <client>/<play>`.
 
 ### `run_not_started_by_play` (exit 77)
 
@@ -821,7 +853,7 @@ The draft holds a value `golive.md` says only goes live after Gate B (for exampl
 
 Build compares the real draft (read back with `gw clay workflows graph get`) with the node table under `## Graph` in `plan.md`. Each message names the difference and the exact `planDeltas` entry that records it:
 
-- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. Each kept difference is shown at Gate B.
+- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. A connection can be written as `"node": "A -> B"`. The reason has to be a real one: `<why>` is refused. Each kept difference is shown at Gate B.
 - `contract.json A2 names pathNode "…", but the built graph has no node by that name`: the contract is frozen at Gate A, so a delta cannot waive this. Name an existing node in the draft (it must be what the assertion's rows reach), or reject to Plan so the plan and contract agree.
 - `plan.md's ## Graph has no node table (| Node | Type | Goes to |)`: the plan predates the table, or the planner left it out, so the approved graph is only a picture. Reject to Plan (`gw reject <client>/<play> --gate A --to plan --comment "add the ## Graph node table"`) and approve it again; Build cannot compare a graph it cannot read.
 
@@ -1126,6 +1158,19 @@ The cause is rarely the agent's output. Read every error with `gw logs <client>/
 
 The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment "<why>"`, then approve the new plan at Gate A. See [Plays in flight](/install).
 
+### Plan fails with "names pathNode …, which no row of plan.md's Graph table names"
+
+An assertion in `contract.json` says which node real rows must reach to prove it, and the plan has no node or trigger with that name. The message lists the names it may use:
+
+```text
+contract.json: A4 names pathNode "Run output: held", which no row of plan.md's "## Graph" table names. Give the node
+that proves A4 exactly that name in the table, or set A4's pathNode to a name the plan has: "Hard ICP filters", …
+```
+
+Plan retries once with the error, which usually settles it. The name of the plan's trigger counts too, and so does a node's name with a note in brackets (`Find buyers (max 3)`). When the name `fits more than one of the plan's names`, the message lists them; use one exactly.
+
+A play planned by an older gw can be stopped by this at Gate A or later, because older versions only found it at Build. [`gw recheck`](/reference/cli#gw-recheck) lists those plays, each with the command that sends it back to Plan. Say in its comment that every node the contract names needs a row in the Graph table, then approve the new plan.
+
 ### Build stops with "No Clay changes since the last rejection"
 
 After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
@@ -1409,7 +1454,15 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 
-When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
+When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme" on line 92` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme" on line 92). Nothing was written.` Tokens, links (other than vendors' help pages), phone numbers and company domains stop it the same way; a token is shown by its first characters only. Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again. There is no flag that saves a draft with one of these in it.
+
+### `gw blueprint promote` left an answer in the draft
+
+`! check by hand: still in the draft from each answer` lists, by question and line, what the draft still shows of the client's answers: numbers and ranges, times, places, labels, quoted values and everyday words. The scrub leaves them because replacing "weekly" or "10" everywhere would break other text. They don't stop the save. In the draft, keep what suits every client and replace the rest. Until you have, keep the draft's `Examples only` line: it tells later plays' agents not to copy those values.
+
+### A file in a blueprint's folder doesn't reach the play
+
+Plays get `blueprint.md` and the files in its folder that it links to. Link the file from `blueprint.md` (`Read [the personas](personas.md)`). A name in backticks isn't a link. `gw blueprint show <id>` lists what isn't copied. `blueprint.draft.md` and `scrub-report.md` are never copied, linked or not: they hold text nobody has reviewed.
 
 ## Benchmarks
 
