@@ -18,8 +18,8 @@ const COOKBOOK = join(import.meta.dir, "..", "docs", "cookbook");
 const EXAMPLES = join(import.meta.dir, "..", "examples", "README.md");
 const FACTORY_CHECK = join(import.meta.dir, "..", "examples", "automation", "factory-check.yml");
 
-// Real subprocesses, run side by side; bun's 5 s default is too tight.
-setDefaultTimeout(120_000);
+// Real subprocesses, all side by side: about 20 s on CI, minutes on a busy laptop.
+setDefaultTimeout(300_000);
 
 /** The first ```bash block after `after` (a walkthrough mark, a heading or a sentence). */
 function block(doc: string, after: string): string {
