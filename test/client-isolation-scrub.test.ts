@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { factoryBlueprintsDir, PACKAGE_BLUEPRINTS_DIR, resolveBlueprints, snapshotBlueprints } from "../src/core/blueprints.ts";
 import { advance } from "../src/core/engine.ts";
-import { loadClient, saveClient } from "../src/core/factory.ts";
+import { addClient, loadClient, saveClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { describeLeak, draftBlueprint, draftLeaks, draftRules, leakLines, leftoverNames, saveDraft, Scrubber, type ScrubTerms, scrubTerms, shortBrands } from "../src/core/promote.ts";
@@ -98,6 +98,15 @@ describe("the short brand name", () => {
     expect(shortBrands(["The Globex Group, Inc."])).toEqual(["Globex"]);
     expect(shortBrands(["blue-harbor-us"])).toEqual(["blue harbor", "blue-harbor", "blueharbor"]);
     expect(shortBrands(["Acme"])).toEqual([]);
+  });
+
+  test("a client named Acme Corporation with the id acme-corp is found as plain Acme", () => {
+    t = tempFactory();
+    addClient(t.f, { id: "acme-corp", name: "Acme Corporation", clayWorkspaceId: "ws_demo" });
+    const terms = scrubTerms(t.f, createPlay(t.f, "acme-corp", "x", { id: "p1" }));
+    expect(terms.clientNames).toEqual(["Acme Corporation", "acme-corp", "Acme"]);
+    expect(scrub("Acme approves; acme's AEs send", terms)).toBe("{{client}} approves; {{client}}'s AEs send");
+    expect(draftLeaks("Acme approves", terms)).toEqual(['client "Acme"']);
   });
 
   test("one that is also an everyday word is replaced only where it is capitalised, and never blocks the save", () => {
