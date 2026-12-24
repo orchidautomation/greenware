@@ -131,17 +131,20 @@ export function logPath(f: Factory, ref: PlayRef): string {
 const MAIN = join(import.meta.dir, "main.ts");
 
 /**
- * How a running gw starts another one (`gw run` in the background, the board's, `gw start`'s first play). The gw that
- * asks may have been open for hours in a play folder, so what its launcher checked no longer holds: the new one starts
+ * How a running gw starts Bun again (`gw run` in the background, `gw board` and its plays, `gw start`'s first play):
+ * `args` are Bun's, after the flags every Greenware process gets. The gw that asks may have been open for hours in a play folder, so what its launcher checked no longer holds: the new one starts
  * in the factory folder, which no stage can write to. When `ref` names the play it will run and that play's folder
  * holds a tsconfig.json or jsconfig.json, this throws before anything starts, so the play stays ready instead of
  * spending an attempt on a stage whose every `gw clay` is refused (ORCHID-720).
  */
-export function gwProcess(f: Factory, args: string[], ref?: PlayRef): { argv: string[]; cwd: string; env: NodeJS.ProcessEnv } {
+export function bunProcess(f: Factory, args: string[], ref?: PlayRef): { argv: string[]; cwd: string; env: NodeJS.ProcessEnv } {
   const file = playConfigFile(f.root) ?? (ref ? playConfigFile(playDir(f, ref)) : null);
   if (file) throw new FactoryError(playConfigMessage(file, ref ? `then run gw run ${refString(ref)}` : undefined));
-  return { argv: [process.execPath, ...BUN_RUN_FLAGS, MAIN, ...args], cwd: f.root, env: { ...process.env, GW_HOME: f.root } };
+  return { argv: [process.execPath, ...BUN_RUN_FLAGS, ...args], cwd: f.root, env: { ...process.env, GW_HOME: f.root } };
 }
+
+/** bunProcess for another gw: `args` are the command and its arguments. */
+export const gwProcess = (f: Factory, args: string[], ref?: PlayRef) => bunProcess(f, [MAIN, ...args], ref);
 
 /**
  * Start `gw run <ref>` in the background (its own process group, output appended to the play's log) and

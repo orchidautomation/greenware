@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
@@ -9,7 +8,7 @@ import { resolveFieldProposal } from "../core/fields.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
-import { clayBin, clayVersion } from "./claycli.ts";
+import { clayVersion, runClay } from "./claycli.ts";
 import { dim, fields, green, yellow } from "./format.ts";
 
 /** A path relative to where the person is, when it's under there; else the full path. */
@@ -30,7 +29,7 @@ export interface LoginOptions {
 function signIn(f: Factory, c: ClientConfig, log: Log): void {
   if (!clayVersion()) throw new FactoryError("The Clay CLI isn't installed. Run `gw doctor --fix` to install the pinned version.");
   log(`Sign in to ${c.name ?? c.id}'s Clay workspace. A browser code follows; this login is used only for ${c.id}.`);
-  const r = spawnSync(clayBin(), ["login", "--device"], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, stdio: "inherit" });
+  const r = runClay(["login", "--device"], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, stdio: "inherit" });
   if (r.status !== 0) throw new FactoryError(`Clay sign-in didn't finish. Try again: gw client login ${c.id}`);
 }
 
@@ -40,7 +39,7 @@ function signIn(f: Factory, c: ClientConfig, log: Log): void {
  */
 function switchWorkspace(f: Factory, c: ClientConfig, workspaceId: string): void {
   if (f.config.clay === "twin") throw new FactoryError("The twin has one workspace; there is nothing to switch to.");
-  const r = spawnSync(clayBin(), ["workspaces", "switch", workspaceId], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) }, encoding: "utf8" });
+  const r = runClay(["workspaces", "switch", workspaceId], { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(f, c) } });
   if (r.status !== 0) throw new FactoryError(`Couldn't switch ${c.id}'s Clay login to ${workspaceId}: ${(r.stderr ?? "").trim().slice(0, 200)}`);
 }
 

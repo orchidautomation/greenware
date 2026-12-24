@@ -18,7 +18,7 @@ import { HERDR_RESTART_FIX, HERDR_UPDATE_FIX, herdrServerTooOldMessage, herdrToo
 import { folderTrusted } from "../runner/claude-trust.ts";
 import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditionalDirectories, managedSettingsWidening, staleStageSettings } from "../runner/headless.ts";
 import { CLAY_KNOWLEDGE } from "../clay/official.ts";
-import { clayBin, CLAY_VERSION, clayVersion } from "./claycli.ts";
+import { clayBin, CLAY_VERSION, clayVersion, runClay } from "./claycli.ts";
 import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
@@ -507,7 +507,7 @@ export function runDoctor(): Check[] {
       checks.push({ name: `client ${id}`, ok: false, detail: "login not checked without the pinned Clay CLI", fix: "fix the Clay CLI first (under Clay above), then run gw doctor again" });
       continue;
     }
-    const r = spawnSync(bin, ["whoami"], { encoding: "utf8", env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 });
+    const r = runClay(["whoami"], { env: { ...process.env, CLAY_CONFIG_HOME: home }, timeout: 30_000 }, bin);
     let ws: string | undefined;
     try {
       ws = (JSON.parse(r.stdout) as { workspace?: { id?: string } }).workspace?.id;

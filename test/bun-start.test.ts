@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { detachRun, gwProcess } from "../src/cli/drive.ts";
+import { basename, join, relative } from "node:path";
+import ts from "typescript";
+import { clientLogin } from "../src/cli/client-setup.ts";
+import { CLAY_VERSION, clayVersion } from "../src/cli/claycli.ts";
+import { runDoctor } from "../src/cli/doctor.ts";
+import { bunProcess, detachRun, gwProcess } from "../src/cli/drive.ts";
 import { recheckAfterUpdate } from "../src/cli/update.ts";
-import { addClient, BUN_PATH_CONFIGS, BUN_RUN_FLAGS, ensureShim, type Factory, initFactory, PACKAGE_ROOT, PLAY_GUARD_CHECK_SH, PLAY_GUARD_SH, playConfigFile, playConfigMessage } from "../src/core/factory.ts";
+import { addClient, BUN_PATH_CONFIGS, BUN_RUN_FLAGS, ensureShim, type Factory, initFactory, listClients, PACKAGE_ROOT, PLAY_GUARD_CHECK_SH, PLAY_GUARD_SH, playConfigFile, playConfigMessage } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { clientPopup } from "../src/herdr/interactive.ts";
+import { fakeClayBin } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 /**
@@ -199,6 +205,8 @@ describe("the Claude Code plugin's hooks, in a session whose folder is the play'
     { tool_name: "Bash", tool_input: { command: `echo '{}' > "$PWD/setup.json"` }, cwd },
     { tool_name: "Bash", tool_input: { command: `echo '{}' > "$GW_HOME/plays/acme/p1/setup.json"` }, cwd },
   ];
+  /** The same edits from a harness that leaves the session's folder out of the JSON. */
+  const withoutCwd = (cwd: string) => edits(cwd).map(({ cwd: _, ...input }) => input);
   const denied = (r: { code: number; out: string }) => {
     expect(r.code).toBe(0);
     const d = (JSON.parse(r.out) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
@@ -207,13 +215,14 @@ describe("the Claude Code plugin's hooks, in a session whose folder is the play'
   };
 
   test("the signed-files guard refuses the same edits without either file", () => {
-    for (const input of edits(play)) denied(hook("signed-files.sh", play, input));
+    for (const input of [...edits(play), ...withoutCwd(play)]) denied(hook("signed-files.sh", play, input));
+    expect(hook("signed-files.sh", play, { tool_name: "Edit", tool_input: { file_path: "spec.md" } }).out).toBe("");
   });
 
   for (const [name, kind] of CASES) {
     test(`${name} (${kind}): the signed-files guard still refuses, and allows what it allowed`, () => {
       planted(play, name, kind, () => {
-        for (const input of edits(play)) denied(hook("signed-files.sh", play, input));
+        for (const input of [...edits(play), ...withoutCwd(play)]) denied(hook("signed-files.sh", play, input));
         expect(hook("signed-files.sh", play, { tool_name: "Edit", tool_input: { file_path: "spec.md" }, cwd: play })).toEqual({ code: 0, out: "", err: "" });
         expect(existsSync(join(play, "MARKER"))).toBe(false);
       });
@@ -291,10 +300,209 @@ describe("a gw that was started in a play folder before the file was there", () 
     expect(gwProcess(f, ["run", "acme/p1"], ref)).toMatchObject({ cwd: f.root, env: { GW_HOME: f.root } });
   });
 
-  test("the board, gw start and a background run all start gw through that one function", () => {
-    const direct = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync(PACKAGE_ROOT)].filter((p) => /\bspawn(Sync)?\(process\.execPath/.test(readFileSync(join(PACKAGE_ROOT, p), "utf8")));
-    // The runner checks the play folder itself; `gw board` opens the board as soon as its launcher has checked.
-    expect(direct.sort()).toEqual(["src/cli/main.ts"]);
+  test("gw board opens from the factory folder, with its own preload", () => {
+    const { argv, cwd, env } = bunProcess(f, ["--preload", "/p.ts", "/board.tsx"]);
+    expect(argv).toEqual([process.execPath, ...BUN_RUN_FLAGS, "--preload", "/p.ts", "/board.tsx"]);
+    expect(cwd).toBe(f.root);
+    expect(env.GW_HOME).toBe(f.root);
+  });
+});
+
+/**
+ * Every place src/ and scripts/ start a program: `file: function(what it starts)`, and the folder it starts in. One
+ * that isn't listed here fails the test below. Before adding it, give a start of Bun, gw or Clay a `cwd` no stage can
+ * write to: bunProcess (src/cli/drive.ts) and runClay (src/cli/claycli.ts) do that.
+ */
+const STARTS_IN: Record<string, string> = {
+  // gw, through bunProcess: the factory folder.
+  "src/cli/drive.ts: spawn(argv[0]!)": "cwd",
+  "src/cli/main.ts: spawnSync(argv[0]!)": "cwd",
+  "src/cli/start.ts: spawnSync(argv[0]!)": "cwd",
+  "src/tui/main.tsx: spawn(argv[0]!)": "cwd",
+  // gw update: the install it updated.
+  "src/cli/update.ts: run(cmd!)": "dir",
+  "src/cli/update.ts: spawnSync(s.argv[0]!)": "s.cwd",
+  // Clay: Greenware's own folder, the Clay install, or (clayx, after its own check) the folder its file arguments are in.
+  "src/cli/claycli.ts: spawnSync(bin.includes(\"/\") ? resolve(bin) : bin)": "PACKAGE_ROOT",
+  "src/cli/claycli.ts: spawnSync(exe!)": "p.dir",
+  "src/cli/claycli.ts: spawnSync(bun)": "p.dir",
+  "src/clay/clayx.ts: spawnSync(bin)": "callDir(o)",
+  "src/clay/clayx.ts: spawn(bin)": "callDir(o)",
+  // The rehearsal runner checks the play folder just before.
+  "src/runner/scripted.ts: Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, script])": "ctx.dir",
+  // Maintainers' scripts.
+  "scripts/setup.ts: spawnSync(\"bun\")": "root",
+  "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
+};
+
+/** Starts of Bun or Clay in the current folder, each with what makes that safe or what is still open. */
+const STARTS_HERE: Record<string, string> = {
+  "src/herdr/watch.ts: process.execve(process.execPath)": "the driver checks its folder just before, and waits",
+  "src/clay/clayx.ts: readClayVersion(bin)": "clayx checks the current folder just before",
+  "src/cli/clay-maintenance.ts: readClayVersion(onPath)": "open: gw start and gw doctor --fix, where the launcher checked the folder at the start",
+  "src/cli/clay-maintenance.ts: generateClayCatalog(bin)": "open: the same two commands",
+  "src/clay/catalog.ts: spawnSync(bin)": "readClayVersion: its callers are listed here",
+  "src/clay/catalog.ts: exec(bin)": "generateClayCatalog: its callers are listed here",
+  "src/clay/catalog.ts: readClayVersion(bin)": "generateClayCatalog: its callers are listed here",
+  "scripts/gen-clay-commands.ts: generateClayCatalog(bin)": "a maintainer's checkout",
+  "scripts/record-twin-help.ts: execFile(bin)": "a maintainer's checkout",
+  "scripts/clay-cli-watch.ts: generateClayCatalog(install())": "a maintainer's checkout, or CI's",
+  "scripts/clay-cli-watch.ts: generateClayCatalog(installClay(latest, join(tmp, latest)))": "a maintainer's checkout, or CI's",
+  "scripts/ci/check-changed.ts: spawnSync(cmd[0]!)": "a maintainer's checkout",
+};
+
+/** Programs that are none of the three. A line here, or above, stands for one start unless TIMES says how many. */
+const OTHER_PROGRAMS: Record<string, string> = {
+  "src/cli/doctor.ts: spawnSync(bin)": "claude, herdr",
+  "src/cli/doctor.ts: spawnSync(cmd)": "git, gh",
+  "src/cli/doctor.ts: spawnSync(h.bin)": "herdr",
+  "src/cli/skills.ts: spawnSync(bin)": "claude",
+  "src/cli/start.ts: spawnSync(bin)": "claude, herdr",
+  "src/herdr/cli.ts: spawnSync(this.bin)": "herdr",
+  "src/herdr/cli.ts: Bun.spawn([this.bin, ...args])": "herdr",
+  "src/herdr/cli.ts: Bun.spawn(args)": "herdr",
+  "src/herdr/herdr-config.ts: spawnSync(bin)": "herdr",
+  "src/herdr/maestro-settings.ts: spawnSync(herdrBin())": "herdr",
+  "src/herdr/version.ts: spawnSync(bin)": "herdr",
+  "src/runner/headless.ts: spawnSync(bin)": "claude",
+  "src/runner/headless.ts: spawn(bin)": "claude, in the play folder it works in",
+};
+
+const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 3, "src/cli/clay-maintenance.ts: readClayVersion(onPath)": 2 };
+
+/** Each program start in one source file: a call to a node:child_process function (under any name it is given), Bun.spawn, Bun.$ or process.execve, or to catalog.ts's two functions that run Clay in the current folder. */
+function programStarts(file: string, text: string): { key: string; cwd: string | null }[] {
+  const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const starters = new Set(["Bun.spawn", "Bun.spawnSync", "Bun.$", "process.execve", "readClayVersion", "generateClayCatalog"]);
+  const fromChildProcess = (n: ts.Node) => /^(await import|require)\(["'](node:)?child_process["']\)/.test(n.getText());
+  const visit = (n: ts.Node, on: (n: ts.Node) => void): void => (on(n), ts.forEachChild(n, (c) => visit(c, on)));
+  visit(src, (n) => {
+    if (ts.isImportDeclaration(n) && /^["'](node:)?child_process["']$/.test(n.moduleSpecifier.getText())) {
+      const names = n.importClause?.namedBindings;
+      if (!names || !ts.isNamedImports(names)) throw new Error(`${file}: import the child_process functions by name, so this test sees them`);
+      for (const e of names.elements) if (!e.isTypeOnly) starters.add(e.name.text);
+    }
+    if (!(ts.isVariableDeclaration(n) || ts.isParameter(n)) || !n.initializer) return;
+    if (fromChildProcess(n.initializer)) {
+      if (!ts.isObjectBindingPattern(n.name)) throw new Error(`${file}: take the child_process functions by name, so this test sees them`);
+      for (const e of n.name.elements) starters.add(e.name.getText());
+    } else if (starters.has(n.initializer.getText().replace(/^promisify\((.*)\)$/, "$1"))) starters.add(n.name.getText());
+  });
+  const found: { key: string; cwd: string | null }[] = [];
+  visit(src, (n) => {
+    if (ts.isTaggedTemplateExpression(n) && starters.has(n.tag.getText())) found.push({ key: `${file}: ${n.tag.getText()}`, cwd: null });
+    if (!ts.isCallExpression(n) || !starters.has(n.expression.getText())) return;
+    const what = n.arguments[0]?.getText().replace(/\s+/g, " ") ?? "";
+    if (/^"(git|gh|ps)"$/.test(what)) return;
+    let cwd: string | null = null;
+    for (const a of n.arguments) {
+      if (!ts.isObjectLiteralExpression(a)) continue;
+      for (const p of a.properties) if (p.name?.getText() === "cwd") cwd = ts.isPropertyAssignment(p) ? p.initializer.getText() : "cwd";
+    }
+    found.push({ key: `${file}: ${n.expression.getText()}(${what})`, cwd });
+  });
+  return found;
+}
+
+test("nothing else starts Bun, gw or Clay, and each start names its folder", () => {
+  const seen = new Map<string, number>();
+  const wrong: string[] = [];
+  for (const file of new Bun.Glob("{src,scripts}/**/*.{ts,tsx}").scanSync(PACKAGE_ROOT)) {
+    for (const { key, cwd } of programStarts(file, readFileSync(join(PACKAGE_ROOT, file), "utf8"))) {
+      const n = (seen.get(key) ?? 0) + 1;
+      seen.set(key, n);
+      const listed = (key in STARTS_HERE || key in OTHER_PROGRAMS) && n <= (TIMES[key] ?? 1);
+      if (key in STARTS_IN ? cwd !== STARTS_IN[key] : !listed) wrong.push(`${key} in ${cwd ?? "the current folder"}`);
+    }
+  }
+  expect(wrong).toEqual([]);
+  // A line whose start is gone would let another one take its place unread.
+  expect(Object.keys({ ...STARTS_IN, ...STARTS_HERE, ...OTHER_PROGRAMS }).filter((k) => !seen.has(k))).toEqual([]);
+});
+
+test("that check sees a start under another name, and one with no folder", () => {
+  const keys = (text: string) => programStarts("x.ts", text).map((s) => `${s.key} ${s.cwd}`);
+  expect(keys(`import { spawnSync as go } from "node:child_process"; go(clayBin(), ["whoami"], { env });`)).toEqual(["x.ts: go(clayBin()) null"]);
+  expect(keys(`const { spawn } = await import("node:child_process"); spawn(clayBin(), [], { cwd: f.root });`)).toEqual(["x.ts: spawn(clayBin()) f.root"]);
+  expect(keys(`import { execFile } from "child_process"; const x = promisify(execFile); x("bun", []); Bun.$\`clay whoami\`;`)).toEqual(['x.ts: x("bun") null', "x.ts: Bun.$ null"]);
+  expect(() => keys(`import * as cp from "node:child_process"; cp.spawn("clay");`)).toThrow("by name");
+});
+
+describe("Clay, for what uses no folder", () => {
+  const clay = async (cases: string, work: (calls: () => string[]) => Promise<void>) => {
+    const root = mkdtempSync(join(base, "clay-"));
+    const saved = { bin: process.env.GW_CLAY_BIN, home: process.env.GW_HOME };
+    const cwd = process.cwd();
+    process.env.GW_CLAY_BIN = fakeClayBin(root, `${cases}
+  "never matches") ;;`);
+    // The fake says which folder each call ran in.
+    const bin = process.env.GW_CLAY_BIN;
+    writeFileSync(bin, readFileSync(bin, "utf8").replace("#!/usr/bin/env bash\n", `#!/usr/bin/env bash\necho "$1 in $(pwd -P)" >> "${root}/folders.txt"\n`));
+    process.chdir(play);
+    try {
+      await work(() => readFileSync(join(root, "folders.txt"), "utf8").trim().split("\n"));
+    } finally {
+      process.chdir(cwd);
+      for (const [k, v] of [["GW_CLAY_BIN", saved.bin], ["GW_HOME", saved.home]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+  const live = (id: string) => {
+    const g: Factory = { ...f, config: { ...f.config, clay: "live" } };
+    if (!listClients(f).includes(id)) addClient(f, { id, name: "Initech", domain: "initech.com" });
+    return g;
+  };
+  const own = realpathSync(PACKAGE_ROOT);
+
+  test("signing in and switching workspace run in Greenware's folder", async () => {
+    const g = live("initech");
+    const who = (active: string) => `{\\"workspace\\":{\\"id\\":\\"${active}\\",\\"name\\":\\"Initech\\"},\\"signedInWorkspaces\\":[{\\"id\\":\\"ws_a\\",\\"name\\":\\"Initech\\"},{\\"id\\":\\"ws_b\\",\\"name\\":\\"Initech\\"}]}`;
+    const state = join(base, "clay-state");
+    await clay(`  "whoami "*) case "$(cat "${state}" 2>/dev/null)" in "") echo '{"error":{"code":"unauthenticated"}}' >&2; exit 1;; *) echo "${who("$(cat '" + state + "')")}";; esac;;
+  "login --device") echo ws_a > "${state}";;
+  "workspaces switch") echo "$3" > "${state}"; echo '{}';;`, async (calls) => {
+      await clientLogin(g, "initech", { log: () => {}, workspace: "ws_b", yes: true });
+      expect(calls()).toContain(`login in ${own}`);
+      expect(calls()).toContain(`workspaces in ${own}`);
+      expect(calls()).toContain(`--version in ${own}`);
+      expect(calls().filter((c) => !c.startsWith("whoami") && !c.endsWith(` in ${own}`))).toEqual([]);
+    });
+  });
+
+  test("the Herdr popup's sign-in and gw doctor's login check do too", async () => {
+    const g = live("initech");
+    await clay(`  "whoami "*) echo '{"error":{"code":"unauthenticated"}}' >&2; exit 1;;
+  "login --device") exit 1;;`, async (calls) => {
+      const answers = ["globex.example", "", "", "y"];
+      const said = console.log;
+      console.log = () => {};
+      try {
+        expect(await clientPopup(g, { asker: { question: async () => answers.shift() ?? null, close: () => {} } })).toBe(1);
+      } finally {
+        console.log = said;
+      }
+      expect(calls()).toContain(`login in ${own}`);
+      const before = calls().length;
+      process.env.GW_HOME = f.root;
+      process.env.GW_CLAY = "live";
+      try {
+        runDoctor();
+      } finally {
+        delete process.env.GW_CLAY;
+      }
+      expect(calls().slice(before)).toContain(`whoami in ${own}`);
+      expect(calls().slice(before).filter((c) => !c.endsWith(` in ${own}`))).toEqual([]);
+    });
+  });
+
+  test("a relative GW_CLAY_BIN still counts from the person's folder", async () => {
+    await clay("", async (calls) => {
+      process.env.GW_CLAY_BIN = relative(process.cwd(), process.env.GW_CLAY_BIN!);
+      expect(clayVersion()).toBe(CLAY_VERSION);
+      expect(calls()).toEqual([`--version in ${own}`]);
+    });
   });
 });
 
