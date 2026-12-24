@@ -360,6 +360,28 @@ A play that stopped here on Greenware v0.20.0 or v0.21.0 with `expected object, 
 
 The file was edited by hand into something gw doesn't read; the message names the entry. Fix it, or delete the file and map the fields again with `gw client decide`. gw never treats an unreadable map as an empty one.
 
+### "`<client>`'s decisions.jsonl can't be read" (or standards.json, inbox-acks.json)
+
+```txt
+gw: acme's decisions.jsonl can't be read: line 2 has an unresolved git merge conflict. Open clients/acme/decisions.jsonl, keep the lines you want from both sides, delete the <<<<<<<, ======= and >>>>>>> lines, then run the command again. Until then nothing that depends on it goes ahead.
+```
+
+One of the client's files is damaged, and the message names the line. Greenware doesn't skip the line or carry on as if the client had no rules: gates, stages and changes that read the file stop until it is fixed. A play stopped by it is `blocked`; `gw retry <client>/<play>` continues it.
+
+- **"has an unresolved git merge conflict":** two people changed the file. In `decisions.jsonl` keep both sides' lines: the latest line for a key is the one in force. In `standards.json` keep every standard, once each. Then delete the three marker lines.
+- **"isn't JSON (it may have been cut short)", "isn't valid JSON" or "ends before the JSON is complete":** fix that line, or restore the file: `git checkout -- clients/<id>/<file>`.
+- **"doesn't fit what gw writes there":** a value was edited by hand to something Greenware can't use. The message names the field.
+
+A damaged `inbox-acks.json` hides nothing, so the inbox shows every item, but it takes no new acknowledgement until it is fixed.
+
+### "Not saved: another gw process … is changing `<client>`'s files"
+
+Changes to a client's standards, decisions, field map and acknowledgements are made one at a time. This one waited 15 seconds for another `gw` and gave up, and wrote nothing. Run it again. If the process it names is stuck, stop that process first.
+
+### "Not saved: clients/`<id>`/… doesn't hold … after writing it"
+
+`gw` reads each change back before it says it is saved, and this one wasn't in the file: an editor, a sync tool or an older `gw` replaced the file at the same moment. Look at the file, then run the command again.
+
 ### Plan fails: `duplicates the client's own field`
 
 The plan declares a new `[GREENWARE]` field for a concept the client's [field map](/guides/onboarding#map-the-clients-fields) already holds. The retry normally uses the mapped field. If the play needs both, the plan adds `fieldMapRequest` and you decide at Gate A. `fieldMapRequest names "…", but no new field … duplicates that mapping` means the plan asked for an exception it doesn't need.
@@ -1253,7 +1275,11 @@ A failed save claims the name before it calls Clay. When Clay refuses the create
 
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 
-When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme"` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme"). Nothing was written.` Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again.
+When the draft revises your factory's own blueprint, every `## ` section of its `blueprint.md` that the play's plan doesn't produce (an `## Agency house rule`, say) is copied into the draft unchanged and listed under `Kept … from the current blueprint.md`. Kept sections aren't scrubbed, but the final check reads them, so one that names a client, a Clay id or an email shows as `✗ Still in the draft: client "acme" on line 92` and `--accept` stops with `Not saved: the draft still has client specifics (client "acme" on line 92). Nothing was written.` Tokens, links (other than vendors' help pages), phone numbers and company domains stop it the same way; a token is shown by its first characters only. Remove the client detail from that section of `blueprint.md` (it is shared with every client's plays), then promote again. There is no flag that saves a draft with one of these in it.
+
+### A file in a blueprint's folder doesn't reach the play
+
+Plays get `blueprint.md` and the files in its folder that it links to. Link the file from `blueprint.md` (`Read [the personas](personas.md)`). A name in backticks isn't a link. `gw blueprint show <id>` lists what isn't copied. `blueprint.draft.md` and `scrub-report.md` are never copied, linked or not: they hold text nobody has reviewed.
 
 ## Benchmarks
 
