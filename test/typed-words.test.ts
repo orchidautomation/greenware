@@ -273,8 +273,10 @@ const DOUBTFUL = [
   "legal is still reviewing it, publish on Monday", "only publish for the US accounts, the rest are unverified", "once Sam is back",
   "wait", "not yet", "hold off until the client signs", "don't publish yet", "don’t publish", "donʼt publish", "do not publish", "not sure", "if the client agrees", "after the call", "when Sam says so", "unless legal objects", "except EMEA", "US only", "just the US", "tomorrow", "at 5pm", "next week", "in March",
   "no", "No, thanks", "nope", "rejected", "I disagree", "the client must sign first", "needs a review", "no EU accounts please", "without the EU list", "limit it to 50 accounts", "fix the subject line first", "noch nicht", "nur USA", "pas encore", "solo US", "米国のみ", "нет", "is that ok?", "fine 🛑", "~~fine~~ stop", "w\u200bait for Sam", "ｗａｉｔ", "WAIT", "holding",
+  // Close to "the test data is missing", and not that.
+  "no approval yet", "no data until Monday", "no data yet, hold", "no data yet?", "no data yet, ask Dana", "no closed-won data yet but wait", "no deals should go out yet", "no records to EMEA", "no deals to the UK", "no examples go out", "no deal", "no customers yet", "no data-sharing agreement yet",
 ];
-const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "Kundin hat keine Vergleichsdaten"];
+const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "Kundin hat keine Vergleichsdaten"];
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
   expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);

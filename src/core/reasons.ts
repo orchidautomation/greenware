@@ -182,8 +182,15 @@ const HOLDS =
   /\b(wait(s|ing)?|hold(s|ing)?|stop(s|ped|ping)?|paus(e|ed|ing)|halt|delay(ed)?|postponed?|until|untill|till?|once|pending|yet)\b|\b(do not|never|don\W?t) (\w+ )?(build|start|run|go|publish|ship|launch|approve|proceed)\b/;
 /** Sets a time, a condition or a limit, or says no. */
 const LIMITS = new RegExp(
-  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|(no|without)(?! (a )?(labell?ed |client |sample )?(holdouts?|labels?|backtests?|gold|domains)\\b)|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
+  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
 );
+/**
+ * Which test data is missing ("no closed-won data yet", "we don't have labelled examples"): what these flags are for, so
+ * it isn't a wait or a no. Every word between the "no" and the data is on a list, and the clause must end there ("no records to EMEA" is a limit);
+ * the rest of the reason is still read.
+ */
+const NO_TEST_DATA =
+  /\b(?:do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|no|without|not enough)(?: (?:any|a|enough|real|usable|clean|good|past|previous|historical|existing|known|closed[- ]won|closed[- ]lost|won|labell?ed|client|customer|crm|deal|sample|test|gold|golden|holdout|backtest|outcome))* (?:data|holdouts?|labels?|examples?|samples?|records?|deals|history|backtests?|gold|domains|ground truth)(?: set)?(?: exists?| available)?(?: to test (?:on|with|against))?(?: for this (?:play|pilot|client|demo))?(?: yet)?(?= *(?:$|[.,;:)]| - |[–—]))/gm;
 /** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
 const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
 
@@ -195,7 +202,7 @@ export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("
  * `--as-is`, and a miss would publish on "once Sam is back".
  */
 export function reasonInDoubt(text: string): boolean {
-  const t = text.normalize("NFKC").toLowerCase();
+  const t = text.normalize("NFKC").toLowerCase().replace(NO_TEST_DATA, "data");
   return !PLAIN_REASON.test(t) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
 }
 
