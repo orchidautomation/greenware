@@ -31,11 +31,15 @@ gw blueprints
 ```
 
 ```txt
+16 blueprints Decompose can match (16 shipped, 0 your own)
+id                  source   used by  title
 abm-ad-sync         shipped  0 plays  ABM orchestration and ad audience sync
 …
 lookalikes          shipped  1 play   closed-won lookalikes
 …
-Add your own: ~/factory/blueprints/<id>/blueprint.md (gw update never touches it).
+
+Add your own as blueprints/<id>/blueprint.md in your factory.
+next: gw blueprint show lookalikes   # the plays that used it
 ```
 
 - A factory blueprint lives in `<factory>/blueprints/<id>/blueprint.md`. The folder name is its id.
@@ -45,7 +49,7 @@ Add your own: ~/factory/blueprints/<id>/blueprint.md (gw update never touches it
 
 ## The blueprint lifecycle
 
-The walk below runs on the twin in about two minutes, so you can rehearse it before you touch a real client. See [Rehearse it on the twin](#rehearse-it-on-the-twin) for the setup.
+You can rehearse the walk below on simulated Clay before you touch a real client. Set that up first: see [Rehearse it on the twin](#rehearse-it-on-the-twin).
 
 ### 1. Seed a blueprint from a shipped one
 
@@ -89,13 +93,15 @@ gw blueprint show lookalikes
 ```
 
 ```txt
-lookalikes: closed-won lookalikes (factory@1cb0f4658b56)
-  kestrel/lookalikes-01  package@9caab5c85c8d (since edited)  done  2026-12-01
-    plan: `lookalikes`, no deviations. Competitor variant off.
-  kestrel/lookalikes-02  factory@1cb0f4658b56  done  2026-12-01
-    plan: `lookalikes`, no deviations. Competitor variant off.
-  orbitly/lookalikes-02  factory@1cb0f4658b56  done  2026-12-01
-    plan: `lookalikes`, no deviations. Competitor variant off.
+lookalikes: closed-won lookalikes (factory@81716de623fd)
+play                   version                              outcome  updated
+kestrel/lookalikes-01  package@ff8a3ffe927c (since edited)  done     2026-12-24
+  plan: `lookalikes`, no deviations. Competitor variant off.
+kestrel/lookalikes-02  factory@81716de623fd                 done     2026-12-24
+  plan: `lookalikes`, no deviations. Competitor variant off.
+orbitly/lookalikes-02  factory@81716de623fd                 done     2026-12-24
+  plan: `lookalikes`, no deviations. Competitor variant off.
+next: gw show kestrel/lookalikes-01
 ```
 
 Each line is one play: the version it used, how it turned out (`done`, `waiting at gate_b`, `manual at build`, `abandoned at …`, `retired`) and the date. The `plan:` line is the first line of the play's `## Blueprint` section in `plan.md`, where Plan declares how it departed from the blueprint. Read these before you change a blueprint. If every client's plan makes the same deviation, the blueprint should say it.
@@ -121,15 +127,17 @@ gw blueprint promote orbitly/lookalikes-02
 This prints a draft built from the play's spec, plan and contract. The client's ids, names, domain, emails and answers are replaced with `{{placeholders}}`. It ends with what was replaced. The originals are shown only here and never saved:
 
 ```txt
-── Replaced (3; the originals are shown here only, never saved) ──
-  {{audience id 1}}        ← id "audseg_closedwon45d" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (audience id)
-  {{play}}                 ← play "lookalikes-02" ×2 (plan.md); supplied by the new play's id
-  {{table id 1}}           ← id "t_suppress" ×1 (plan.md); supplied by the client's workspace, chosen at Plan (table id)
+Replaced 3 values (the originals show here only, never saved)
+placeholder        replaces
+{{audience id 1}}  ← id "audseg_closedwon45d" ×1 (plan.md)
+{{play}}           ← play "lookalikes-02" ×2 (plan.md)
+{{table id 1}}     ← id "t_suppress" ×1 (plan.md)
 Kept 1 section from the current blueprint.md (the play's plan doesn't produce them; copied unchanged, at the end of the draft)
   ## Agency house rule
-  check by hand: Q2's answer "No" is too short to replace safely
-Not saved (revises lookalikes). To save it to ~/factory/blueprints/lookalikes/blueprint.draft.md, run this in your own terminal:
-  gw blueprint promote orbitly/lookalikes-02 --accept
+! check by hand: Q2's answer "No" is too short to replace safely
+Not saved (revises lookalikes): a person reads the draft above, then saves it.
+  --accept saves it to ~/factory/blueprints/lookalikes/blueprint.draft.md
+next: gw blueprint promote orbitly/lookalikes-02 --accept   # in your own terminal
 ```
 
 Saving needs a person at a terminal, because the draft has to be read before anyone uses it. Run the `--accept` command yourself. It writes `blueprint.draft.md` and `scrub-report.md` next to the blueprint and leaves `blueprint.md` as it is. When the blueprint is your factory's own, any section your team wrote that the play doesn't produce is kept in the draft (the `Kept` line above). A play that hasn't passed Gate B is refused (`Promote a play after Gate B is approved.`). Add `--as <new-id>` to start a new blueprint instead of revising the one the play used.
@@ -162,6 +170,7 @@ The draft isn't the blueprint until you rename it. Before you do:
 Then replace the blueprint and commit:
 
 ```bash
+cd ~/factory/blueprints/lookalikes
 mv blueprint.draft.md blueprint.md
 rm scrub-report.md
 cd ~/factory && git add blueprints && git commit -m "blueprints: lookalikes v2 from orbitly/lookalikes-02 (reviewed)"
@@ -170,10 +179,13 @@ cd ~/factory && git add blueprints && git commit -m "blueprints: lookalikes v2 f
 The next play for any client gets the new version. `gw blueprint show lookalikes` now tags the earlier plays `(since edited)`, and the new play has no tag:
 
 ```txt
-lookalikes: closed-won lookalikes (factory@1ef78c449019)
-  …
-  orbitly/lookalikes-02  factory@1cb0f4658b56 (since edited)  done  2026-12-01
-  vantage/lookalikes-01  factory@1ef78c449019  in progress at clarify  2026-12-01
+lookalikes: closed-won lookalikes (factory@b97505f8fb97)
+play                   version                              outcome                 updated
+…
+orbitly/lookalikes-02  factory@81716de623fd (since edited)  done                    2026-12-24
+  plan: `lookalikes`, no deviations. Competitor variant off.
+vantage/lookalikes-01  factory@b97505f8fb97                 in progress at clarify  2026-12-24
+next: gw show kestrel/lookalikes-01
 ```
 
 On a team, open the blueprint change as a pull request on the factory repo, so a second person reads the draft before it reaches every client.
@@ -193,9 +205,10 @@ If you'd rather go back to the shipped blueprint, delete your folder. `gw bluepr
 Blueprints don't replace onboarding. For each client:
 
 ```bash
-gw client standards kestrel --accept                       # after reading the proposed standards
+gw client research kestrel                                  # proposes the client's standards
+gw client standards kestrel --accept                        # after reading them
 gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
-gw answer kestrel/lookalikes-02 Q3 "Closed Won, any amount" --standing
+gw answer kestrel/lookalikes-02 Q1 "US + Canada, 50-1000 employees, B2B software" --standing   # while the play is asking Q1
 gw client precedent kestrel                                 # what earlier plays established for kestrel
 ```
 
@@ -224,32 +237,43 @@ Play refs on the board and in `gw status --watch` are links: in Herdr, Ctrl-clic
 
 ## Rehearse it on the twin
 
-Everything above runs without a Clay account. In a throwaway folder:
+Everything above also runs on simulated Clay (the twin): no Clay account, no credits, no model calls. Make a separate practice factory and take a first play through both gates:
+
+{/* walkthrough: rehearsal */}
 
 ```bash
-export GW_CLAY=twin GW_RUNNER=scripted GW_TWIN_WORKSPACE=seeded
-gw init ~/factory-rehearsal
-cd ~/factory-rehearsal && git init && git add -A && git commit -m "factory: initial"
+export GW_TWIN_WORKSPACE=seeded     # fills the simulated workspace with the saved audience the sample play uses
+gw init ~/factory-rehearsal --runner scripted --clay twin
+cd ~/factory-rehearsal
+git init && git add -A && git commit -m "factory: initial"
 gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example && gw client login kestrel
 gw client add orbitly --name "Orbitly" --domain orbitly.example && gw client login orbitly
+gw idea kestrel "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+gw answer kestrel/lookalikes-01 --defaults
+gw approve kestrel/lookalikes-01 --gate A --waive-gold "practice run"
+gw approve kestrel/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
-Then follow steps 1 to 5 above. To get each play to Gate B on the twin, accept the defaults and waive the holdouts and the unverified assertion:
+`--runner scripted --clay twin` is saved in the practice factory's `factory.yaml`, so commands you run in that folder stay simulated, in a new terminal too. The gate flags stand in for what a practice client doesn't have. `--waive-gold` and `--accept-unverified` cover the missing test data. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
+
+Now follow steps 1 to 5 above, with three differences:
+
+- **Stay in `~/factory-rehearsal`, and type `~/factory-rehearsal` wherever a step says `~/factory`.** `gw` uses the factory whose folder you're in. If you already have a factory of your own, the same commands typed in another folder go to that one, which may be live.
+- **Take each `lookalikes-02` play through the same answer and approve commands.** Kestrel's second play also needs `--ack-live wf_twin1` at Gate B, because its first workflow is still published.
+- **In a new terminal, run the `export` line again first.** Without it a client's simulated workspace can start out empty, and the sample plan stops because its saved audience isn't there. Each practice client has its own workspace (`ws_demo`, then `ws_demo2`, …).
+
+The practice agents replay a recording: they always match `lookalikes`, and `gw client research <id>` proposes the same five standards for every client (a field service company's). To see real matching and proposals on simulated Clay, put `GW_RUNNER=headless` in front of a command; that uses your Claude Code login.
+
+**Go back to your own factory when you're done.** `gw` remembers one factory for use from any folder. If you had none before, it now remembers the rehearsal. Name your own factory's folder to switch:
 
 ```bash
-gw answer kestrel/lookalikes-02 --defaults
-gw approve kestrel/lookalikes-02 --gate A --waive-gold "twin rehearsal"
-gw approve kestrel/lookalikes-02 --gate B --accept-unverified "twin rehearsal"
+cd ~/factory
+gw init ~/factory --remember
 ```
 
-Each twin client gets its own twin workspace (`ws_demo`, then `ws_demo2`, …), one per login, as on live Clay; a second client can't pin a workspace the first already has. One thing differs from live Clay:
+```txt
+✓ gw now uses /home/you/factory from any folder (was /home/you/factory-rehearsal).
+next: gw status
+```
 
-- **The scripted runner always matches `lookalikes`**, and its research proposes the same five core standards for every client (a field service company's), so `gw client standards <id> --accept` adopts those. Run headless (`GW_RUNNER=headless`) to see real matching and proposals.
-
-`gw init ~/factory-rehearsal` makes the rehearsal the factory gw uses from any folder, unless gw already remembers one. Afterwards, switch back with `gw init <your factory folder> --remember`. Name a folder that already holds your factory, because `gw init` on a folder without a `factory.yaml` makes a new, empty factory there.
-
-## Verification
-
-**Verified on the twin** (scripted runner, scratch HOME, 2026-11-30): a factory in a git repo with three clients. A shipped `lookalikes` seeded into the factory and edited. Plays for two clients on it through Gate B (one needed `--ack-live`). `gw blueprint show` and `--json` with all three tags. `gw blueprint promote` without and with `--accept` (`--accept` run under a terminal), the scrub output and `scrub-report.md`, the rename and a third client's play picking up the new version. `--as` printing a new-id draft. A refused promote of a play that hadn't passed Gate B. A teammate clone flagged as missing the secret until it was copied, a teammate's play pushed and pulled back. Re-walked 2026-12-07 for the house-rule section: a factory `lookalikes` with `## Agency house rule` appended, a play on it through Gate B, then `gw blueprint promote` without and with `--accept` keeps the section at the end of the draft and names it in the output and `scrub-report.md`; the same section naming the client refuses the save.
-
-**Not run:** live Clay (a teammate's own `gw client login`, and per-client workspaces where `--ack-live` isn't needed), the headless runner's blueprint matching, and `gw update` replacing shipped blueprints. The last is from `src/core/blueprints.ts`.
+Check the folder name before you press Enter: `gw init` on a folder that holds no factory creates a new one there, set to live Clay.

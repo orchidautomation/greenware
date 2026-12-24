@@ -3,18 +3,23 @@ title: Headless in cron and CI
 description: Queue ideas overnight and find their questions waiting in the morning, answer from anywhere and let a schedule pick it up, post a digest of what needs you, and check your factory repo in CI.
 ---
 
-**Verification:** the scripts were run on the twin with `GW_RUNNER=scripted`, and on a twin factory with `runner: headless` (real `claude -p` stages). Real cron and GitHub Actions were not run (details at the bottom).
-
 The headless runner runs each stage as `claude -p` under your own Claude Code login, with no terminal UI. That makes Greenware schedulable: nothing in a play needs you until it asks a question or reaches a gate, so a machine can do all the waiting.
 
-The scripts this page uses are in [`examples/automation/`](https://github.com/orchidautomation/greenware/tree/main/examples/automation/).
+The scripts this page uses came with Greenware, in `~/.greenware/app/examples/automation/` ([on GitHub](https://github.com/orchidautomation/greenware/tree/main/examples/automation/)). Copy them into your factory, because `gw update` replaces that folder:
+
+```bash
+mkdir -p ~/factory/tools
+cp ~/.greenware/app/examples/automation/*.sh ~/.greenware/app/examples/ideas/ideas.txt ~/factory/tools/
+```
+
+The commands here use `~/factory`; put your own factory's folder in its place. The scripts also need `jq`, a small tool that reads JSON (`brew install jq` on a Mac, `sudo apt install jq` on Ubuntu).
 
 ## The pattern: queue at night, decide in the morning
 
 After a week of client calls you have a list of asks. Write them down as you hear them, one per line:
 
 ```text
-# examples/ideas/ideas.txt: <client>|<raw idea>
+# ~/factory/tools/ideas.txt: <client>|<raw idea>
 acme|lookalikes off last 45 days of closed-won, routed to AEs
 acme|route inbound demo requests to the right AE in under 5 minutes; existing accounts go to their owner, Gmail signups still get a path
 kestrel|score our TAM on fit and engagement, tier 1-3, and ping the owner when an account is promoted to tier 1
@@ -23,7 +28,7 @@ kestrel|score our TAM on fit and engagement, tier 1-3, and ping the owner when a
 Queue them without running anything:
 
 ```bash
-bash examples/automation/queue-ideas.sh examples/ideas/ideas.txt
+bash ~/factory/tools/queue-ideas.sh ~/factory/tools/ideas.txt
 ```
 
 Each line becomes `gw idea <client> "<idea>" --no-run`, a play in `ready`. A client with no pinned workspace is refused and named (`not queued: orbitly | …`), so a typo in a client id doesn't vanish.
@@ -32,9 +37,9 @@ At 06:00, cron runs `advance-plays.sh`, which is `gw run` with the headless runn
 
 ```text
 == waiting on a human:
-acme/lookalikes-off-last-45-days-of-closed-01      waiting_human  2 questions waiting for you
-acme/route-inbound-demo-requests-to-the-right-01   waiting_human  2 questions waiting for you
-kestrel/score-our-tam-on-fit-and-engagement-tier-01 waiting_human 2 questions waiting for you
+acme/lookalikes-off-last-45-days-of-closed-01	waiting_human	2 questions waiting for you (Clarify round 1 of 2)
+acme/route-inbound-demo-requests-to-the-right-01	waiting_human	2 questions waiting for you (Clarify round 1 of 2)
+kestrel/score-our-tam-on-fit-and-engagement-tier-01	waiting_human	2 questions waiting for you (Clarify round 1 of 2)
 ```
 
 ## Answer now, run later
@@ -43,7 +48,12 @@ kestrel/score-our-tam-on-fit-and-engagement-tier-01 waiting_human 2 questions wa
 
 ```bash
 gw answer acme/lookalikes-off-last-45-days-of-closed-01 --defaults --no-run
-# acme/lookalikes-off-last-45-days-of-closed-01  Clarify · ready · All questions answered
+```
+
+```text
+✓ Took the defaults for Q1, Q2 on acme/lookalikes-off-last-45-days-of-closed-01
+All questions answered.
+acme/lookalikes-off-last-45-days-of-closed-01 is ready to run Clarify: All questions answered
 ```
 
 The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. Approve with `--no-run` and the run after that takes it through Build, Verify and Audit to Gate B. You decide in seconds; the machine does the hours.
@@ -52,13 +62,15 @@ The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. 
 
 ## The cron entries
 
+Run `crontab -e` and add these lines. They're also in `~/.greenware/app/examples/automation/crontab.txt`:
+
 ```txt
 # Weekdays 06:00: overnight ideas get their questions by morning.
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
-15 * * * *  GW_HOME=$HOME/factory gw check --all --json > /dev/null
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --json > /dev/null
 # Weekdays 09:00: a digest of what's waiting on you.
 0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
 ```
@@ -68,7 +80,7 @@ The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. 
 What `advance-plays.sh` takes care of:
 
 - **`GW_HOME` is required.** Cron has no working directory to find the factory from.
-- **`PATH`.** Cron's is minimal, so the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
+- **`PATH`** (the folders the machine looks for commands in). Cron's is minimal, so a bare `gw` isn't found: the hourly line above gives its full path, and the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
 - **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up. macOS has no `flock` by default (`brew install flock`); without it the script still runs and relies on the lease.
 - **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual` ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
 - **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and `gw retry <client>/<play>` recovers it. Its status still says `running`, so the digest doesn't list it, and `advance-plays.sh` doesn't retry it: `gw status --json` marks it `"run":{"state":"stale"}`. [Your own loop](#your-own-loop) below recovers it automatically.
@@ -76,7 +88,7 @@ What `advance-plays.sh` takes care of:
 
 ## Your own loop
 
-`advance-plays.sh` covers the common case. When you want more (recover killed runs, act on exit codes, feed another tool), build on `--json` and the [exit codes](/reference/cli#exit-codes). This loop was run on the twin; it recovers interrupted runs, advances every ready play, and lists the steps only a person can take:
+`advance-plays.sh` covers the common case. When you want more (recover killed runs, act on exit codes, feed another tool), build on `--json` and the [exit codes](/reference/cli#exit-codes). This loop recovers interrupted runs, advances every ready play, and lists the steps only a person can take:
 
 ```bash
 #!/usr/bin/env bash
@@ -100,26 +112,29 @@ gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\
 ```
 
 ```text
-recovered acme/tam-01 (exit 3)
-acme/probe	stopped	gw retry acme/probe
-acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "<the user's reason>" --ack-live <workflow id, only if the user keeps it live>
+recovered acme/tam-01 (exit 0)
+acme/fresh-01	clarify	waiting_human
+acme/lookalikes-01	gate	gw approve acme/lookalikes-01 --gate B --accept-unverified "<the user's reason>" --ack-no-standards
 acme/champ-01	waiting_human	gw questions acme/champ-01
+acme/probe	stopped	gw retry acme/probe
+acme/tam-01	waiting_human	gw questions acme/tam-01
+acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in, so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
-- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (the recovered play above went on to stop `manual`), and `4` when another process holds it.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual`, and `4` when another process holds it.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest
 
 ```bash
-GW_HOME=~/factory bash examples/automation/inbox-digest.sh
+GW_HOME=~/factory bash ~/factory/tools/inbox-digest.sh
 ```
 
 ```text
-Greenware: 7 play(s) waiting on you
-• acme/lookalikes-off-last-45-days-of-closed-01 · clarify · waiting_human · 0h · 2 questions waiting for you
-• acme/when-a-champion-from-a-paying-customer-01 · clarify · waiting_human · 0h · 2 questions waiting for you
+Greenware: 6 play(s) waiting on you
+• acme/when-a-champion-from-a-paying-customer-01 · clarify · waiting_human · 0h · 2 questions waiting for you (Clarify round 1 of 2)
+• acme/only-reach-out-when-an-account-shows-3-01 · clarify · waiting_human · 0h · 2 questions waiting for you (Clarify round 1 of 2)
 …
 ```
 
@@ -131,20 +146,27 @@ The machine that runs cron must hold the factory folder itself, not a clone of i
 
 ```text
 $ gw show acme/lookalikes-01        # in a fresh clone of the factory repo
-gw: acme/lookalikes-01: state.json was modified outside the engine (signature mismatch); refusing to run it
+gw: acme/lookalikes-01: can't verify state.json: the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git
 ```
 
-This is deliberate: stage agents can write files in their play folder, so the engine refuses any record it didn't sign. To move a factory to a new machine, copy `.greenware/secret` across yourself, over a secure channel, and never through the repo. A clone that ran `gw` first has already made a secret of its own. Replace it with the original.
+This is deliberate: stage agents can write files in their play folder, so the engine refuses any record it can't check. To move a factory to a new machine, copy `.greenware/secret` across yourself before you run anything there ([Your factory in git](/guides/factory-in-git#a-teammate-joins)). If someone already started a play in the clone, `gw` made a new secret for it; replace that one with the original.
 
 The machine also needs each client's Clay login (`clients/<id>/.clay/`, gitignored) and a signed-in Claude Code for the user cron runs as.
 
 ## CI for your factory repo
 
-Your factory repo is your audit trail, so check it on every push. [`examples/automation/factory-check.yml`](https://github.com/orchidautomation/greenware/blob/main/examples/automation/factory-check.yml) is a GitHub Actions workflow that:
+Your factory repo is your audit trail, so check it on every push. [`factory-check.yml`](https://github.com/orchidautomation/greenware/blob/main/examples/automation/factory-check.yml) is a GitHub Actions workflow for that. Add it to your factory repo:
 
-1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.15.0`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_SKILLS`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
-2. **Loads every factory file.** `gw status` fails if `factory.yaml` or any `state.json` doesn't parse. Then `gw client standards` and `gw client decisions` for each client. A hand edit that breaks a file fails the push, not next morning's cron.
-3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine.
+```bash
+mkdir -p ~/factory/.github/workflows
+cp ~/.greenware/app/examples/automation/factory-check.yml ~/factory/.github/workflows/
+```
+
+It does three things:
+
+1. **Installs a pinned `gw`.** `curl -fsSL greenware.sh | sh -s -- v0.20.1`, with `GREENWARE_SKIP_CLAUDE`, `GREENWARE_SKIP_SKILLS`, `GREENWARE_SKIP_HERDR`, `GREENWARE_SKIP_CLAY`, `GREENWARE_NO_START` and `GREENWARE_NO_PROFILE` set, so it installs only the CLI.
+2. **Loads every factory file.** `gw status` names a `factory.yaml` or a play's `state.json` that doesn't load, then `gw client standards` and `gw client decisions` run for each client. `gw status` also warns that every play "can't be run here", because a clone never holds the signing secret; the check expects that and ignores it. A hand edit that breaks a file fails the push, not next morning's cron.
+3. **Runs a twin smoke play** in a temp factory, so you know the pinned release works end to end before you upgrade the real machine. To try a newer release, change the version in the file.
 
 It can't run your real plays (no secret, no Clay logins, no Claude Code login), and it shouldn't.
 
@@ -156,18 +178,10 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | `No factory yet` in the cron log | `GW_HOME` unset or wrong | Set it in the crontab line |
 | `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script, or set `GW_CLAUDE_BIN` to its full path |
 | A play `blocked` at its first stage: `Not logged in · Please run /login` | Claude Code isn't signed in for the user cron runs as (or `HOME` points elsewhere) | Run `claude` as that user and `/login`, then `gw retry <client>/<play>` |
-| `date: invalid argument 's' for -I` at the top of the log | An older `advance-plays.sh` on macOS (`date -Is` is GNU-only) | Update the script from `examples/automation/`; the run itself was unaffected |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
 | A play says `running` but nothing is running | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
-| `state.json was modified outside the engine (signature mismatch)` | A clone without the original secret, or a hand edit of `state.json` | Run from the factory's own machine; never hand-edit play state |
-| `factory.yaml in … is invalid: [` | A hand edit broke the schema; v0.7.0 cut the message at its first line; v0.8.0 prints the failing path | Check the field you changed against `examples/factory/*.yaml` |
-
-## Verification
-
-**Run on the twin** (isolated factory, `gw` on `PATH` through a shim to this checkout): `queue-ideas.sh examples/ideas/ideas.txt` queued 7 plays and named the 2 for an unpinned client; `GW_RUNNER=scripted advance-plays.sh` ran every ready play to Clarify and logged the waiting list to `.greenware/logs/`; `inbox-digest.sh` printed the digest above; `gw answer … --defaults --no-run` left the play `ready` and the next `advance-plays.sh` took it to Gate A; `gw approve --gate A --no-run` then `advance-plays.sh` took it to Gate B. The CI file's two check steps were run locally as shell: the factory-files step passed on a copy of the factory without `.greenware/`, and the twin smoke step ended with `jq -e` reporting `true`. A copy without the secret refused `gw show` with the signature-mismatch error, and a broken `runner:` value made `gw status` exit 1.
-
-**Run on the twin, v0.12.0** (scratch `HOME` and factory, `gw` from a checkout): the loop above, including recovering a play whose background run was killed with `kill -9`; `advance-plays.sh` and `inbox-digest.sh` on macOS (which surfaced the `date -Is` and `flock` notes); a factory with `runner: headless`, where the first stage blocked with `Not logged in · Please run /login` under a `HOME` with no Claude Code login and ran through Decompose and Clarify once Claude Code was signed in, followed by `gw retry`, `gw answer --defaults --detach` and `gw wait` (exit `124` while running).
-
-**Not run:** real cron, a Slack post, the installer inside GitHub Actions.
+| `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
+| `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |
+| `factory.yaml in … is invalid: runner: Invalid option …` | A hand edit broke a setting; the message names it | Fix that setting, or restore the file from git. Samples are in `~/.greenware/app/examples/factory/` |
