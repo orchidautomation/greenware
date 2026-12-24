@@ -40,6 +40,8 @@ const CONNECTIONS = [
 export const SETTING_KINDS = ["text", "id", "email", "url", "number", "yes_no", "list"] as const;
 export type SettingKind = (typeof SETTING_KINDS)[number];
 const SETTING_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+/** A setting's value is typed into the workflow's code and shown to stages, so a credential is never one. */
+const CREDENTIAL = /(^|_)(api_?key|access_key|private_key|secret|password|passwd|token|credentials?)s?(_|$)/;
 
 export interface OpenTodo {
   /** The stable id of what the person owes. */
@@ -458,6 +460,7 @@ function todoErrors(raw: Raw): string[] {
     if (!SETTING_NAME.test(name) || name.endsWith("_missing")) errors.push(`${at}: setting.name must be lowercase letters, digits and _ (not ending in _missing), e.g. fallback_owner_id; got ${JSON.stringify(s.name ?? null)}`);
     else if (names.has(name)) errors.push(`${at}: setting ${name} is already owed by ${names.get(name)}; one to-do per value`);
     names.set(name, key);
+    if (CREDENTIAL.test(name)) errors.push(`${at}: ${name} is a credential, and a setting's value is written into the workflow for anyone to read. Use the app's own connection in Clay; if Clay has none, make this to-do neededBy "build" with "reason":"connection_missing" and no setting`);
     if (!str(s.where)) errors.push(`${at}: setting.where must say where the person finds the value`);
     if (!SETTING_KINDS.some((k) => k === s.kind)) errors.push(`${at}: setting.kind must be one of ${SETTING_KINDS.join(", ")}; got ${JSON.stringify(s.kind ?? null)}`);
     const filled = ["value", "default", "example", "placeholder"].filter((k) => s[k] !== undefined && s[k] !== null && s[k] !== "");

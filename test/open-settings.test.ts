@@ -43,6 +43,12 @@ describe("a to-do before Build", () => {
     expect(openPlanErrors(play({ triggers: [{ name: "s", type: "audience_signal" }], external: [{ key: "signal.news", what: "Create it", neededBy: "build" }] }))[0]).toContain('Add its create to "signals"');
   });
 
+  test("a credential is never a setting: its value would be written into the workflow", () => {
+    const named = (name: string) => openPlanErrors(play({ external: [{ ...owner, setting: { ...owner.setting, name } }] }));
+    for (const name of ["hubspot_api_key", "slack_token", "client_secret", "apikey"]) expect(named(name).join()).toContain("is a credential");
+    expect(named("secretary_owner_id")).toEqual([]);
+  });
+
   test("an old plan's to-do is read as before go-live, and flagged as re-read", () => {
     const raw = { external: [{ key: "form.sample", what: "Send a sample", neededBy: "build" }, { key: "champion.list", what: "Load it", neededBy: "gate_a" }, { key: "crm", what: "x", neededBy: "build", reason: "connection_missing", connection: "hubspot" }] };
     expect(openTodos(raw).map((x) => dueBy(x, raw))).toEqual([{ neededBy: "launch", readAsLaunch: true }, { neededBy: "launch", readAsLaunch: true }, { neededBy: "build" }]);
