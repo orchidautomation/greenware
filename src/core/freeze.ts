@@ -6,7 +6,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
-import { nodeFacts } from "./golive.ts";
+import { nodeFacts, stepsBefore } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
@@ -61,12 +61,13 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
   if (workflow.exitCode !== 0 || !workflow.json || typeof workflow.json !== "object") return `Cannot read the workflow's budget and failure handling (workflows get exit ${workflow.exitCode})`;
   const workflowSettings = Object.fromEntries(WORKFLOW_SETTINGS.map((key) => [key, (workflow.json as Settings)[key] ?? null]));
   const draftNodes: Fingerprints = {};
+  const before = stepsBefore(body.nodes, body.summary?.edges);
   for (const node of body.nodes) {
     const id = node.id ?? node.nodeId;
     if (typeof id !== "string") return "Cannot fingerprint a draft node without an id";
     // On content: a re-created edge or a recent run's output paths are not a change to the draft (GitHub #163).
     // What the node is (type and tools) rides along so Gate B can label go-live edits one-way or two-way (ORCHID-337).
-    draftNodes[id] = { name: typeof node.name === "string" ? node.name : "", hash: nodeFingerprint(node as Record<string, unknown>), ...nodeFacts(node as Record<string, unknown>) };
+    draftNodes[id] = { name: typeof node.name === "string" ? node.name : "", hash: nodeFingerprint(node as Record<string, unknown>), ...nodeFacts(node as Record<string, unknown>), ...(before ? { from: before.get(id) ?? [] } : {}) };
   }
   draftNodes[EDGES] = { name: "edges", hash: sha256([canonical(edgesContent(body.summary?.edges ?? null))]) };
   const triggerSettings: Record<string, Settings> = {};

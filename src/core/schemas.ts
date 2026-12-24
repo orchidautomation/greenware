@@ -385,6 +385,8 @@ export const SnapshotRecord = z.object({
     nodeType: z.string().optional(),
     /** Each tool the node calls, as `<toolType>:<packageId>/<actionKey>` (missing parts empty); a message or rep task as `message` or `rep_task`. */
     tools: z.array(z.string()).optional(),
+    /** The ids of the nodes wired into it, so Gate B can tell which steps run after an edited one. Without it, every step counts. */
+    from: z.array(z.string()).optional(),
   })).optional(),
   /**
    * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
