@@ -136,7 +136,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   1. Record a decision for each rung of the escalation order.
   2. Draw the graph in one workflow, per Clay's default.
   3. Pick a node type for each node. Prefer `code`, `conditional` in rules mode and `merge` over LLM nodes wherever the logic is deterministic (`clay/workflows-simplify/SKILL.md`). Use Classify for fixed categories.
-  4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `--audience-segment` or `test-data add --rows '[{"recordId":…}]'`. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
+  4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `test-data seed` (the first members of its segment) or `test-data add --rows '[{"recordId":…}]'`; Greenware refuses `runs test --audience-segment` there, because Clay never names its runs. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
   5. Choose a shadow strategy for every outside write (section 5.3).
   6. List the paid steps and what drives how often each runs; give the monthly volume when it is known. No arithmetic and no estimate lookups: Verify measures the cost, one row first.
   7. The verifier reviews `contract.json` against `plan.md` for testability and objects to any assertion it cannot check. Allow at most two rounds.

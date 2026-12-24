@@ -9,6 +9,7 @@ import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { readMeter } from "../src/core/meter.ts";
+import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -33,6 +34,13 @@ const errorOf = (r: Result) => (JSON.parse(r.stderr.trim()) as { error: { code: 
 type Run = { status: string; data?: unknown; action?: unknown; listed?: boolean; created?: number | null };
 /** Moves the runs Clay holds `seconds` into the past, with the ledger (`later`). */
 let ageRuns: (seconds: number) => void = () => {};
+/** The fake `clay`, with `from` replaced by `to`. */
+const patchClay = (from: string, to: string) => {
+  const bin = process.env.GW_CLAY_BIN!;
+  const text = readFileSync(bin, "utf8");
+  expect(text).toContain(from);
+  writeFileSync(bin, text.replace(from, to));
+};
 
 /**
  * A live play owning the draft wf_mine, against a fake `clay` that answers from files: `runs` is what Clay holds,
@@ -62,6 +70,10 @@ function live(stage: "verify" | "build" | "document" = "verify") {
     }
     files();
   };
+  const setAll = (all: Record<string, Run>) => {
+    for (const [id, r] of Object.entries(all)) put(id, r);
+    files();
+  };
   /** What the next test call gets back, and the runs Clay holds from then on. */
   const answer = (json: unknown, started: Record<string, Run> = {}) => {
     writeFileSync(at("answer.json"), JSON.stringify(json));
@@ -71,6 +83,8 @@ function live(stage: "verify" | "build" | "document" = "verify") {
   ageRuns = (seconds) => {
     for (const r of runs.values()) if (r.created) r.created -= seconds * 1000;
     files();
+    const p = loadPlay(t.f, play);
+    savePlay(t.f, { ...p, createdAt: new Date(Date.parse(p.createdAt) - seconds * 1000).toISOString() });
   };
   const workflow = (over: object = {}) => writeFileSync(at("workflow.json"), JSON.stringify({ id: "wf_mine", publishedSnapshotId: null, onNodeFailure: "fail_run", ...over }));
   const trigger = (over: object = {}) => writeFileSync(at("trigger.json"), JSON.stringify({ id: "trg_1", triggerType: "manual", ...over }));
@@ -107,20 +121,21 @@ function live(stage: "verify" | "build" | "document" = "verify") {
     return { id, result: call(1) };
   };
   const call = (rows: number, over: Partial<typeof o> = {}) => clayx(["workflows", "test-data", "run", "wf_mine", "--rows", Array.from({ length: rows }, (_, i) => `wfts_${i}`).join(",")], { ...o, ...over });
-  /** A test call Clay answers without naming its runs: `rows` members of an audience segment. */
-  const segment = (rows: number, started: Record<string, Run> = {}) => {
-    answer({}, started);
-    return clayx(["workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", String(rows)], o);
+  /** A test call of `rows` rows whose answer is lost, and the runs it started. */
+  const lost = (rows: number, started: Record<string, Run> = {}) => {
+    answer("garbage", started);
+    return call(rows);
   };
   const calls = (what: string) => (existsSync(at("clay-calls.txt")) ? readFileSync(at("clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith(what)).length : 0);
   const spent = () => spentCredits(t.f, play);
-  return { o, play, at, set, answer, named, row, call, segment, calls, spent, workflow, trigger, graph, clay: (...args: string[]) => clayx(args, o) };
+  return { o, play, at, set, setAll, answer, named, row, call, lost, calls, spent, workflow, trigger, graph, clay: (...args: string[]) => clayx(args, o) };
 }
 
 /** Moves everything in the ledger, and the runs Clay holds, `seconds` into the past. */
 function later(seconds: number): void {
   const path = ledgerPath(t.f, "acme");
-  writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline|createdAt)":"([^"]+)"/g, (_, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - seconds * 1000).toISOString()}"`));
+  if (existsSync(path)) writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline)":"([^"]+)"/g, (_, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - seconds * 1000).toISOString()}"`)
+    .replaceAll(/"(createdAt|through|newest)":(\d+)/g, (_, key: string, ms: string) => `"${key}":${Number(ms) - seconds * 1000}`));
   ageRuns(seconds);
 }
 
@@ -226,6 +241,7 @@ describe("5. only a whole run of the draft is a measurement", () => {
     d.answer({});
     expect(d.call(1).exitCode).toBe(0);
     d.set("wfr_ui", { status: "completed", data: 3 });
+    later(61);
     expect(fits(d)).toBe(1);
     expect(d.spent()).toMatchObject({ total: 3, assumed: 0 });
   });
@@ -415,6 +431,7 @@ describe("9 and 10. a call whose runs aren't all named", () => {
     d.answer({ data: d.named("wfr_a").data }, { wfr_a: { status: "completed", data: 10 } });
     expect(d.call(2).exitCode).toBe(0);
     d.set("wfr_b", { status: "completed", data: 30 });
+    later(61);
     expect(d.row({ status: "completed", data: 10 }).result.exitCode).toBe(0);
     expect(d.spent()).toMatchObject({ total: 60, assumed: 0 });
   });
@@ -492,7 +509,7 @@ describe("second review, 1. every run of a call that never named them holds the 
     let started = 0;
     for (let i = 0; i < 8; i++) {
       const runs = batch(`b${i}_`, 10, { status: "running", data: 0 });
-      if (d.segment(10, runs).exitCode !== 0) break;
+      if (d.lost(10, runs).exitCode !== 0) break;
       started++;
       between(d, Object.keys(runs));
       later(61);
@@ -533,17 +550,19 @@ describe("second review, 1. every run of a call that never named them holds the 
   test("a call whose runs never appear holds for a minute, then counts one assumed cost", () => {
     const d = live();
     d.row({ status: "completed", data: 5 });
-    expect(d.segment(10).exitCode).toBe(0);
+    expect(d.lost(10).exitCode).toBe(0);
     expect(errorOf(d.call(1))).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
     later(61);
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     expect(d.spent()).toMatchObject({ total: 15, assumed: 5 });
   });
 
-  test("once every run is found the next call doesn't wait out the minute", () => {
+  test("the hold lasts the whole minute, however many runs are listed: they may be somebody else's", () => {
     const d = live();
     d.row({ status: "completed", data: 5 });
-    expect(d.segment(3, batch("s", 3, { status: "completed", data: 5 })).exitCode).toBe(0);
+    expect(d.lost(3, batch("s", 3, { status: "completed", data: 5 })).exitCode).toBe(0);
+    expect(errorOf(d.call(1))).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+    later(61);
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     expect(d.spent()).toMatchObject({ total: 25, assumed: 0 });
   });
@@ -553,7 +572,7 @@ describe("second review, 2 and 3. what a found run cost", () => {
   test("a found run dearer than any measurement sizes the next call, and is still no measurement", () => {
     const d = live();
     d.row({ status: "completed", data: 1 });
-    expect(d.segment(10, batch("a", 10, { status: "completed", data: 40 })).exitCode).toBe(0);
+    expect(d.lost(10, batch("a", 10, { status: "completed", data: 40 })).exitCode).toBe(0);
     later(61);
     // 401 spent: 99 left, at 40 a run.
     expect(fits(d)).toBe(2);
@@ -562,7 +581,7 @@ describe("second review, 2 and 3. what a found run cost", () => {
 
   test("a found run of the draft as it was before an edit doesn't size the edited draft", () => {
     const d = live();
-    d.segment(1, { wfr_old: { status: "completed", data: 200 } });
+    d.lost(1, { wfr_old: { status: "completed", data: 200 } });
     d.graph({ agentPrompt: "short" });
     later(61);
     expect(d.row({ status: "completed", data: 1 }).result.exitCode).toBe(0);
@@ -572,7 +591,7 @@ describe("second review, 2 and 3. what a found run cost", () => {
   test("a run first read with `runs get` replaces what was assumed for its call", () => {
     const d = live();
     for (let i = 0; i < 14; i++) {
-      expect(d.segment(1, { [`wfr_s${i}`]: { status: "completed", data: 5 } }).exitCode).toBe(0);
+      expect(d.lost(1, { [`wfr_s${i}`]: { status: "completed", data: 5 } }).exitCode).toBe(0);
       d.clay("workflows", "runs", "list", "wf_mine");
       d.clay("workflows", "runs", "get", `wfr_s${i}`);
       later(61);
@@ -648,9 +667,9 @@ describe("second review, 6. a person's own runs", () => {
   test("one created after a call's runs had to be listed isn't taken for the call's, and doesn't hold", () => {
     const d = live();
     d.row({ status: "completed", data: 5 });
-    d.segment(2);
+    d.lost(2);
     later(120);
-    d.set("wfr_person", { status: "running", data: 300 });
+    d.set("wfr_person", { status: "running", data: 300, created: Date.now() - 1_000 });
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     // The call's own two runs never appeared: one assumed cost.
     expect(d.spent()).toMatchObject({ total: 15, assumed: 5 });
@@ -659,7 +678,7 @@ describe("second review, 6. a person's own runs", () => {
   test("one that could belong to a call that never named its runs counts, and the limit says so and what to do", () => {
     const d = live();
     d.row({ status: "completed", data: 5 });
-    d.segment(1, { wfr_ours: { status: "completed", data: 5 }, wfr_person: { status: "completed", data: 600 } });
+    d.lost(1, { wfr_ours: { status: "completed", data: 5 }, wfr_person: { status: "completed", data: 600 } });
     later(61);
     const refused = errorOf(d.call(1));
     expect(refused).toMatchObject({ code: "budget_exhausted", details: { retryable: false } });
@@ -672,7 +691,7 @@ describe("second review, 6. a person's own runs", () => {
   test("more failed ones than the call had rows: only as many as its rows are assumed to cost anything", () => {
     const d = live();
     d.row({ status: "completed", data: 5 });
-    d.segment(2, batch("p", 9, { status: "failed", data: null }));
+    d.lost(2, batch("p", 9, { status: "failed", data: null }));
     later(61);
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     // Two at a tenth of the limit each, because no run of their kind is measured. Not nine.
@@ -683,7 +702,7 @@ describe("second review, 6. a person's own runs", () => {
     for (const created of [null, Date.now() + 3_600_000]) {
       const d = live();
       d.row({ status: "completed", data: 5 });
-      d.segment(1);
+      d.lost(1);
       later(61);
       d.set("wfr_x", { status: "running", data: 0, created });
       expect(errorOf(d.call(1)).details.unfinishedRuns).toEqual(["wfr_x"]);
@@ -753,7 +772,7 @@ describe("second review, the rest", () => {
   });
 
   test("a clock set back a day holds nothing for a day", () => {
-    for (const before of [(d: ReturnType<typeof live>) => d.segment(1), (d: ReturnType<typeof live>) => d.row({ status: "waiting", data: 2 }).result]) {
+    for (const before of [(d: ReturnType<typeof live>) => d.lost(1), (d: ReturnType<typeof live>) => d.row({ status: "waiting", data: 2 }).result]) {
       const d = live();
       d.row({ status: "completed", data: 5 });
       expect(before(d).exitCode).toBe(0);
@@ -823,7 +842,7 @@ test("a ledger changed in place is read again, even at the same size and file ti
   expect(cost()).toBe(7);
 });
 
-test("an ordinary healthy play is never stopped by any hold: one row, then batches, a segment call and a node test", () => {
+test("an ordinary healthy play is never stopped by any hold: one row, then batches and a node test", () => {
   const d = live();
   d.set("wfr_person", { status: "running", data: 50 });
   const done = (id: string, data = 6) => d.set(id, { status: "completed", data });
@@ -840,13 +859,308 @@ test("an ordinary healthy play is never stopped by any hold: one row, then batch
       expect(d.clay("workflows", "runs", "get", run, "--wait", "90").exitCode).toBe(0);
     }
   }
-  const seg = batch("seg", 5, { status: "running", data: 0 });
-  expect(d.segment(5, seg).exitCode).toBe(0);
-  expect(d.clay("workflows", "runs", "list", "wf_mine").exitCode).toBe(0);
-  for (const run of Object.keys(seg)) done(run);
   d.answer({ runId: "wfr_node" }, { wfr_node: { status: "completed", data: 1 } });
   expect(d.clay("workflows", "nodes", "test", "wf_mine", "nd_1", "--source-run", id).exitCode).toBe(0);
   done("wfr_person", 50);
   expect(d.row({ status: "completed", data: 6 }).result.exitCode).toBe(0);
-  expect(d.spent()).toMatchObject({ total: 163, assumed: 0, others: { runs: 1, credits: 50 } });
+  expect(d.spent()).toMatchObject({ total: 133, assumed: 0, others: { runs: 1, credits: 50 } });
+});
+
+describe("third review", () => {
+  test("1. with Clay's clock 90 seconds ahead, or behind, a lost call's runs are still the play's", () => {
+    for (const skew of [90, -90, 300]) {
+      const ahead = (r: Run) => ({ ...r, created: Date.now() + skew * 1000 });
+      const d = live();
+      d.row(ahead({ status: "completed", data: 1 }));
+      let batches = 0;
+      for (let i = 0; i < 8; i++) {
+        if (d.lost(10, batch(`s${i}_`, 10, ahead({ status: "completed", data: 40 }))).exitCode) break;
+        batches++;
+        later(400);
+      }
+      expect([skew, batches]).toEqual([skew, 1]);
+      expect(d.spent()).toMatchObject({ total: 401, assumed: 0, others: { runs: 0 } });
+      t.cleanup();
+    }
+    live();
+  });
+
+  test("1. with no named run to measure Clay's clock from, a later run counts as the play's", () => {
+    const d = live();
+    d.lost(1);
+    later(400);
+    d.set("wfr_ours", { status: "completed", data: 7, created: Date.now() - 100_000 });
+    expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
+    expect(d.spent()).toMatchObject({ total: 12, assumed: 0 });
+  });
+
+  test("1. once one is measured, a person's later run isn't the play's, whatever the two clocks say", () => {
+    for (const skew of [0, 90, -90, 300]) {
+      const d = live();
+      d.row({ status: "completed", data: 5, created: Date.now() + skew * 1000 });
+      d.lost(1);
+      later(400);
+      d.set("wfr_person", { status: "running", data: 0, created: Date.now() - 1_000 + skew * 1000 });
+      // Seen a while after it was created, by this machine's clock too.
+      later(301);
+      expect([skew, d.row({ status: "completed", data: 5, created: Date.now() + skew * 1000 }).result.exitCode]).toEqual([skew, 0]);
+      expect(d.spent().others.runs).toBe(1);
+      t.cleanup();
+    }
+    live();
+  });
+
+  for (const [what, named] of [["a lost answer", 0], ["a partial one", 1]] as const) {
+    test(`2. somebody else's finished runs don't end the hold of ${what}`, () => {
+      const d = live();
+      d.row({ status: "completed", data: 1 });
+      const own = batch("own", 10 - named, { status: "running", data: 0, listed: false });
+      const theirs = batch("prod", 10, { status: "completed", data: 1 });
+      d.answer(named ? { data: d.named("wfr_n").data } : "garbage", { ...(named ? { wfr_n: { status: "completed", data: 1 } } : {}), ...own, ...theirs });
+      expect(d.call(10).exitCode).toBe(0);
+      expect(errorOf(d.call(10))).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+      later(61);
+      for (const id of Object.keys(own)) d.set(id, { status: "running", data: 0, listed: true });
+      expect(errorOf(d.call(10)).details.unfinishedRuns).toHaveLength(10 - named);
+    });
+  }
+
+  test("3. 60 finished runs a person started, 0.7 seconds a read, don't refuse the play's first row", () => {
+    const d = live();
+    for (const [id, r] of Object.entries(batch("p", 60, { status: "completed", data: 1 }))) d.set(id, r);
+    patchClay("      get) ", "      get) sleep 0.7; ");
+    expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
+    expect(d.spent()).toMatchObject({ total: 5, assumed: 0 });
+  }, 60_000);
+
+  /** Clay answers `runs list` from `pages`, by cursor, 0.1 seconds each, and fails from page `fail` on while `down` exists. */
+  const paged = (d: ReturnType<typeof live>, pages: Run[][], fail: number) => {
+    pages.forEach((runs, n) => writeFileSync(d.at(`page${n}.json`), JSON.stringify({
+      data: runs.map((r, i) => ({ runId: `wfr_pg${n}_${i}`, status: r.status, createdAt: new Date(r.created!).toISOString() })),
+      ...(n < pages.length - 1 ? { cursor: String(n + 1) } : {}),
+    })));
+    patchClay('cat "$d/list.json";;', `n=0; p=""; for a in "$@"; do [[ "$p" == --cursor ]] && n="$a"; p="$a"; done; if [[ -f "$d/down" && $n -ge ${fail} ]]; then echo '{"error":{"code":"validation_error","message":"no"}}' >&2; exit 2; fi; cat "$d/page$n.json";;`);
+  };
+  const listCalls = (d: ReturnType<typeof live>) => readFileSync(d.at("clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("workflows runs list"));
+
+  test("3. a workflow's runs from before the play's first call are not paged through", () => {
+    const d = live();
+    const old = { status: "running", created: Date.now() - 3_600_000 };
+    paged(d, Array.from({ length: 70 }, () => [old]), 99);
+    expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
+    expect(listCalls(d)).toHaveLength(1);
+    // From then on Clay is asked only for what is newer, by its own clock.
+    d.call(1);
+    expect(listCalls(d)[1]).toContain(`--created-after ${new Date(old.created - 600_000).toISOString()}`);
+  });
+
+  test("3. a list too long for one try goes on from where the last one stopped", () => {
+    const d = live();
+    d.row({ status: "completed", data: 5 });
+    const now = { status: "completed", created: Date.now() };
+    paged(d, [[now], [now], [now], [{ ...now, status: "running" }]], 2);
+    writeFileSync(d.at("down"), "");
+    expect(errorOf(d.call(1))).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+    rmSync(d.at("down"));
+    const before = listCalls(d).length;
+    d.call(1);
+    expect(listCalls(d)[before]).toContain("--cursor 2");
+    expect(d.spent().others.runs).toBe(4);
+  });
+
+  test("4. a play recreated under the same name starts at zero", () => {
+    const d = live();
+    d.row({ status: "completed", data: 480 });
+    d.row({ status: "paused", data: 0 });
+    rmSync(join(t.f.root, "plays", "acme", "guard"), { recursive: true });
+    const again = createPlay(t.f, "acme", "Guard probe", { id: "guard" });
+    expect(spentCredits(t.f, again)).toMatchObject({ total: 0, assumed: 0, others: { runs: 0 } });
+    expect(d.row({ status: "completed", data: 5 }, "wfr_new").result.exitCode).toBe(0);
+    expect(spentCredits(t.f, again)).toMatchObject({ total: 5, assumed: 0 });
+  });
+
+  test("5. a bulk pause whose --run-id is another flag's text names no run", () => {
+    const d = live();
+    const { id } = d.row({ status: "running", data: 0 });
+    for (const flag of ["--intent", "--submission-id"]) {
+      expect(errorOf(d.clay("workflows", "runs", "bulk", "pause", "wf_mine", flag, `--run-id=${id}`)).code).toBe("run_not_started_by_play");
+    }
+    expect(d.calls("workflows runs bulk")).toBe(0);
+    expect(d.clay("workflows", "runs", "bulk", "pause", "wf_mine", "--intent", "over budget", "--run-id", id).exitCode).toBe(0);
+  });
+
+  test("a resume whose answer doesn't name the run still names it", () => {
+    const d = live();
+    const { id } = d.row({ status: "paused", data: 3 });
+    patchClay("      pause) ", `      resume) echo '{"ok":true}';;\n      pause) `);
+    expect(d.clay("workflows", "runs", "resume", "wf_mine", id).exitCode).toBe(0);
+    d.set(id, { status: "completed", data: 4 });
+    expect(d.row({ status: "completed", data: 4 }).result.exitCode).toBe(0);
+    expect(d.spent()).toMatchObject({ total: 8, assumed: 0 });
+  });
+
+  test("a `--wait` with a fraction is watched too", () => {
+    const d = live();
+    const { id } = d.row({ status: "running", data: 0 });
+    d.clay("workflows", "runs", "get", id, "--wait", "500.5");
+    expect(readFileSync(d.at("clay-calls.txt"), "utf8")).toContain(`get ${id} --wait 15\n`);
+  });
+
+  test("a dear unnamed run of a call whose draft couldn't be read makes the next call smaller", () => {
+    const d = live();
+    d.row({ status: "completed", data: 1 });
+    const graph = readFileSync(d.at("graph.json"), "utf8");
+    writeFileSync(d.at("graph.json"), "{}");
+    expect(d.lost(1, { wfr_dear: { status: "completed", data: 60 } }).exitCode).toBe(0);
+    writeFileSync(d.at("graph.json"), graph);
+    later(61);
+    // 61 spent: 439 left, at 60 a run.
+    expect(fits(d)).toBe(7);
+  });
+
+  test("a stage can't start runs Clay won't name, and is told what to run instead", () => {
+    const d = live();
+    for (const type of TEST_DATASET_TRIGGERS) {
+      d.trigger({ triggerType: type });
+      const refused = errorOf(d.clay("workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", "1"));
+      expect([type, refused.code]).toEqual([type, "budget_unbounded"]);
+      expect(refused.message).toContain("gw clay workflows test-data seed wf_mine --trigger trg_1");
+      expect(refused.message).toContain("gw clay workflows test-data run wf_mine --trigger trg_1 --rows");
+    }
+    d.trigger({ data: [{ id: "trg_1", reactionSettings: { workflowId: "wf_mine" } }] });
+    const csv = errorOf(d.clay("workflows", "triggers", "csv", "run", "trg_1", "--limit", "1"));
+    expect(csv.code).toBe("budget_unbounded");
+    expect(csv.message).toContain("test-data run <workflowId> --trigger trg_1 --rows");
+    expect(d.calls("workflows runs test") + d.calls("workflows triggers csv")).toBe(0);
+  });
+
+  test("a trigger with no test dataset may run one segment member, and the next call waits for that run", () => {
+    for (const type of NO_TEST_DATASET_TRIGGERS) {
+      const d = live();
+      d.trigger({ triggerType: type });
+      const segment = (n: number) => d.clay("workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", String(n));
+      expect([type, errorOf(segment(2)).code]).toEqual([type, "budget_unbounded"]);
+      d.answer({}, { wfr_seg: { status: "running", data: 0 } });
+      expect(segment(1).exitCode).toBe(0);
+      expect(errorOf(segment(1)).code).toBe("budget_unverifiable");
+      later(61);
+      expect(errorOf(segment(1)).details.unfinishedRuns).toEqual(["wfr_seg"]);
+      d.set("wfr_seg", { status: "completed", data: 5 });
+      expect(segment(1).exitCode).toBe(0);
+      t.cleanup();
+    }
+    live();
+  });
+});
+
+/**
+ * Random plays against a Clay whose clock is up to five minutes off: calls whose answer names every run, some or none,
+ * runs Clay lists up to 50 seconds late, and a person's own runs all along. Time is simulated. More of them:
+ * GW_GUARD_SEEDS=200 bun test test/spend-guard.test.ts -t "random play" (GW_GUARD_FROM sets the first seed).
+ */
+describe("a random play", () => {
+  const SEEDS = Number(process.env.GW_GUARD_SEEDS ?? 4);
+  const FROM = Number(process.env.GW_GUARD_FROM ?? 8);
+  type Sim = { id: string; own: boolean; cost: number; created: number; listedAt: number; endsAt: number };
+
+  function simulate(seed: number) {
+    let x = seed * 0x9e3779b1;
+    const random = () => {
+      x = (x + 0x6d2b79f5) | 0;
+      let y = Math.imul(x ^ (x >>> 15), 1 | x);
+      y = (y + Math.imul(y ^ (y >>> 7), 61 | y)) ^ y;
+      return ((y ^ (y >>> 14)) >>> 0) / 2 ** 32;
+    };
+    const int = (from: number, to: number) => from + Math.floor(random() * (to - from + 1));
+    const d = live();
+    const skew = [int(-300, 300), -300, 300, 0][int(0, 3)]! * 1000;
+    const sims: Sim[] = [];
+    // Simulated seconds since the start, on top of the real clock.
+    let ahead = 0;
+    const now = () => Date.now() / 1000 + ahead;
+    /** `n` runs started together: listed at once or up to 50 seconds late, and over at once or after up to 200. */
+    const start = (own: boolean, n: number, cost: number): Sim[] => {
+      const delay = random() < 0.5 ? 0 : int(1, 50);
+      const lasts = random() < 0.5 ? 0 : int(1, 200);
+      const from = sims.length;
+      for (let i = 0; i < n; i++) sims.push({ id: `wfr_${own ? "own" : "person"}${from + i}`, own, cost, created: now(), listedAt: now() + delay, endsAt: now() + lasts });
+      return sims.slice(from);
+    };
+    const state = (s: Sim, through = 0): Run => {
+      const created = Math.round((s.created - ahead) * 1000) + skew;
+      return { status: now() >= s.endsAt ? "completed" : "running", data: now() >= s.endsAt ? s.cost : 0, created, listed: now() >= s.listedAt && created > through - 600_000 };
+    };
+    const pass = (seconds: number, others = true) => {
+      later(seconds);
+      ahead += seconds;
+      if (others) start(false, [0, 1, 12][int(0, 2)]!, int(0, 2));
+      // Clay is asked only for runs newer than this (--created-after).
+      const through = readMeter(t.f, d.play, "live").listed.get("wf_mine")?.through;
+      d.setAll(Object.fromEntries(sims.map((s) => [s.id, state(s, through)])));
+    };
+    /** Sends a call of `rows` rows, of which Clay's answer names `names`. Runs only start when the call is accepted. */
+    const send = (rows: number, names: number, cost: number) => {
+      const before = sims.length;
+      const runs = start(true, rows, cost);
+      const ids = runs.slice(0, names).map((s) => s.id);
+      d.answer(names ? { data: d.named(...ids).data, failedRows: [] } : "garbage", Object.fromEntries(runs.map((s) => [s.id, state(s)])));
+      const result = d.call(rows);
+      if (result.exitCode) for (const s of sims.splice(before)) d.set(s.id, null);
+      return result;
+    };
+    const own = () => sims.filter((s) => s.own);
+    const spent = () => own().reduce((n, s) => n + s.cost, 0);
+    const going = () => own().filter((s) => now() < s.endsAt);
+    return { d, int, random, pass, send, own, spent, going, skew };
+  }
+
+  for (let seed = FROM; seed < FROM + SEEDS; seed++) {
+    test(`never passes the limit by more than one run, whatever answers are lost (seed ${seed})`, () => {
+      const s = simulate(seed);
+      const cost = s.int(2, 25);
+      s.pass(s.int(0, 90));
+      let ended = false;
+      for (let step = 0; step < 8 && !ended; step++) {
+        let rows = s.int(1, 10);
+        for (let tries = 0; ; tries++) {
+          // Everything it waits for ends, so a play is never stuck. While no named run shows how far apart the clocks
+          // are, that includes any run a person starts after a lost call, so they stop after a few tries.
+          expect([seed, step, tries < 12]).toEqual([seed, step, true]);
+          const [spent, going] = [s.spent(), s.going().length];
+          const names = [rows, 0, s.int(0, rows)][s.int(0, 2)]!;
+          const result = s.send(rows, names, cost);
+          if (result.exitCode === 0) {
+            // Nothing starts while one of its own runs is going, named or not, all they cost counts, and what starts fits.
+            expect([seed, step, going]).toEqual([seed, step, 0]);
+            expect([seed, step, s.d.spent().total >= spent]).toEqual([seed, step, true]);
+            expect(spent).toBeLessThan(500);
+            expect(s.spent()).toBeLessThanOrEqual(500 + cost);
+            break;
+          }
+          const { code, details } = errorOf(result);
+          ended = details.retryable === false;
+          if (ended) {
+            expect(code).toMatch(/^budget_(exhausted|would_exceed)$/);
+            break;
+          }
+          if (code === "budget_would_exceed") rows = details.runsThatFit;
+          else s.pass(s.int(1, 90), tries < 4);
+        }
+        s.pass(s.random() < 0.7 ? s.int(0, 30) : s.int(300, 900));
+      }
+      expect(s.spent()).toBeLessThanOrEqual(500 + cost);
+    }, 120_000);
+
+    test(`always finishes when every run is named, whoever else runs the workflow (seed ${seed})`, () => {
+      const s = simulate(seed + 10_000);
+      s.pass(s.int(0, 90));
+      for (const rows of [1, 6, 10, 3]) {
+        expect([seed, rows, s.send(rows, rows, 7).exitCode]).toEqual([seed, rows, 0]);
+        do s.pass(s.int(0, 200)); while (s.going().length);
+      }
+      // Every one of them counts, and nobody else's.
+      expect(s.send(1, 1, 0).exitCode).toBe(0);
+      expect(s.d.spent().total - s.d.spent().assumed).toBe(140);
+    }, 120_000);
+  }
 });

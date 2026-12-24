@@ -7,7 +7,7 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
-import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
@@ -291,7 +291,7 @@ describe("concurrent and killed calls", () => {
     expect(d.runs()).toHaveLength(1);
   });
 
-  test("a call killed before Clay answered holds the next one until Clay lists its run, which is then counted", async () => {
+  test("a call killed before Clay answered holds the next one until its runs must be listed; the run found by then is counted", async () => {
     const d = live(`
   "workflows test-data") touch "$(dirname "$0")/sent"; sleep 20;;
   "workflows runs")
@@ -315,7 +315,13 @@ describe("concurrent and killed calls", () => {
     writeFileSync(join(t.f.root, "listed"), "");
     const many = d.run(Array.from({ length: 12 }, (_, i) => `wfts_${i}`).join(","));
     expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 42, countedRuns: ["wfr_k"] });
-    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
+    // The one listed may be a person's, so the wait goes on to its end: the killed call's own could still appear.
+    expect(errorOf(many)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+    const path = ledgerPath(t.f, "acme");
+    const earlier = (_: string, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - 200_000).toISOString()}"`;
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline)":"([^"]+)"/g, earlier));
+    savePlay(t.f, { ...loadPlay(t.f, d.play), createdAt: new Date(Date.now() - 300_000).toISOString() });
+    expect(errorOf(d.run("wfts_0,wfts_1"))).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
     expect(d.calls().match(/test-data run/g)).toHaveLength(1);
   });
 

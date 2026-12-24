@@ -66,7 +66,7 @@ test("the first test run of a draft is one row; later calls are sized from what 
   expect(d.spent()).toBe(t.f.config.maxCreditsPerPlay);
 });
 
-test("calls whose run count is unbounded are refused, and a bounded one is limited (GREE-16 #1)", () => {
+test("calls whose run count is unbounded, or whose runs Clay never names, are refused (GREE-16 #1)", () => {
   const d = twinDraft();
   const verify = d.verify;
   const refused = (args: string[]) => {
@@ -98,9 +98,12 @@ test("calls whose run count is unbounded are refused, and a bounded one is limit
     expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
   }
   expect(d.runCount()).toBe(0);
-  const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1"], verify);
-  expect(errorOf(bounded).code).toBe("twin_unsupported");
-  expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
+  // Clay never names a segment test's runs, and this draft's trigger has test rows, whose runs it does name.
+  for (const limit of ["1", "2"]) {
+    const args = ["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", limit];
+    refused(args);
+    expect(errorOf(clayx(args, verify)).message).toContain(`gw clay workflows test-data run ${d.wf} --trigger trg_`);
+  }
 });
 
 test("nothing starts while a run is unfinished; a paused one counts as an assumed cost (GREE-16 failure r1)", () => {

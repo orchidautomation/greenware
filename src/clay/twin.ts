@@ -1673,7 +1673,7 @@ export class ClayTwin {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         const snapshotId = flag(args, "snapshot-id");
-        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
+        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId) && !(Date.parse(r.startedAt ?? "") <= Date.parse(flag(args, "created-after") ?? ""))).reverse();
         const from = Number(flag(args, "cursor") ?? 0);
         const page = runs.slice(from, from + Number(limit ?? 50));
         const body = {

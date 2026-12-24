@@ -95,16 +95,14 @@ function built() {
 }
 
 describe("spend and confirmation", () => {
-  test("a trigger's file run is allowed only with --limit, within the play's ceiling", () => {
+  test("a trigger's file run is refused, with or without --limit: Clay never names its runs, and test rows do the same by name", () => {
     const { play, trg } = built();
-    const none = call(play, "verify", "workflows", "triggers", "csv", "run", trg);
-    expect(none.exitCode).not.toBe(0);
-    expect(none.stderr).toContain("pass --limit N");
-    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "0").stderr).toContain("pass --limit N");
-    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "100000000").denied).toBeTruthy();
-    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--", "--limit", "2").denied).toBeTruthy(); // not a flag there
-    const bounded = call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "1");
-    expect(bounded.denied).toBeUndefined(); // past every guard; the twin doesn't model the run itself
+    for (const limit of [[], ["--limit", "0"], ["--limit", "1"], ["--limit", "100000000"], ["--", "--limit", "2"]]) {
+      const refused = call(play, "verify", "workflows", "triggers", "csv", "run", trg, ...limit);
+      expect(refused.denied).toBeTruthy();
+      expect(code(refused)).toBe("budget_unbounded");
+    }
+    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "1").stderr).toContain(`--trigger ${trg} --rows <row ids>`);
   });
 
   test("a trigger's file run is refused once the workflow is published, which the draft's price says nothing about", () => {

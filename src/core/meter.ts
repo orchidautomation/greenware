@@ -14,7 +14,7 @@ import { loadPlay, type PlayRef, refString } from "./play.ts";
  * - a spend call's `started` line says what it was about to start (`starts`), before Clay is called;
  * - its answer says which runs Clay named (`started`: run ids, null when Clay didn't say) and how many rows started
  *   nothing (`notStarted`);
- * - a `metered` line records a run's status and cost each time either changes, and when Clay created it.
+ * - a `metered` line records a run's status and cost each time either changes, or what a page of `runs list` added.
  *
  * Whose a run is follows from that (`readMeter`): one Clay named belongs to the call it answered; one that could have
  * been started by a call that never named all of its runs counts as that call's; any other is a person's, or the
@@ -31,8 +31,6 @@ export interface SpendStart {
   workflowId: string;
   /** How many runs the call was to start, one per row. */
   runs: number;
-  /** `runs` is only the most it may start (`--limit`), so fewer is a whole answer too. */
-  atMost?: true;
   kind: SpendKind;
   /** The draft's cost shape when the call was made (costShape); null when it couldn't be read. */
   shape: string | null;
@@ -44,6 +42,8 @@ export interface SpendStart {
 export const UNLISTED_RUN_MS = 60_000;
 /** How long after a run finished Clay may still correct its cost. */
 export const SETTLE_MS = 60_000;
+/** Each `runs list` goes back this far past the newest run seen, for one Clay listed late. */
+export const RELIST_MS = 600_000;
 /** How long a run that stays `waiting`, with the same cost, holds the next call. */
 export const WAITING_HOLD_MS = 600_000;
 /** Statuses that spend nothing more. */
@@ -67,20 +67,15 @@ export interface MeteredRun {
   cost: RunCost | null;
   /** Set when a guarded call started it, or may have. Without it the run is a person's, or the client's own automation's. */
   kind?: SpendKind;
+  /** The draft's when that call was made; null when it couldn't be read, or the call ran only part of it. */
   shape?: string | null;
-  /** Clay's answer to that call named it. */
-  named?: true;
-  /** Clay didn't: it was found after a call that never named all of its runs, so it may be somebody else's. */
-  found?: {
-    /** The draft's shape when that call was made. */
-    shape: string | null;
-    /** The call can't have started this many runs with no known cost, so none is assumed for this one. */
-    extra?: true;
-  };
-  /** When it was first seen, and the ledger line that was on. */
+  /** Clay never named it: it was found after a call that didn't say what all of its rows started. It may be somebody else's. */
+  found?: true;
+  /** That call can't have started this many runs with no known cost, so none is assumed for this one. */
+  extra?: true;
+  /** When it was first seen, the ledger line that was on, and when Clay says it was created. */
   seenAt: number;
   line: number;
-  /** When Clay says it was created. */
   createdAt?: number;
   /** When its status or cost last changed, as far as was read. */
   changedAt: number;
@@ -94,23 +89,27 @@ export interface MeteredRun {
 
 /** A spend call that Clay hasn't named every run of (killed, timed out, a partial answer, or a command that returns no run ids). */
 export interface UnlistedCall extends SpendStart {
-  callId: string;
   ids: string[];
   /** Rows that started nothing: Clay refused them. */
   notStarted: number;
   /** Clay's answer accounted for some of its rows. */
   answered: boolean;
-  /** When a run it started must exist, and be in `runs list`, by. */
+  /** When a run it started must be in `runs list` by. */
   until: number;
-  /** Rows with no run so far. */
   missing: number;
-  /** They may still appear, so nothing new starts. */
+  /** Its runs may still appear, so nothing new starts, whatever else is listed. */
   holds: boolean;
 }
+
+/** A workflow's runs are listed up to `through`. A list cut short goes on from `cursor`; `newest` is the newest run on it. */
+export interface RunsListed { workflowId: string; through?: number; cursor?: string; newest?: number }
 
 export interface PlayMeter {
   runs: Map<string, MeteredRun>;
   unlisted: UnlistedCall[];
+  listed: Map<string, RunsListed>;
+  /** Workflows a call may have started runs in. */
+  called: Set<string>;
 }
 
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
@@ -172,7 +171,9 @@ interface MeterLine {
   starts?: SpendStart;
   started?: string[] | null;
   notStarted?: number;
-  run?: { id: string; workflowId: string; status: string; cost: RunCost | null; createdAt?: string; final?: true; pauseRefused?: true };
+  /** What was read of runs, and how far their workflow's list has come. */
+  runs?: (Omit<RunReading, "runId"> & { id: string })[];
+  listed?: RunsListed;
 }
 
 const cache = new Map<string, { file: string; lines: MeterLine[] }>();
@@ -180,10 +181,9 @@ const cache = new Map<string, { file: string; lines: MeterLine[] }>();
 const QUIET_MS = 2_000;
 
 /**
- * The ledger's metering lines. The board asks for every play every second, so an unchanged file is parsed once. gw only
- * appends, but a person's edit, a git checkout or a restored backup replaces it, maybe at the same size and with its old
- * modification time. So the lines are kept only for a file that has been quiet for a moment, and only while it is the
- * same file with the same change time, which no tool can set.
+ * The ledger's metering lines. The board asks for every play every second, so an unchanged file is parsed once. An edit,
+ * a git checkout or a restored backup can keep a file's size and modification time, so the lines are kept only for a file
+ * that has been quiet for a moment, and while it has the same change time, which no tool can set.
  */
 function meterLines(path: string): MeterLine[] {
   if (!existsSync(path)) return [];
@@ -213,23 +213,32 @@ const STARTS_RUNS = /^(?:workflows (?:test-data run|runs test|nodes test) (\S+)|
 type Call = Omit<UnlistedCall, "missing" | "holds"> & { line: number; ts: number; answeredAt?: number; old?: true };
 
 /**
- * Whether a call that never named all of its runs may have started this one. It was first seen after the call (the runs
- * there were before it had just been listed), and Clay created it before every run of the call had to exist. A creation
- * time after the run was first seen means the two clocks disagree, so it settles nothing.
+ * Whether a call that never named all of its runs may have started this one: it was first seen after the call (what was
+ * there before had just been listed), and nothing shows it was created after every run of the call had to exist. `ahead`
+ * is the most Clay's clock can be ahead of this machine's: Infinity, which settles nothing, while no run shows that.
  */
-function mayHaveStarted(c: Call, r: MeteredRun): boolean {
+function mayHaveStarted(c: Call, r: MeteredRun, ahead: number): boolean {
   if (c.workflowId !== r.workflowId || c.line > r.line) return false;
-  if (r.createdAt === undefined || r.createdAt > r.seenAt) return true;
-  // Nothing was listed right before a call from v0.20.1, so an older run can turn up after it.
-  return r.createdAt <= c.until && (!c.old || r.createdAt >= c.ts - UNLISTED_RUN_MS);
+  if (r.createdAt === undefined) return true;
+  // Nothing was listed right before a call from v0.20.1, so a much older run can turn up after it.
+  if (c.old && r.createdAt < c.ts - RELIST_MS) return false;
+  // Created after it was seen: a clock has been changed since `ahead` was measured.
+  const created = r.createdAt - ahead;
+  return created <= c.until || created > r.seenAt;
 }
 
 export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
   const play = refString(ref);
+  const state = loadPlay(f, ref);
   const runs = new Map<string, MeteredRun>();
   const calls = new Map<string, Call>();
-  for (const [at, line] of meterLines(ledgerPath(f, ref.client)).entries()) {
-    if (line.play !== play || line.mode !== mode) continue;
+  const listed = new Map<string, RunsListed>();
+  const lines = meterLines(ledgerPath(f, ref.client));
+  // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
+  const born = Date.parse(state.createdAt);
+  const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  for (const [at, line] of lines.entries()) {
+    if (at < first || first < 0 || line.play !== play || line.mode !== mode) continue;
     const ts = Date.parse(String(line.ts));
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
     if (line.phase === "started" && typeof line.callId === "string") {
@@ -238,24 +247,21 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
       calls.set(line.callId, {
         ...(line.starts ?? { workflowId: old?.[1] ?? "", runs: Infinity, kind: "part", shape: null }),
         ...(old ? { old: true as const } : {}),
-        callId: line.callId, line: at, ts, ids: [], notStarted: 0, answered: false,
+        line: at, ts, ids: [], notStarted: 0, answered: false,
         // With no answer, the `clay` it started may still be working until the call's own deadline.
         until: Date.parse(String(line.deadline)) || ts + UNLISTED_RUN_MS,
       });
-    } else if (line.phase === "metered" && line.run) {
-      const { id, workflowId, status, cost, createdAt, final, pauseRefused } = line.run;
-      const prior = runs.get(id);
-      const same = prior?.status === status && canonical(prior.cost) === canonical(cost);
-      runs.set(id, {
-        seenAt: ts,
-        line: at,
-        ...prior,
-        runId: id, workflowId, status, cost, final,
-        createdAt: Date.parse(createdAt ?? "") || prior?.createdAt,
-        changedAt: same ? prior.changedAt : ts,
-        settledAt: SETTLED_RUN.includes(status) ? (prior?.settledAt ?? ts) : undefined,
-        ...(pauseRefused ? { pauseRefused } : {}),
-      });
+    } else if (line.phase === "metered") {
+      if (line.listed) listed.set(line.listed.workflowId, line.listed);
+      for (const { id, ...run } of line.runs ?? []) {
+        const prior = runs.get(id);
+        const same = prior?.status === run.status && canonical(prior.cost) === canonical(run.cost);
+        runs.set(id, {
+          seenAt: ts, line: at, ...prior, final: undefined, ...run, runId: id,
+          changedAt: same ? prior.changedAt : ts,
+          settledAt: SETTLED_RUN.includes(run.status) ? (prior?.settledAt ?? ts) : undefined,
+        });
+      }
     } else if (call && (line.started !== undefined || call.old)) {
       const ids = line.started ?? line.testRuns?.map((r) => r.runId) ?? [];
       call.answeredAt = ts;
@@ -267,58 +273,54 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
         const prior = runs.get(id);
         call.ids.push(id);
         const by = prior?.kind ? {} : { kind: call.kind, shape: call.shape };
-        runs.set(id, { status: "started", cost: null, seenAt: ts, changedAt: ts, line: at, ...prior, ...by, named: true, runId: id, workflowId: call.workflowId });
+        runs.set(id, { status: "started", cost: null, seenAt: ts, changedAt: ts, line: at, ...prior, ...by, runId: id, workflowId: call.workflowId });
       }
     }
   }
   // v0.20.1 kept what a finished run cost only in the play's state.
   const old = [...calls.values()].filter((c) => c.old).flatMap((c) => c.ids).filter((id) => runs.get(id)?.status === "started");
-  if (old.length) for (const id of loadPlay(f, ref).spend.countedRuns) if (old.includes(id)) runs.delete(id);
+  for (const id of state.spend.countedRuns) if (old.includes(id)) runs.delete(id);
+
+  // A run Clay named was created during its call, so it shows how far apart the clocks can be. A resumed one is older.
+  const apart = [...calls.values()].flatMap((c) => c.ids.map((id) => runs.get(id)).flatMap((x) => (x?.createdAt && x.line > c.line ? [x.createdAt - c.ts] : [])));
+  const ahead = apart.length ? Math.max(...apart) : Infinity;
 
   const unlisted: UnlistedCall[] = [];
   const unnamed = [...calls.values()].filter((c) => c.runs > c.ids.length + c.notStarted).reverse();
   const found = new Map<Call, MeteredRun[]>(unnamed.map((c) => [c, []]));
   for (const run of runs.values()) {
     // Every such run counts, not just as many as the call has rows: which of them are its own can't be told.
-    const call = run.kind ? undefined : unnamed.find((c) => !c.seed && mayHaveStarted(c, run));
+    const call = run.kind ? undefined : unnamed.find((c) => !c.seed && mayHaveStarted(c, run, ahead));
     if (!call) continue;
-    Object.assign(run, { kind: "part", shape: null, found: { shape: call.shape } } satisfies Partial<MeteredRun>);
+    Object.assign(run, { kind: "part", shape: call.shape, found: true } satisfies Partial<MeteredRun>);
     found.get(call)!.push(run);
   }
   for (const [call, its] of found) {
     const owed = call.runs - call.ids.length - call.notStarted;
-    for (const run of its.filter(unknownCost).slice(Math.min(owed, its.length))) run.found!.extra = true;
+    for (const run of its.filter(unknownCost).slice(Math.min(owed, its.length))) run.extra = true;
     if (call.old) continue;
     const from = call.answeredAt ?? call.ts;
     const holds = !call.seed && since(from) < call.until - from;
-    // Past `until`, Clay lists every run it started. An answer that accounted for only some of its rows still owes the
-    // rest; a call with no answer or only an upper bound owes one, so that repeating it has a limit.
-    const rows = holds || (call.answered && !call.atMost) ? call.runs : 1;
-    const missing = rows - call.ids.length - call.notStarted - its.length;
-    if (missing > 0) unlisted.push({ ...call, missing, holds });
+    // Past `until`, a partial answer still owes its other rows. A lost one owes one, so that repeating it has a limit.
+    const missing = Math.max(0, (holds || call.answered ? call.runs : 1) - call.ids.length - call.notStarted - its.length);
+    if (missing || holds) unlisted.push({ ...call, missing, holds });
   }
-  return { runs, unlisted: unlisted.reverse() };
+  return { runs, unlisted: unlisted.reverse(), listed, called: new Set([...calls.values()].map((c) => c.workflowId)) };
 }
 
-/** What a reading of a run says. `cost` null: Clay gave no usable figure. */
 export type RunReading = Pick<MeteredRun, "runId" | "workflowId" | "status" | "cost" | "createdAt" | "final" | "pauseRefused">;
 
-/** Appends what was read of a run, when it differs from what the ledger has. */
-export function recordRun(f: Factory, ref: PlayRef, mode: string, run: RunReading): void {
-  const prior = readMeter(f, ref, mode).runs.get(run.runId);
-  const same = prior && prior.status === run.status && canonical(prior.cost) === canonical(run.cost) && !!prior.final === !!run.final && (run.createdAt === undefined || run.createdAt === prior.createdAt);
-  if (same && !run.pauseRefused) return;
-  appendJsonl(ledgerPath(f, ref.client), {
-    phase: "metered",
-    ts: nowIso(),
-    play: refString(ref),
-    mode,
-    args: [],
-    run: {
-      id: run.runId, workflowId: run.workflowId, status: run.status, cost: run.cost,
-      ...(run.createdAt ? { createdAt: new Date(run.createdAt).toISOString() } : {}), ...(run.final ? { final: true } : {}), ...(run.pauseRefused ? { pauseRefused: true } : {}),
-    },
+/** Appends what was read of runs, and how far their list has come, where it differs from what the ledger has. */
+export function recordRuns(f: Factory, ref: PlayRef, mode: string, read: RunReading[], listed?: RunsListed): void {
+  const known = readMeter(f, ref, mode);
+  const facts = ({ status, cost, final }: RunReading) => canonical({ status, cost, final: !!final });
+  const runs = read.flatMap(({ runId: id, workflowId, ...run }) => {
+    const prior = known.runs.get(id);
+    const news = !prior || facts(prior) !== facts({ runId: id, workflowId, ...run }) || (run.createdAt && !prior.createdAt) || run.pauseRefused;
+    return news ? [{ id, workflowId, ...run }] : [];
   });
+  const further = listed && canonical(listed) !== canonical(known.listed.get(listed.workflowId) ?? { workflowId: listed.workflowId });
+  if (runs.length || further) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: nowIso(), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
 }
 
 /** Still going, or just started: it can spend more by itself. */
@@ -335,7 +337,7 @@ export const holdsNext = (r: MeteredRun): boolean => r.kind !== undefined && unf
  * or finished at 0 credits too recently for that to be final. Nobody else's run is ever assumed to cost anything.
  */
 export function unknownCost(r: MeteredRun): boolean {
-  if (r.kind === undefined || r.found?.extra) return false;
+  if (r.kind === undefined || r.extra) return false;
   if (unfinished(r)) return stalled(r);
   return r.cost === null || !SETTLED_RUN.includes(r.status) || (costOf(r.cost) === 0 && !r.final);
 }
@@ -346,7 +348,7 @@ const measured = (r: MeteredRun): boolean => r.kind !== undefined && SETTLED_RUN
  * What a run with no known cost counts as: the costliest measured run of the play, or a tenth of the limit while no run
  * of its own kind and draft is measured (so at most ten such runs), and never less than Clay already reports for it.
  */
-function assumedCost(meter: PlayMeter, run: Pick<MeteredRun, "kind" | "shape" | "cost">, cap: number): number {
+function assumedCost(meter: Pick<PlayMeter, "runs">, run: Pick<MeteredRun, "kind" | "shape" | "cost">, cap: number): number {
   const known = [...meter.runs.values()].filter(measured);
   const alike = known.some((r) => r.kind === run.kind && r.shape === run.shape);
   return Math.max(costOf(run.cost), ...known.map((r) => costOf(r.cost)), alike ? 0 : cap / 10);
@@ -371,7 +373,7 @@ export interface PlaySpend {
  * for each run whose cost isn't known and each row whose run Clay never named. The state holds every finished run of the
  * play's workflows, so the ones that turned out to be somebody else's are taken out again.
  */
-export function creditsSpent(meter: PlayMeter, spend: { actualCredits: number; countedRuns: string[] }, cap: number): PlaySpend {
+export function creditsSpent(meter: Pick<PlayMeter, "runs" | "unlisted">, spend: { actualCredits: number; countedRuns: string[] }, cap: number): PlaySpend {
   const counted = new Set(spend.countedRuns);
   const all = [...meter.runs.values()];
   const others = all.filter((r) => !r.kind);
@@ -399,13 +401,13 @@ export const RUNS_PER_FINISHED = 10;
  * completed one. A run Clay never named is no measurement, but one that cost more than any of them raises that figure.
  * A run that cost under one credit is sized as one credit.
  */
-export function runsThatFit(meter: PlayMeter, shape: string | null, room: number): { fit: number; highest: number | null; completed: number } {
+export function runsThatFit(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: string | null, room: number): { fit: number; highest: number | null; completed: number } {
   const all = shape === null ? [] : [...meter.runs.values()];
   const same = all.filter((r) => r.kind === "full" && r.shape === shape);
   const completed = same.filter((r) => r.status === "completed" && !unknownCost(r)).length;
   if (!completed) return { fit: 1, highest: null, completed };
   // What an unfinished or paused run has already cost is a floor, so it can only raise the figure.
-  const highest = Math.max(...same.concat(all.filter((r) => r.found?.shape === shape)).map((r) => costOf(r.cost)));
+  const highest = Math.max(...same.concat(all.filter((r) => r.found && (r.shape ?? shape) === shape)).map((r) => costOf(r.cost)));
   return { fit: Math.min(Math.floor(room / Math.max(1, highest)), completed * RUNS_PER_FINISHED), highest, completed };
 }
 
