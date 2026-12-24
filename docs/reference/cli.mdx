@@ -155,7 +155,7 @@ Greenware's skills for agents that read `~/.agents/skills`, such as Codex and Op
 
 `gw skills link` makes one symbolic link per skill in `~/.agents/skills`, into the folder this `gw` runs from, so the skills update with `gw`. It repoints Greenware links that are broken or belong to another install, removes a broken Greenware link to a skill this `gw` doesn't have, and changes nothing when everything is linked. It never replaces a file, folder or link it didn't create: it names each one, links the rest and exits 1.
 
-`gw skills unlink` removes Greenware's links, whichever install they point to, and nothing else. Both are refused inside a play stage.
+`gw skills unlink` removes every link named `greenware` or `greenware-…` that points to a skill of the same name in a `claude-plugin/skills` folder, whichever install that is, and nothing else. Both are refused inside a play stage.
 
 `gw skills status` says whether the skills your agents see match this `gw`: the links, and the version of Claude Code's `greenware` plugin when it's installed and enabled. It exits 1 when something doesn't match, with the command that fixes it; not having linked at all is optional and exits 0. `--json`: `{ok, version, source, target, linked, skills:[{name, state, path, retired?}], claudePlugins, problems:[{name, detail, fix}]}`, where `state` is `linked`, `missing`, `broken`, `other-install` or `conflict`, and `claudePlugins` is `null` when Claude Code couldn't be asked.
 
