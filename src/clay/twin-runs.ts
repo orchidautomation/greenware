@@ -1,5 +1,6 @@
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
+import { handoffAnswer } from "./twin-crm.ts";
 import { deals, type EntityType, RECORDS } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
@@ -52,6 +53,17 @@ export interface Claygent {
   outputSchema?: unknown;
 }
 
+/** What the executor reads of a catalog action. */
+export interface CatalogTool {
+  actionKey: string;
+  displayName: string;
+  inputParameters: { name: string; required?: boolean }[];
+  outputParameters: unknown[];
+  /** For an action whose definition is recorded from Clay: the inputs it doesn't have, and the container its fields go in. */
+  dropped?: (inputs: Record<string, unknown>) => string[];
+  container?: string;
+}
+
 /** What the executor reads of the workspace around the graph. */
 export interface World {
   root: string;
@@ -64,7 +76,7 @@ export interface World {
   budget: CodeBudget;
   python?: HandlerOptions["python"];
   creditsOf: (n: Node) => number;
-  action: (packageId: string, actionKey: string) => { actionKey: string; displayName: string; category?: string; writesOutsideClay?: boolean; outputParameters: unknown[] } | undefined;
+  action: (packageId: string, actionKey: string) => CatalogTool | undefined;
   /** A table function of the catalog, by id. */
   tableFunction: (id: string) => { name: string; outputSchema?: unknown } | undefined;
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
@@ -165,7 +177,9 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
         continue;
       }
       const from = (e: Edge) => run.steps.get(e.sourceNode) ?? run.saved.get(e.sourceNode);
-      const open = run.job.start?.nodeId === n.id || world.edges(n).some((e) => (from(e) ? opens(from(e), e) : world.triggerIds.includes(e.sourceNode) && Object.hasOwn(run.outputs, e.sourceNode)));
+      // A step that failed in a run still going is one onNodeFailure continues past, so what follows it runs.
+      const continued = (e: Edge) => run.steps.get(e.sourceNode)?.status === "failed";
+      const open = run.job.start?.nodeId === n.id || world.edges(n).some((e) => continued(e) || (from(e) ? opens(from(e), e) : world.triggerIds.includes(e.sourceNode) && Object.hasOwn(run.outputs, e.sourceNode)));
       if (looped.has(n.id)) skip(run, "the step is on a loop, which simulated Clay does not run");
       else if (!open) skip(run, "no branch the run took leads here");
       else ready.push({ run, ...prepare(world, n, run.outputs, run.job.start?.nodeId === n.id ? run.job.start.given : undefined) });
@@ -455,9 +469,39 @@ function tool(world: World, n: Node, c: Call): Outcome {
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
   }
   if (action.actionKey === "use-ai" && c.inputs.useCase === "decision") return classify(c, done);
+  if (action.dropped) return recordedAction(action, action.dropped, c);
   const limit = Number(c.inputs.limit);
   const result = simulate(resultSchema(action.outputParameters), [action.actionKey, c.inputs, c.item?.value ?? null], Number.isInteger(limit) && limit >= 0 ? Math.min(limit, 3) : 3);
-  return done(result, action.writesOutsideClay ? NOTHING_SENT : `simulated result: ${action.displayName} did not run`);
+  return done(result, `simulated result: ${action.displayName} did not run`);
+}
+
+/** An action whose definition is recorded from Clay (twin-crm.ts says what else is recorded of it). */
+function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call): Outcome {
+  const dropped = droppedOf(c.inputs);
+  const inputs = Object.fromEntries(Object.entries(c.inputs).filter(([k]) => !dropped.includes(k)));
+  const notes = dropped.length ? [`${quote(dropped)} ${dropped.length > 1 ? "are" : "is"} not an input of ${action.actionKey}, so Clay drops ${dropped.length > 1 ? "them" : "it"}${action.container ? `: bind a field as ${action.container}|<field>` : ""}`] : [];
+  const empty = action.inputParameters.filter((p) => p.required && (inputs[p.name] === undefined || inputs[p.name] === null || inputs[p.name] === "")).map((p) => p.name);
+  // ASSUMED: Clay stops a step whose required input is empty. Passing it on could search for, or write, a blank.
+  if (empty.length) return { error: `the required input${empty.length > 1 ? "s" : ""} ${quote(empty)} of ${action.actionKey} ${empty.length > 1 ? "are" : "is"} empty`, notes };
+  const answer = handoffAnswer(action.actionKey, inputs);
+  if (answer?.error !== undefined) return { error: answer.error, notes: [answer.note, ...notes] };
+  if (answer) return { output: { success: true, result: answer.result, ...(answer.assumed ? { simulatorAssumption: answer.assumed } : {}) }, notes: [answer.note, ...notes] };
+  return { ...simulatedAction(action, inputs, c.item?.value), notes: [action.actionKey === "outreach-create-task" ? NOTHING_SENT : `simulated result: ${action.displayName} did not run`, ...notes] };
+}
+
+const LOOKALIKES = { companies: { type: "array", items: { type: "object", properties: { name: { type: "string" }, domain: { type: "string" } } } } };
+function simulatedAction(action: CatalogTool, inputs: Fields, item: unknown): Outcome {
+  const limit = Number(inputs.limit);
+  const count = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, 3) : 3;
+  if (action.actionKey === "outreach-create-task") {
+    const odd = ["subject_id", "owner_id"].filter((k) => !(Number(inputs[k]) >= 1));
+    if (odd.length) return { error: `${quote(odd)} must be a number: Outreach's own id, not an email or a CRM id` };
+  }
+  const undeclared = !action.outputParameters.length;
+  const result = simulate(undeclared ? LOOKALIKES : resultSchema(action.outputParameters), [action.actionKey, inputs, item ?? null], count);
+  if (Array.isArray(result.people)) result.peopleCount = result.people.length;
+  if (action.actionKey === "cpj-enrich-company-v2" && /^[^\s/]+\.[^\s/]+$/.test(String(inputs.company_identifier))) result.domain = String(inputs.company_identifier).toLowerCase();
+  return { output: { success: true, result, ...(undeclared ? { simulatorAssumption: "Clay declares no output for this action, so this shape is the simulator's own. Read the real paths from `runs steps` of a test in the client's workspace" } : {}) } };
 }
 
 /** Writes change no stored record: the answer says which record Clay would have matched, by the lookup fields. */

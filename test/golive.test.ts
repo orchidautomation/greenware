@@ -576,7 +576,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
   const edit = (line: string) => parseGoLive(line).edits[0]!;
   const alone: string[] = [];
   const nodes = {
-    nd_crm: { name: "Create SF task", hash: "h1", nodeType: "tool", tools: ["clay_action:pkg_salesforce/create-task"], from: alone },
+    nd_crm: { name: "Create SF task", hash: "h1", nodeType: "tool", tools: ["clay_action:d0c0a70d-7c1e-40de-b214-9d8d82672770/create-object"], from: alone },
     nd_code: { name: "Score fit", hash: "h2", nodeType: "code", tools: [], from: alone },
     nd_new: { name: "Hologram", hash: "h3", nodeType: "teleport", tools: [], from: alone },
     nd_old: { name: "Recorded before types", hash: "h4", from: alone },
@@ -607,7 +607,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     ["a workflow function's switch turned on", 'node "Save deal" inputMappingConfig.production.value: false → true', "one-way", "turns on writes: wf_save writes to its system of record once `Production` is true, per the write switch functions.md declares for wf_save"],
     ["a switch input on a node that doesn't call the switched function", 'node "Call function" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls clay_function:t_123/, which can reach outside Clay"],
     ["a switch input set to text, not a boolean", 'node "Push to CRM" tools.0.inputMappingConfig.dry_run.value: true → "false"', "one-way", "calls clay_function:function:t_crm/, which can reach outside Clay"],
-    ["a CRM-write node", 'node "Create SF task" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls create-task, which can reach outside Clay"],
+    ["a CRM-write node", 'node "Create SF task" tools.0.inputMappingConfig.dry_run.value: true → false', "one-way", "calls create-object, which can reach outside Clay"],
     ["a formula (code) node", 'node "Score fit" code: "a" → "b"', "two-way", "a code node stays inside Clay"],
     ["an unknown node type", 'node "Hologram" x: 1 → 2', "one-way", "a teleport node: Greenware can't tell what it reaches"],
     ["a node from a snapshot without types", 'node "Recorded before types" x: 1 → 2', "one-way", "the snapshot doesn't record the node's type"],

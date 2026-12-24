@@ -12,6 +12,7 @@ export default defineMeta({
     "stacked-signals",
     "inbound-demo-routing",
     "no-audiences",
+    "route-to-reps",
     // Keeping plays honest
     "golden-records-and-holdouts",
     "reopen-gates-with-rulings",

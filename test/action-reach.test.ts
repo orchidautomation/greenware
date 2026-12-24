@@ -44,7 +44,18 @@ describe("every action in Clay's catalog", () => {
     // The twin's package holds only its own reads and Audiences writes.
     expect(actionReach("pkg_clay", "find-people").reach).toBe("inside");
     expect(actionReach("pkg_clay", "send-message").reach).toBe("outside");
-    expect(actionReach("pkg_salesforce", "create-task").reach).toBe("outside");
+    expect(actionReach("pkg_salesforce", "create-object").reach).toBe("outside");
+  });
+
+  test("the recorded handoff actions, one by one: a write is outside and a lookup inside, each for the reason given", () => {
+    // Read against each action's own definition, not only its label (fixtures/twin/recorded-handoff-actions.json).
+    const SENDS = 'Clay labels it "Send Data"';
+    const READS = 'Clay labels it "Enrich Data" and its name says no write';
+    const recorded = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/twin/recorded-handoff-actions.json"), "utf8")).actions as { packageId: string; actionKey: string }[];
+    expect(Object.fromEntries(recorded.map((a) => { const r = actionReach(a.packageId, a.actionKey); return [a.actionKey, [r.reach, r.why]]; }))).toEqual({
+      ...Object.fromEntries(["add-lead-to-campaign", "create-object", "google-sheets-add-row-v2", "hubspot-create-association", "hubspot-create-object", "outreach-create-task", "send-message-to-channel-botname", "slack-send-message-to-dm", "update-object", "upsert-object"].map((k) => [k, ["outside", SENDS]])),
+      ...Object.fromEntries(["cpj-enrich-company-v2", "cpj-find-lists-of-people-v2", "find-company-lookalikes-v2", "hubspot-find-owner", "hubspot-lookup-object", "salesforce-lookup-by-id", "salesforce-lookup-record-v2", "salesforce-lookup-via-soql", "slack-lookup-user-by-email", "smartlead-lookup-lead-status"].map((k) => [k, ["inside", READS]])),
+    });
   });
 });
 
