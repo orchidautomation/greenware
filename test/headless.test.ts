@@ -208,8 +208,8 @@ test("a stage reads and writes only its own play folder: cross-play paths are ou
   expect(deny).toContain(`Edit(/${join(dirA, ".greenware", "context", "**")})`);
   // Existing denies for what the engine owns are still there.
   expect(deny).toEqual(expect.arrayContaining([`Read(/${t.f.root}/clients/**)`, `Edit(/${t.f.root}/.greenware/**)`, `Edit(/${join(dirA, "feedback", "**")})`, `Edit(/${join(dirA, "state.json")})`]));
-  // A normal Read of the stage's own snapshot is not denied.
-  expect(deny.some((r) => r.startsWith("Read(") && r.includes(join(dirA, ".greenware", "context")))).toBe(false);
+  // A normal Read of the stage's own snapshot is not denied, except the holdouts in it.
+  expect(deny.filter((r) => r.startsWith("Read(") && r.includes(join(dirA, ".greenware", "context")))).toEqual([`Read(/${join(dirA, ".greenware", "context", "client", "gold", "**")})`]);
 
   // Herdr writes the same permissions to its settings file.
   const interactive = interactiveClaudeArgs(ctx);
