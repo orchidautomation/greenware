@@ -6,7 +6,7 @@
 import { dirname, join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type PlayRef, refString } from "../core/play.ts";
-import { draftBlueprint, saveDraft } from "../core/promote.ts";
+import { describeChoices, describeLeak, draftBlueprint, saveDraft } from "../core/promote.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import type { Io } from "./drive.ts";
 import { bold, dim, green, nextLine, red, table, yellow } from "./format.ts";
@@ -22,7 +22,7 @@ export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): n
   const d = draftBlueprint(f, ref, { as: p.str("as") });
   const saved = accept ? saveDraft(d) : null;
   if (io.json) {
-    io.emit({ id: d.id, revises: d.revises, path: d.path, reportPath: d.reportPath, saved: saved !== null, markdown: d.markdown, replacements: d.replacements, unscrubbed: d.unscrubbed, leaks: d.leaks, kept: d.kept });
+    io.emit({ id: d.id, revises: d.revises, path: d.path, reportPath: d.reportPath, saved: saved !== null, markdown: d.markdown, replacements: d.replacements, unscrubbed: d.unscrubbed, leaks: d.leaks, names: d.names, choices: d.choices, kept: d.kept });
     return d.leaks.length ? 1 : 0;
   }
   io.print(d.markdown);
@@ -38,8 +38,16 @@ export function blueprintPromote(f: Factory, p: Parsed, ref: PlayRef, io: Io): n
     for (const h of d.kept) io.print(`  ${h}`);
   }
   for (const u of d.unscrubbed) io.print(yellow(`! check by hand: ${u.question}'s answer "${u.value}" is too short to replace safely`));
+  if (d.choices.length) {
+    io.print(yellow("! check by hand: still in the draft from each answer; keep what suits every client, replace the rest"));
+    for (const c of d.choices) io.print(`  ${c.question}: ${describeChoices(c)}`);
+  }
+  if (d.names.length) {
+    io.print(yellow("! check by hand: capitalised names left in the draft; replace any that is a customer, a person or a company"));
+    for (const n of d.names) io.print(`  ${n.name} (line${n.lines.length === 1 ? "" : "s"} ${n.lines.join(", ")})`);
+  }
   if (d.leaks.length) {
-    io.print(red(`✗ Still in the draft: ${d.leaks.join("; ")}`));
+    io.print(red(`✗ Still in the draft: ${d.leaks.map((l) => describeLeak(d.markdown, l)).join("; ")}`));
     io.print("  It can't be saved until the scrub covers these.");
     return 1;
   }

@@ -14,7 +14,7 @@ import { setupProblem } from "../src/core/setup.ts";
 import { stageDisallowedTools } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, type TempFactory, tempFactory, metered } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 
@@ -241,10 +241,10 @@ test("spend is metered after every spend command and before the next, even when 
   clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Enrich", tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay", inputMappingConfig: { domain: { type: "reference", expression: "{{domain}}" } } }], incomingEdges: [{ sourceNode: trig.workflowNodeId }] })], build);
   const rows = (clayx(["workflows", "test-data", "seed", wf], o).json as { data: { id: string }[] }).data.map((r) => r.id)[0]!;
   expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // never followed by runs get
-  const first = loadPlay(t.f, play).spend.actualCredits;
+  const first = metered(t.f, play).credits;
   expect(first).toBeGreaterThan(0); // metered right after the call
   expect(clayx(["workflows", "test-data", "run", wf, "--rows", rows], o).exitCode).toBe(0); // and the next spend command meters whatever is left first
-  expect(loadPlay(t.f, play).spend.actualCredits).toBe(first * 2);
+  expect(metered(t.f, play).credits).toBe(first * 2);
 });
 
 test("a play's holdouts leave its folder when its Verify run ends, and other stages can't read any play's copy", async () => {

@@ -13,7 +13,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
 import { showJson } from "../src/cli/views.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -42,7 +42,7 @@ function twinDraft() {
   const perRun = c.data + c.action;
   const rows: string[] = json(clayx(["workflows", "test-data", "seed", wf], verify)).data.map((r: { id: string }) => r.id);
   const run = (ids: string[], o = verify) => clayx(["workflows", "test-data", "run", wf, "--rows", ids.join(",")], o);
-  const spent = () => loadPlay(t.f, play).spend.actualCredits;
+  const spent = () => metered(t.f, play).credits;
   const runCount = () => Object.keys(JSON.parse(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")).runs).length;
   return { client, play, build, verify, wf, nodes, perRun, rows, run, spent, runCount };
 }
@@ -66,7 +66,7 @@ test("the first test run of a draft is one row; later calls are sized from what 
   expect(d.spent()).toBe(t.f.config.maxCreditsPerPlay);
 });
 
-test("calls whose run count is unbounded are refused, and a bounded one is limited (GREE-16 #1)", () => {
+test("calls whose run count is unbounded, or whose runs Clay never names, are refused (GREE-16 #1)", () => {
   const d = twinDraft();
   const verify = d.verify;
   const refused = (args: string[]) => {
@@ -98,9 +98,12 @@ test("calls whose run count is unbounded are refused, and a bounded one is limit
     expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
   }
   expect(d.runCount()).toBe(0);
-  const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1"], verify);
-  expect(errorOf(bounded).code).toBe("twin_unsupported");
-  expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
+  // Clay never names a segment test's runs, and this draft's trigger has test rows, whose runs it does name.
+  for (const limit of ["1", "2"]) {
+    const args = ["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", limit];
+    refused(args);
+    expect(errorOf(clayx(args, verify)).message).toContain(`gw clay workflows test-data run ${d.wf} --trigger trg_`);
+  }
 });
 
 test("nothing starts while a run is unfinished; a paused one counts as an assumed cost (GREE-16 failure r1)", () => {
@@ -192,7 +195,7 @@ test("a Build node test whose run pauses settles for Build, so later node tests 
   const o = { factory: t.f, client, play, stage: "build" as const, mode: "live" as const };
   const nodeTest = () => clayx(["workflows", "nodes", "test", "wf_mine", "nd_1", "--inputs", "{}"], o);
   expect(nodeTest().exitCode).toBe(0);
-  expect(loadPlay(t.f, play).spend.buildTestPending).toBeUndefined();
+  expect(metered(t.f, play, "live").buildTestPending).toBeUndefined();
   expect(nodeTest().exitCode).toBe(0);
   expect(nodeTest().exitCode).toBe(0);
 });

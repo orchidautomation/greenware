@@ -202,8 +202,10 @@ export function owedLines(f: Factory, play: PlayState): OwedLine[] {
     { text: `Still needs you: ${count(owed.length)}${holding.length ? `, and ${holding.length === owed.length ? (owed.length === 1 ? "it holds" : "they hold") : `${holding.length} hold${holding.length === 1 ? "s" : ""}`} the publish` : ""}`, tone: "heading" },
     ...owed.flatMap((x): OwedLine[] => [
       { text: `  ${x.key}: ${x.what}`, tone: "warn" },
-      { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}` },
-      { text: `    once it's done: ${x.command}${atGate && x.holds ? (x.needsValue ? "  (nothing publishes without it)" : `  ·  to publish without it, approve with --ack-todo ${x.key}`) : ""}${x.acknowledged ? "  (published without it, on your say)" : ""}`, tone: "dim" },
+      { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}${x.acknowledged ? ". Published without it, on your say" : ""}` },
+      // The command ends its line, so it works when the line is copied.
+      { text: `    once it's done: ${x.command}`, tone: "dim" },
+      ...(atGate && x.holds ? [{ text: x.needsValue ? "    nothing publishes without it" : `    to publish without it, approve with --ack-todo ${x.key}`, tone: "dim" as const }] : []),
     ]),
   ];
 }

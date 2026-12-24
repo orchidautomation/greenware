@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { ledgerPath, readLedger } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { loadPrereqs } from "./setup.ts";
 import { planExistingAudiences } from "./validate.ts";
@@ -42,6 +43,27 @@ function errorCode(stderr: string): string {
   }
 }
 
+const logins = new Map<string, { at: string; expired: boolean }>();
+
+/**
+ * Whether the client's last Clay call that says anything about its login was refused because the login expired. Read
+ * from the ledger, so asking never calls Clay; `gw client login` checks the login through clayx, and that passing call
+ * clears it. False on the twin, which has no login.
+ */
+export function loginExpired(f: Factory, clientId: string): boolean {
+  if (f.config.clay !== "live") return false;
+  const path = ledgerPath(f, clientId);
+  if (!existsSync(path)) return false;
+  const { mtimeMs, size } = statSync(path);
+  const at = `${mtimeMs}:${size}`;
+  const hit = logins.get(path);
+  if (hit?.at === at) return hit.expired;
+  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || /Clay session expired/.test(c.denied ?? "")));
+  const expired = last !== undefined && last.exitCode !== 0;
+  logins.set(path, { at, expired });
+  return expired;
+}
+
 /** Read each cut's live count, record them in the play folder for Gate A to show, and return them. */
 export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
   const dir = playDir(f, ref);
@@ -51,7 +73,11 @@ export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
   const options: ClayCallOptions = { factory: f, client: loadClient(f, loadPlay(f, ref).client), stage: "gate_a", play: ref, mode: f.config.clay };
   const read = (args: string[]): { n: number | null; error?: string; missing?: boolean; json?: unknown } => {
     const r = clayx(args, options);
-    if (r.exitCode !== 0) return { n: null, error: `clay ${args.slice(0, 3).join(" ")} failed (exit ${r.exitCode})`, missing: errorCode(r.stderr) === "not_found" };
+    if (r.exitCode !== 0) {
+      const code = errorCode(r.stderr);
+      const error = code === "clay_session_expired" ? `the Clay login expired: gw client login ${options.client.id}` : `clay ${args.slice(0, 3).join(" ")} failed (exit ${r.exitCode})`;
+      return { n: null, error, missing: code === "not_found" };
+    }
     const n = (r.json as { count?: unknown } | undefined)?.count;
     return { n: typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null, json: r.json };
   };

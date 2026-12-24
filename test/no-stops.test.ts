@@ -2,7 +2,7 @@
  * Between Gate A and Gate B nothing waits for a person that Build can work around (ORCHID-739): real plans' to-dos
  * don't stop Build, the few that do stop it before any agent runs, and an empty value never goes live.
  */
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
@@ -17,10 +17,16 @@ import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+let reconnect = () => {};
+beforeEach(() => { reconnect = twinWithout("hubspot"); });
+afterEach(() => {
+  reconnect();
+  t?.cleanup();
+});
 
 const scripted = new ScriptedRunner("lookalikes");
 type Stage = (ctx: StageContext) => Promise<StageRunResult> | StageRunResult;

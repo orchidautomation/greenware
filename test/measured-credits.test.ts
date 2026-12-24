@@ -7,9 +7,9 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
-import { createPlay, loadPlay, playDir, readEvents, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 // Some tests here start real `gw clay` processes.
 setDefaultTimeout(30_000);
@@ -43,7 +43,7 @@ function draft(extra: object[] = []) {
   const run = (n: number, o: typeof build | typeof verify = verify) => clayx(["workflows", "test-data", "run", wf, "--rows", rows.slice(0, n).join(",")], o);
   const edit = (id: string, change: object) => expect(clayx(["workflows", "nodes", "update", wf, id, "--input", JSON.stringify(change)], build).exitCode).toBe(0);
   const twin = () => JSON.parse(readFileSync(join(t.f.root, ".greenware", "twin", "state.json"), "utf8")) as { runs: Record<string, { status: string }> };
-  return { client, play, build, verify, wf, nodes, rows, run, edit, spent: () => loadPlay(t.f, play).spend.actualCredits, runs: () => Object.values(twin().runs) };
+  return { client, play, build, verify, wf, nodes, rows, run, edit, spent: () => metered(t.f, play).credits, runs: () => Object.values(twin().runs) };
 }
 
 /** A live play owning wf_mine, against a fake `clay` answering `cases`. */
@@ -79,7 +79,7 @@ describe("sizing", () => {
   });
 
   test("a run that failed doesn't count as a measurement of a whole run, but its cost still raises the highest", () => {
-    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, final: true as const }] as const;
+    const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, changedAt: 0, line: 0, final: true as const }] as const;
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
     // A free run is sized as one credit, never as "any number fits".
@@ -173,7 +173,7 @@ describe("reading what was spent", () => {
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_1","status":"completed"}]}';
     else echo '{"runId":"wfr_1","workflow":{"id":"wf_mine"},"status":"completed",${cost}}'; fi;;
-  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_2"}}]}';;`);
+  "workflows test-data") echo '{"data":[{"row":{"id":"wfts_a"},"run":{"id":"wfr_1"}}]}';;`);
       expect(d.run().exitCode).toBe(0);
       const { runs, unlisted } = readMeter(t.f, d.play, "live");
       expect(runs.get("wfr_1")?.cost).toBeNull();
@@ -189,7 +189,7 @@ describe("reading what was spent", () => {
     expect(d.run(1).exitCode).toBe(0);
     const path = join(playDir(t.f, d.play), "state.json");
     const state = JSON.parse(readFileSync(path, "utf8"));
-    writeFileSync(path, JSON.stringify({ ...state, spend: { ...state.spend, actualCredits: 0 } }));
+    writeFileSync(path, JSON.stringify({ ...state, spend: { ...state.spend, actualCredits: -100 } }));
     expect(() => d.run(1)).toThrow("state.json");
     expect(d.runs()).toHaveLength(1);
   });
@@ -233,7 +233,7 @@ describe("runs that don't finish", () => {
     // Once it has finished, Clay's total is the cost, whatever the node said.
     const done = at(run("completed", 12, 600));
     clayx(["workflows", "runs", "get", "wfr_a"], done.o);
-    expect(loadPlay(t.f, done.play).spend.actualCredits).toBe(12);
+    expect(readMeter(t.f, done.play, "live").runs.get("wfr_a")?.cost).toEqual({ data: 12, action: 0 });
     expect(done.calls()).not.toContain("runs pause");
   });
 
@@ -291,7 +291,7 @@ describe("concurrent and killed calls", () => {
     expect(d.runs()).toHaveLength(1);
   });
 
-  test("a call killed before Clay answered holds the next one until Clay lists its run, which is then counted", async () => {
+  test("a call killed before Clay answered holds the next one until its runs must be listed; the run found by then is counted", async () => {
     const d = live(`
   "workflows test-data") touch "$(dirname "$0")/sent"; sleep 20;;
   "workflows runs")
@@ -314,8 +314,14 @@ describe("concurrent and killed calls", () => {
     // Clay lists it: it is billed to the play, and sizes nothing, because it could be anyone's run.
     writeFileSync(join(t.f.root, "listed"), "");
     const many = d.run(Array.from({ length: 12 }, (_, i) => `wfts_${i}`).join(","));
-    expect(loadPlay(t.f, d.play).spend).toMatchObject({ actualCredits: 42, countedRuns: ["wfr_k"] });
-    expect(errorOf(many)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
+    expect(metered(t.f, d.play, "live")).toMatchObject({ credits: 42, runs: ["wfr_k"] });
+    // The one listed may be a person's, so the wait goes on to its end: the killed call's own could still appear.
+    expect(errorOf(many)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true } });
+    const path = ledgerPath(t.f, "acme");
+    const earlier = (_: string, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - 200_000).toISOString()}"`;
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline)":"([^"]+)"/g, earlier));
+    savePlay(t.f, { ...loadPlay(t.f, d.play), createdAt: new Date(Date.now() - 300_000).toISOString() });
+    expect(errorOf(d.run("wfts_0,wfts_1"))).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1 } });
     expect(d.calls().match(/test-data run/g)).toHaveLength(1);
   });
 

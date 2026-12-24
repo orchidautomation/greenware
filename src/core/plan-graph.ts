@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PlanDelta } from "./schemas.ts";
+import { TRIGGER_TYPES } from "../clay/triggers.ts";
+import { parseMermaid } from "./briefs.ts";
+import { nodeKind as primitiveKind } from "./contract-plan.ts";
+import { foldName, saysNothing } from "./lenient.ts";
+import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
  * The graph Gate A approved, compared with the draft Build made (ORCHID-425).
@@ -192,6 +196,7 @@ export function builtGraph(json: unknown): StructuralGraph | null {
     const t = raw as { nodeId?: unknown; triggerType?: unknown };
     const id = text(t.nodeId);
     if (id && !byId.has(id)) byId.set(id, { name: text(t.triggerType) ?? id, type: "trigger" });
+    else if (id && !byId.get(id)!.type) byId.get(id)!.type = "trigger";
   }
   const wired = new Map<string, GraphEdge>();
   const add = (from: string | null, to: string | null) => {
@@ -274,14 +279,40 @@ export function graphDifferences(planned: StructuralGraph, built: StructuralGrap
   return out.sort((a, b) => a.key.localeCompare(b.key) || a.kind.localeCompare(b.kind));
 }
 
-function deltaKey(d: PlanDelta): string {
-  return d.kind === "edge-added" || d.kind === "edge-removed" ? `${norm(d.from)}>${norm(d.to)}` : norm(d.node);
+/**
+ * A `planDeltas` entry as Build wrote it. The engine computes the difference itself, so all it needs from the entry is
+ * which difference it means and why: an edge by `from` and `to` or as `A -> B` in `node`, a retyped node by its name
+ * (`type` is read from the draft).
+ */
+export interface RecordedDelta {
+  kind: GraphDifference["kind"];
+  node?: string;
+  from?: string;
+  to?: string;
+  type?: string;
+  reason?: string;
 }
 
-/** Differences `build.json` `planDeltas` does not acknowledge. */
-export function uncoveredDifferences(differences: GraphDifference[], deltas: PlanDelta[]): GraphDifference[] {
-  const recorded = new Set(deltas.map((d) => `${d.kind === "node-retyped" ? "node-retyped" : d.kind}:${deltaKey(d)}`));
-  return differences.filter((d) => !recorded.has(`${d.kind}:${d.key}`));
+/** The one difference an entry names, or null when it names none, or names two that read the same. */
+function differenceOf(delta: RecordedDelta, differences: readonly GraphDifference[]): GraphDifference | null {
+  const { from, to, node } = delta;
+  const found = differences.filter((d) => {
+    if (d.kind !== delta.kind) return false;
+    if (d.kind !== "edge-added" && d.kind !== "edge-removed") return !!node && norm(node) === norm(d.node);
+    if (from && to) return norm(from) === norm(d.from) && norm(to) === norm(d.to);
+    // Compared as a whole, never split: a node name may hold an arrow itself.
+    if (!node || foldName(node) !== foldName(`${d.from} -> ${d.to}`)) return false;
+    return (!from || norm(from) === norm(d.from)) && (!to || norm(to) === norm(d.to));
+  });
+  return found.length === 1 ? found[0]! : null;
+}
+
+const differenceId = (d: GraphDifference) => `${d.kind}:${d.key}`;
+
+/** Differences `build.json` `planDeltas` does not acknowledge with a reason. */
+export function uncoveredDifferences(differences: GraphDifference[], deltas: readonly RecordedDelta[]): GraphDifference[] {
+  const recorded = deltaReasons(differences, deltas);
+  return differences.filter((d) => !recorded.has(differenceId(d)));
 }
 
 /** What a person reads when Build has to record or fix a difference. */
@@ -320,11 +351,203 @@ export function differenceLine(d: GraphDifference, reason?: string): string {
 }
 
 /** Reasons from the deltas that acknowledge these differences, by difference key (for the recorded summary). */
-export function deltaReasons(differences: GraphDifference[], deltas: PlanDelta[]): Map<string, string> {
+export function deltaReasons(differences: GraphDifference[], deltas: readonly RecordedDelta[]): Map<string, string> {
   const reasons = new Map<string, string>();
-  for (const d of deltas) reasons.set(`${d.kind}:${deltaKey(d)}`, d.reason);
-  return new Map(differences.flatMap((d) => {
-    const reason = reasons.get(`${d.kind}:${d.key}`);
-    return reason ? [[`${d.kind}:${d.key}`, reason] as const] : [];
-  }));
+  for (const delta of deltas) {
+    const d = saysNothing(delta.reason) ? null : differenceOf(delta, differences);
+    if (d) reasons.set(differenceId(d), delta.reason!);
+  }
+  return reasons;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// What a contract assertion's pathNode names (ORCHID-733)
+
+/** A trigger as the plan declares it (prereqs.json `triggers`). */
+export interface PathTrigger {
+  name: string;
+  type: string;
+}
+
+/** Where a pathNode is looked up: a graph's nodes (planned or built) and the plan's triggers. */
+export interface PathScope {
+  nodes: readonly PlanGraphNode[];
+  triggers: readonly PathTrigger[];
+  /** The trigger rows of the plan's Graph table: a pathNode may use the name a row gives its trigger. */
+  triggerRows?: readonly string[];
+  /** The names the plan's own words give a trigger ({@link pathTriggers}), with each trigger the name could mean. */
+  triggerNames?: ReadonlyArray<{ name: string; triggers: readonly PathTrigger[] }>;
+}
+
+/** What a pathNode names: every listed node (rows must reach all of them), or one trigger (rows must enter through it). */
+export type PathTarget =
+  | { kind: "nodes"; names: string[] }
+  | { kind: "trigger"; trigger: PathTrigger }
+  | { kind: "ambiguous"; matches: string[] }
+  | { kind: "none" };
+
+/** The word for a node's kind that people put before its name: `Code: fit score`, `Run output: held`. */
+const KIND_LABEL = /^(code|tool|conditional|condition|agent|claygent|function|message|rep task|delay|merge|audiences|write to audiences|run output)\s*(?:\([^)]*\))?\s*:\s*(?=\S)/;
+
+function nameParts(raw: string): { label: string | null; core: string } {
+  const name = foldName(raw).replace(/^\[greenware\] /, "").replace(/ (?:node|step)$/, "");
+  const label = KIND_LABEL.exec(name);
+  return label ? { label: label[1]!, core: name.slice(label[0].length) } : { label: null, core: name };
+}
+
+/** The nodes a name means: the exact name when there is one, else each node it fits once the kind label is optional. */
+function namedNodes(raw: string, nodes: readonly PlanGraphNode[]): string[] {
+  const exact = nodes.find((n) => norm(n.name) === norm(raw));
+  if (exact) return [exact.name];
+  const alike = nodesNamedAlike(raw, nodes);
+  if (alike.length) return alike;
+  // "Find buyers by persona" for "Find buyers by persona (max 3)": a note in brackets on one side only. Two different
+  // notes are two different names.
+  const bare = raw.replace(NOTE, "");
+  if (bare !== raw) return nodesNamedAlike(bare, nodes);
+  return nodes.filter((n) => NOTE.test(n.name) && nodesNamedAlike(raw, [{ ...n, name: n.name.replace(NOTE, "") }]).length).map((n) => n.name);
+}
+
+const NOTE = /\s+\([^()]*\)\s*$/;
+
+function nodesNamedAlike(raw: string, nodes: readonly PlanGraphNode[]): string[] {
+  const want = nameParts(raw);
+  const out = new Map<string, string>();
+  for (const n of nodes) {
+    const have = nameParts(n.name);
+    if (!want.core || have.core !== want.core) continue;
+    if (want.label && have.label && want.label !== have.label) continue;
+    // A label the node doesn't carry must still agree with the node's type: "Code: score" is not a tool named "Score".
+    const labelled = want.label && !have.label ? nodeKind(want.label) : null;
+    const type = nodeKind(n.type);
+    if (labelled && type && !labelled.startsWith("other:") && labelled !== type) continue;
+    out.set(norm(n.name), n.name);
+  }
+  return [...out.values()];
+}
+
+const triggerKey = (raw: string) =>
+  foldName(raw)
+    .replace(/[-_:]+/g, " ")
+    .replace(/^(?:the )?trigger\b|\btrigger$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The triggers the plan's own words name this way: its numbered trigger step, or the picture's start node. */
+function calledTriggers(raw: string, scope: PathScope): PathTrigger[] {
+  const key = triggerKey(raw);
+  return key ? [...new Set((scope.triggerNames ?? []).filter((x) => triggerKey(x.name) === key).flatMap((x) => x.triggers))] : [];
+}
+
+/** The triggers a name means: by plan name, by Clay type, or by the plan's Graph row; "trigger" alone means the only one. */
+function namedTriggers(raw: string, triggers: readonly PathTrigger[], rows: readonly string[]): PathTrigger[] {
+  const key = triggerKey(raw);
+  const byKey = (k: string) => {
+    const byName = triggers.filter((t) => triggerKey(t.name) === k);
+    return byName.length ? byName : triggers.filter((t) => triggerKey(t.type) === k);
+  };
+  if (!key) return /trigger/i.test(raw) ? [...triggers] : [];
+  const direct = byKey(key);
+  if (direct.length) return direct;
+  if (!rows.some((r) => triggerKey(r) === key)) return [];
+  // The row carries a name of its own, so only a plan with one trigger and one trigger row says which trigger it is.
+  return rows.length === 1 ? [...triggers] : [];
+}
+
+/** `A + B`, `A and B`, `A, B`, `A → B`: a path through several nodes. */
+const PATH_SEPARATOR = /\s+(?:\+|&|and|then|→|->)\s+|\s*[,;]\s*/i;
+
+/**
+ * What a contract's pathNode names in a graph. An exact node name wins, then a trigger, then a node whose name differs
+ * only in how it is written, then several nodes joined together, each of which must be found on its own. A name that
+ * fits two nodes, or a node and a trigger, is ambiguous, and so is an exact node name the plan also calls its trigger;
+ * nothing is ever matched on resemblance.
+ */
+export function resolvePathNode(pathNode: string, scope: PathScope): PathTarget {
+  const nodes = scope.nodes.filter((n) => nodeKind(n.type) !== "trigger");
+  const exact = nodes.find((n) => norm(n.name) === norm(pathNode));
+  const called = calledTriggers(pathNode, scope);
+  const ambiguous = (names: string[], triggers: readonly PathTrigger[]): PathTarget => ({ kind: "ambiguous", matches: [...names, ...triggers.map((t) => `${t.name} (${t.type} trigger)`)] });
+  if (exact) return called.length ? ambiguous([exact.name], called) : { kind: "nodes", names: [exact.name] };
+  const triggers = [...new Set([...namedTriggers(pathNode, scope.triggers, scope.triggerRows ?? []), ...called])];
+  const loose = namedNodes(pathNode, nodes);
+  if (triggers.length + loose.length > 1) return ambiguous(loose, triggers);
+  if (triggers.length) return { kind: "trigger", trigger: triggers[0]! };
+  if (loose.length) return { kind: "nodes", names: loose };
+  const parts = pathNode.split(PATH_SEPARATOR).filter((p) => p.trim());
+  if (parts.length < 2) return { kind: "none" };
+  const found = parts.map((p) => namedNodes(p, nodes));
+  if (found.some((f) => !f.length)) return { kind: "none" };
+  const twice = found.find((f) => f.length > 1);
+  return twice ? { kind: "ambiguous", matches: twice } : { kind: "nodes", names: [...new Set(found.map((f) => f[0]!))] };
+}
+
+/** Words around the one backticked name in "the contract's `Job change event`" that leave it the trigger's name. */
+const NAMING_WORDS = /^(?:(?:the|this|its|a|an|contract|spec|plan|canvas|node|trigger|is|named|called|and|A\d+)(?:['’]s)?(?:\s+|$))*$/i;
+
+/** The name a trigger step or a start node's label opens with, as each reading a person could mean. */
+function openingNames(text: string): string[] {
+  const sentence = text.split(/[.;](?:\s|$)|\n/)[0]!.trim();
+  const ticked = [...sentence.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+  if (ticked.length === 1 && NAMING_WORDS.test(sentence.replace(/`[^`]+`/, " ").replace(/[^\w'’]+/g, " ").trim())) return [ticked[0]!];
+  return [sentence, sentence.split(/\s*[:,(]|\s+[-–—]\s+/)[0]!];
+}
+
+/** The declared triggers a text is about: those it names, else those whose type it gives, else the only one there is. */
+function triggersMeant(text: string, triggers: readonly PathTrigger[], alone: boolean): PathTrigger[] {
+  const says = (word: string) => new RegExp(`(?<![\\w-])${word}(?![\\w-])`, "i").test(text);
+  const named = triggers.filter((t) => says(t.name));
+  if (named.length) return named;
+  if (TRIGGER_TYPES.some((type) => type.includes("_") && says(type))) return triggers.filter((t) => says(t.type));
+  const typed = triggers.filter((t) => says(t.type));
+  return typed.length ? typed : alone && triggers.length === 1 ? [...triggers] : [];
+}
+
+/**
+ * The plan's triggers as a pathNode may name them (ORCHID-733): prereqs.json's names and types, the Graph table's
+ * trigger rows, and what the plan calls a trigger where it describes it: its numbered `Trigger (<type>): <name>` step
+ * under `## Primitives`, and the start node of workflow.mmd. Plan, Build and Verify all read them here, so a name one
+ * accepts the others accept.
+ */
+export function pathTriggers(dir: string, triggers: readonly PathTrigger[]): Omit<PathScope, "nodes"> {
+  const text = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "");
+  const plan = text("plan.md");
+  const table = parsePlanNodeTable(plan)?.nodes ?? [];
+  const steps = primitiveNodes(plan).map((n) => n.text).filter((t) => primitiveKind(t) === "trigger");
+  const triggerNames = steps.flatMap((step) => {
+    const name = step.replace(/\*\*/g, "").replace(/^\s*trigger\s*(?:\([^)]*\))?\s*[:–—-]?\s*/i, "");
+    return openingNames(name).map((n) => ({ name: n, triggers: triggersMeant(step, triggers, steps.length === 1) }));
+  });
+  const picture = parseMermaid(text("workflow.mmd"));
+  const reached = new Set(picture.edges.map((e) => e.to));
+  const starts = [...picture.nodes].filter(([id]) => !reached.has(id)).map(([, label]) => label);
+  const nodes = table.filter((n) => nodeKind(n.type) !== "trigger");
+  for (const label of starts) {
+    const typed = new RegExp(`\\(?\\b(?:${triggers.map((t) => t.type).join("|") || "$^"})\\b\\)?`, "gi");
+    const bare = label.replace(typed, " ").replace(/^\s*(?:trigger)?\s*[:–—-]\s*/i, "");
+    const names = [...new Set([...openingNames(label), ...openingNames(bare)])];
+    // A picture that leaves the trigger out starts at a planned node: that label is the node's, not a trigger's.
+    if (names.every((n) => !label.match(typed) && namedNodes(n, nodes).length > 0)) continue;
+    const meant = triggersMeant(label, triggers, starts.length === 1);
+    triggerNames.push(...names.map((name) => ({ name, triggers: meant })));
+  }
+  return { triggers, triggerRows: table.filter((n) => nodeKind(n.type) === "trigger").map((n) => n.name), triggerNames: triggerNames.filter((x) => x.name.trim() && x.triggers.length) };
+}
+
+/** The names a pathNode may use, for an error that says exactly what to write. */
+export function pathNodeChoices(scope: PathScope): string {
+  const nodes = scope.nodes.filter((n) => nodeKind(n.type) !== "trigger").map((n) => JSON.stringify(n.name));
+  const triggers = scope.triggers.map((t) => `${JSON.stringify(t.name)} (the ${t.type} trigger)`);
+  return [...nodes, ...triggers].join(", ") || "none";
+}
+
+/**
+ * The draft trigger a plan trigger became: the one Build recorded under its name, else the only one of its type. Null
+ * when the draft has none, or has several and nothing says which.
+ */
+export function draftTriggerId(trigger: PathTrigger, draft: ReadonlyArray<{ id: string; type: string }>, recorded: ReadonlyMap<string, string>): string | null {
+  const id = recorded.get(trigger.name);
+  if (id !== undefined) return draft.some((t) => t.id === id) ? id : null;
+  const ofType = draft.filter((t) => t.type === trigger.type);
+  return ofType.length === 1 ? ofType[0]!.id : null;
 }

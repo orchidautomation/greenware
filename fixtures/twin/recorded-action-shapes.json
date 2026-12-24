@@ -1,5 +1,5 @@
 {
-  "_note": "The inputs of real Clay actions as this repository records them. test/twin-action-shapes.test.ts holds the twin's catalog (default/catalog.json) to these, and these to their source. No live `workflows actions schema` response is recorded; an action listed under `unrecorded` keeps illustrative inputs or none, and says why.",
+  "_note": "The inputs of real Clay actions as this repository records them. test/twin-action-shapes.test.ts holds the twin's catalog (default/catalog.json) to these, and these to their source. The live `workflows actions schema` responses recorded so far are in recorded-handoff-actions.json, which the catalog reads directly; an action listed here under `unrecorded` keeps illustrative inputs or none, and says why.",
   "source": "knowledge/synthesis/01-clay-workflows-mechanics.md",
   "actions": {
     "upsert-audiences-record": {
@@ -16,11 +16,10 @@
     }
   },
   "unrecorded": {
-    "find-similar-companies": "illustrative twin action",
-    "enrich-company": "illustrative twin action",
-    "find-people": "illustrative twin action",
+    "find-similar-companies": "made up: Clay has find-company-lookalikes-v2",
+    "enrich-company": "made up: Clay has cpj-enrich-company-v2",
+    "find-people": "made up: Clay has cpj-find-lists-of-people-v2",
     "lookup-audiences-record": "real action, inputs not recorded",
-    "create-task": "illustrative twin action",
     "update-audiences-record": "not in the twin's catalog: its inputs are not recorded, so its schema answers twin_unsupported"
   }
 }

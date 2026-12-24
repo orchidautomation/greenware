@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { writeAtomic } from "../src/core/fsutil.ts";
-import { TWIN_COMMANDS, TWIN_COMMANDS_1_32, TWIN_PROBES, TWIN_PROBES_1_32 } from "./twin-probes.ts";
+import { TWIN_COMMANDS, TWIN_COMMANDS_1_32, TWIN_COMMANDS_1_39, TWIN_PROBES, TWIN_PROBES_1_32 } from "./twin-probes.ts";
 
 /**
  * Records what the real Clay CLI says about the commands the twin models: each command's arguments and options
@@ -44,8 +44,9 @@ async function record(bin: string, root: string, home: string) {
   // What 1.32.0 added is recorded only from 1.32.0 or later: an older CLI has none of it.
   const [major, minor] = version.split(".").map(Number) as [number, number];
   const has132 = major > 1 || (major === 1 && minor >= 32);
+  const has139 = major > 1 || (major === 1 && minor >= 39);
 
-  const commands = Object.fromEntries(await inBatches([...TWIN_COMMANDS, ...(has132 ? TWIN_COMMANDS_1_32 : [])], async (command) => {
+  const commands = Object.fromEntries(await inBatches([...TWIN_COMMANDS, ...(has132 ? TWIN_COMMANDS_1_32 : []), ...(has139 ? TWIN_COMMANDS_1_39 : [])], async (command) => {
     const r = await run([...command.split(" "), "--help"]);
     const text = r.stdout || r.stderr;
     const usage = /^Usage: clay (.*)$/m.exec(text)?.[1];

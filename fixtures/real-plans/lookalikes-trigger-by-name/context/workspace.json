@@ -1,0 +1,85 @@
+{
+  "collectedAt": "2026-12-11T17:47:34.809Z",
+  "workspaceId": "ws_synth0001",
+  "recordCounts": {
+    "companies": 3,
+    "people": 3,
+    "deals": null
+  },
+  "audiences": {
+    "companies": [
+      {
+        "id": "audseg_synth0001",
+        "name": "Closed-won last 45d",
+        "description": null
+      }
+    ],
+    "people": []
+  },
+  "fields": {
+    "companies": [
+      {
+        "id": "audf_synth0001",
+        "name": "Active Customer",
+        "dataType": "boolean"
+      },
+      {
+        "id": "domain",
+        "name": "Domain",
+        "dataType": "url"
+      },
+      {
+        "id": "audf_synth0002",
+        "name": "[GREENWARE] Play",
+        "dataType": "text"
+      },
+      {
+        "id": "audf_synth0003",
+        "name": "[GREENWARE] Play Status",
+        "dataType": "text"
+      },
+      {
+        "id": "audf_synth0004",
+        "name": "[GREENWARE] Play At",
+        "dataType": "date"
+      },
+      {
+        "id": "audf_synth0005",
+        "name": "[GREENWARE] Play Mode",
+        "dataType": "text"
+      },
+      {
+        "id": "audf_synth0006",
+        "name": "[GREENWARE] Play Receipt",
+        "dataType": "text"
+      }
+    ],
+    "people": [],
+    "deals": [
+      {
+        "id": "stage",
+        "name": "Stage",
+        "dataType": "text"
+      },
+      {
+        "id": "opportunity_type",
+        "name": "Opportunity Type",
+        "dataType": "text"
+      },
+      {
+        "id": "owner_id",
+        "name": "Owner ID",
+        "dataType": "text"
+      },
+      {
+        "id": "close_date",
+        "name": "Close Date",
+        "dataType": "date"
+      }
+    ]
+  },
+  "audiencesAvailable": true,
+  "findLeadsEnabled": null,
+  "workflowsCanWriteTableRows": false,
+  "planTier": null
+}

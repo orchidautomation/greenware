@@ -4,6 +4,8 @@ import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
+import { readMeter } from "./meter.ts";
+import { parseRef, playDir } from "./play.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
@@ -176,6 +178,9 @@ export function resolveInterruptedCall(
   if (ledger.calls.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
   const call = ledger.interrupted.find((c) => c.callId === callId);
   if (!call) throw new FactoryError(`No call ${callId} in ${clientId}'s ledger. gw show <client>/<play> lists the calls that never answered.`);
+  const ref = call.play ? parseRef(call.play) : null;
+  const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];
+  if (seen.length) throw new FactoryError(`Clay lists ${seen.length} run${seen.length === 1 ? "" : "s"} that call ${callId} may have started (${seen.slice(0, 5).join(", ")}${seen.length > 5 ? ", …" : ""}), so it can't be recorded as did-not-happen. If they are someone else's, raise maxCreditsPerPlay by what they cost; then record the call as happened.`);
   const note = o.note?.trim();
   const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);
@@ -188,7 +193,7 @@ export function interruptedLine(s: LedgerStart): string {
 }
 
 /** The command a person runs once they have checked Clay (ORCHID-450). */
-export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} happened|did-not-happen`;
+export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} "<happened or did-not-happen>"`;
 
 /**
  * The test row ids a person added as signal events for this play (GitHub #196). Clay lists them as `manual`, but they

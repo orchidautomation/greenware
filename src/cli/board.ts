@@ -1,5 +1,7 @@
-import { gateReplan } from "../core/gate-replan.ts";
+import { gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import type { Factory } from "../core/factory.ts";
+import { playDamage } from "../core/inbox.ts";
+import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
@@ -20,8 +22,11 @@ export const STATUS_GLYPH: Record<PlayStatus, string> = {
   retired: "✕",
 };
 
-/** One row per play, one column per stage: the plain-text board (the OpenTUI board renders the same model). */
-export function stageCells(play: PlayState): string[] {
+/**
+ * One row per play, one column per stage: the plain-text board (the OpenTUI board renders the same model). `dead`: the
+ * process running it is gone, so its stage is marked stopped, not working.
+ */
+export function stageCells(play: PlayState, dead = false): string[] {
   const idx = PIPELINE.findIndex((s) => s.id === play.stage);
   const route = pipelineFor(play.deliverable);
   return PIPELINE.map((s, i) => {
@@ -29,14 +34,14 @@ export function stageCells(play: PlayState): string[] {
     if (play.status === "done") return "✓";
     if (play.status === "retired") return "✕";
     if (i < idx) return "✓";
-    if (i === idx) return STATUS_GLYPH[play.status];
+    if (i === idx) return STATUS_GLYPH[dead ? "manual" : play.status];
     return " ";
   });
 }
 
 /** The stage cells as one strip, a glyph per stage: "✓✓✓✓✗·······" (a stage not on this play's route is "–"). */
-export function stageStrip(play: PlayState): string {
-  return stageCells(play).map((c) => (c === " " ? "·" : c)).join("");
+export function stageStrip(play: PlayState, dead = false): string {
+  return stageCells(play, dead).map((c) => (c === " " ? "·" : c)).join("");
 }
 
 /** What the stage strip's marks mean. Each mark keeps its word when the legend wraps. */
@@ -53,11 +58,16 @@ export function stageWords(play: PlayState, cells: string[], room: number): stri
 
 /**
  * Plays in board order: what needs someone first (manual, blocked), then waiting on a person (questions, a gate),
- * then running, then stopped, then done; each group keeps the plays' own order.
+ * then running, then stopped, then done; each group keeps the plays' own order. With the factory, a play whose
+ * run died counts as needing someone.
  */
-export function boardOrder(plays: PlayState[]): PlayState[] {
-  return plays.map((p, i) => ({ p, i })).sort((a, b) => attentionRank(a.p) - attentionRank(b.p) || a.i - b.i).map((x) => x.p);
+export function boardOrder(plays: PlayState[], f?: Factory): PlayState[] {
+  const rank = (p: PlayState) => (f && runDied(f, p) ? 0 : attentionRank(p));
+  return plays.map((p, i) => ({ p, i, r: rank(p) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
 }
+
+/** Its state says running, but the engine finds nobody running it. */
+const runDied = (f: Factory, play: PlayState): boolean => inspectRun(f, play).state === "stale";
 
 /**
  * Whether play refs are links: color is on (a terminal, NO_COLOR unset), the same rule as format.ts's colors,
@@ -78,6 +88,8 @@ export interface BoardOptions {
   links?: boolean;
   /** The factory the plays are in: with it, a play at a gate its approval would refuse reads `replan needed`. */
   factory?: Factory;
+  /** Damaged plays (damagedPlays), shown first. By default those among `plays`, when there's a factory to read. */
+  damaged?: PlayDamage[];
 }
 
 /**
@@ -88,11 +100,26 @@ export function renderBoard(plays: PlayState[], width: number | BoardOptions = t
   const o = typeof width === "number" ? { width } : width;
   const w = o.width ?? termWidth();
   const links = o.links ?? linksOn();
-  const ordered = boardOrder(plays);
+  const f = o.factory;
+  const damaged = damageAmong(plays, o);
   const strip = PIPELINE.length;
   const playMax = Math.max(20, w - strip - 4 - 32);
-  const rows = ordered.map((p) => [playRefCell(refString(p), truncateMiddle(refString(p), playMax), links), stageStrip(p), statusCell(p, o.factory ? gateReplan(o.factory, p) : null)]);
+  const refCell = (ref: string) => playRefCell(ref, truncateMiddle(ref, playMax), links);
+  const rows = [
+    ...damaged.map((d) => {
+      const p = plays.find((x) => refString(x) === d.ref);
+      return [refCell(d.ref), p ? stageStrip(p) : "", `damaged · ${d.problem}`];
+    }),
+    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? inspectRun(f, p) : undefined)]),
+  ];
   return table(["PLAY", "STAGES", "STATUS"], rows, { width: w });
+}
+
+const damageAmong = (plays: PlayState[], o: BoardOptions): PlayDamage[] => o.damaged ?? (o.factory ? plays.flatMap((p) => playDamage(o.factory!, p) ?? []) : []);
+
+function undamaged(plays: PlayState[], damaged: PlayDamage[]): PlayState[] {
+  const bad = new Set(damaged.map((d) => d.ref));
+  return plays.filter((p) => !bad.has(refString(p)));
 }
 
 /** A panel line from the board's model (src/tui): text and a tone, one meaning per color. */
@@ -121,21 +148,23 @@ const MAX_NEXT = 5;
 
 /**
  * `gw status`: the board, then one `next:` line per play that needs a person (or needs running), in board
- * order, so the last line is the step most worth taking.
+ * order, so the last line is the step most worth taking. Damaged plays share one step, after all the others.
  */
 export function renderStatus(f: Factory, plays: PlayState[], width: number | BoardOptions = termWidth()): string {
   const o = typeof width === "number" ? { width } : width;
   const w = o.width ?? termWidth();
-  const lines = [renderBoard(plays, { ...o, width: w, factory: f })];
-  const steps = boardOrder(plays)
-    .filter((p) => !["running", "done", "retired"].includes(p.status))
+  const damaged = damageAmong(plays, { ...o, factory: f });
+  const lines = [renderBoard(plays, { ...o, width: w, factory: f, damaged })];
+  const steps = boardOrder(undamaged(plays, damaged), f)
+    .filter((p) => !["done", "retired"].includes(p.status) && (p.status !== "running" || runDied(f, p)))
     .map((p) => humanNext(p, nextStep(f, p), "board"))
     .filter((n): n is NonNullable<typeof n> => n !== null && !n.command.startsWith("gw wait "));
+  if (steps.length || damaged.length) lines.push("");
   if (steps.length) {
-    lines.push("");
     if (steps.length > MAX_NEXT) lines.push(dim(`${steps.length - MAX_NEXT} more need you: gw status --json lists every next step`));
     // Most urgent last, right above the prompt.
     for (const n of steps.slice(0, MAX_NEXT).reverse()) lines.push(fittedNext(n, w));
   }
+  if (damaged.length) lines.push(fittedNext({ command: "gw doctor", hint: `${damaged.length} damaged play${damaged.length === 1 ? "" : "s"}: which file, and how to put it back` }, w));
   return lines.join("\n");
 }

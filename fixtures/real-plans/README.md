@@ -4,7 +4,10 @@ Gate A plans, with client specifics scrubbed, that every change to plan validati
 
 | Entry | Origin | What it holds |
 | --- | --- | --- |
-| `baseline-lookalikes` | synthetic | The sample lookalikes play at Gate A (twin, scripted runner): every check accepts it. |
+| `baseline-lookalikes` | synthetic | The sample lookalikes play at Gate A (twin, scripted runner). ORCHID 733: its assertion A4 names a node the ## Graph table doesn't have, so Plan refuses it. |
+| `lookalikes-planned-paths` | synthetic | The same play with that node in its table: every check accepts it. |
+| `lookalikes-trigger-by-name` | synthetic | ORCHID 733: that play with an assertion naming the trigger "Weekly closed-won seeds", as the plan's trigger step and picture do; its Graph row says `audience_scheduled`. Plan must accept it. |
+| `job-change` | real | ORCHID 733: a plan a real model wrote on simulated Clay, whose assertion A1 names the trigger "Job change event" the same way. Plan must accept it. |
 | `function-output-read-by-code` | synthetic | ORCHID 563: a Code node reads `$.result.Work Email` from a function named "Work Email". Plan must accept it (fixed by PR #259). |
 | `contract-waived-status` | synthetic | ORCHID 564: a replan marked the holdout assertion `waived`. Plan must refuse it with the waiver guidance (fixed by PR #262). |
 

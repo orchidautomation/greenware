@@ -10,7 +10,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Contract } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, metered } from "./helpers.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 
 let t: TempFactory;
@@ -54,7 +54,7 @@ describe("the full factory on the Clay twin", () => {
     expect(existsSync(join(dir, "workflow.built.mmd"))).toBe(true);
     const contract = Contract.parse(JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")));
     expect(contract.assertions.map((a) => a.status)).toEqual(["passed", "unverified", "passed", "passed"]);
-    expect(play.spend.actualCredits).toBeGreaterThan(0); // metered from Verify's test runs
+    expect(metered(t.f, ref).credits).toBeGreaterThan(0); // metered from Verify's test runs
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
     expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
